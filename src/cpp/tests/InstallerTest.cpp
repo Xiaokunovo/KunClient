@@ -964,4 +964,13 @@ int main()
     testCorruptContainers();
     testBuildFromDirectory();
     testAppendAndLocatePayload();
-    testCommandLine
+    testCommandLine();
+    testTextConversion();
+
+    if (failures == 0) {
+        std::printf("installer-tests: all checks passed\n");
+        return 0;
+    }
+    std::fprintf(stderr, "installer-tests: %d check(s) failed\n", failures);
+    return 1;
+}
