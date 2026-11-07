@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  SettingsPage — 设置页
 //
-//  移植自 tests/src/KunClient.App/Pages/SettingsPage.{xaml,xaml.cs}。
+//  移植自 v1.x C# 客户端 SettingsPage.{xaml,xaml.cs}。
 //  C# 原页还有用户信息 / Wallpaper Engine / 法务弹窗等（云端背景已于 2026-10-21 整体下线），
 //  这里保留 AppSettings 里真正可持久化的字段：
 //   · 背景设置 —— 背景文件（QLineEdit + 浏览）、动画效果、显示方式、
@@ -150,7 +150,13 @@ private:
     // 法务
     QLabel* m_legalState = nullptr;
 
-    // 安全与隐私 / 账号与会员：已随服务器功能移除（停更离线版 2.0.6）。
+    // 账号（2026-11-02 恢复）：只显示「当前登录的是谁」+ 退出登录。
+    // 会员状态 / 模块分级 / 卡密兑换仍随付费体系下线，不恢复。
+    QLabel* m_accountName = nullptr;
+    /// 按当前登录态刷新账号行（登录/退出后都要调）。
+    void refreshAccountRow();
+
+    // 安全与隐私：已随服务器功能移除（停更离线版 2.0.6）。
 
     // 刷机引擎（COM 速率 / 线程核心 / 兼容模式）
     QComboBox* m_engineBaud = nullptr;

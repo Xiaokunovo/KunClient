@@ -29,6 +29,21 @@ enum class AppIcon {
     Toolbox, Monitor, Grid, Folder, Terminal, Download, Gear, Info,
     /// 内存/字库模组（「小米字库牌子」页）：带插槽的长条，区别于 MtkFlash 的 Chip。
     Memory,
+    /// 盾牌 + 勾：一键 Root（2026-11-01）。之前 Y700Root 没有映射，
+    /// 落到 Home 上 —— 主屏出现 5 个一模一样的房子图标。
+    Shield,
+    /// 向下箭头 + 底线：固件下载。原来的托盘字形箭头朝上，读成「上传」。
+    DownloadTray,
+    /// 四角方块 + 中心方块（⌘ 的实心简化）：快捷指令。
+    Command,
+    /// 叠层：批量刷机。
+    Layers,
+    /// 六边形晶粒：MTK。主屏上 Qualcomm 已经占了「方形芯片」，
+    /// 两个方形芯片并排分不出来，这里换成六边形轮廓拉开剪影。
+    Wafer,
+    /// 宽屏（横置圆角矩形 + 底部指示条）：小米线刷。
+    /// 原来和欧加线刷共用「竖置手机」轮廓，30px 下完全一样。
+    Tablet,
 };
 
 /// 在 r（正方形盒子）里画图标；color 决定描边色。

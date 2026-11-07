@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  OnePlusFlashPage — 一加（欧加）线刷页
 //
-//  移植自 tests/src/KunClient.App/Pages/OnePlusFlashPage.{xaml,xaml.cs}。
+//  移植自 v1.x C# 客户端 OnePlusFlashPage.{xaml,xaml.cs}。
 //  ⚠️ C# 原页**不是** EDL/swt-edl 流程，而是 adb / fastboot shell 流程（核对了
 //     .xaml.cs 全文：.ofp/.ops → `adb edl`；.ozip/.zip → 本地解压 → payload.bin
 //     或 rawprogram*.xml 或 *.img → fastboot；.bin → fastboot 逐分区）。照此移植：

@@ -1,5 +1,7 @@
 #include "kc/update/UpdateService.h"
 
+#include "kc/update/ApplyScript.h"
+
 #include "kc/config/AppStatePaths.h"
 #include "kc/net/ApiClient.h"
 #include "kc/update/UpdateVerifier.h"
@@ -190,56 +192,28 @@ bool UpdateService::applyUpdate(const QString& verifiedPackagePath, QString* err
     }
 
     // 当前 exe 路径。注意：替换的是**正在运行的**那个文件。
-    const QString currentExe = QCoreApplication::applicationFilePath();
+    //
+    // 🔴 必须转成 Windows 原生分隔符：Qt 的 applicationFilePath() 永远返回
+    //    `E:/xxx/KunClient.exe`。cmd 内建的 move/copy 不认正斜杠路径，
+    //    会直接报「文件名、目录名或卷标语法不正确」→ 更新脚本重试 60 次后回滚，
+    //    用户看到「更新失败，已回滚到原版本」（2026-11-01 云端更新实测事故）。
+    const QString currentExe =
+        QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
     if (currentExe.isEmpty()) {
         if (error) *error = QStringLiteral("无法定位当前程序路径");
         return false;
     }
 
-    const QString scriptPath = QDir(updateTempDir())
-                                   .filePath(QStringLiteral("apply-update.cmd"));
+    // 脚本路径同样用原生分隔符：cmd /c 对正斜杠脚本路径不可靠。
+    const QString scriptPath = QDir::toNativeSeparators(
+        QDir(updateTempDir()).filePath(QStringLiteral("apply-update.cmd")));
 
     // 🔴 替换脚本的写法要点：
     //    · 必须先等本进程退出（timeout + 重试），否则文件被占用改不了；
     //    · 用 move 而不是 copy：旧文件要留作回滚底本；
     //    · 每一步都检查 errorlevel，失败就回滚并把窗口留住（让用户看到原因）；
     //    · 最后自删 —— 用 `start /b cmd /c del` 让删除动作脱离本脚本。
-    const QString script = QStringLiteral(
-        "@echo off\r\n"
-        "chcp 65001 >nul\r\n"
-        "setlocal\r\n"
-        "set \"OLD=%1\"\r\n"
-        "set \"NEW=%2\"\r\n"
-        "set \"BAK=%1.bak\"\r\n"
-        "\r\n"
-        "rem 等原进程退出（最多 30 秒）\r\n"
-        "set /a tries=0\r\n"
-        ":wait\r\n"
-        "set /a tries+=1\r\n"
-        "if %tries% gtr 60 goto fail\r\n"
-        "move /y \"%OLD%\" \"%BAK%\" >nul 2>&1\r\n"
-        "if errorlevel 1 (\r\n"
-        "  ping -n 1 -w 500 127.0.0.1 >nul\r\n"
-        "  goto wait\r\n"
-        ")\r\n"
-        "\r\n"
-        "rem 放新文件\r\n"
-        "copy /y \"%NEW%\" \"%OLD%\" >nul 2>&1\r\n"
-        "if errorlevel 1 goto rollback\r\n"
-        "\r\n"
-        "start \"\" \"%OLD%\"\r\n"
-        "del \"%NEW%\" >nul 2>&1\r\n"
-        "start /b cmd /c \"del \"%~f0\"\" >nul 2>&1\r\n"
-        "exit /b 0\r\n"
-        "\r\n"
-        ":rollback\r\n"
-        "move /y \"%BAK%\" \"%OLD%\" >nul 2>&1\r\n"
-        ":fail\r\n"
-        "echo.\r\n"
-        "echo 更新失败，已回滚到原版本。请到官网手动下载新版本。\r\n"
-        "pause\r\n"
-        "exit /b 1\r\n")
-        .arg(currentExe, QDir::toNativeSeparators(verifiedPackagePath));
+    const QString script = buildApplyUpdateScript(currentExe, verifiedPackagePath);
 
     QFile f(scriptPath);
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {

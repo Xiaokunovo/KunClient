@@ -33,6 +33,14 @@ public:
     bool delayedErase = false;
     bool probeText = false;
     bool bareStorageLine = false;
+    // 2026-11-01 实机故障模拟：上一条命令（getstorageinfo）超时后，它的迟到 ACK
+    // 先被下一条 <read> 读到。read 必须跳过它、继续等本次真正的 rawmode ACK。
+    bool staleAckBeforeRead = false;
+    bool staleAckPending = false;
+    // getstorageinfo 首次超时（设备仍在初始化 UFS），第二次才成功。
+    bool storageInfoTimeoutOnce = false;
+    bool storageInfoTimedOut = false;
+    bool storageInfoCommandSeen = false;
     int probeCount = 0;
     int writes = 0;
     int eraseCalls = 0;
@@ -48,7 +56,10 @@ public:
             if (xml.name() == QLatin1String("read")) {
                 reading = true;
                 rawResponse = true;
+                staleAckPending = staleAckBeforeRead;
                 start = xml.attributes().value(QLatin1String("start_sector")).toULongLong();
+            } else if (xml.name() == QLatin1String("getstorageinfo")) {
+                storageInfoCommandSeen = true;
             } else if (xml.name() == QLatin1String("erase")) {
                 reading = false;
                 erased = true;
@@ -59,6 +70,18 @@ public:
     }
     bool readUntil(QByteArrayView, QByteArray* output, qsizetype, int, QString* error) override
     {
+        if (storageInfoCommandSeen && storageInfoTimeoutOnce && !storageInfoTimedOut) {
+            storageInfoTimedOut = true;
+            if (error) *error = QStringLiteral("等待 Firehose ACK 超时");
+            return false;
+        }
+        if (staleAckPending) {
+            staleAckPending = false;
+            *output = QByteArrayLiteral(
+                "<data><log value=\"INFO: Calling handler for getstorageinfo\"/>"
+                "<response value=\"ACK\"/></data>");
+            return true;
+        }
         if (reading && rawResponse) {
             rawResponse = false;
             const bool reject = !erased && ((start == 10 && failHeadBaseline) ||
@@ -158,6 +181,40 @@ void testStorageProbeText()
     bareClient.enrichDeviceInfo(&bareInfo);
     check(bareInfo.storage == QStringLiteral("EMMC"), "bare INFO emmc line sets storage type");
     check(bareInfo.storageVendor.isEmpty(), "bare storage line must not invent a vendor");
+}
+
+// getstorageinfo 首次超时后必须清残留、重试一次并成功（否则下一次 read 会吃到旧 ACK）。
+void testStorageInfoRetriesAfterTimeout()
+{
+    using Client = swt::edl::FirehoseClient;
+    std::atomic_bool cancelled{false};
+    FakeFirehose transport(cancelled);
+    transport.storageInfoTimeoutOnce = true;
+    Client client(transport, cancelled, {}, {});
+    quint64 bytes = 0;
+    QString error;
+    check(client.getStorageInfo(0, &bytes, &error),
+          "getstorageinfo retries once after a timeout and succeeds");
+    check(transport.storageInfoTimedOut, "the fixture actually produced one timeout");
+    check(transport.writes >= 2, "a timed-out getstorageinfo must be sent again");
+}
+
+// 迟到的旧 ACK（无 rawmode）先到、read 的真正 rawmode ACK 后到：读取必须成功。
+void testReadToleratesStaleAck()
+{
+    using Client = swt::edl::FirehoseClient;
+    std::atomic_bool cancelled{false};
+    FakeFirehose transport(cancelled);
+    transport.staleAckBeforeRead = true;
+    Client client(transport, cancelled, {}, {});
+    QByteArray bytes;
+    QBuffer output(&bytes);
+    output.open(QIODevice::WriteOnly);
+    QString error;
+    check(client.readToDevice(output, 0, 1, 0, 512, &error),
+          "read skips a stale non-rawmode ACK and waits for the real one");
+    check(bytes.size() == 512, "read delivers the full sector after the stale ACK");
+    check(bytes == QByteArray(512, '\x5a'), "read payload is the raw device data");
 }
 
 void testRangePrechecks()
@@ -428,6 +485,8 @@ int main(int argc, char** argv)
     testStorageProbeText();
     testRangePrechecks();
     testErase();
+    testStorageInfoRetriesAfterTimeout();
+    testReadToleratesStaleAck();
     testTransportBuffering();
     testPayloadNegotiation();
     if (failures) return 1;

@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  AboutPage — 关于页
 //
-//  移植自 tests/src/KunClient.App/Pages/AboutPage.{xaml,xaml.cs}。
+//  移植自 v1.x C# 客户端 AboutPage.{xaml,xaml.cs}。
 //  C# 原页是纯静态信息页（版本 / 合规承诺 / 功能范围 / 联系方式 / 鸣谢 /
 //  反馈人员 / 收费 / 免责声明 / 许可证），这里保留核心部分：
 //   · logo + KunClient 名称与版本（kc::kVersionString）；

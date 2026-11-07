@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  LoaderPickerDialog — 引导程序选择器（本地文件）。
 //
-//  移植自 tests/src/KunClient.App/Dialogs/LoaderPickerDialog.xaml.cs。
+//  移植自 v1.x C# 客户端 LoaderPickerDialog.xaml.cs。
 //
 //  为什么不直接用 QFileDialog：真实的高通 firehose 引导文件**没有扩展名**
 //  （firehose/mi/865、firehose/oppo/450 …），文件过滤器没有「无扩展名」这种

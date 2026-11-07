@@ -194,6 +194,12 @@ QPlainTextEdit#consoleView {
     font-family: "Cascadia Mono", "Consolas", "JetBrains Mono", monospace;
     font-size: 12px;
 }
+/* 命令窗口空态（2026-11-02，与浅色同步）。 */
+QLabel#consoleEmptyHint {
+    color: #96A2B0;
+    font-size: 12px;
+    padding: 0 16px;
+}
 
 /* ── 滑条：全站统一 iOS 胶囊轨 + 圆形滑块（裸 QSlider 原先是 Windows 原生方角）── */
 QSlider { min-height: 20px; background: transparent; }
@@ -372,6 +378,24 @@ QTextEdit#logTextEdit {
     margin: 0;
     padding: 9px;
 }
+/* 日志空态提示（2026-11-01）：深色下走 TextFaint 那一档，压在卡片底上 5.7:1。 */
+QLabel#logEmptyHint {
+    color: #96A2B0;
+    font-size: 11px;
+    padding: 0 16px;
+}
+/* 空表格占位（2026-11-02）：与浅色同义，深色下压暗一档不抢注意力。 */
+QLabel#tableEmptyHintLabel {
+    color: #8A96A4;
+    font-size: 12px;
+    padding: 0 8px;
+}
+/* 列表空态占位（2026-11-02，与浅色同步）。 */
+QLabel#listEmptyHintLabel {
+    color: #8A96A4;
+    font-size: 12px;
+    padding: 0 12px;
+}
 QLabel#stateBanner {
     background: rgba(%ACCENT_R%, %ACCENT_G%, %ACCENT_B%, .18);
     color: %ACCENT2%;
@@ -381,8 +405,10 @@ QLabel#stateBanner {
     padding: 0 14px;
 }
 
+/* 进度条轨道（2026-11-02，与浅色同步）：白色 9% 压在深色卡上约 1.09:1 ——
+   0% 时看不出是进度条。换成实色 #434C5C（1.8:1，同 Theme.ProgTrack）。 */
 QProgressBar {
-    background: rgba(255, 255, 255, .09);
+    background: #434C5C;
     border: 0;
     border-radius: 5px;
     min-height: 10px;
@@ -467,11 +493,16 @@ QFrame#consoleDock {
 }
 
 QStackedWidget#pageStack {
-    /* 与浅色同步：上亮下暗的玻璃渐变，平涂在壁纸上只是一层灰纱。 */
+    /* 页面底 = content 层的「地面」。2026-11-01：比卡片**暗一档**，
+       卡片才浮得起来（原来页底和卡片几乎同色，只差 1.18:1，
+       一屏卡片全靠 1px 描边找边界）。
+       深色下页底取 #101215 一档，比卡片（#1E2126 系）暗，
+       卡片/页底 ≈1.25:1 —— 深色里这个差值已经足够读作「浮起」，
+       再大就会在暗背景上出现明显的方块感。 */
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                                stop:0    rgba(26, 29, 35, %GLASS_PAGE_HI%),
-                                stop:0.45 rgba(20, 22, 26, %GLASS_PAGE%),
-                                stop:1    rgba(16, 18, 21, %GLASS_PAGE_LO%));
+                                stop:0    rgba(18, 20, 24, %GLASS_PAGE_HI%),
+                                stop:0.45 rgba(16, 18, 21, %GLASS_PAGE%),
+                                stop:1    rgba(13, 15, 18, %GLASS_PAGE_LO%));
     border-top-left-radius: 20px;
     border-top-right-radius: 20px;
 }

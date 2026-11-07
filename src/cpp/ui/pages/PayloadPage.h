@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  PayloadPage — payload.bin 解析 / 分区提取页
 //
-//  移植自 tests/src/KunClient.App/Pages/PayloadPage.{xaml,xaml.cs}。
+//  移植自 v1.x C# 客户端 PayloadPage.{xaml,xaml.cs}。
 //  ⚠️ C# 页并没有用 KunFlashTool.Core.PayloadBinParser，而是页内手写的解析：
 //    · 8 字节 magic（u32 LE = 0x00444150，不匹配则字节反转再试）；
 //    · 8 字节 header_size + 8 字节 entry_count（i64 LE）；

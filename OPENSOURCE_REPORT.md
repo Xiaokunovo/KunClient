@@ -64,7 +64,6 @@ qqbot-dafeiyu/napcat/                NapCat 运行时（大量 DLL）
 |---|---|
 | `src/cpp/` | C++20/Qt6 客户端（149 cpp + 133 h） |
 | `src/rust/` | Rust 刷写栈（已冻结） |
-| `tests/src/` | C#/WPF 版客户端（v1.x，已退役） |
 | `_archive/server/` | Node.js 服务端（Express + sql.js） |
 | `_archive/website/` | Next.js 官网 |
 | `_archive/qqbot/` | QQ 机器人（早期版本） |
@@ -97,7 +96,10 @@ git push origin main
 ```
 
 如果 GitHub 上还是旧仓库（只含 C# 源码），这次 push 会是**大量新增**，
-不会删除旧文件（旧的 C# 源码仍在 `tests/src/` 里，只是多了其它模块）。
+不会删除旧文件（C# 旧版源码已另行从仓库移除）。
+
+> 2026-11-07 更新：C#/WPF 旧版已从仓库**彻底移除**（`tests/` 与 `KunFlashTool.slnx`
+> 一并删除），仓库现在只保留 C++/Qt6 客户端。
 
 ### 3.3 推送前最后确认
 

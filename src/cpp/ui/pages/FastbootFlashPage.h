@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  FastbootFlashPage — 通用 Fastboot 刷写页
 //
-//  移植自 tests/src/KunClient.App/Pages/FastbootFlashPage.{xaml,xaml.cs}。
+//  移植自 v1.x C# 客户端 FastbootFlashPage.{xaml,xaml.cs}。
 //  C# 原页核心流程（此处保留）：
 //   · 「分区管理」表格：boot / init_boot / vendor_boot / dtbo / recovery /
 //     system / custom 共 7 行；勾选 + 双击选镜像；custom 行的分区名可编辑；

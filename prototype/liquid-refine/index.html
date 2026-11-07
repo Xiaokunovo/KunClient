@@ -1,0 +1,1270 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<title>KunClient · Liquid Glass 2.0 精修原型</title>
+<link rel="stylesheet" href="assets/design-system.css">
+<link rel="stylesheet" href="assets/wallpaper.css">
+<style>
+/* ============================================================================
+   本文件只放「页面级」布局，所有材质 / 颜色 / 控件来自 design-system.css。
+   改设计先改令牌，不要在页面里写死颜色。
+   ========================================================================== */
+
+/* ── 主屏 ─────────────────────────────────────────────────────────────── */
+.console {
+  position: absolute; inset: 0;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 12px var(--sp-5) 0;
+}
+.console__scroll {
+  width: 100%; flex: 1; min-height: 0;
+  display: flex; flex-direction: column; align-items: center;
+  padding-top: 4px;
+}
+
+/* 一条内容轴：小组件行与图标网格共用同一宽度，这是「不再参差」的关键 */
+.axis-console { width: 660px; flex: none; }
+
+/* 小组件：三张严格等宽（原来第三张比前两张宽 34%） */
+.widgets { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sp-3); }
+.widget {
+  position: relative;
+  border-radius: var(--r-l);
+  padding: 11px 14px 12px;
+  min-height: 84px;
+  display: flex; flex-direction: column; gap: 3px;
+  transition: transform var(--t-med) var(--ease-spring);
+}
+.widget:hover { transform: translateY(-1px); }
+.widget__label {
+  font-size: var(--fs-caption); font-weight: 600;
+  color: var(--text-2); letter-spacing: .02em;
+  display: flex; align-items: center; gap: 5px;
+}
+.widget__label svg { width: 12px; height: 12px; opacity: .8; }
+.widget__value {
+  font-size: 20px; font-weight: 600; letter-spacing: .01em;
+  color: var(--text-1); line-height: 1.22;
+  font-variant-numeric: tabular-nums;
+}
+.widget__value--dim { color: var(--text-2); }
+.widget__sub {
+  font-size: var(--fs-caption); color: var(--text-3);
+  line-height: 1.4; margin-top: auto;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.widget--clock .widget__value { font-family: var(--mono); font-size: 21px; }
+
+/* 图标网格：5 列铺满同一条 660 轴，图标在列内居中 */
+.tiles { display: grid; grid-template-columns: repeat(5, 1fr); row-gap: 18px; margin-top: 24px; }
+.tile {
+  display: flex; flex-direction: column; align-items: center; gap: 7px;
+  cursor: pointer;
+  transition: transform var(--t-med) var(--ease-spring);
+}
+.tile__icon {
+  position: relative;
+  width: 68px; height: 68px; border-radius: 19px;
+  display: grid; place-items: center;
+  background: var(--tile);
+  backdrop-filter: blur(16px) saturate(1.5);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5);
+  border: 1px solid var(--tile-hi);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .18), inset 0 1px 0 var(--tile-hi);
+  color: var(--tile-glyph);
+  transition: transform var(--t-fast) var(--ease-spring), background var(--t-fast);
+}
+.tile__icon::before {
+  content: ""; position: absolute; inset: 0;
+  border-radius: inherit; pointer-events: none;
+  background: linear-gradient(to bottom, rgba(255, 255, 255, .16), rgba(255, 255, 255, 0) 46%);
+}
+.tile__icon svg { width: 30px; height: 30px; }
+.tile:hover .tile__icon { transform: translateY(-2px) scale(1.04); }
+.tile:active .tile__icon { transform: scale(.95); }
+.tile__name {
+  font-size: var(--fs-caption); font-weight: 500;
+  color: #fff; letter-spacing: .01em;
+  padding: 2px 7px; border-radius: 7px;
+  background: var(--label-scrim);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .35);
+}
+html[data-theme="light"] .tile__name { color: #101318; text-shadow: none; }
+
+/* Dock */
+.dock {
+  position: absolute; left: 50%; bottom: 14px;
+  transform: translateX(-50%);
+  display: flex; align-items: center; gap: 13px;
+  padding: 10px 14px;
+  border-radius: var(--r-2xl);
+}
+.dock__item {
+  position: relative;
+  width: 52px; height: 52px; border-radius: 15px;
+  display: grid; place-items: center;
+  background: var(--tile);
+  border: 1px solid var(--tile-hi);
+  box-shadow: inset 0 1px 0 var(--tile-hi);
+  color: var(--tile-glyph);
+  cursor: pointer;
+  transition: transform var(--t-med) var(--ease-spring), background var(--t-fast);
+}
+.dock__item svg { width: 26px; height: 26px; }
+.dock__item:hover { transform: translateY(-4px) scale(1.06); }
+.dock__item:active { transform: translateY(-1px) scale(.97); }
+.dock__item.is-running::after {
+  content: ""; position: absolute; bottom: -5px; left: 50%;
+  width: 4px; height: 4px; border-radius: 50%;
+  transform: translateX(-50%);
+  background: var(--text-1); opacity: .7;
+}
+
+/* ── 页面标题行 ───────────────────────────────────────────────────────── */
+.page-head { display: flex; align-items: flex-end; gap: var(--sp-3); margin-bottom: var(--sp-3); }
+.page-head__text { flex: 1; min-width: 0; }
+.page-head__title {
+  font-size: 19px; font-weight: 700; letter-spacing: .005em;
+  color: var(--text-1); line-height: 1.3;
+  display: flex; align-items: center; gap: 8px;
+}
+.page-head__desc { font-size: var(--fs-small); color: var(--text-3); margin-top: 3px; line-height: 1.5; }
+.page-head__actions { display: flex; align-items: center; gap: var(--sp-2); flex: none; }
+
+/* 列宽按内容定：EDL 左栏要塞下「串口 + 扫描 + 存储」一整行，316 装不住
+   （实测「串口」标签被挤成竖排、写入按钮溢出卡片）；设置页左栏要塞下
+   「路径 + 浏览 + 清除」。940 轴下 430 / 400 是实测能装下的最小宽度。 */
+.split { display: grid; grid-template-columns: 430px minmax(0, 1fr); gap: var(--sp-3); align-items: start; }
+.split--wide-left { grid-template-columns: minmax(0, 1fr) 400px; }
+.split--settings { grid-template-columns: 400px minmax(0, 1fr); }
+.stack { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+
+/* ── EDL 页 ───────────────────────────────────────────────────────────── */
+.edl-top {
+  display: flex; align-items: center; gap: 9px; flex-wrap: nowrap;
+  padding: 8px 11px; border-radius: var(--r-m);
+  background: var(--tile); border: 1px solid var(--line);
+  margin-bottom: 11px;
+}
+.edl-top__label { font-size: var(--fs-caption); font-weight: 600; color: var(--text-3); white-space: nowrap; flex: none; }
+.edl-top__sep { width: 1px; height: 15px; background: var(--line-strong); flex: none; }
+.edl-port { width: 168px; flex: none; }
+
+.empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 9px; padding: 42px 24px; text-align: center; color: var(--text-3);
+}
+.empty__icon {
+  width: 46px; height: 46px; border-radius: 14px;
+  display: grid; place-items: center;
+  background: var(--tile); border: 1px solid var(--line); color: var(--text-3);
+}
+.empty__icon svg { width: 22px; height: 22px; }
+.empty__title { font-size: var(--fs-small); font-weight: 600; color: var(--text-2); }
+.empty__desc { font-size: var(--fs-caption); line-height: 1.6; max-width: 300px; }
+
+.tablewrap { height: 232px; overflow: auto; border-radius: var(--r-m); border: 1px solid var(--line); }
+
+.edl-ops { display: flex; flex-direction: column; gap: 9px; }
+.edl-oprow { display: flex; align-items: center; gap: var(--sp-2); }
+.edl-oprow .input { flex: 1; min-width: 0; }
+.edl-checks {
+  display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap;
+  padding: 8px 11px; border-radius: var(--r-m);
+  background: var(--tile); border: 1px solid var(--line);
+}
+.edl-primary {
+  display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--sp-2);
+  padding-top: 9px; border-top: 1px solid var(--line);
+}
+
+.loglist { height: 168px; overflow: auto; padding: 9px 12px; display: flex; flex-direction: column; gap: 3px; }
+.logline {
+  display: grid; grid-template-columns: 58px 13px minmax(0, 1fr);
+  gap: 6px; align-items: baseline;
+  font-size: var(--fs-caption); line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.logline__t { font-family: var(--mono); color: var(--text-4); font-size: 10px; }
+.logline__m { color: var(--text-2); overflow-wrap: anywhere; }
+.logline--ok .logline__m { color: var(--text-1); }
+.logline--err .logline__m { color: var(--danger); }
+.logline--warn .logline__m { color: var(--warn); }
+.logline__sym { font-size: 10px; text-align: center; }
+.logline--ok .logline__sym { color: var(--ok); }
+.logline--err .logline__sym { color: var(--danger); }
+.logline--warn .logline__sym { color: var(--warn); }
+.logline--info .logline__sym { color: var(--text-4); }
+
+.devinfo { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px var(--sp-3); }
+.devinfo__cell { min-width: 0; }
+.devinfo__k { font-size: 10px; color: var(--text-4); letter-spacing: .03em; font-weight: 600; }
+.devinfo__v {
+  font-size: var(--fs-small); color: var(--text-1); font-weight: 500;
+  margin-top: 2px; font-variant-numeric: tabular-nums;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.devinfo__v--dim { color: var(--text-3); font-weight: 400; }
+
+.duoprogress { display: flex; flex-direction: column; gap: 9px; }
+.duoprogress__row { display: grid; grid-template-columns: 74px 1fr 56px; gap: 10px; align-items: center; }
+.duoprogress__k { font-size: 10px; font-weight: 600; color: var(--text-3); letter-spacing: .02em; }
+.duoprogress__v {
+  font-family: var(--mono); font-size: var(--fs-caption); font-weight: 600;
+  color: var(--text-1); text-align: right; font-variant-numeric: tabular-nums;
+}
+
+/* ── 设置页 ───────────────────────────────────────────────────────────── */
+/* 密度比其它页紧一档：设置页是「一眼扫完」的页面，行高按 34 而不是 38，
+   否则两列都会超出可视区（820 窗高下可用 630px），底部被裁。 */
+.setrow {
+  display: grid; grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--sp-2); align-items: center; padding: 5px 0;
+  min-height: 34px;
+}
+.setrow + .setrow { border-top: 1px solid var(--line); }
+.setrow__label { font-size: var(--fs-small); color: var(--text-2); white-space: nowrap; }
+.setrow__ctrl { min-width: 0; display: flex; align-items: center; gap: 6px; }
+.setrow__ctrl .input, .setrow__ctrl .select { flex: 1; min-width: 0; height: 30px; }
+.setnote {
+  font-size: var(--fs-caption); color: var(--text-3); line-height: 1.6;
+  padding: 8px 10px; border-radius: var(--r-s);
+  background: var(--tile); border: 1px solid var(--line);
+  margin-top: 7px;
+}
+
+/* 玻璃预览：3:2，不是 5:1 横条（折射带占比才对）。
+   底图用**低饱和**色块：原先是三个纯色大圆，饱和度压过玻璃本身，
+   边缘折射完全看不出来（预览反而不如不看）。 */
+.glass-preview {
+  height: 132px; border-radius: var(--r-l);
+  position: relative; overflow: hidden;
+  background:
+    radial-gradient(circle at 24% 38%, rgba(196, 108, 100, .78) 0 46px, transparent 48px),
+    radial-gradient(circle at 50% 66%, rgba(104, 158, 116, .70) 0 42px, transparent 44px),
+    radial-gradient(circle at 76% 32%, rgba(92, 134, 196, .80) 0 50px, transparent 52px),
+    linear-gradient(140deg, #202836, #12171f 62%, #29323f);
+  border: 1px solid var(--line);
+  display: grid; place-items: center;
+}
+.glass-preview__chip {
+  width: 168px; height: 88px; border-radius: 18px;
+  background: rgba(255, 255, 255, .14);
+  backdrop-filter: blur(20px) saturate(1.8);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  border: 1px solid rgba(255, 255, 255, .26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 10px 30px rgba(0, 0, 0, .4);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; color: rgba(255, 255, 255, .95);
+}
+.glass-preview__chip strong { font-size: var(--fs-small); font-weight: 600; }
+.glass-preview__chip span { font-size: 9.5px; color: rgba(255, 255, 255, .62); }
+.preset-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.preset {
+  padding: 6px 4px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--tile);
+  text-align: center; cursor: pointer;
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+.preset:hover { border-color: var(--line-strong); }
+.preset.is-on { border-color: var(--accent-line); background: var(--accent-soft); }
+.preset__name { font-size: var(--fs-caption); font-weight: 600; color: var(--text-1); }
+.preset__desc { font-size: 9.5px; color: var(--text-3); margin-top: 1px; line-height: 1.35; }
+
+/* iOS 玩法：分组列表（左标签右开关） */
+.ioslist { border-radius: var(--r-m); overflow: hidden; border: 1px solid var(--line); }
+.iosrow {
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: 7px var(--sp-4); background: var(--tile);
+  transition: background var(--t-fast);
+  min-height: 42px;
+}
+.iosrow + .iosrow { border-top: 1px solid var(--line); }
+.iosrow:hover { background: var(--card); }
+.iosrow__text { flex: 1; min-width: 0; }
+.iosrow__title { font-size: var(--fs-small); color: var(--text-1); }
+.iosrow__sub { font-size: 9.5px; color: var(--text-3); margin-top: 1px; }
+
+/* ── 一键 Root 页 ─────────────────────────────────────────────────────── */
+.riskbar {
+  display: flex; align-items: flex-start; gap: 9px;
+  padding: 10px 12px; border-radius: var(--r-m);
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in oklab, var(--warn) 26%, transparent);
+  margin-bottom: var(--sp-3);
+}
+.riskbar svg { width: 15px; height: 15px; color: var(--warn); flex: none; margin-top: 1px; }
+.riskbar__text { font-size: var(--fs-caption); color: var(--text-2); line-height: 1.6; }
+.riskbar__text b { color: var(--warn); font-weight: 600; }
+
+.root-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--sp-3); }
+.root-grid--3 { grid-template-columns: repeat(3, 1fr); }
+
+.reslist { display: flex; flex-direction: column; gap: 7px; }
+.resitem { display: flex; align-items: center; gap: 8px; font-size: var(--fs-small); }
+.resitem__name { color: var(--text-2); flex: 1; min-width: 0; }
+.resitem__size { font-family: var(--mono); font-size: 10px; color: var(--text-4); }
+
+.steps { display: flex; flex-direction: column; gap: 9px; }
+.step { display: grid; grid-template-columns: 16px 1fr auto; gap: 9px; align-items: center; }
+.step__dot {
+  width: 16px; height: 16px; border-radius: 50%;
+  display: grid; place-items: center;
+  border: 1.5px solid var(--text-4); color: transparent; flex: none;
+}
+.step__dot svg { width: 9px; height: 9px; }
+.step.is-done .step__dot { background: var(--ok); border-color: var(--ok); color: #fff; }
+.step.is-run  .step__dot { border-color: var(--accent); color: var(--accent); }
+.step.is-run  .step__dot::after {
+  content: ""; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); animation: pulse 1.2s ease-in-out infinite;
+}
+@keyframes pulse { 0%,100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+.step__label { font-size: var(--fs-small); color: var(--text-3); }
+.step.is-done .step__label { color: var(--text-1); }
+.step.is-run .step__label { color: var(--text-1); font-weight: 500; }
+.step__meta { font-family: var(--mono); font-size: 10px; color: var(--text-4); }
+
+/* ── 固件下载页 ───────────────────────────────────────────────────────── */
+.dl-card { display: flex; align-items: center; gap: var(--sp-3); padding: 11px var(--sp-4); }
+.dl-card + .dl-card { border-top: 1px solid var(--line); }
+.dl-card__icon {
+  width: 36px; height: 36px; border-radius: 11px; flex: none;
+  display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent);
+}
+.dl-card__icon svg { width: 18px; height: 18px; }
+.dl-card__text { flex: 1; min-width: 0; }
+.dl-card__name { font-size: var(--fs-small); font-weight: 600; color: var(--text-1); }
+.dl-card__meta { font-size: 10px; color: var(--text-3); margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+/* ── 控制中心 ─────────────────────────────────────────────────────────── */
+.cc-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.cc-tile {
+  border-radius: var(--r-l); padding: 11px 12px;
+  background: var(--tile); border: 1px solid var(--line);
+  display: flex; flex-direction: column; gap: 7px;
+  min-height: 78px; cursor: pointer;
+  transition: background var(--t-fast), border-color var(--t-fast), transform var(--t-fast);
+}
+.cc-tile:hover { background: var(--card); border-color: var(--line-strong); }
+.cc-tile:active { transform: scale(.98); }
+.cc-tile.is-on { background: var(--accent-soft); border-color: var(--accent-line); }
+.cc-tile__icon {
+  width: 28px; height: 28px; border-radius: 9px;
+  display: grid; place-items: center;
+  background: var(--card-solid); color: var(--text-1);
+}
+.cc-tile__icon svg { width: 15px; height: 15px; }
+.cc-tile.is-on .cc-tile__icon { background: var(--accent); color: #fff; }
+.cc-tile__name { font-size: var(--fs-caption); font-weight: 600; color: var(--text-1); margin-top: auto; }
+.cc-tile__state { font-size: 10px; color: var(--text-3); }
+.cc-tile--wide { grid-column: span 2; flex-direction: row; align-items: center; gap: var(--sp-3); }
+.cc-tile--wide .cc-tile__name { margin: 0; }
+
+/* ── 关于页 ───────────────────────────────────────────────────────────── */
+.about-hero { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-5) var(--sp-4); }
+.about-hero__logo {
+  width: 64px; height: 64px; border-radius: 19px; flex: none;
+  display: grid; place-items: center;
+  background: linear-gradient(150deg, #2FE3C4 0%, #1FA6E8 52%, #0A84FF 100%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.5), 0 8px 24px -6px rgba(10,132,255,.55);
+}
+.about-hero__logo svg { width: 32px; height: 32px; color: #fff; }
+.about-hero__name { font-size: 21px; font-weight: 700; letter-spacing: .01em; }
+.about-hero__meta { font-size: var(--fs-caption); color: var(--text-3); margin-top: 3px; font-variant-numeric: tabular-nums; }
+
+kbd {
+  font-family: var(--mono); font-size: 10px;
+  padding: 1px 5px; border-radius: 5px;
+  background: var(--tile); border: 1px solid var(--line-strong);
+  color: var(--text-2);
+}
+</style>
+</head>
+
+<body data-screen="console">
+<div class="desk">
+<div class="window" id="win">
+
+  <div class="wall"></div>
+  <div class="ambient"></div>
+
+  <!-- ══ 顶栏 ══════════════════════════════════════════════════════════ -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand__logo"><svg viewBox="0 0 24 24" fill="#fff" id="brandIcon"></svg></span>
+      <span class="brand__name">KunClient</span>
+      <span class="brand__ver">v2.1.1</span>
+    </div>
+
+    <button class="nav-back" id="backBtn" aria-label="返回控制台"></button>
+    <span class="page-title" id="pageTitle"></span>
+
+    <div class="topbar__mid">
+      <div class="island" id="island">
+        <span class="dot dot--ok" style="width:5px;height:5px"></span>
+        <span class="island__text" id="islandText">就绪</span>
+      </div>
+    </div>
+
+    <div class="wincluster glass" style="border-radius:999px">
+      <button class="iconbtn" id="themeBtn" aria-label="切换主题"></button>
+      <button class="iconbtn" id="bellBtn" aria-label="通知"></button>
+      <span class="divider"></span>
+      <button class="iconbtn iconbtn--win" id="winMin" aria-label="最小化"></button>
+      <button class="iconbtn iconbtn--win" id="winMax" aria-label="最大化"></button>
+      <button class="iconbtn iconbtn--win iconbtn--close" id="winClose" aria-label="关闭"></button>
+    </div>
+  </header>
+
+  <!-- ══ 舞台 ══════════════════════════════════════════════════════════ -->
+  <main class="stage">
+
+    <!-- ── 控制台主屏 ─────────────────────────────────────────────────── -->
+    <section class="screen is-active" data-key="console">
+      <div class="console">
+        <div class="console__scroll">
+          <div class="axis-console">
+            <div class="widgets">
+              <div class="widget glass">
+                <div class="widget__label"><span id="w1i"></span>设备</div>
+                <div class="widget__value widget__value--dim">未连接</div>
+                <div class="widget__sub">连接后显示型号与链路</div>
+              </div>
+              <div class="widget glass">
+                <div class="widget__label"><span id="w2i"></span>最近刷机</div>
+                <div class="widget__value widget__value--dim">暂无记录</div>
+                <div class="widget__sub">完成一次刷写后自动记录</div>
+              </div>
+              <div class="widget glass widget--clock">
+                <div class="widget__label"><span id="w3i"></span>时间</div>
+                <div class="widget__value">13:26</div>
+                <div class="widget__sub">11 月 1 日 · 星期日</div>
+              </div>
+            </div>
+            <div class="tiles" id="tiles"></div>
+          </div>
+        </div>
+        <div class="dock glass" id="dock"></div>
+      </div>
+    </section>
+
+    <!-- ── EDL 刷写页 ─────────────────────────────────────────────────── -->
+    <section class="screen" data-key="EdlFlash">
+      <div class="page"><div class="axis">
+        <div class="page-head">
+          <div class="page-head__text">
+            <div class="page-head__title">Qualcomm EDL 刷写</div>
+            <div class="page-head__desc">9008 端口直连 · Firehose 引导 · 支持 rawprogram XML 与逐分区写入</div>
+          </div>
+          <div class="page-head__actions">
+            <button class="btn btn--quiet btn--sm" id="fdlBtn"></button>
+            <button class="btn btn--ghost btn--sm" id="advBtn"></button>
+          </div>
+        </div>
+
+        <div class="split">
+          <div class="stack">
+            <div class="plane" style="padding:11px">
+              <div class="edl-top">
+                <span class="edl-top__label">串口</span>
+                <select class="select edl-port">
+                  <option>COM1 · 通信端口</option>
+                  <option>COM7 · Qualcomm HS-USB QDLoader</option>
+                </select>
+                <span class="edl-top__sep"></span>
+                <label class="check is-on"><span class="check__box" id="cbAuto"></span>自动扫描</label>
+                <span class="edl-top__sep"></span>
+                <span class="small t3">存储</span>
+                <span class="badge badge--accent">UFS</span>
+              </div>
+
+              <div class="tablewrap">
+                <div class="empty">
+                  <div class="empty__icon" id="emptyIcon"></div>
+                  <div class="empty__title">还没有分区表</div>
+                  <div class="empty__desc">连上设备后点「连接并读分区」，或者直接选 rawprogram XML 载入刷机包预览。</div>
+                </div>
+              </div>
+
+              <div class="edl-ops" style="margin-top:10px">
+                <div class="edl-oprow">
+                  <input class="input input--mono" placeholder="rawprogram0.xml / rawprogram*.xml" readonly>
+                  <button class="btn btn--ghost btn--sm">选择 XML</button>
+                  <button class="btn btn--quiet btn--sm">选择资料</button>
+                </div>
+                <div class="edl-oprow">
+                  <input class="input input--mono" placeholder="双击选择 firehose 引导文件" readonly>
+                  <button class="btn btn--ghost btn--sm">浏览</button>
+                  <span class="badge badge--mute">模式 EDL</span>
+                  <button class="btn btn--quiet btn--sm">连接并读分区</button>
+                </div>
+
+                <div class="edl-checks">
+                  <label class="check is-on"><span class="check__box"></span>自动重启</label>
+                  <label class="check"><span class="check__box"></span>VIP 模式</label>
+                  <label class="check is-on"><span class="check__box"></span>生成 XML</label>
+                  <label class="check is-on"><span class="check__box"></span>保护分区</label>
+                  <label class="check"><span class="check__box"></span>留数据</label>
+                  <label class="check is-on"><span class="check__box"></span>读信息</label>
+                </div>
+
+                <div class="edl-primary">
+                  <button class="btn btn--quiet btn--sm">读分区表</button>
+                  <button class="btn btn--quiet btn--sm">读版本</button>
+                  <button class="btn btn--quiet btn--sm">读分区</button>
+                  <button class="btn btn--quiet btn--sm">擦除</button>
+                  <button class="btn btn--primary btn--sm">写入</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="card">
+              <div class="card__head">
+                <span class="card__title">操作日志</span>
+                <span class="badge badge--mute">2 条</span>
+                <span class="card__spacer"></span>
+                <button class="btn btn--quiet btn--sm">Debug</button>
+                <button class="btn btn--quiet btn--sm">导出</button>
+                <button class="btn btn--quiet btn--sm">清空</button>
+              </div>
+              <div class="loglist">
+                <div class="logline logline--ok"><span class="logline__t">13:27:24</span><span class="logline__sym">✓</span><span class="logline__m">EDL 引擎就绪 · 请选择 9008 串口与 Firehose 引导程序</span></div>
+                <div class="logline logline--ok"><span class="logline__t">13:27:24</span><span class="logline__sym">✓</span><span class="logline__m">扫描完成，发现 1 个串口（未识别到 9008 设备）</span></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card__head"><span class="card__title">设备信息</span></div>
+              <div class="card__body">
+                <div class="devinfo">
+                  <div class="devinfo__cell"><div class="devinfo__k">品牌</div><div class="devinfo__v devinfo__v--dim">—</div></div>
+                  <div class="devinfo__cell"><div class="devinfo__k">芯片</div><div class="devinfo__v devinfo__v--dim">—</div></div>
+                  <div class="devinfo__cell"><div class="devinfo__k">CPUID</div><div class="devinfo__v devinfo__v--dim">—</div></div>
+                  <div class="devinfo__cell"><div class="devinfo__k">用户区大小</div><div class="devinfo__v devinfo__v--dim">—</div></div>
+                  <div class="devinfo__cell"><div class="devinfo__k">当前模式</div><div class="devinfo__v devinfo__v--dim">—</div></div>
+                  <div class="devinfo__cell"><div class="devinfo__k">存储型号</div><div class="devinfo__v devinfo__v--dim">—</div></div>
+                  <div class="devinfo__cell"><div class="devinfo__k">设备名称</div><div class="devinfo__v devinfo__v--dim">—</div></div>
+                  <div class="devinfo__cell"><div class="devinfo__k">Android</div><div class="devinfo__v devinfo__v--dim">—</div></div>
+                  <div class="devinfo__cell"><div class="devinfo__k">系统版本</div><div class="devinfo__v devinfo__v--dim">—</div></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card__body" style="display:flex;flex-direction:column;gap:10px">
+                <div class="row" style="gap:9px">
+                  <span class="dot dot--warn"></span>
+                  <span class="small t2 grow">连接设备后即可开始操作</span>
+                  <button class="btn btn--quiet btn--sm">重启设备 ▾</button>
+                  <button class="btn btn--danger btn--sm">停止</button>
+                </div>
+                <div class="duoprogress">
+                  <div class="duoprogress__row">
+                    <span class="duoprogress__k">当前任务</span>
+                    <div class="progress progress--sm"><div class="progress__fill" style="width:0%"></div></div>
+                    <span class="duoprogress__v">0.0%</span>
+                  </div>
+                  <div class="duoprogress__row">
+                    <span class="duoprogress__k">总体进度</span>
+                    <div class="progress progress--sm"><div class="progress__fill" style="width:0%"></div></div>
+                    <span class="duoprogress__v">0.0%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+    <!-- ── 一键 Root 页 ───────────────────────────────────────────────── -->
+    <section class="screen" data-key="Y700Root">
+      <div class="page"><div class="axis">
+        <div class="page-head">
+          <div class="page-head__text">
+            <div class="page-head__title">Y700 一键免解 Root</div>
+            <div class="page-head__desc">读实际启动分区 · 现场修补 + 重签 · 完整回读校验 · 自动安装管理器</div>
+          </div>
+          <div class="page-head__actions">
+            <span class="badge badge--ok"><span class="dot dot--ok" style="width:5px;height:5px"></span>资源就绪 65/65</span>
+          </div>
+        </div>
+
+        <div class="riskbar">
+          <span id="riskIcon"></span>
+          <div class="riskbar__text">本流程会改写引导分区（<b>boot / init_boot / vbmeta / abl</b>）。请保持电量 50% 以上，全程不要断开 USB；失败时不要反复重启，日志与工作目录会自动保留。</div>
+        </div>
+
+        <div class="stack">
+          <div class="card">
+            <div class="card__head">
+              <span class="card__title">设备与方案</span>
+              <span class="card__spacer"></span>
+              <span class="badge badge--warn">9008 未连接</span>
+            </div>
+            <div class="card__body">
+              <div class="root-grid root-grid--3">
+                <div class="field">
+                  <span class="field__label">机型</span>
+                  <select class="select"><option>Y700 四代 · TB322FC</option><option>Y700 五代 · TB323FU</option><option>Y700 无极 · TB324ZC</option></select>
+                </div>
+                <div class="field">
+                  <span class="field__label">管理器</span>
+                  <select class="select"><option>KernelSU</option><option>SukiSU（杂鱼）</option><option>APatch</option><option>恢复原版</option></select>
+                </div>
+                <div class="field">
+                  <span class="field__label">槽位</span>
+                  <div class="segmented">
+                    <span class="segmented__item is-on">A 槽</span>
+                    <span class="segmented__item">B 槽</span>
+                    <span class="segmented__item">双槽 A+B</span>
+                  </div>
+                </div>
+              </div>
+              <div class="setnote" style="margin-top:10px">四代 TB322FC：读实际 boot / init_boot / vbmeta / abl，现场修补并 AVB 重签，完整回读通过后才请求启动。</div>
+            </div>
+          </div>
+
+          <div class="split split--wide-left">
+            <div class="card">
+              <div class="card__head">
+                <span class="card__title">执行</span>
+                <span class="card__spacer"></span>
+                <button class="btn btn--quiet btn--sm">取消</button>
+              </div>
+              <div class="card__body">
+                <div class="row" style="gap:8px;margin-bottom:13px">
+                  <button class="btn btn--primary">一键免解 Root</button>
+                  <button class="btn btn--ghost">安装管理器</button>
+                  <span class="grow"></span>
+                  <span class="badge badge--mute">尚未执行</span>
+                </div>
+                <div class="steps">
+                  <div class="step is-done"><span class="step__dot" id="step1"></span><span class="step__label">读取实际启动分区</span><span class="step__meta">boot · init_boot</span></div>
+                  <div class="step is-done"><span class="step__dot" id="step2"></span><span class="step__label">修补内核 / ramdisk</span><span class="step__meta">KernelSU LKM</span></div>
+                  <div class="step"><span class="step__dot"></span><span class="step__label">AVB 重签（AOSP 测试密钥）</span><span class="step__meta">vbmeta</span></div>
+                  <div class="step"><span class="step__dot"></span><span class="step__label">写回并完整回读校验</span><span class="step__meta">SHA256</span></div>
+                  <div class="step"><span class="step__dot"></span><span class="step__label">重启并自动安装管理器</span><span class="step__meta">ADB</span></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card__head">
+                <span class="card__title">内置资源</span>
+                <span class="card__spacer"></span>
+                <button class="btn btn--quiet btn--sm">打开目录</button>
+              </div>
+              <div class="card__body">
+                <div class="reslist">
+                  <div class="resitem"><span class="dot dot--ok"></span><span class="resitem__name">引导 / efisp / ABL</span><span class="resitem__size">42.1 MiB</span></div>
+                  <div class="resitem"><span class="dot dot--ok"></span><span class="resitem__name">内核模块（LKM）</span><span class="resitem__size">8.4 MiB</span></div>
+                  <div class="resitem"><span class="dot dot--ok"></span><span class="resitem__name">管理器 APK × 3</span><span class="resitem__size">4.5 MiB</span></div>
+                </div>
+                <div class="setnote">校验状态 <b class="t-ok">就绪 65 / 缺失 0</b>（清单共 65 项，逐项长度 + SHA256 一致）</div>
+                <button class="btn btn--ghost btn--sm" style="width:100%;margin-top:9px">重新校验资源</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card__head"><span class="card__title">运行日志</span></div>
+            <div class="loglist" style="height:104px">
+              <div class="logline logline--ok"><span class="logline__t">13:27:37</span><span class="logline__sym">✓</span><span class="logline__m">内置 Root 资源校验通过（65 项，长度 + SHA256 一致）。</span></div>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+    <!-- ── 设置页 ─────────────────────────────────────────────────────── -->
+    <section class="screen" data-key="Settings">
+      <div class="page"><div class="axis">
+        <div class="page-head">
+          <div class="page-head__text">
+            <div class="page-head__title">设置</div>
+            <div class="page-head__desc">外观、性能与诊断。改动即时生效，需保存的项在右上。</div>
+          </div>
+          <div class="page-head__actions">
+            <button class="btn btn--primary" id="saveBtn"></button>
+          </div>
+        </div>
+
+        <div class="split split--settings">
+          <div class="stack">
+            <div class="card">
+              <div class="card__head"><span class="card__title">背景</span></div>
+              <div class="card__body" style="padding-top:2px">
+                <div class="setrow">
+                  <span class="setrow__label">背景文件</span>
+                  <div class="setrow__ctrl">
+                    <input class="input input--mono" value="E:/steam/…/壁纸.mp4" readonly>
+                    <button class="btn btn--ghost btn--sm">浏览</button>
+                    <button class="btn btn--quiet btn--sm">清除</button>
+                  </div>
+                </div>
+                <div class="setrow">
+                  <span class="setrow__label">动画效果</span>
+                  <div class="setrow__ctrl"><select class="select"><option>Ken Burns（缩放+平移）</option><option>静止</option></select></div>
+                </div>
+                <div class="setrow">
+                  <span class="setrow__label">显示方式</span>
+                  <div class="setrow__ctrl"><select class="select"><option>裁剪铺满（默认）</option><option>适应</option><option>平铺</option></select></div>
+                </div>
+                <div class="setrow">
+                  <span class="setrow__label">背景不透明度</span>
+                  <div class="setrow__ctrl">
+                    <div class="slider grow"><div class="slider__track"><div class="slider__fill" style="width:100%"></div></div><div class="slider__thumb" style="left:100%"></div></div>
+                    <span class="slider-row__value" style="width:52px">100%</span>
+                  </div>
+                </div>
+                <div class="setrow">
+                  <span class="setrow__label">背景模糊</span>
+                  <div class="setrow__ctrl">
+                    <div class="slider grow"><div class="slider__track"><div class="slider__fill" style="width:0%"></div></div><div class="slider__thumb" style="left:0%"></div></div>
+                    <span class="slider-row__value" style="width:52px">0px</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card__head"><span class="card__title">液态玻璃</span><span class="card__sub">实时预览</span></div>
+              <div class="card__body">
+                <div class="glass-preview">
+                  <div class="glass-preview__chip">
+                    <strong>液态玻璃</strong>
+                    <span>边缘折射 · 顶高光 · 指针镜面</span>
+                  </div>
+                </div>
+                <div style="margin-top:11px">
+                  <div class="field__label" style="margin-bottom:7px">风格预设</div>
+                  <div class="preset-grid">
+                    <div class="preset"><div class="preset__name">水晶</div><div class="preset__desc">最通透</div></div>
+                    <div class="preset is-on"><div class="preset__name">标准</div><div class="preset__desc">出厂观感</div></div>
+                    <div class="preset"><div class="preset__name">磨砂</div><div class="preset__desc">更稳</div></div>
+                    <div class="preset"><div class="preset__name">极简</div><div class="preset__desc">最省</div></div>
+                  </div>
+                </div>
+                <div style="margin-top:11px;display:flex;flex-direction:column;gap:8px">
+                  <div class="slider-row">
+                    <span class="slider-row__label">玻璃浓度</span>
+                    <div class="slider"><div class="slider__track"><div class="slider__fill" style="width:58%"></div></div><div class="slider__thumb" style="left:58%"></div></div>
+                    <span class="slider-row__value">58%</span>
+                  </div>
+                  <div class="slider-row">
+                    <span class="slider-row__label">磨砂强度</span>
+                    <div class="slider"><div class="slider__track"><div class="slider__fill" style="width:34%"></div></div><div class="slider__thumb" style="left:34%"></div></div>
+                    <span class="slider-row__value">22px</span>
+                  </div>
+                  <div class="slider-row">
+                    <span class="slider-row__label">边缘折射</span>
+                    <div class="slider"><div class="slider__track"><div class="slider__fill" style="width:62%"></div></div><div class="slider__thumb" style="left:62%"></div></div>
+                    <span class="slider-row__value">62%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="card">
+              <div class="card__head"><span class="card__title">iOS 玩法</span></div>
+              <div class="card__body" style="padding:0">
+                <div class="ioslist" style="border:0;border-radius:0">
+                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">辅助触控悬浮球</div><div class="iosrow__sub">屏幕边上可拖动的小白点</div></div><span class="switch"></span></div>
+                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">通知中心</div><div class="iosrow__sub">保留一份通知历史</div></div><span class="switch is-on"></span></div>
+                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">主屏小组件</div><div class="iosrow__sub">设备 / 最近刷机 / 时钟</div></div><span class="switch is-on"></span></div>
+                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">在主页显示快捷指令</div><div class="iosrow__sub">一键入口图标</div></div><span class="switch is-on"></span></div>
+                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">专注模式 · 刷机模式</div><div class="iosrow__sub">只显示刷机相关页面</div></div><span class="switch"></span></div>
+                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">待机模式自动进入</div><div class="iosrow__sub">无操作一段时间后进入</div></div><select class="select" style="width:94px"><option>从不自动</option><option>5 分钟</option><option>15 分钟</option></select></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card__head"><span class="card__title">刷写性能</span></div>
+              <div class="card__body" style="padding-top:2px">
+                <div class="setrow">
+                  <span class="setrow__label">线程核心</span>
+                  <div class="setrow__ctrl"><select class="select"><option>自动（按 CPU 核心数）</option><option>4</option><option>8</option></select></div>
+                </div>
+                <div class="setrow">
+                  <span class="setrow__label">兼容模式</span>
+                  <div class="setrow__ctrl"><label class="check"><span class="check__box"></span>慢一点，但更不容易断</label></div>
+                </div>
+                <div class="setnote">COM 速率只对 MTK（BROM 串口）生效，高通 EDL 走 USB 传输、不看波特率。兼容模式会把 EDL 每次写入的分片从 64 MB 收到 8 MB。</div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card__head"><span class="card__title">诊断与日志</span></div>
+              <div class="card__body">
+                <div class="setnote" style="margin:0">遇到刷机失败、工具出错时，日志目录里保存着本次运行的完整记录。「导出诊断包」会把最近几天的日志和环境信息打成一个 zip。</div>
+                <div class="row" style="margin-top:10px">
+                  <button class="btn btn--ghost btn--sm">打开日志目录</button>
+                  <button class="btn btn--quiet btn--sm">导出诊断包</button>
+                  <span class="grow"></span>
+                  <button class="btn btn--quiet btn--sm">再看一次新手引导</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+    <!-- ── 固件下载页 ─────────────────────────────────────────────────── -->
+    <section class="screen" data-key="Y700Download">
+      <div class="page"><div class="axis">
+        <div class="page-head">
+          <div class="page-head__text">
+            <div class="page-head__title">固件下载</div>
+            <div class="page-head__desc">内置 NDM 下载器 + 7-Zip 解压，全程离线可用</div>
+          </div>
+          <div class="page-head__actions">
+            <button class="btn btn--quiet btn--sm">打开 NDM</button>
+          </div>
+        </div>
+
+        <div class="split split--wide-left">
+          <div class="card">
+            <div class="card__head"><span class="card__title">官方包</span><span class="badge badge--mute">4 个</span></div>
+            <div style="padding:0">
+              <div class="dl-card">
+                <span class="dl-card__icon" id="dl1"></span>
+                <div class="dl-card__text"><div class="dl-card__name">Y700 四代 TB322FC · 官方固件</div><div class="dl-card__meta">6.8 GB · 2026-09-12 · SHA256 已内置</div></div>
+                <button class="btn btn--ghost btn--sm">下载</button>
+              </div>
+              <div class="dl-card">
+                <span class="dl-card__icon" id="dl2"></span>
+                <div class="dl-card__text"><div class="dl-card__name">Y700 五代 TB323FU · 官方固件</div><div class="dl-card__meta">7.1 GB · 2026-10-02 · SHA256 已内置</div></div>
+                <button class="btn btn--ghost btn--sm">下载</button>
+              </div>
+              <div class="dl-card">
+                <span class="dl-card__icon" id="dl3"></span>
+                <div class="dl-card__text"><div class="dl-card__name">Y700 无极 TB324ZC · 官方固件</div><div class="dl-card__meta">7.4 GB · 2026-10-18 · SHA256 已内置</div></div>
+                <button class="btn btn--ghost btn--sm">下载</button>
+              </div>
+              <div class="dl-card">
+                <span class="dl-card__icon" id="dl4"></span>
+                <div class="dl-card__text"><div class="dl-card__name">移植包 · 四代 TB322FC</div><div class="dl-card__meta">5.2 GB · 第三方移植 · 需自行校验</div></div>
+                <button class="btn btn--ghost btn--sm">下载</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="card">
+              <div class="card__head"><span class="card__title">下载任务</span></div>
+              <div class="card__body" style="display:flex;flex-direction:column;gap:10px">
+                <div class="row"><span class="dot dot--accent"></span><span class="small t2 grow ellipsis">TB322FC 官方固件</span><span class="mono cap t3">2.4 / 6.8 GB</span></div>
+                <div class="progress"><div class="progress__fill" style="width:35%"></div></div>
+                <div class="row"><span class="cap t3">NDM 任务 · 12.4 MB/s</span><span class="grow"></span><button class="btn btn--quiet btn--sm">取消等待</button></div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card__head"><span class="card__title">解压</span></div>
+              <div class="card__body">
+                <div class="setnote" style="margin:0">解压前会先做磁盘空间与路径安全预检，解压后逐文件核对大小。7-Zip 26.03 随包便携版，免管理员。</div>
+                <button class="btn btn--primary btn--sm" style="width:100%;margin-top:10px">解压到工作目录</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+    <!-- ── 控制中心 ───────────────────────────────────────────────────── -->
+    <section class="screen" data-key="ControlCenter">
+      <div class="page"><div class="axis">
+        <div class="page-head">
+          <div class="page-head__text">
+            <div class="page-head__title">控制中心</div>
+            <div class="page-head__desc">设备链路、外观与常用开关</div>
+          </div>
+          <div class="page-head__actions">
+            <span class="badge badge--mute">18 个页面</span>
+          </div>
+        </div>
+
+        <div class="split split--wide-left">
+          <div class="stack">
+            <div class="cc-grid">
+              <div class="cc-tile is-on"><span class="cc-tile__icon" id="cc1"></span><span class="cc-tile__name">深色主题</span><span class="cc-tile__state">已启用</span></div>
+              <div class="cc-tile"><span class="cc-tile__icon" id="cc2"></span><span class="cc-tile__name">灵动岛</span><span class="cc-tile__state">常显</span></div>
+              <div class="cc-tile is-on"><span class="cc-tile__icon" id="cc3"></span><span class="cc-tile__name">主屏小组件</span><span class="cc-tile__state">已显示</span></div>
+              <div class="cc-tile"><span class="cc-tile__icon" id="cc4"></span><span class="cc-tile__name">专注模式</span><span class="cc-tile__state">关闭</span></div>
+              <div class="cc-tile is-on"><span class="cc-tile__icon" id="cc7"></span><span class="cc-tile__name">自动接管 ADB</span><span class="cc-tile__state">已开启</span></div>
+              <div class="cc-tile"><span class="cc-tile__icon" id="cc8"></span><span class="cc-tile__name">视频壁纸</span><span class="cc-tile__state">24 fps</span></div>
+            </div>
+
+            <div class="card">
+              <div class="card__head">
+                <span class="card__title">设备链路</span>
+                <span class="card__spacer"></span>
+                <button class="btn btn--quiet btn--sm">重新探测</button>
+              </div>
+              <div class="card__body" style="display:flex;flex-direction:column;gap:11px">
+                <div class="row" style="gap:9px">
+                  <span class="dot dot--warn"></span>
+                  <span class="small t2 grow">当前没有已连接的设备</span>
+                  <span class="badge badge--mute">等待连接</span>
+                </div>
+                <div class="devinfo">
+                  <div class="devinfo__cell"><div class="devinfo__k">ADB</div><div class="devinfo__v devinfo__v--dim">未接管</div></div>
+                  <div class="devinfo__cell"><div class="devinfo__k">Fastboot</div><div class="devinfo__v devinfo__v--dim">未连接</div></div>
+                  <div class="devinfo__cell"><div class="devinfo__k">9008 端口</div><div class="devinfo__v devinfo__v--dim">未发现</div></div>
+                  <div class="devinfo__cell"><div class="devinfo__k">ADB 服务</div><div class="devinfo__v">端口 5037</div></div>
+                  <div class="devinfo__cell"><div class="devinfo__k">平台工具</div><div class="devinfo__v">已就绪</div></div>
+                  <div class="devinfo__cell"><div class="devinfo__k">驱动</div><div class="devinfo__v">WinUSB</div></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card__head"><span class="card__title">最近操作</span></div>
+              <div class="card__body" style="padding:0">
+                <div class="ioslist" style="border:0;border-radius:0">
+                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">扫描串口</div><div class="iosrow__sub">发现 1 个串口 · 未识别到 9008 设备</div></div><span class="badge badge--ok">完成</span></div>
+                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">EDL 引擎初始化</div><div class="iosrow__sub">Firehose 协议栈已就绪</div></div><span class="badge badge--ok">完成</span></div>
+                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">Root 资源校验</div><div class="iosrow__sub">65 项全部通过（长度 + SHA256）</div></div><span class="badge badge--ok">完成</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="card">
+              <div class="card__head"><span class="card__title">外观</span></div>
+              <div class="card__body">
+                <div class="field__label" style="margin-bottom:7px">主题</div>
+                <div class="segmented" style="width:100%">
+                  <span class="segmented__item" style="flex:1">浅色</span>
+                  <span class="segmented__item is-on" style="flex:1">深色</span>
+                  <span class="segmented__item" style="flex:1">跟随系统</span>
+                </div>
+                <div class="field__label" style="margin:12px 0 7px">主屏图标列数</div>
+                <div class="segmented" style="width:100%">
+                  <span class="segmented__item" style="flex:1">4</span>
+                  <span class="segmented__item is-on" style="flex:1">5</span>
+                  <span class="segmented__item" style="flex:1">6</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card__head"><span class="card__title">快捷入口</span></div>
+              <div class="card__body" style="display:flex;flex-direction:column;gap:7px">
+                <button class="btn btn--ghost btn--sm" style="width:100%;justify-content:flex-start" data-go="EdlFlash">进入 Qualcomm EDL</button>
+                <button class="btn btn--ghost btn--sm" style="width:100%;justify-content:flex-start" data-go="Y700Root">一键免解 Root</button>
+                <button class="btn btn--ghost btn--sm" style="width:100%;justify-content:flex-start" data-go="Settings">打开设置</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+    <!-- ── 关于页 ─────────────────────────────────────────────────────── -->
+    <section class="screen" data-key="About">
+      <div class="page"><div class="axis">
+        <div class="plane">
+          <div class="about-hero">
+            <span class="about-hero__logo"><svg viewBox="0 0 24 24" fill="currentColor" id="aboutIcon"></svg></span>
+            <div class="grow">
+              <div class="about-hero__name">KunClient</div>
+              <div class="about-hero__meta">v2.1.1 · 完整开源版 · C++20 / Qt6</div>
+              <div class="about-hero__meta">高通 EDL · FASTBOOT · MTK · Payload · 一键 Root</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="split split--settings" style="margin-top:12px">
+          <div class="stack">
+            <div class="card">
+              <div class="card__head"><span class="card__title">构建信息</span></div>
+              <div class="card__body" style="padding:0">
+                <div class="ioslist" style="border:0;border-radius:0">
+                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">版本</div></div><span class="mono small t2">2.1.1</span></div>
+                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">构建日期</div></div><span class="mono small t2">2026-11-01</span></div>
+                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">编译器</div></div><span class="mono small t2">MSVC 19.4x</span></div>
+                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">Qt</div></div><span class="mono small t2">6.8 · static</span></div>
+                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">运行模式</div></div><span class="badge badge--ok">完全离线</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="card">
+              <div class="card__head"><span class="card__title">开源与许可</span></div>
+              <div class="card__body">
+                <div class="setnote" style="margin:0">本项目已停止维护并完整开源。客户端 v2.0.6 起为完全离线版本，登录 / 云端更新 / 云端引导库 / 环境检测等联网功能已全部移除。</div>
+                <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:6px">
+                  <span class="badge badge--mute">MIT</span>
+                  <span class="badge badge--mute">Phosphor Icons</span>
+                  <span class="badge badge--mute">7-Zip 26.03</span>
+                  <span class="badge badge--mute">NDM 1.4.10</span>
+                  <span class="badge badge--mute">swt-edl</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card__head"><span class="card__title">风险提示</span></div>
+              <div class="card__body">
+                <div class="setnote" style="margin:0">刷写与 Root 会改写设备分区。请自行确认风险、备份重要数据；因误操作导致的设备损坏由使用者自行承担。</div>
+                <div class="row" style="margin-top:10px">
+                  <button class="btn btn--quiet btn--sm">查看免责声明</button>
+                  <button class="btn btn--quiet btn--sm">查看更新日志</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+  </main>
+
+  <!-- ══ 状态栏 ═════════════════════════════════════════════════════════ -->
+  <footer class="statusbar">
+    <div class="statusbar__line"><i style="width:0%"></i></div>
+    <div class="statusbar__row">
+      <span class="sb-item"><span class="sb-item__k">设备</span><span class="sb-item__v">-</span></span>
+      <span class="sb-item"><span class="sb-item__k">模式</span><span class="sb-item__v">-</span></span>
+      <span class="sb-item"><span class="sb-item__k">任务</span><span class="sb-item__v">-</span></span>
+      <span class="sb-item"><span class="sb-item__k">分区</span><span class="sb-item__v">-</span></span>
+      <span class="sb-item"><span class="sb-item__k">协议</span><span class="sb-item__v">正常</span></span>
+      <span class="sb-item"><span class="sb-item__k">状态</span><span class="sb-item__v"><span class="dot dot--warn" style="display:inline-block;vertical-align:middle;margin-right:4px"></span>等待连接</span></span>
+      <span class="sb-spacer"></span>
+      <span class="sb-item"><span class="sb-item__k">速度</span><span class="sb-item__v">-</span></span>
+      <span class="sb-item"><span class="sb-item__k">总量</span><span class="sb-item__v">-</span></span>
+      <span class="sb-item"><span class="sb-item__k">进度</span><span class="sb-item__v">0%</span></span>
+    </div>
+    <div class="statusbar__row statusbar__row--hint">
+      <span class="sb-hint">慢一点没关系，方向对了就不算绕路。　·　<kbd>Ctrl</kbd>+<kbd>K</kbd> 切换器　<kbd>Ctrl</kbd>+<kbd>,</kbd> 设置</span>
+    </div>
+  </footer>
+
+  <!-- ══ 灵动岛展开面板 ═════════════════════════════════════════════════ -->
+  <div class="scrim" id="scrim"></div>
+  <div class="island-panel" id="islandPanel" hidden>
+    <div class="island-panel__head">
+      <span class="island-panel__title">灵动岛</span>
+      <span class="island-panel__meta"><span class="dot dot--ok" style="width:5px;height:5px"></span>就绪</span>
+      <span class="island-panel__meta" style="margin-left:8px" id="panelCollapse">收起 ⌃</span>
+    </div>
+    <div class="island-search" id="islandSearch"></div>
+    <div class="island-actions" id="islandActions"></div>
+    <div class="island-grid" id="islandGrid"></div>
+    <div class="island-readout">
+      <span class="sb-item"><span class="sb-item__k">设备</span><span class="sb-item__v">-</span></span>
+      <span class="sb-item"><span class="sb-item__k">模式</span><span class="sb-item__v">-</span></span>
+      <span class="sb-item"><span class="sb-item__k">任务</span><span class="sb-item__v">-</span></span>
+      <span class="sb-item"><span class="sb-item__k">协议</span><span class="sb-item__v">正常</span></span>
+    </div>
+  </div>
+
+</div>
+</div>
+
+<script src="assets/icons.js"></script>
+<script>
+/* ============================================================================
+   原型交互：只做导航 / 主题 / 灵动岛三件事，业务逻辑不在原型范围内。
+   ========================================================================== */
+const PAGES = [
+  { key: 'console',        title: '控制台',      icon: 'home' },
+  { key: 'EdlFlash',       title: 'Qualcomm',    icon: 'chip' },
+  { key: 'FastbootFlash',  title: 'FASTBOOT',    icon: 'bolt' },
+  { key: 'Payload',        title: 'Payload',     icon: 'package' },
+  { key: 'OnePlusFlash',   title: '欧加线刷',    icon: 'phone' },
+  { key: 'XiaomiFastboot', title: '小米线刷',    icon: 'mobile' },
+  { key: 'MtkFlash',       title: 'MTK',         icon: 'cpu' },
+  { key: 'DeviceHome',     title: '主页',        icon: 'home' },
+  { key: 'AndroidTools',   title: '安卓工具',    icon: 'wrench' },
+  { key: 'Y700Root',       title: '一键 Root',   icon: 'root' },
+  { key: 'Y700Download',   title: '固件下载',    icon: 'download' },
+  { key: 'ScreenMirror',   title: '投屏',        icon: 'monitor' },
+  { key: 'AppManager',     title: '应用管理',    icon: 'grid' },
+  { key: 'FileTransfer',   title: '文件传输',    icon: 'folder' },
+  { key: 'CommandConsole', title: '命令行',      icon: 'terminal' },
+  { key: 'Shortcuts',      title: '快捷指令',    icon: 'command' },
+  { key: 'BatchFlash',     title: '批量刷机',    icon: 'layers' },
+  { key: 'Settings',       title: '设置',        icon: 'settings' },
+  { key: 'About',          title: '关于',        icon: 'info' },
+  // hidden = 不进主屏图标网格，但仍可在灵动岛切换器里进（与 MainShell::addPage 的
+  // hidden 参数语义一致：控制中心是页面栈里的一页，只是不上主屏）
+  { key: 'ControlCenter',  title: '控制中心',    icon: 'grid', hidden: true },
+];
+const DOCK = ['EdlFlash', 'FastbootFlash', 'MtkFlash', 'console', 'Settings'];
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+/* ── 图标注入 ── */
+function mountIcons() {
+  $('#brandIcon').outerHTML = icon('boltSolid');
+  $('#aboutIcon').outerHTML = icon('boltSolid');
+  $('#w1i').innerHTML = icon('plug');
+  $('#w2i').innerHTML = icon('clock');
+  $('#w3i').innerHTML = icon('clock');
+  $('#emptyIcon').innerHTML = icon('list');
+  $('#riskIcon').innerHTML = icon('warn');
+  $('#fdlBtn').innerHTML = icon('plug') + '进入 EDL';
+  $('#advBtn').innerHTML = '高级功能' + icon('chevronDown');
+  $('#saveBtn').innerHTML = icon('save') + '保存设置';
+  $('#cbAuto').innerHTML = icon('check');
+  $('#step1').innerHTML = icon('check');
+  $('#step2').innerHTML = icon('check');
+  $('#backBtn').innerHTML = icon('chevronLeft');
+  $('#themeBtn').innerHTML = icon('sun');
+  $('#bellBtn').innerHTML = icon('bell');
+  $('#winMin').innerHTML = icon('minus');
+  $('#winMax').innerHTML = icon('square');
+  $('#winClose').innerHTML = icon('close');
+  ['#dl1','#dl2','#dl3','#dl4'].forEach(id => { $(id).innerHTML = icon('download'); });
+  const ccIcons = { cc1:'moon', cc2:'layers', cc3:'grid', cc4:'clock', cc7:'plug', cc8:'monitor' };
+  Object.entries(ccIcons).forEach(([id, n]) => { const el = $('#' + id); if (el) el.innerHTML = icon(n); });
+  $$('.check').forEach(el => {
+    const box = el.querySelector('.check__box');
+    if (box && !box.innerHTML.trim()) box.innerHTML = icon('check');
+  });
+}
+
+/* ── 主屏图标网格（18 项，5 列 = 5/5/5/3） ── */
+function buildTiles() {
+  $('#tiles').innerHTML = PAGES.filter(p => p.key !== 'console' && !p.hidden).map(p => `
+    <div class="tile" data-go="${p.key}">
+      <div class="tile__icon">${icon(p.icon)}</div>
+      <div class="tile__name">${p.title}</div>
+    </div>`).join('');
+}
+
+/* ── Dock ── */
+function buildDock() {
+  $('#dock').innerHTML = DOCK.map(k => {
+    const p = PAGES.find(x => x.key === k);
+    const running = ['EdlFlash', 'FastbootFlash', 'MtkFlash'].includes(k);
+    return `<div class="dock__item${running ? ' is-running' : ''}" data-go="${k}" title="${p.title}">${icon(p.icon)}</div>`;
+  }).join('');
+}
+
+/* ── 灵动岛面板 ── */
+const ACTIONS = [
+  { name: '截图',     icon: 'eye',      go: '' },
+  { name: '主屏',     icon: 'home',     go: 'console' },
+  { name: '控制中心', icon: 'grid',     go: 'ControlCenter' },
+  { name: '设置',     icon: 'settings', go: 'Settings' },
+];
+function buildIsland() {
+  $('#islandSearch').innerHTML = icon('search') + '<span>搜索页面…</span>';
+  $('#islandActions').innerHTML = ACTIONS.map(a =>
+    `<button class="island-action" data-go="${a.go}">${icon(a.icon)}${a.name}</button>`
+  ).join('');
+  $('#islandGrid').innerHTML = PAGES.map(p =>
+    `<div class="island-card${p.key === 'console' ? ' is-current' : ''}" data-go="${p.key}">
+       <div class="island-card__icon">${icon(p.icon)}</div>
+       <div class="island-card__name">${p.title}</div>
+     </div>`
+  ).join('');
+}
+
+/* ── 导航 ── */
+function go(key) {
+  const page = PAGES.find(p => p.key === key);
+  if (!page) return;
+  $$('.screen').forEach(s => s.classList.toggle('is-active', s.dataset.key === key));
+  document.body.dataset.screen = key;
+  $('#pageTitle').textContent = key === 'console' ? '' : page.title;
+  $$('.island-card').forEach(c => c.classList.toggle('is-current', c.dataset.go === key));
+  closeIsland();
+}
+
+function openIsland() {
+  $('#islandPanel').hidden = false;
+  $('#scrim').classList.add('is-on');
+}
+function closeIsland() {
+  $('#islandPanel').hidden = true;
+  $('#scrim').classList.remove('is-on');
+}
+
+function toggleTheme() {
+  const cur = document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = cur === 'dark' ? 'light' : 'dark';
+  $('#themeBtn').innerHTML = icon(cur === 'dark' ? 'moon' : 'sun');
+}
+
+/* ── 绑定 ── */
+function bind() {
+  document.addEventListener('click', e => {
+    const goEl = e.target.closest('[data-go]');
+    if (goEl && goEl.dataset.go) { go(goEl.dataset.go); return; }
+
+    if (e.target.closest('#island') || e.target.closest('#panelCollapse')) {
+      $('#islandPanel').hidden ? openIsland() : closeIsland();
+      return;
+    }
+    if (e.target.closest('#scrim')) { closeIsland(); return; }
+    if (e.target.closest('#backBtn')) { go('console'); return; }
+    if (e.target.closest('#themeBtn')) { toggleTheme(); return; }
+
+    const sw = e.target.closest('.switch');
+    if (sw) { sw.classList.toggle('is-on'); return; }
+    const ck = e.target.closest('.check');
+    if (ck) { ck.classList.toggle('is-on'); return; }
+    const seg = e.target.closest('.segmented__item');
+    if (seg) {
+      [...seg.parentElement.children].forEach(c => c.classList.remove('is-on'));
+      seg.classList.add('is-on'); return;
+    }
+    const pre = e.target.closest('.preset');
+    if (pre) {
+      [...pre.parentElement.children].forEach(c => c.classList.remove('is-on'));
+      pre.classList.add('is-on'); return;
+    }
+    const cc = e.target.closest('.cc-tile');
+    if (cc) { cc.classList.toggle('is-on'); return; }
+  });
+
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      closeIsland();
+      if (document.body.dataset.screen !== 'console') go('console');
+    }
+    if (e.key === 'k' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); openIsland(); }
+  });
+}
+
+/* ── 截图模式：?screen=<key>&theme=<dark|light>&island=1&static=1 ── */
+function applyQuery() {
+  const q = new URLSearchParams(location.search);
+  if (q.get('theme')) document.documentElement.dataset.theme = q.get('theme');
+  if (q.get('static') === '1') document.body.classList.add('is-static');
+  if (q.get('screen')) go(q.get('screen'));
+  if (q.get('island') === '1') openIsland();
+  if (q.get('theme') === 'light') $('#themeBtn').innerHTML = icon('moon');
+}
+
+mountIcons();
+buildTiles();
+buildDock();
+buildIsland();
+bind();
+applyQuery();
+</script>
+</body>
+</html>

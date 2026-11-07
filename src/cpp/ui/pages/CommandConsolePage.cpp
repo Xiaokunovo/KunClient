@@ -17,6 +17,7 @@
 #include <QProcessEnvironment>
 #include <QPushButton>
 #include <QThreadPool>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <functional>
@@ -89,6 +90,18 @@ void CommandConsolePage::buildUi()
     m_console->setFont(mono);
     layout->addWidget(m_console, 1);
 
+    // 空态提示（2026-11-02）：命令窗口是全页最大的元素，没跑过命令时是一整块
+    // 空白 —— 用户不知道是「还没输出」还是「会话没起来」。
+    // 🔴 与 LogView 同款做法：浮在 viewport 上，**不排进布局**（排进去会把
+    //    控制台挤小，有输出时布局还会跳一下）。
+    m_consoleEmpty = new QLabel(
+        QStringLiteral("命令输出会显示在这里 · 在下面输入命令后按回车执行"), m_console);
+    m_consoleEmpty->setObjectName(QStringLiteral("consoleEmptyHint"));
+    m_consoleEmpty->setAlignment(Qt::AlignCenter);
+    m_consoleEmpty->setWordWrap(true);
+    m_consoleEmpty->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    QTimer::singleShot(0, this, [this] { updateConsoleEmptyHint(); });
+
     // ── 命令行：> 提示符 + 模式下拉 + 输入框（回车执行、↑/↓ 翻历史）+ 执行 ──
     auto* inputRow = new QHBoxLayout;
     inputRow->setSpacing(6);
@@ -152,7 +165,10 @@ void CommandConsolePage::buildUi()
         stopSession(QStringLiteral("[会话已重启]"));
         startSession(true);
     });
-    connect(clearButton, &QPushButton::clicked, this, [this] { m_console->clear(); });
+    connect(clearButton, &QPushButton::clicked, this, [this] {
+        m_console->clear();
+        updateConsoleEmptyHint();
+    });
     connect(openCmdButton, &QPushButton::clicked, this, [this] {
         // C# BtnOpenCmd_Click：真 cmd 窗口，PATH 已带 adb / fastboot。
         PlatformToolsManager tools;
@@ -398,7 +414,27 @@ void CommandConsolePage::appendOut(const QString& text)
     QString line = text;
     while (line.endsWith(QLatin1Char('\n')) || line.endsWith(QLatin1Char('\r')))
         line.chop(1);
-    if (!line.isEmpty()) m_console->appendPlainText(line);
+    if (!line.isEmpty()) {
+        m_console->appendPlainText(line);
+        updateConsoleEmptyHint();
+    }
+}
+
+void CommandConsolePage::updateConsoleEmptyHint()
+{
+    if (!m_consoleEmpty || !m_console) return;
+    const bool empty = m_console->document()->isEmpty();
+    m_consoleEmpty->setVisible(empty);
+    if (!empty) return;
+    // 居中到控制台的 viewport（浮层不参与布局，位置得自己摆）。
+    const QRect vp = m_console->viewport()->geometry();
+    const int w = qMax(160, vp.width() - 48);
+    m_consoleEmpty->setFixedWidth(w);
+    int h = m_consoleEmpty->heightForWidth(w);
+    if (h <= 0) h = m_consoleEmpty->sizeHint().height();
+    m_consoleEmpty->setGeometry(vp.left(), vp.top() + qMax(0, (vp.height() - h) / 2),
+                                vp.width(), h);
+    m_consoleEmpty->raise();
 }
 
 } // namespace kc::ui

@@ -16,6 +16,8 @@
 //   ⑦ XFlash：SYNC / SETUP_ENV / SETUP_HW_INIT / GET_CONNECTION_AGENT /
 //      GET_PACKET_LENGTH / WRITE_DATA / READ_DATA / FORMAT / BOOT_TO；
 //   ⑧ scatter region → (DaStorage, parttype) 映射。
+//   ⑲ XML（文本）DA 会话：命令帧 / 应答帧 / 字段提取 / 结果判定 / 失效口径；
+//   ⑳ XML DA 高层封装：已实现的三条无参命令 + 未实现命令必须显式失败。
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "kc/mtk/MtkBrom.h"
@@ -23,11 +25,16 @@
 #include "kc/mtk/MtkDaFile.h"
 #include "kc/mtk/MtkTypes.h"
 #include "kc/mtk/MtkXflash.h"
+#include "kc/mtk/MtkXmlDa.h"
+#include "kc/mtk/MtkXmlSession.h"
 
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QHash>
+#include <QSet>
+#include <QStringList>
 #include <QtEndian>
 
 #include <cstdio>
@@ -108,6 +115,17 @@ public:
     uint32_t writePacketLen = 0x10000;
     uint32_t readPacketLen = 0x10000;
     bool formatOk = true;
+    // 存储类型探测：不少 DA 构建把 GET_UFS_INFO / GET_EMMC_INFO 裁掉了。
+    // 关掉任意一个 → 该子命令被**干净拒绝**（只回一个非 0 status，无数据包、无收尾
+    // status），这正是真机"问不出来"的线时序，也是 queryDevCtrlQuiet 要处理的路径。
+    bool ufsInfoImplemented = true;
+    bool emmcInfoImplemented = true;
+    /// 试读反证用：这些 parttype 上的 READ_DATA 会被**干净拒绝**
+    /// （只回一个非 0 status，不吐数据包）—— 这正是真机上"存储类型选错"的表现。
+    /// 用它就能验证「先试 UFS（parttype=3）再试 eMMC（8）」这条路径。
+    QSet<uint32_t> rejectedReadPartTypes;
+    /// 所有 READ_DATA 都拒绝：用于验证"两条路都试过还是失败"时的兜底文案。
+    bool rejectAllReads = false;
 
     // ── 观测 ────────────────────────────────────────────────────────────
     QHash<uint32_t, QByteArray> memory;     // BROM READ32/WRITE32 的内存模型
@@ -530,6 +548,17 @@ private:
         // 子命令（0x02xxxx / 0x04xxxx / 0x08xxxx）——都是 send_devctrl 的第二段：
         // 先一次子命令 status，再按参数分岔。
         const uint32_t group = cmd & 0xFF0000u;
+        // 🔴 未实现的查询命令：真机的拒绝口径是「DEVICE_CTRL 的 status=0 →
+        //    子命令自己的 status 非 0」，之后**既没有数据包也没有收尾 status**。
+        //    必须照这个口径回，否则 queryDevCtrlQuiet 会去读一个永远不来的数据包，
+        //    把"探测失败"错测成"帧错位"。
+        const bool infoUnimplemented =
+            (cmd == static_cast<uint32_t>(X::GetUfsInfo) && !ufsInfoImplemented)
+            || (cmd == static_cast<uint32_t>(X::GetEmmcInfo) && !emmcInfoImplemented);
+        if (infoUnimplemented) {
+            emitStatus(0xC0040051u);
+            return;
+        }
         emitStatus(0);
         m_expect = Pkt::None;
         if (group == 0x040000u) {
@@ -640,6 +669,16 @@ private:
             return;
         }
         if (cmd == static_cast<uint32_t>(X::ReadData)) {
+            // 「存储类型选错」的真机表现：DA 完整地回一个非 0 status（帧边界完好），
+            // 不吐任何数据包。readToDevice 把这种失败归类为"干净拒绝"→ 不毒化会话。
+            const uint32_t partType = payload.size() >= 8
+                                          ? qFromLittleEndian<uint32_t>(payload.constData() + 4)
+                                          : 0;
+            if (rejectAllReads || rejectedReadPartTypes.contains(partType)) {
+                emitStatus(0xC0040005u);   // 非 0 = 拒绝
+                m_expect = Pkt::None;
+                return;
+            }
             emitStatus(0); // send_param 的 status
             emitStatus(0); // 显式再读一次的 status
             const uint64_t addr = payload.size() >= 24
@@ -1431,6 +1470,107 @@ void testRegionMapping()
           QStringLiteral("空 region + 无提示 → 必须映射失败"));
 }
 
+void testLunMapping()
+{
+    std::printf("[16] (StorageType, LUN) → (DaStorage, parttype) 映射\n");
+
+    // eMMC：LUN 序号即物理分区槽位 0..7。标签必须与 regionToTarget 同口径（"EMMC-" 前缀）。
+    struct LunCase {
+        quint32 lun;
+        kc::mtk::DaStorage storage;
+        uint32_t partType;
+    };
+    const LunCase emmcCases[] = {
+        { 0, kc::mtk::DaStorage::Emmc, static_cast<uint32_t>(kc::mtk::EmmcPartitionType::User) },
+        { 1, kc::mtk::DaStorage::Emmc, static_cast<uint32_t>(kc::mtk::EmmcPartitionType::Boot1) },
+        { 2, kc::mtk::DaStorage::Emmc, static_cast<uint32_t>(kc::mtk::EmmcPartitionType::Boot2) },
+        { 3, kc::mtk::DaStorage::Emmc, static_cast<uint32_t>(kc::mtk::EmmcPartitionType::Rpmb) },
+        { 4, kc::mtk::DaStorage::Emmc, static_cast<uint32_t>(kc::mtk::EmmcPartitionType::Gp1) },
+        { 5, kc::mtk::DaStorage::Emmc, static_cast<uint32_t>(kc::mtk::EmmcPartitionType::Gp2) },
+        { 6, kc::mtk::DaStorage::Emmc, static_cast<uint32_t>(kc::mtk::EmmcPartitionType::Gp3) },
+        { 7, kc::mtk::DaStorage::Emmc, static_cast<uint32_t>(kc::mtk::EmmcPartitionType::Gp4) },
+    };
+    for (const LunCase& c : emmcCases) {
+        kc::mtk::DaTarget target;
+        const bool ok = kc::mtk::lunToTarget(kc::mtk::StorageType::Emmc, c.lun, &target);
+        check(ok, QStringLiteral("eMMC LUN %1 应可映射").arg(c.lun));
+        if (!ok) continue;
+        check(target.storage == c.storage,
+              QStringLiteral("eMMC LUN %1 的 DaStorage（实得 0x%2）")
+                  .arg(c.lun).arg(static_cast<uint32_t>(target.storage), 0, 16));
+        checkEq(target.partType, c.partType, QStringLiteral("eMMC LUN %1 的 parttype").arg(c.lun));
+        check(target.label.startsWith(QStringLiteral("EMMC-")),
+              QStringLiteral("eMMC LUN %1 的标签应以 EMMC- 开头（实得「%2」）").arg(c.lun).arg(target.label));
+    }
+
+    // UFS：只认 LU0..LU3，与 regionToTarget 的 UFS 口径逐条对齐。
+    const LunCase ufsCases[] = {
+        { 0, kc::mtk::DaStorage::Ufs, static_cast<uint32_t>(kc::mtk::UfsPartitionType::User) },
+        { 1, kc::mtk::DaStorage::Ufs, static_cast<uint32_t>(kc::mtk::UfsPartitionType::Boot1) },
+        { 2, kc::mtk::DaStorage::Ufs, static_cast<uint32_t>(kc::mtk::UfsPartitionType::Boot2) },
+        { 3, kc::mtk::DaStorage::Ufs, static_cast<uint32_t>(kc::mtk::UfsPartitionType::Rpmb) },
+    };
+    for (const LunCase& c : ufsCases) {
+        kc::mtk::DaTarget target;
+        const bool ok = kc::mtk::lunToTarget(kc::mtk::StorageType::Ufs, c.lun, &target);
+        check(ok, QStringLiteral("UFS LUN %1 应可映射").arg(c.lun));
+        if (!ok) continue;
+        check(target.storage == c.storage,
+              QStringLiteral("UFS LUN %1 的 DaStorage（实得 0x%2）")
+                  .arg(c.lun).arg(static_cast<uint32_t>(target.storage), 0, 16));
+        checkEq(target.partType, c.partType, QStringLiteral("UFS LUN %1 的 parttype").arg(c.lun));
+        check(target.label.startsWith(QStringLiteral("UFS-")),
+              QStringLiteral("UFS LUN %1 的标签应以 UFS- 开头（实得「%2」）").arg(c.lun).arg(target.label));
+    }
+
+    // 两份口径必须一致：同一 LU 经 region 串与经 lun 应映射到同一个 parttype。
+    for (quint32 lun = 0; lun < 4; ++lun) {
+        kc::mtk::DaTarget viaLun;
+        kc::mtk::DaTarget viaRegion;
+        const QString region = QStringLiteral("UFS_LU%1").arg(lun);
+        const bool okLun = kc::mtk::lunToTarget(kc::mtk::StorageType::Ufs, lun, &viaLun);
+        const bool okRegion = kc::mtk::regionToTarget(region, kc::mtk::StorageType::Ufs, &viaRegion);
+        check(okLun && okRegion, QStringLiteral("%1 两条路径都应可映射").arg(region));
+        if (okLun && okRegion) {
+            checkEq(viaLun.partType, static_cast<qint64>(viaRegion.partType),
+                    QStringLiteral("%1 两条路径的 parttype 必须一致").arg(region));
+        }
+    }
+
+    // 越界与不支持的存储类型：必须一律返回 false（猜一个 parttype 只会让 DA 拒命令）。
+    kc::mtk::DaTarget target;
+    const quint32 emmcOutOfRange[] = { 8, 9, 99, 0xFFFFFFFFu };
+    for (quint32 lun : emmcOutOfRange) {
+        check(!kc::mtk::lunToTarget(kc::mtk::StorageType::Emmc, lun, &target),
+              QStringLiteral("eMMC LUN %1 越界 → 必须失败").arg(lun));
+    }
+    check(!kc::mtk::lunToTarget(kc::mtk::StorageType::Ufs, 4, &target),
+          QStringLiteral("UFS LUN 4 越界 → 必须失败"));
+    check(!kc::mtk::lunToTarget(kc::mtk::StorageType::Ufs, 99, &target),
+          QStringLiteral("UFS LUN 99 越界 → 必须失败"));
+    check(!kc::mtk::lunToTarget(kc::mtk::StorageType::None, 0, &target),
+          QStringLiteral("StorageType::None + LUN 0 → 必须失败"));
+    check(!kc::mtk::lunToTarget(kc::mtk::StorageType::Nand, 0, &target),
+          QStringLiteral("NAND 没有 LUN 语义 → 必须失败"));
+    check(!kc::mtk::lunToTarget(kc::mtk::StorageType::Nor, 0, &target),
+          QStringLiteral("NOR 没有 LUN 语义 → 必须失败"));
+    check(!kc::mtk::lunToTarget(kc::mtk::StorageType::Sdmmc, 0, &target),
+          QStringLiteral("SDMMC 不是 MTK 目标存储 → 必须失败"));
+    check(!kc::mtk::lunToTarget(kc::mtk::StorageType::Emmc, 0, nullptr),
+          QStringLiteral("out 为 null → 必须失败"));
+
+    // 失败时不得把 out 写成半成品（解析失败仍能安全读取上一次的值）。
+    kc::mtk::DaTarget preserved;
+    preserved.partType = 0xAABBCCDDu;
+    preserved.label = QStringLiteral("untouched");
+    check(!kc::mtk::lunToTarget(kc::mtk::StorageType::Emmc, 42, &preserved),
+          QStringLiteral("越界调用应返回 false"));
+    checkEq(preserved.partType, 0xAABBCCDD,
+            QStringLiteral("越界失败时不得改写 out->partType"));
+    check(preserved.label == QStringLiteral("untouched"),
+          QStringLiteral("越界失败时不得改写 out->label"));
+}
+
 void testExtractEmi()
 {
     std::printf("[8] preloader → EMI（DRAM 参数）抽取\n");
@@ -1471,6 +1611,819 @@ void testExtractEmi()
     }
 }
 
+// ═════════════════════════════════════════════════════════════════════════════
+//  [17] 读分区表的存储类型判定（绝不猜测）
+// ═════════════════════════════════════════════════════════════════════════════
+
+/// 把 MockMtkDevice 走完 BROM → JUMP_DA → DA2 握手，得到一个可用的 XFlash 会话。
+/// 复制的是 testXflash() 的既有时序，不新造第二条路径。
+struct DaProbeHarness {
+    MockMtkDevice device;
+    kc::mtk::BromSession brom{ &device, kBorrow };
+    kc::mtk::XflashSession xflash{ brom.transport() };
+
+    bool boot(QString* error)
+    {
+        if (!brom.handshake(error)) return false;
+        if (!brom.sendDa(0x4FFF0000, QByteArray(4096, 'D'), 0x100, error)) return false;
+        if (!brom.jumpDa(0x4FFF0000, error)) return false;
+        if (!xflash.waitDaReady(error)) return false;
+        return xflash.handshakeStage2(error);
+    }
+};
+
+void testReadStorageResolution()
+{
+    std::printf("[17] 读分区表存储类型：用 UI 值 / 用探测值 / 探测不出不猜\n");
+
+    // ── ① UI 给了明确值：不探测、不改写，直接采用 ──────────────────────
+    //    这条是回归护栏：旧实现只在 storageType==0 时才进探测分支，若改成"总是
+    //    探测"，用户手选的 eMMC 会被 UFS 机型的探测结果悄悄覆盖。
+    for (kc::mtk::StorageType requested : { kc::mtk::StorageType::Ufs,
+                                            kc::mtk::StorageType::Emmc }) {
+        DaProbeHarness h;
+        QString error;
+        check(h.boot(&error), QStringLiteral("预置：引导 DA（%1）").arg(error));
+        const int packetsBefore = h.device.packets.size();
+        kc::mtk::StorageType out = kc::mtk::StorageType::None;
+        QString storageError;
+        check(kc::mtk::resolveReadStorage(&h.xflash, requested, &out, &storageError),
+              QStringLiteral("UI 明确值 %1 应直接采用").arg(kc::mtk::storageTypeName(requested)));
+        check(out == requested, QStringLiteral("UI 明确值 %1 不得被改写（实得 %2）")
+                                    .arg(kc::mtk::storageTypeName(requested),
+                                         kc::mtk::storageTypeName(out)));
+        check(storageError.isEmpty(), QStringLiteral("UI 明确值不产生提示文案"));
+        checkEq(h.device.packets.size(), packetsBefore,
+                QStringLiteral("UI 明确值时不得发送任何探测命令"));
+    }
+
+    // ── ② 未知 + DA 能回答 GET_UFS_INFO → 判定 UFS（不是 eMMC！）────────
+    //    这正是用户报的根因场景：UFS 机型的 USER parttype=3，猜成 eMMC(8) 必拒。
+    {
+        DaProbeHarness h;
+        QString error;
+        check(h.boot(&error), QStringLiteral("预置：引导 DA（%1）").arg(error));
+        check(h.device.ufsInfoImplemented && h.device.emmcInfoImplemented,
+              QStringLiteral("预置：Mock 两条查询命令都实现"));
+        kc::mtk::StorageType out = kc::mtk::StorageType::None;
+        QString storageError;
+        check(kc::mtk::resolveReadStorage(&h.xflash, kc::mtk::StorageType::None, &out, &storageError),
+              QStringLiteral("未知时探测应成功"));
+        check(out == kc::mtk::StorageType::Ufs,
+              QStringLiteral("探测命中 UFS 时不得判成 eMMC（实得 %1）")
+                  .arg(kc::mtk::storageTypeName(out)));
+        check(storageError.isEmpty(), QStringLiteral("探测成功不产生错误文案"));
+        check(h.xflash.isUsable(), QStringLiteral("探测是只读查询，不得毒化会话"));
+    }
+
+    // ── ③ 未知 + GET_UFS_INFO 被裁掉、GET_EMMC_INFO 可用 → 判定 eMMC ───
+    {
+        DaProbeHarness h;
+        h.device.ufsInfoImplemented = false;
+        QString error;
+        check(h.boot(&error), QStringLiteral("预置：引导 DA（%1）").arg(error));
+        kc::mtk::StorageType out = kc::mtk::StorageType::None;
+        QString storageError;
+        check(kc::mtk::resolveReadStorage(&h.xflash, kc::mtk::StorageType::None, &out, &storageError),
+              QStringLiteral("UFS 查询不可用但 eMMC 可用时应探测成功"));
+        check(out == kc::mtk::StorageType::Emmc,
+              QStringLiteral("应判定为 eMMC（实得 %1）").arg(kc::mtk::storageTypeName(out)));
+        check(h.xflash.isUsable(), QStringLiteral("一条查询被拒后会话仍可用"));
+    }
+
+    // ── ④ 两条查询都问不出来 → 试读反证：先 UFS 再 eMMC，成功即采用 ─────
+    //    这是用户明确要求的行为：DA 不支持类型查询时不要放弃，用 LBA0 试读反证。
+    {
+        DaProbeHarness h;
+        h.device.ufsInfoImplemented = false;
+        h.device.emmcInfoImplemented = false;
+        QString error;
+        check(h.boot(&error), QStringLiteral("预置：引导 DA（%1）").arg(error));
+        kc::mtk::StorageType out = kc::mtk::StorageType::None;
+        QString storageError;
+        check(kc::mtk::resolveReadStorage(&h.xflash, kc::mtk::StorageType::None, &out, &storageError),
+              QStringLiteral("查询不可用时应靠试读判定成功，而不是直接放弃（%1）")
+                  .arg(storageError));
+        check(out != kc::mtk::StorageType::None,
+              QStringLiteral("试读成功后必须给出确定的存储类型"));
+        check(storageError.isEmpty(), QStringLiteral("试读成功不产生错误文案"));
+        check(h.xflash.isUsable(), QStringLiteral("试读成功不得毒化会话"));
+    }
+
+    // ── ④b 关键用例：UFS(parttype=3) 被拒、eMMC(8) 可读 → 必须判定 eMMC ──
+    //    这条直接验证「先试 UFS 再试 eMMC」走通，且第一次被拒**不毁掉会话**。
+    {
+        DaProbeHarness h;
+        h.device.ufsInfoImplemented = false;
+        h.device.emmcInfoImplemented = false;
+        // UFS 的 USER parttype = 3；把它拒掉，只放行 eMMC 的 8。
+        h.device.rejectedReadPartTypes.insert(3);
+        QString error;
+        check(h.boot(&error), QStringLiteral("预置：引导 DA（%1）").arg(error));
+        kc::mtk::StorageType out = kc::mtk::StorageType::None;
+        QString storageError;
+        check(kc::mtk::resolveReadStorage(&h.xflash, kc::mtk::StorageType::None, &out, &storageError),
+              QStringLiteral("UFS 被拒后应改用 eMMC 试读成功（%1）").arg(storageError));
+        check(out == kc::mtk::StorageType::Emmc,
+              QStringLiteral("UFS 被拒时必须判定为 eMMC（实得 %1）")
+                  .arg(kc::mtk::storageTypeName(out)));
+        // 🔴 最重要的一条：第一次 READ_DATA 被"干净拒绝"之后，会话必须还活着，
+        //    否则第二次尝试连字节都发不出去 —— 这正是旧实现做不了试错的原因。
+        check(h.xflash.isUsable(),
+              QStringLiteral("DA 干净拒绝一次 READ_DATA 不得毒化会话（否则试错法不成立）"));
+    }
+
+    // ── ④c 两条试读都被拒 → 失败、不猜、且会话仍可用（可直接手动选后重试）──
+    {
+        DaProbeHarness h;
+        h.device.ufsInfoImplemented = false;
+        h.device.emmcInfoImplemented = false;
+        h.device.rejectAllReads = true;
+        QString error;
+        check(h.boot(&error), QStringLiteral("预置：引导 DA（%1）").arg(error));
+        kc::mtk::StorageType out = kc::mtk::StorageType::Ufs; // 故意预置：失败不得改写
+        QString storageError;
+        check(!kc::mtk::resolveReadStorage(&h.xflash, kc::mtk::StorageType::None, &out, &storageError),
+              QStringLiteral("两条路都试过仍失败时必须返回 false，而不是猜一个"));
+        check(out == kc::mtk::StorageType::Ufs,
+              QStringLiteral("失败时不得改写 out（实得 %1）")
+                  .arg(kc::mtk::storageTypeName(out)));
+        check(!storageError.isEmpty(), QStringLiteral("失败必须给出可读原因"));
+        check(storageError.contains(QStringLiteral("存储")),
+              QStringLiteral("提示要指向「存储」下拉框（实得：%1）").arg(storageError));
+        check(storageError.contains(QStringLiteral("重试")),
+              QStringLiteral("提示要说清可以直接重试（实得：%1）").arg(storageError));
+        // 🔴 关键不变量：试读失败**不毒化**会话 —— 用户手动选了类型就能立刻重试。
+        check(h.xflash.isUsable(), QStringLiteral("试读失败不得毒化会话（否则用户必须重连）"));
+        check(kc::mtk::resolveReadStorage(&h.xflash, kc::mtk::StorageType::Ufs, &out, &storageError),
+              QStringLiteral("试读失败后，UI 给出明确值应立即成功（无需重连）"));
+        check(out == kc::mtk::StorageType::Ufs, QStringLiteral("第二次直接采用 UI 值"));
+    }
+
+    // ── ⑤ 会话为空 → 失败且不崩（ensureReady 之后仍可能发生）────────────
+    {
+        kc::mtk::StorageType out = kc::mtk::StorageType::None;
+        QString storageError;
+        check(!kc::mtk::resolveReadStorage(nullptr, kc::mtk::StorageType::None, &out, &storageError),
+              QStringLiteral("空会话 + 未知类型必须失败"));
+        check(!storageError.isEmpty(), QStringLiteral("空会话也要给出可读原因"));
+        check(kc::mtk::resolveReadStorage(nullptr, kc::mtk::StorageType::Emmc, &out, &storageError),
+              QStringLiteral("空会话 + UI 明确值时不必探测，应直接采用"));
+        check(out == kc::mtk::StorageType::Emmc, QStringLiteral("空会话仍采用 UI 值"));
+    }
+
+    // ── ⑥ 失效会话（StorageTransfer 已毒化）→ 失败，不假装能探 ─────────
+    //    模拟"上一次读已把会话弄坏"：probeStorageType 自身会拒绝，这里验证失败口径。
+    {
+        ScriptTransport tp; // 无应答脚本：探测必然失败
+        kc::mtk::XflashSession xf(&tp);
+        kc::mtk::StorageType out = kc::mtk::StorageType::None;
+        QString storageError;
+        check(!kc::mtk::resolveReadStorage(&xf, kc::mtk::StorageType::None, &out, &storageError),
+              QStringLiteral("DA 无应答时判定必须失败"));
+        check(storageError.contains(QStringLiteral("存储")),
+              QStringLiteral("无应答的失败提示同样要指向「存储」下拉框（实得：%1）").arg(storageError));
+    }
+}
+
+// ═════════════════════════════════════════════════════════════════════════════
+//  XML（文本）DA 假设备
+//
+//  与 MockMtkDevice 的区别：那个按**二进制**包头逐字节应答；文本 DA 没有包头，
+//  帧边界只有一个 NUL。所以这里的假设备按「收到 NUL 就处理一整条命令」工作，
+//  并按**脚本表**回一条文本应答 —— 这样测的是链路上的帧语义，而不是我自己
+//  再实现一遍解析（用被测代码校验被测代码 = 什么都测不出来）。
+// ═════════════════════════════════════════════════════════════════════════════
+class MockXmlDa : public kc::mtk::ITransport {
+public:
+    // ── 观测 ────────────────────────────────────────────────────────────
+    QByteArray received;      // 主机写来的原始字节（含 NUL）
+    QStringList commands;     // 解析出的每条命令体（不含 NUL）
+    int clears = 0;
+
+    // ── 可配置行为 ──────────────────────────────────────────────────────
+    /// 命令体 → 应答体（**不含**结尾 NUL，假设备自己补）。
+    /// 表里没有的命令回 ERR!UNKNOWN-COMMAND，便于"命令拼错了"立刻暴露。
+    QHash<QString, QByteArray> replies;
+    /// 这些命令只回 NUL（空帧）—— 用来测"收到一帧但内容为空"。
+    QSet<QString> emptyReplies;
+    /// 这些命令**完全沉默**（一个字节都不回）—— 测超时路径。
+    QSet<QString> silent;
+    /// 应答的结尾字节。默认 NUL；改成别的可以验证"终止符不对 → 超时失败"。
+    QByteArray terminator = QByteArray(1, '\0');
+
+    // ── ITransport ──────────────────────────────────────────────────────
+    bool write(const QByteArray& data) override
+    {
+        received += data;
+        m_in += data;
+        pump();
+        return true;
+    }
+
+    QByteArray readExact(int bytes, int timeoutMs) override
+    {
+        Q_UNUSED(timeoutMs)
+        if (bytes <= 0) return QByteArray();
+        if (m_out.size() < bytes) {
+            // 和 MockMtkDevice 同口径：交还已有的部分，让协议层按长度判失败
+            // （"设备没准备好"必须暴露成失败，而不是悄悄挂住）。
+            const QByteArray partial = m_out;
+            m_out.clear();
+            return partial;
+        }
+        const QByteArray out = m_out.left(bytes);
+        m_out.remove(0, bytes);
+        return out;
+    }
+
+    bool isOpen() const override { return true; }
+    QString lastError() const override { return QString(); }
+    int maxWritePacket() const override { return 0x400; }
+    void clear() override
+    {
+        ++clears;
+        // 🔴 真机的 clear() 只丢缓冲里的残留；这里连同"还没发出来的应答"一起丢，
+        //    正是为了验证"上一次超时的半帧不会被当成本帧应答"这条不变量。
+        m_out.clear();
+    }
+
+    /// 追加一个 Message 包（DA 日志）：payload = u32 优先级 + 正文。
+    /// 公开：测试要能"在真应答之前先塞一个日志包"来验证跳过逻辑。
+    void appendMessage(const QByteArray& text)
+    {
+        QByteArray payload;
+        payload.append(QByteArray(4, '\0'));   // 优先级 = 0
+        payload += text;
+        QByteArray header(kc::mtk::kXmlPacketHeaderLen, '\0');
+        qToLittleEndian<quint32>(kc::mtk::kXmlPacketMagic, header.data());
+        qToLittleEndian<quint32>(kc::mtk::kXmlDataTypeMessage, header.data() + 4);
+        qToLittleEndian<quint32>(static_cast<quint32>(payload.size()), header.data() + 8);
+        m_out += header;
+        m_out += payload;
+    }
+
+private:
+    QByteArray m_in;
+    QByteArray m_out;
+
+    /// 按 12 字节包头切帧：`<III` magic/datatype/length + payload。
+    /// 🔴 这是 2026-11-05 修正后的真实线格式。旧的「纯文本 + NUL 流式」假设是错的 ——
+    ///    XML DA 与 XFlash 共用同一个包头，差别只在 payload 内容。
+    void pump()
+    {
+        while (true) {
+            if (m_in.size() < kc::mtk::kXmlPacketHeaderLen) return;
+            const quint32 magic = qFromLittleEndian<quint32>(m_in.constData());
+            const quint32 datatype = qFromLittleEndian<quint32>(m_in.constData() + 4);
+            const quint32 length = qFromLittleEndian<quint32>(m_in.constData() + 8);
+            if (magic != kc::mtk::kXmlPacketMagic) { m_in.clear(); return; }
+            if (length > static_cast<quint32>(kc::mtk::kXmlMaxFrameBytes)) { m_in.clear(); return; }
+            const int total = kc::mtk::kXmlPacketHeaderLen + static_cast<int>(length);
+            if (m_in.size() < total) return;
+
+            QByteArray payload = m_in.mid(kc::mtk::kXmlPacketHeaderLen, static_cast<int>(length));
+            m_in.remove(0, total);
+            Q_UNUSED(datatype)
+
+            // payload 是 XML 文本 + 结尾 NUL，削掉 NUL 得到命令体。
+            while (payload.endsWith('\0')) payload.chop(1);
+            const QString cmd = QString::fromUtf8(payload);
+            commands.append(cmd);
+            if (silent.contains(cmd)) continue;
+
+            QByteArray body;
+            if (emptyReplies.contains(cmd)) {
+                body = QByteArray();
+            } else if (replies.contains(cmd)) {
+                body = replies.value(cmd);
+            } else {
+                body = QByteArray("ERR!UNKNOWN-COMMAND");
+            }
+            appendFlow(body);
+        }
+    }
+
+    /// 追加一个 ProtocolFlow 应答包：12 字节包头 + (正文 + 结尾 NUL)。
+    void appendFlow(const QByteArray& text)
+    {
+        QByteArray payload = text;
+        if (!payload.endsWith('\0')) payload.append('\0');
+        QByteArray header(kc::mtk::kXmlPacketHeaderLen, '\0');
+        qToLittleEndian<quint32>(kc::mtk::kXmlPacketMagic, header.data());
+        qToLittleEndian<quint32>(kc::mtk::kXmlDataTypeFlow, header.data() + 4);
+        qToLittleEndian<quint32>(static_cast<quint32>(payload.size()), header.data() + 8);
+        m_out += header;
+        m_out += payload;
+    }
+};
+
+void testXmlSession()
+{
+    std::printf("[19] XML（文本）DA 会话：命令帧 / 应答帧 / 字段 / 结果\n");
+
+
+
+    // ── ① sendCommand 能收发一条完整命令，且线上是「12 字节包头 + 体 + NUL」──
+    {
+        MockXmlDa device;
+        device.replies.insert(QStringLiteral("CMD:START"), QByteArray("ACK"));
+        kc::mtk::XmlSession session(&device);
+        QString response;
+        QString error;
+        check(session.sendCommand(QStringLiteral("CMD:START"), &response, &error),
+              QStringLiteral("CMD:START 应收到应答（%1）").arg(error));
+        checkEq(device.commands.size(), 1, QStringLiteral("假设备收到的命令条数"));
+        check(device.commands.value(0) == QStringLiteral("CMD:START"),
+              QStringLiteral("假设备解析出的命令体"));
+
+        // 🔴 线格式（2026-11-05 修正后）：12 字节包头 + XML 文本 + 结尾 NUL。
+        //    早期版本按「纯文本 + NUL」直发是错的 —— XML DA 与 XFlash 共用包头。
+        //    ⚠️ 注意 `QByteArray("CMD:START\0")` 的长度是 **9**（const char* 在第一个
+        //       NUL 处截断），必须显式给长度才是含 NUL 的 10 字节。
+        const QByteArray expectedPayload = QByteArray("CMD:START\0", 10);
+        const int expectedLen =
+            kc::mtk::kXmlPacketHeaderLen + static_cast<int>(expectedPayload.size());
+        checkEq(device.received.size(), expectedLen,
+                QStringLiteral("线上长度 = 12 字节包头 + 命令体 + NUL"));
+        checkEq(qFromLittleEndian<quint32>(device.received.constData()),
+                kc::mtk::kXmlPacketMagic, QStringLiteral("包头 magic 必须是 0xFEEEEEEF"));
+        checkEq(qFromLittleEndian<quint32>(device.received.constData() + 4),
+                kc::mtk::kXmlDataTypeFlow, QStringLiteral("命令包的 datatype 必须是 ProtocolFlow(1)"));
+        checkEq(qFromLittleEndian<quint32>(device.received.constData() + 8),
+                static_cast<quint32>(expectedPayload.size()),
+                QStringLiteral("包头 length 必须等于 payload 长度（含 NUL）"));
+        check(device.received.mid(kc::mtk::kXmlPacketHeaderLen) == expectedPayload,
+              QStringLiteral("payload 必须是「命令体 + 单个 NUL」"));
+        check(response == QStringLiteral("ACK"),
+              QStringLiteral("应答文本原样带回（实得「%1」）").arg(response));
+    }
+
+    // ── ② 应答帧的边界：只吃一帧，后续帧不受影响 ─────────────────────────
+    {
+        MockXmlDa device;
+        device.replies.insert(QStringLiteral("CMD:END"), QByteArray("result=OK"));
+        kc::mtk::XmlSession session(&device);
+        QString response;
+        QString error;
+        check(session.sendCommand(QStringLiteral("CMD:END"), &response, &error),
+              QStringLiteral("CMD:END 应收到应答"));
+        check(response == QStringLiteral("result=OK"), QStringLiteral("应答不含终止符本身"));
+        check(session.isUsable(), QStringLiteral("正常往返后会话仍可用"));
+    }
+
+    // ── ③ fieldValue：整词匹配 / 属性 / 大小写 / 自闭合 / 缺失 ──────────
+    {
+        const QString r = QStringLiteral(
+            "<response><result>OK</result><size>1024</size>"
+            "<size_x>999</size_x><name unit=\"KB\">boot</name><empty/></response>");
+        using kc::mtk::XmlSession;
+        check(XmlSession::fieldValue(r, QStringLiteral("result")) == QStringLiteral("OK"),
+              QStringLiteral("取 result 字段"));
+        check(XmlSession::fieldValue(r, QStringLiteral("size")) == QStringLiteral("1024"),
+              QStringLiteral("取 size 不能命中 size_x（实得「%1」）")
+                  .arg(XmlSession::fieldValue(r, QStringLiteral("size"))));
+        check(XmlSession::fieldValue(r, QStringLiteral("size_x")) == QStringLiteral("999"),
+              QStringLiteral("取 size_x 字段"));
+        check(XmlSession::fieldValue(r, QStringLiteral("name")) == QStringLiteral("boot"),
+              QStringLiteral("带属性的元素也能取值"));
+        check(XmlSession::fieldValue(r, QStringLiteral("empty")).isEmpty(),
+              QStringLiteral("自闭合元素没有值"));
+        check(XmlSession::fieldValue(r, QStringLiteral("missing")).isEmpty(),
+              QStringLiteral("不存在的字段返回空串"));
+        check(XmlSession::fieldValue(QStringLiteral("<response><size>1"), QStringLiteral("size")).isEmpty(),
+              QStringLiteral("元素未闭合时不瞎猜内容"));
+        check(XmlSession::fieldValue(r, QStringLiteral("RESULT")) == QStringLiteral("OK"),
+              QStringLiteral("字段名大小写不敏感"));
+        check(XmlSession::fieldValue(QString(), QStringLiteral("result")).isEmpty(),
+              QStringLiteral("空应答返回空串"));
+        check(XmlSession::fieldValue(r, QString()).isEmpty(),
+              QStringLiteral("空字段名返回空串"));
+        // 近似闭合标签不能当成闭合：</result_extra> 不是 </result>。
+        check(XmlSession::fieldValue(QStringLiteral("<result>OK</result_extra>"),
+                                     QStringLiteral("result")).isEmpty(),
+              QStringLiteral("闭合标签也必须整词匹配"));
+    }
+
+    // ── ④ resultOk：ACK / result=OK / ERR! 各分支 ───────────────────────
+    {
+        using kc::mtk::XmlSession;
+        QString detail;
+        check(XmlSession::resultOk(QStringLiteral("ACK"), &detail),
+              QStringLiteral("裸 ACK 判成功（%1）").arg(detail));
+        check(XmlSession::resultOk(QStringLiteral("result=OK"), &detail),
+              QStringLiteral("result=OK 判成功（%1）").arg(detail));
+        check(XmlSession::resultOk(QStringLiteral("<response><result>OK</result></response>"), &detail),
+              QStringLiteral("<result>OK</result> 判成功（%1）").arg(detail));
+
+        check(!XmlSession::resultOk(QStringLiteral("ERR!UNSUPPORTED"), &detail),
+              QStringLiteral("ERR!UNSUPPORTED 必须判失败"));
+        check(detail.contains(QStringLiteral("UNSUPPORTED")),
+              QStringLiteral("失败原因要带出 DA 的原话（实得：%1）").arg(detail));
+        check(!XmlSession::resultOk(QStringLiteral("result=ERR!FLASH-BUSY"), &detail),
+              QStringLiteral("result=ERR!xxx 必须判失败"));
+        check(detail.contains(QStringLiteral("FLASH-BUSY")),
+              QStringLiteral("result=ERR! 的原因要被带出来（实得：%1）").arg(detail));
+
+        // 🔴 最重要的两条：读不懂的应答**绝不能**判成功。
+        check(!XmlSession::resultOk(QStringLiteral("WHATEVER"), &detail),
+              QStringLiteral("认不出的应答必须判失败"));
+        check(!detail.isEmpty(), QStringLiteral("认不出的应答要给出原因"));
+        check(!XmlSession::resultOk(QString(), &detail), QStringLiteral("空应答必须判失败"));
+        check(!XmlSession::resultOk(QStringLiteral("result=MAYBE"), &detail),
+              QStringLiteral("result 值不是 OK 时必须判失败"));
+        check(!XmlSession::resultOk(QStringLiteral("ACK:done"), &detail),
+              QStringLiteral("带尾巴的 ACK 未获确认，不得当成功"));
+    }
+
+    // ── ⑤ 超时：设备沉默 → sendCommand 失败，且不留残帧、帧边界仍可信 ───
+    {
+        MockXmlDa device;
+        device.silent.insert(QStringLiteral("CMD:CLEAR"));
+        kc::mtk::XmlSession session(&device);
+        session.setTimeoutMs(20); // 把"设备沉默"压到毫秒级
+        QString response;
+        QString error;
+        check(!session.sendCommand(QStringLiteral("CMD:CLEAR"), &response, &error),
+              QStringLiteral("设备沉默时必须失败"));
+        check(!error.isEmpty(), QStringLiteral("超时要给出原因"));
+        // 🔴 一个字节都没收到 → 流是干净的 → 不该要求用户重新插拔设备。
+        check(session.isUsable(),
+              QStringLiteral("纯超时（未收到任何字节）不得毒化会话"));
+    }
+
+    // ── ⑥ 包头说长度 N、实际只给了一半 → 会话必须失效 ──────────────────
+    {
+        class HalfFrameDevice : public kc::mtk::ITransport {
+        public:
+            QByteArray pending;
+            bool write(const QByteArray&) override { return true; }
+            QByteArray readExact(int bytes, int) override
+            {
+                QByteArray out = pending.left(bytes);
+                pending.remove(0, out.size());
+                return out;
+            }
+            bool isOpen() const override { return true; }
+            QString lastError() const override { return QString(); }
+        };
+        HalfFrameDevice device;
+        // 一个**合法**包头（length=32），但正文只给 4 字节就没下文了。
+        // 这是真正会导致"帧边界失步"的场景 —— 包头对了、按 length 读不满。
+        QByteArray header(kc::mtk::kXmlPacketHeaderLen, '\0');
+        qToLittleEndian<quint32>(kc::mtk::kXmlPacketMagic, header.data());
+        qToLittleEndian<quint32>(kc::mtk::kXmlDataTypeFlow, header.data() + 4);
+        qToLittleEndian<quint32>(32u, header.data() + 8);
+        device.pending = header + QByteArray("resu");
+        kc::mtk::XmlSession session(&device);
+        session.setTimeoutMs(20);
+        QString response;
+        QString error;
+        check(!session.sendCommand(QStringLiteral("CMD:START"), &response, &error),
+              QStringLiteral("包头长度读不满必须失败"));
+        check(!session.isUsable(),
+              QStringLiteral("吃进半帧后会话必须失效（残帧还在流里）"));
+        // 失效后不许再往设备写任何东西 —— 否则错误会叠加成"设备不说话"。
+        QString secondError;
+        check(!session.sendCommand(QStringLiteral("CMD:END"), &response, &secondError),
+              QStringLiteral("失效会话不得继续发命令"));
+        check(secondError.contains(QStringLiteral("重新连接")),
+              QStringLiteral("失效后的报错要给出下一步（实得：%1）").arg(secondError));
+    }
+
+    // ── ⑦ 包头 magic 不对 → 立即失败并把会话置为失效 ────────────────────
+    {
+        class BadMagicDevice : public kc::mtk::ITransport {
+        public:
+            QByteArray pending;
+            bool write(const QByteArray&) override { return true; }
+            QByteArray readExact(int bytes, int) override
+            {
+                QByteArray out = pending.left(bytes);
+                pending.remove(0, out.size());
+                return out;
+            }
+            bool isOpen() const override { return true; }
+            QString lastError() const override { return QString(); }
+        };
+        BadMagicDevice device;
+        QByteArray bogus(kc::mtk::kXmlPacketHeaderLen, '\xAA');
+        device.pending = bogus;
+        kc::mtk::XmlSession session(&device);
+        session.setTimeoutMs(20);
+        QString response;
+        QString error;
+        check(!session.sendCommand(QStringLiteral("CMD:START"), &response, &error),
+              QStringLiteral("magic 不对时必须失败（不许当成功）"));
+        check(error.contains(QStringLiteral("magic")),
+              QStringLiteral("报错要点明是包头 magic 不对（实得：%1）").arg(error));
+        check(!session.isUsable(),
+              QStringLiteral("magic 不对 = 帧边界已失步，会话必须失效"));
+        check(response.isEmpty(), QStringLiteral("失败的调用不暴露半截应答"));
+    }
+
+    // ── ⑦b DA 日志包（Message）必须被整段消费后跳过，不能当应答 ──────────
+    {
+        MockXmlDa device;
+        device.replies.insert(QStringLiteral("CMD:START"), QByteArray("ACK"));
+        // 在真应答之前先塞一个 Message 包。
+        device.appendMessage(QByteArray("booting DA..."));
+        kc::mtk::XmlSession session(&device);
+        QString response;
+        QString error;
+        check(session.sendCommand(QStringLiteral("CMD:START"), &response, &error),
+              QStringLiteral("跳过 Message 包后应能拿到真应答（%1）").arg(error));
+        check(response == QStringLiteral("ACK"),
+              QStringLiteral("拿到的必须是 ProtocolFlow 应答，不是日志（实得「%1」）").arg(response));
+        check(session.isUsable(), QStringLiteral("跳过日志包不算失步"));
+    }
+
+    // ── ⑧ 空应答帧：传输层算收到，语义层判失败 ─────────────────────────
+    {
+        MockXmlDa device;
+        device.emptyReplies.insert(QStringLiteral("CMD:CLEAR"));
+        kc::mtk::XmlSession session(&device);
+        QString response;
+        QString error;
+        check(session.sendCommand(QStringLiteral("CMD:CLEAR"), &response, &error),
+              QStringLiteral("空帧（只有 NUL）在传输层算收到一帧"));
+        check(response.isEmpty(), QStringLiteral("空帧的应答文本为空"));
+        QString detail;
+        check(!kc::mtk::XmlSession::resultOk(response, &detail),
+              QStringLiteral("空帧在语义层必须判失败"));
+    }
+
+    // ── ⑨ 命令体校验：空命令 / 含 NUL / 带多余终止符 ────────────────────
+    {
+        MockXmlDa device;
+        device.replies.insert(QStringLiteral("CMD:START"), QByteArray("ACK"));
+        kc::mtk::XmlSession session(&device);
+        QString response;
+        QString error;
+
+        check(!session.sendCommand(QString(), &response, &error),
+              QStringLiteral("空命令必须被拒绝"));
+        check(!session.sendCommand(QStringLiteral("   "), &response, &error),
+              QStringLiteral("全空白命令必须被拒绝"));
+        check(!session.sendCommand(QStringLiteral("CMD:\0START"), &response, &error),
+              QStringLiteral("含 NUL 的命令必须被拒绝（会把帧截断）"));
+        check(device.commands.isEmpty(), QStringLiteral("被拒绝的命令一个字节都没发出去"));
+
+        // 调用方多给一个结尾 NUL → 容忍，削掉后正常发送（payload 里只留一个 NUL）。
+        check(session.sendCommand(QStringLiteral("CMD:START\0"), &response, &error),
+              QStringLiteral("多余结尾 NUL 应被容忍"));
+        const QByteArray lastPayload =
+            device.received.mid(device.received.size() - 10);   // 最后一条命令的尾部
+        check(lastPayload == QByteArray("CMD:START\0", 10),
+              QStringLiteral("削掉多余 NUL 后 payload 里仍只有一个终止符"));
+    }
+
+    // ── ⑩ 未连接 / transport 为空 → 明确失败 ───────────────────────────
+    {
+        kc::mtk::XmlSession session(nullptr);
+        QString response;
+        QString error;
+        check(!session.sendCommand(QStringLiteral("CMD:START"), &response, &error),
+              QStringLiteral("transport 为空必须失败"));
+        check(!error.isEmpty(), QStringLiteral("transport 为空要给出原因"));
+    }
+
+    // ── ⑪ 取消：发命令前取消 → 不写 transport ──────────────────────────
+    {
+        MockXmlDa device;
+        device.replies.insert(QStringLiteral("CMD:START"), QByteArray("ACK"));
+        kc::mtk::XmlSession session(&device);
+        session.setCancelFn([] { return true; });
+        QString response;
+        QString error;
+        check(!session.sendCommand(QStringLiteral("CMD:START"), &response, &error),
+              QStringLiteral("发命令前取消必须失败"));
+        check(device.received.isEmpty(), QStringLiteral("取消后一个字节都不发"));
+    }
+}
+
+// 脚本化 XML DA 假设备：按预设顺序吐出完整帧（含 12 字节包头），
+// 并记录主机写来的所有字节。
+// 🔴 为什么不用 MockXmlDa 的表驱动：数据帧流程是**多帧一问一答**的状态机
+//    （OK → UPLOAD-FILE → OK@len → OK → 数据块 → OK …），表驱动表达不了
+//    "第几次读该给什么"，用脚本队列才能把主机侧状态机测穿。
+class ScriptedDaDevice : public kc::mtk::ITransport {
+public:
+    QList<QByteArray> script;   // 依次会被主机读到的完整帧
+    int pos = 0;
+    QByteArray pending;         // 已取出但还没被读走的部分
+    QByteArray written;         // 主机写入的全部字节
+
+    static QByteArray textFrame(const QByteArray& text)
+    {
+        QByteArray payload = text;
+        payload.append('\0');
+        return frame(kc::mtk::kXmlDataTypeFlow, payload);
+    }
+    static QByteArray dataFrame(const QByteArray& data)
+    {
+        return frame(kc::mtk::kXmlDataTypeFlow, data);
+    }
+    static QByteArray frame(quint32 datatype, const QByteArray& payload)
+    {
+        QByteArray header(kc::mtk::kXmlPacketHeaderLen, '\0');
+        qToLittleEndian<quint32>(kc::mtk::kXmlPacketMagic, header.data());
+        qToLittleEndian<quint32>(datatype, header.data() + 4);
+        qToLittleEndian<quint32>(static_cast<quint32>(payload.size()), header.data() + 8);
+        return header + payload;
+    }
+
+    bool write(const QByteArray& data) override
+    {
+        written += data;
+        return true;
+    }
+
+    QByteArray readExact(int bytes, int) override
+    {
+        while (pending.size() < bytes && pos < script.size()) pending += script.at(pos++);
+        if (pending.size() < bytes) {
+            const QByteArray partial = pending;
+            pending.clear();
+            return partial;   // 与 ITransport 契约一致：交还已读到的部分
+        }
+        const QByteArray out = pending.left(bytes);
+        pending.remove(0, bytes);
+        return out;
+    }
+
+    bool isOpen() const override { return true; }
+    QString lastError() const override { return QString(); }
+    int maxWritePacket() const override { return 0x10000; }
+    void clear() override {}
+};
+
+void testXmlDa()
+{
+    std::printf("[20] XML DA 高层封装：命令拼装 / 存储名 / 读写数据帧流程\n");
+
+    // ── ① start / end / clear：命令体正确、三条都成功 ───────────────────
+    {
+        MockXmlDa device;
+        // 应答按**完整 XML** 建表 —— XmlDa 发出去的就是整条 XML。
+        const QString startXml = kc::mtk::XmlDa::buildCommand(QStringLiteral("START"));
+        const QString endXml = kc::mtk::XmlDa::buildCommand(QStringLiteral("END"));
+        const QString clearXml = kc::mtk::XmlDa::buildCommand(QStringLiteral("CLEAR"));
+        device.replies.insert(startXml, QByteArray("ACK"));
+        device.replies.insert(endXml, QByteArray("result=OK"));
+        device.replies.insert(clearXml,
+                              QByteArray("<response><result>OK</result></response>"));
+        kc::mtk::XmlSession session(&device);
+        kc::mtk::XmlDa da(&session);
+        QString error;
+        check(da.start(&error), QStringLiteral("start()（%1）").arg(error));
+        check(da.end(&error), QStringLiteral("end()（%1）").arg(error));
+        check(da.clear(&error), QStringLiteral("clear()（%1）").arg(error));
+        checkEq(device.commands.size(), 3, QStringLiteral("发出三条命令"));
+        check(device.commands.value(0) == startXml,
+              QStringLiteral("首条命令是 CMD:START 的完整 XML"));
+        check(device.commands.value(1) == endXml,
+              QStringLiteral("第二条命令是 CMD:END 的完整 XML"));
+        check(device.commands.value(2) == clearXml,
+              QStringLiteral("第三条命令是 CMD:CLEAR 的完整 XML"));
+        check(da.session() == &session, QStringLiteral("XmlDa 只借用会话，不复制"));
+    }
+
+    // ── ② DA 明确拒绝（ERR!）→ 如实失败，并把原话带出来 ─────────────────
+    {
+        MockXmlDa device;
+        const QString clearXml = kc::mtk::XmlDa::buildCommand(QStringLiteral("CLEAR"));
+        device.replies.insert(clearXml, QByteArray("ERR!UNSUPPORTED"));
+        kc::mtk::XmlSession session(&device);
+        kc::mtk::XmlDa da(&session);
+        QString error;
+        check(!da.clear(&error), QStringLiteral("DA 回 ERR! 时 clear() 必须失败"));
+        check(error.contains(QStringLiteral("UNSUPPORTED")),
+              QStringLiteral("失败原因要带出 DA 原话（实得：%1）").arg(error));
+        check(session.isUsable(),
+              QStringLiteral("DA 拒绝一条命令不等于链路坏了，会话应保留"));
+    }
+
+    // ── ③ 命令层：拼装正确 + 存储名映射 ─────────────────────────────────
+    {
+        MockXmlDa device;
+        kc::mtk::XmlSession session(&device);
+        kc::mtk::XmlDa da(&session);
+
+        // 命令拼装是纯函数，先把模板钉住：这是最容易悄悄改坏的一层。
+        const QString startXml = kc::mtk::XmlDa::buildCommand(QStringLiteral("START"));
+        check(startXml.contains(QStringLiteral("<command>CMD:START</command>")),
+              QStringLiteral("命令模板必须产出 <command>CMD:XXX</command>"));
+        check(startXml.contains(QStringLiteral("<da>")) &&
+              startXml.contains(QStringLiteral("</da>")) &&
+              startXml.contains(QStringLiteral("<version>1.0</version>")),
+              QStringLiteral("命令模板必须包在 <da><version>1.0</version>…</da> 里"));
+        check(startXml.contains(QStringLiteral("<?xml version=")),
+              QStringLiteral("命令模板必须带 XML 声明头"));
+
+        const QStringList fields{ QStringLiteral("<partition>boot</partition>"),
+                                  QStringLiteral("<offset>0x0</offset>") };
+        const QString withArgs =
+            kc::mtk::XmlDa::buildCommand(QStringLiteral("READ-FLASH"), fields);
+        check(withArgs.contains(QStringLiteral(
+                  "<arg><partition>boot</partition><offset>0x0</offset></arg>")),
+              QStringLiteral("参数字段必须按顺序拼进 <arg>…</arg>"));
+
+        check(kc::mtk::XmlDa::memTarget(0x8000, 0x1000) == QStringLiteral("MEM://0x8000:0x1000"),
+              QStringLiteral("memTarget 必须产出 MEM://<addr>:<len>"));
+
+        const QString escapedField =
+            kc::mtk::XmlDa::field(QStringLiteral("n"), QStringLiteral("a&b<c"));
+        check(escapedField == QStringLiteral("<n>a&amp;b&lt;c</n>"),
+              QStringLiteral("field() 必须转义 XML 特殊字符（实得：%1）").arg(escapedField));
+
+        // 存储名映射：(类型, LUN) → DA 认的字符串。
+        check(kc::mtk::XmlDa::storageNameForLun(kc::mtk::StorageType::Emmc, 0)
+                  == QStringLiteral("EMMC-USER"),
+              QStringLiteral("eMMC LUN0 → EMMC-USER"));
+        check(kc::mtk::XmlDa::storageNameForLun(kc::mtk::StorageType::Emmc, 1)
+                  == QStringLiteral("EMMC-BOOT1"),
+              QStringLiteral("eMMC LUN1 → EMMC-BOOT1"));
+        check(kc::mtk::XmlDa::storageNameForLun(kc::mtk::StorageType::Ufs, 2)
+                  == QStringLiteral("UFS-LU2"),
+              QStringLiteral("UFS LUN2 → UFS-LU2"));
+        check(kc::mtk::XmlDa::storageNameForLun(kc::mtk::StorageType::Emmc, 9).isEmpty(),
+              QStringLiteral("越界 LUN 必须返回空串（不能瞎映射）"));
+    }
+
+    // ── ④ 读存储：完整数据帧流程（逐块收 + 逐块 ACK）─────────────────────
+    {
+        ScriptedDaDevice device;
+        // 🔴 故意让数据块**结尾是 0x00**、中间也有 0x00：文本帧会削掉结尾 NUL，
+        //    数据帧绝不能 —— 否则二进制镜像会被静默改坏，而且长度对不上时
+        //    症状会表现为"校验失败"而不是"读取出错"，极难排查。
+        const QByteArray part0("\x11\x00\x22\x00", 4);
+        const QByteArray part1("\x33\x44\x00\x00", 4);
+        device.script = {
+            ScriptedDaDevice::textFrame("OK"),
+            ScriptedDaDevice::textFrame(
+                "<host><version>1.0</version><command>CMD:UPLOAD-FILE</command>"
+                "<arg><packet_length>0x1000</packet_length></arg></host>"),
+            ScriptedDaDevice::textFrame("OK@0x8"),   // 宣告总共 8 字节
+            ScriptedDaDevice::textFrame("OK"),       // 就绪
+            ScriptedDaDevice::dataFrame(part0),      // 第 1 块
+            ScriptedDaDevice::textFrame("OK"),       // 块确认
+            ScriptedDaDevice::dataFrame(part1),      // 第 2 块
+            ScriptedDaDevice::textFrame("CMD:END"),  // 收尾
+        };
+        kc::mtk::XmlSession session(&device);
+        kc::mtk::XmlDa da(&session);
+        QBuffer out;
+        out.open(QIODevice::WriteOnly);
+        QString error;
+        check(da.readFlash(QStringLiteral("EMMC-USER"), 0, 8, &out, &error),
+              QStringLiteral("读存储应成功（%1）").arg(error));
+        check(out.data() == part0 + part1,
+              QStringLiteral("数据帧里的 0x00 必须原样保留（实得 %1 字节，期望 8）")
+                  .arg(out.data().size()));
+        check(device.written.contains("OK"),
+              QStringLiteral("读流程必须回 ACK（实得写入 %1 字节）").arg(device.written.size()));
+    }
+
+    // ── ⑤ 写存储：完整数据帧流程（先 OK@0x0 再发数据块）─────────────────
+    {
+        ScriptedDaDevice device;
+        device.script = {
+            ScriptedDaDevice::textFrame("OK"),
+            ScriptedDaDevice::textFrame(
+                "<host><version>1.0</version><command>CMD:DOWNLOAD-FILE</command>"
+                "<arg><packet_length>0x1000</packet_length></arg></host>"),
+            ScriptedDaDevice::textFrame("OK"),   // 长度宣告被接受
+            ScriptedDaDevice::textFrame("OK"),   // 允许发块
+            ScriptedDaDevice::textFrame("OK"),   // 块确认
+            ScriptedDaDevice::textFrame("CMD:END"),
+            ScriptedDaDevice::textFrame("CMD:START"),
+        };
+        kc::mtk::XmlSession session(&device);
+        kc::mtk::XmlDa da(&session);
+        const QByteArray payload("HELLO!", 6);
+        QBuffer in;
+        in.setData(payload);
+        in.open(QIODevice::ReadOnly);
+        QString error;
+        check(da.writeFlash(QStringLiteral("EMMC-USER"), 0, payload.size(), &in, &error),
+              QStringLiteral("写存储应成功（%1）").arg(error));
+        // 关键：数据块必须以「12 字节包头 + 原始 payload」出现在线上，
+        // 且 payload 原样不动（二进制里的 0x00 不能被削掉）。
+        check(device.written.contains(payload),
+              QStringLiteral("写流程必须把数据块原样发出去（实得 %1 字节）")
+                  .arg(device.written.size()));
+    }
+
+    // ── ⑥ 会话为空 → 失败且不崩 ────────────────────────────────────────
+    {
+        kc::mtk::XmlDa da(nullptr);
+        QString error;
+        check(!da.start(&error), QStringLiteral("会话为空时 start() 必须失败"));
+        check(!error.isEmpty(), QStringLiteral("会话为空要给出原因"));
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -1488,6 +2441,7 @@ int main(int argc, char** argv)
     testDaFile();
     testXflash();
     testRegionMapping();
+    testLunMapping();
     testExtractEmi();
     testStorage64AndStreaming();
     testStatusLengths();
@@ -1496,6 +2450,9 @@ int main(int argc, char** argv)
     testStorageValidation();
     testLargeStorageStreams();
     testWriteWireAndTail();
+    testReadStorageResolution();
+    testXmlSession();
+    testXmlDa();
 
     std::printf("\n结果：%d 通过 / %d 失败\n", g_pass, g_fail);
     if (g_fail == 0) std::printf("ALL MTK PROTOCOL TESTS PASSED\n");

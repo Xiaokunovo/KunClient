@@ -1,5 +1,6 @@
 #include "kc/mtk/MtkWorker.h"
 
+#include "kc/mtk/MtkDevice.h"
 #include "kc/mtk/MtkDeviceSession.h"
 #include "kc/mtk/MtkXflash.h"
 
@@ -88,6 +89,14 @@ void MtkWorker::releaseFailedSession()
                      QStringLiteral("MTK 会话已释放，禁止复用失败/取消后的 RAW 通道；请重新连接设备"));
     }
     m_daReady = false;
+    // 🔴 m_comPort 在这里**故意不清空**，但也不能再当成"设备还在那儿"的证据：
+    //    失败/取消后设备可能已经从 BROM 变成 DA（PID 0x2001），也可能掉线后换了
+    //    口号重新枚举回来。旧版把它当成可信端口复用 → ensureReady() 拿它去跑
+    //    BROM 握手，在 DA 口上必然失败（那已经不是 BROM 了）。端口只在"发现到
+    //    设备"时刷新，见 ensureReady() 对 m_comPort 的重新发现：
+    //       · 发现到 BROM/Preloader → 用新口号重来一次（用户不必物理拔插）；
+    //       · 发现到 DA            → 明确拒绝，因为没有任何通道能回到 BROM；
+    //       · 什么都没发现        → 用旧口号兜底试一次，报错信息才有意义。
 }
 
 void MtkWorker::openAndBoot(const QString& comPort, const QString& daPath, const QString& preloaderPath)
@@ -152,11 +161,66 @@ bool MtkWorker::ensureReady(QString* error)
             if (error) *error = QStringLiteral("尚未连接设备");
             return false;
         }
+        // 🔴 重新发现端口，不要直接复用 m_comPort。
+        //    走到这里意味着会话刚刚被释放（DA 引导失败 / 取消 / DA 通道失效），
+        //    此刻 m_comPort 是**上一次连接时**看到的那个口号 —— 它对现在毫无保证：
+        //      · 失败后设备可能已跳进 DA（PID 0x2001），旧口号留在 DA 口上 →
+        //        对 DA 口做 BROM 握手，必失败（握手字节会被 DA 当垃圾数据）；
+        //      · 设备掉线后重新枚举，Windows 常常分配**不同**口号 → 旧口号打不开；
+        //      · 设备掉回 BROM 且口号不变 → 这正是能自动恢复的那一类。
+        //    所以先扫一次现状再决定，而不是赌旧值。这就是"DA 死掉后不必物理拔插
+        //    就能重来"的关键一步：只要设备已经回到 BROM，新口号会被自动接上，
+        //    用户什么都不用做。
+        //
+        //    ⚠️ 这里传 DeviceStage::Disconnected 而不是 Brom：findMtkDevice 的
+        //       Disconnected 口径已被收敛成"BROM 侧可用设备"（跳过 Da、BROM 优先于
+        //       Preloader，见 MtkDevice.h 的说明），正好是本处要的语义。传 Brom 反而
+        //       会把 Da 也算进来（Da 的枚举值 >= Brom），那就又回到缺陷 ③ 了。
+        MtkUsbDevice fresh;
+        if (findMtkDevice(DeviceStage::Disconnected, &fresh)) {
+            if (fresh.comPort.isEmpty()) {
+                // 看到 BROM 侧设备却拿不到口号 = 驱动没装好（与 UI 侧同口径的提示）。
+                if (error) {
+                    *error = QStringLiteral("已看到 MTK 设备（%1）但取不到 COM 口："
+                                            "请先安装 MTK USB 驱动（设备管理器里不应有感叹号）")
+                                 .arg(deviceStageName(fresh.stage));
+                }
+                return false;
+            }
+            if (fresh.comPort.compare(m_comPort, Qt::CaseInsensitive) != 0) {
+                emit logLine(QStringLiteral("info"),
+                             QStringLiteral("重新发现设备：%1 在 %2（上次是 %3），按新口号重连")
+                                 .arg(deviceStageName(fresh.stage), fresh.comPort, m_comPort));
+                m_comPort = fresh.comPort;
+            }
+        } else {
+            // 没有 BROM 侧设备。若设备正卡在 DA（0x2001），BROM 握手接不上它，而
+            // 本函数能做的所有事都必须经 BROM —— 这条路只能靠物理断电重插。明确
+            // 说出来，别让用户对着"打开 COMx 失败"猜。
+            MtkUsbDevice daOnly;
+            if (findMtkDevice(DeviceStage::Da, &daOnly)) {
+                if (error) {
+                    *error = QStringLiteral("设备当前停在 DA 模式（%1），无法直接回到 BROM 握手："
+                                            "请把设备断电重插（关机后按住音量键插入）进入 BROM 后重试")
+                                 .arg(daOnly.comPort.isEmpty() ? QStringLiteral("无 COM 口")
+                                                               : daOnly.comPort);
+                }
+                return false;
+            }
+            // 连 DA 都没有：扫描不到任何设备。沿用旧口号兜底试一次，让 openBrom()
+            // 给出真实的端口级错误（而不是凭空断言"未连接"—— 也可能是设备刚拔掉、
+            // 枚举还没完成）。
+        }
         m_session = MtkDeviceSession::openBrom(m_comPort, error, [this] { return cancelled(); });
         if (!m_session) return false;
         m_session->setCancelFn([this] { return cancelled(); });
         connect(m_session, &MtkDeviceSession::logLine, this, &MtkWorker::logLine);
         connect(m_session, &MtkDeviceSession::progressChanged, this, &MtkWorker::progressChanged);
+        // 这一行是"自动恢复"的可见证据：用户不需要拔插，也能看到会话确实重建了。
+        // 措辞刻意与 openAndBoot() 的"BROM 握手成功"区分，免得误以为是重复日志。
+        emit logLine(QStringLiteral("success"),
+                     QStringLiteral("已自动重连 BROM：%1（HW code 0x%2）")
+                         .arg(m_comPort).arg(m_session->hwCode(), 4, 16, QLatin1Char('0')));
     }
     if (!m_session->daReady()) {
         if (m_daPath.isEmpty()) {
@@ -388,6 +452,107 @@ void MtkWorker::formatJobs(const QVector<MtkJob>& jobs)
                      QStringLiteral("[%1] 擦除完成（%2）").arg(job.name).arg(humanBytes(job.size)));
     }
     emit jobsFinished(true, QStringLiteral("擦除完成：%1 个分区").arg(done));
+}
+
+void MtkWorker::readGpt(quint32 lun, quint32 sectorSize, quint32 storageType)
+{
+    resetCancel();
+
+    // 每次调用**恰好**发一次 gptRead —— 用 lambda 收口，避免新增分支时漏发/多发。
+    auto fail = [&](const QString& message) {
+        emit gptRead(false, lun, sectorSize, QByteArray(), message);
+    };
+
+    QString error;
+    if (!ensureReady(&error)) {
+        // 与 writeJobs 的 fail() 不同：这里不额外打 error 级日志，只把原因交给信号，
+        // 由 UI 决定怎么呈现（重复打日志只会让同一句话出现两次）。
+        fail(error);
+        return;
+    }
+
+    // storageType 是 UI 的「存储」下拉框：0 = 未知 → 判断；其余值权威。
+    //
+    // 🔴 这里**绝不猜测**存储类型。旧实现在探测失败时静默 `storage = Emmc`，
+    //    而 UFS 的 USER parttype 是 3、eMMC 是 8 —— 猜错时 DA 会干净地拒绝
+    //    READ_DATA，用户只看到一句"读分区表失败"，完全看不出根因。
+    //
+    //    "探测失败就试读一次来反证"这条路也走不通：readToDevice() 在发出第一条
+    //    命令之前就构造了 StorageTransfer，它的析构函数在**任何**非完整成功的退出
+    //    路径上把 m_usable 置 false（含"READ_DATA 被拒"这种最常见的拒绝）。
+    //    于是第一次试读失败就已经毒化会话，第二次尝试连命令都发不出去。
+    //    详细证据写在 MtkXflash.cpp 的 resolveReadStorage() 上方注释里。
+    //
+    //    ⇒ 采用的方案：探测成功就用探测值；探测失败则明确报错，把选择权交回
+    //      「存储」下拉框（它本来就有 UFS/eMMC 两项），并要求用户直接重试。
+    //      探测本身不碰 StorageTransfer，失败**不毒化**会话，所以重试是安全的。
+    StorageType storage = StorageType::None;
+    QString storageError;
+    if (!resolveReadStorage(m_session ? m_session->xflash() : nullptr,
+                            static_cast<StorageType>(storageType), &storage, &storageError)) {
+        fail(storageError);
+        return;
+    }
+
+    DaTarget target;
+    if (!lunToTarget(storage, lun, &target)) {
+        fail(QStringLiteral("LUN 越界或不支持的存储类型"));
+        return;
+    }
+
+    constexpr quint64 kGptReadBytes = 1024 * 1024; // 1 MiB：LBA0 的 GPT 头 + 条目表足够
+    QByteArray data;
+    const QString label = target.label;
+    const bool ok = m_session->xflash()->readData(0, kGptReadBytes, target.storage,
+                                                  target.partType, &data, &error);
+    if (!ok) {
+        // 读失败分两种，对用户的意义完全不同：
+        //   ① 命令级拒绝（LUN 不对 / 该分区没有 GPT / 存储类型选错）→ 会话**仍然可用**，
+        //      换个 LUN 或存储类型直接重试即可，不必重连；
+        //   ② 帧边界已不可信（StorageTransfer 置 m_usable=false）→ 必须重新引导 DA。
+        const bool sessionStillUsable = m_session && m_session->xflash()
+                                        && m_session->xflash()->isUsable();
+        if (sessionStillUsable) {
+            fail(QStringLiteral("%1：%2 —— DA 会话仍可用，可换 LUN 或存储类型后直接重试，"
+                                "无需重新连接")
+                     .arg(label, error));
+        } else {
+            releaseFailedSession();
+            fail(QStringLiteral("%1：%2 —— DA 会话已失效，请重新连接并引导 DA")
+                     .arg(label, error));
+        }
+        return;
+    }
+
+    emit logLine(QStringLiteral("success"),
+                 QStringLiteral("%1：已读取分区表 %2 字节（LUN %3）")
+                     .arg(label).arg(humanBytes(static_cast<quint64>(data.size()))).arg(lun));
+    // sectorSize 只透传给 UI 用（GptParser 要它算 entryLba × sector），这里不校验。
+    emit gptRead(true, lun, sectorSize, data, QString());
+}
+
+void MtkWorker::shutdownDevice()
+{
+    resetCancel();
+    // xflash() 在 DA 引导失败/会话刚释放时可能为空 —— 与 m_daReady 一起双重把门。
+    if (!m_session || !m_session->xflash() || !m_daReady) {
+        emit logLine(QStringLiteral("warning"),
+                     QStringLiteral("尚未连接设备，无法发送重启命令"));
+        return;
+    }
+    QString error;
+    if (!m_session->xflash()->shutdown(&error)) {
+        emit logLine(QStringLiteral("error"), QStringLiteral("重启失败：%1").arg(error));
+        return;
+    }
+    // 设备收到 SHUTDOWN 后会自己断电重启，随后从 PID 0x2001 消失。
+    // 🔴 这里**不** delete m_session（也没把 m_daReady 置 false）：
+    //    ① 会话对象的销毁统一由 closeSession / 析构负责，这里删了会让 UI 侧的
+    //       BlockingQueued closeSession 走进已释放的对象；
+    //    ② 但注意 isUsable() 在 SHUTDOWN 成功后**仍是 true**（它不是"设备还在"
+    //       的探针），所以本对象不能靠 ensureReady() 自己发现设备已走 ——
+    //       重新接线必须走 openAndBoot()（它会先 delete 旧会话再重建）。
+    emit logLine(QStringLiteral("success"), QStringLiteral("已发送重启命令，设备将回到系统"));
 }
 
 } // namespace kc::mtk

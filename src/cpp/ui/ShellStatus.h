@@ -1,7 +1,7 @@
 #pragma once
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  ShellStatus — 外壳状态栏读数中枢（移植自 tests/src/KunClient.App/Services/ShellStatus.cs）。
+//  ShellStatus — 外壳状态栏读数中枢（移植自 v1.x C# 客户端 ShellStatus.cs）。
 //
 //  线程模型：worker 线程直接调静态 setter（内部加锁写状态 + emit changed()），
 //  changed() 跨线程连到 MainShell 时自动走 QueuedConnection，槽里再读 snapshot()。

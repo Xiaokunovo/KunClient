@@ -56,10 +56,15 @@ QColor tintToward(const QColor& c, const QColor& bg, qreal amount)
 const TokenEntry kDarkTokens[] = {
     {ColorToken::Bg,              "Theme.Bg",              0xFF17191C},
     {ColorToken::BgTint,          "Theme.BgTint",          0xB017191C},
-    {ColorToken::Surface,         "Theme.Surface",         0x9E1E2126},
-    {ColorToken::SurfaceAlt,      "Theme.SurfaceAlt",      0xA623262C},
-    {ColorToken::SurfaceElevated, "Theme.SurfaceElevated", 0xA6262A30},
-    {ColorToken::CardBg,          "Theme.CardBg",          0x9E1E2126},
+    // 🔴 2026-11-01：CardBg / Surface 基色 alpha 从 0x9E(62%) 提到 0xFF。
+    //    基色带 alpha 会让「卡片不透明度」滑条失效（拉到 100% 也只有 62%），
+    //    深色卡片因此永远是半透灰，亮壁纸透上来把正文压成低对比。
+    //    改不透明后滑条 0↔100 才是真 0↔100，默认 86% 就是 86%。
+    //    SurfaceAlt 保留一点 alpha（它是 chrome 层的次级面，本就该透）。
+    {ColorToken::Surface,         "Theme.Surface",         0xFFFFFFFF},
+    {ColorToken::SurfaceAlt,      "Theme.SurfaceAlt",      0xE623262C},
+    {ColorToken::SurfaceElevated, "Theme.SurfaceElevated", 0xFFFFFFFF},
+    {ColorToken::CardBg,          "Theme.CardBg",          0xFFFFFFFF},
     {ColorToken::CardBorder,      "Theme.CardBorder",      0xFF3A3F47},
     {ColorToken::Text,            "Theme.TextPrimary",     0xFFE6E8EB},
     {ColorToken::TextMuted,       "Theme.TextSecondary",   0xFFA8AEB8},
@@ -95,7 +100,9 @@ const TokenEntry kDarkTokens[] = {
     {ColorToken::LogSuccess,      "Theme.LogSuccess",      0xFF46B87A},
     {ColorToken::LogWarning,      "Theme.LogWarning",      0xFFD8A23F},
     {ColorToken::LogError,        "Theme.LogError",        0xFFE86A5C},
-    {ColorToken::ProgTrack,       "Theme.ProgTrack",       0xFF262B33},
+    // 深色侧的轨道同样看不见（#262B33 压在 #20242C 卡上 1.09:1）。
+    // 取 #434C5C → 1.8:1：比浅色那档略重一档，因为深色下低对比更难分辨。
+    {ColorToken::ProgTrack,       "Theme.ProgTrack",       0xFF434C5C},
     {ColorToken::ProgressText,    "Theme.ProgressText",    0xFFFFFFFF},
     {ColorToken::PanelHeadBg,     "Theme.PanelHeadBg",     0xBF20242B},
     {ColorToken::GridLine,        "Theme.GridLine",        0xFF2C3239},
@@ -117,14 +124,25 @@ const TokenEntry kDarkTokens[] = {
 const TokenEntry kLightTokens[] = {
     {ColorToken::Bg,              "Theme.Bg",              0xFFFAFBFF},
     {ColorToken::BgTint,          "Theme.BgTint",          0xA0FAFBFF},
-    {ColorToken::Surface,         "Theme.Surface",         0x94FFFFFF},
-    {ColorToken::SurfaceAlt,      "Theme.SurfaceAlt",      0x7AF4F7FE},
-    {ColorToken::SurfaceElevated, "Theme.SurfaceElevated", 0x9EFFFFFF},
-    {ColorToken::CardBg,          "Theme.CardBg",          0x94FFFFFF},
+    // 🔴 2026-11-01 可读性修复（两处，都是「内容层不该透」）：
+    //
+    // ① CardBg / Surface 基色 alpha 提到 0xFF。
+    //    基色带 alpha 会让「卡片不透明度」滑条**语义失效**：原来基色 0x94(148)，
+    //    滑条拉到 100% 时合成 alpha 也只有 148/255 = 58%，卡片永远是半透的灰纱，
+    //    暗色壁纸直接透到正文后面 —— 实测浅色卡片压出 #C0C0C8 的灰块，
+    //    TextMuted 只剩 3.55:1、TextFaint 只剩 1.50:1，整页小字发虚。
+    //    基色改成不透明后，滑条 0%↔100% 才是真 0%↔100%，默认 86% 就是 86%。
+    //
+    // ② TextFaint 原 #939EAB 本身就是不达标值（纯白底也只有 2.72:1，不是玻璃的锅）。
+    //    收到 #5F6B79：压在 86% 合成底上 4.86:1、纯白底 5.35:1，两级都过 AA。
+    {ColorToken::Surface,         "Theme.Surface",         0xFFFFFFFF},
+    {ColorToken::SurfaceAlt,      "Theme.SurfaceAlt",      0xF2F4F7FE},
+    {ColorToken::SurfaceElevated, "Theme.SurfaceElevated", 0xFFFFFFFF},
+    {ColorToken::CardBg,          "Theme.CardBg",          0xFFFFFFFF},
     {ColorToken::CardBorder,      "Theme.CardBorder",      0xFFD5DEEB},
     {ColorToken::Text,            "Theme.TextPrimary",     0xFF1F2329},
     {ColorToken::TextMuted,       "Theme.TextSecondary",   0xFF55606C},
-    {ColorToken::TextFaint,       "Theme.TextTertiary",    0xFF939EAB},
+    {ColorToken::TextFaint,       "Theme.TextTertiary",    0xFF5F6B79},
     {ColorToken::Border,          "Theme.Border",          0xFFD5DEEB},
     {ColorToken::BorderSubtle,    "Theme.BorderSubtle",    0xFFE4EAF4},
     {ColorToken::Accent,          "Theme.Accent",          0xFF0A84FF},
@@ -167,7 +185,12 @@ const TokenEntry kLightTokens[] = {
     {ColorToken::LogSuccess,      "Theme.LogSuccess",      0xFF1E7A4C},
     {ColorToken::LogWarning,      "Theme.LogWarning",      0xFF8F5C06},
     {ColorToken::LogError,        "Theme.LogError",        0xFFD0503F},
-    {ColorToken::ProgTrack,       "Theme.ProgTrack",       0xFFEDF3FA},
+    // 🔴 2026-11-02：进度条**轨道**原来是 #EDF3FA —— 压在白色卡片上 1.12:1，
+    //    等于没有轨道。Payload / 欧加线刷 / 文件传输几页的进度条因此读成
+    //    「一串孤零零的 0.00% 数字浮在白底上」，看不出是进度条。
+    //    非文本 UI 元素的门槛是 3:1，但轨道不需要那么重：取 1.5:1（#C9D4E3），
+    //    既读得出「一条凹槽」，又不会抢走蓝色填充的注意力。
+    {ColorToken::ProgTrack,       "Theme.ProgTrack",       0xFFC9D4E3},
     {ColorToken::ProgressText,    "Theme.ProgressText",    0xFFFFFFFF},
     {ColorToken::PanelHeadBg,     "Theme.PanelHeadBg",     0xCCF4F7FE},
     {ColorToken::GridLine,        "Theme.GridLine",        0xFFE9EFF7},
@@ -337,6 +360,18 @@ void ThemeManager::apply(QApplication& app) {
     //    淡到看不清等于没写。提到 4.8:1 左右，仍是提示层级但读得清。
     pal.setColor(QPalette::PlaceholderText, m_dark ? QColor(0x8E, 0x9A, 0xA8)
                                                    : QColor(0x5F, 0x6B, 0x7A));
+    // 🔴 2026-11-02：超链接颜色也必须按主题写。
+    //    About 页「官网: https://kunawa.cn」是一个 QLabel 富文本 <a>，
+    //    QSS 里没有、也不该有它的规则 —— 富文本链接吃的是 **QPalette::Link**。
+    //    Qt 默认值是写死的深蓝 #0000BE 一档（实测渲染成 rgb(0,62,146)）：
+    //      · 浅色主题：压在卡片白底上 9.98:1，没问题（所以一直没人发现）；
+    //      · 深色主题：压在 #313641 卡片上 **1.22:1** —— 整条链接等于隐形。
+    //    深色下改用 AccentText2（#8EC8FF，6.9:1），浅色下改用 AccentText2
+    //    （#0A6BD6，5.4:1），与 QSS 里 #quickLink 的取色口径一致。
+    pal.setColor(QPalette::Link, m_dark ? QColor(0x8E, 0xC8, 0xFF)
+                                        : QColor(0x0A, 0x6B, 0xD6));
+    pal.setColor(QPalette::LinkVisited, m_dark ? QColor(0xB4, 0xA6, 0xFF)
+                                               : QColor(0x6A, 0x3F, 0xC4));
     app.setPalette(pal);
     // 加载失败时保留既有样式，绝不抛。
 }
@@ -363,7 +398,22 @@ QString ThemeManager::expandGlassAlpha(const QString& qss) const
     const int panelBase = qMax(1, color(ColorToken::SurfaceAlt).alpha());
 
     QString out = qss;
-    const int pageA = qRound((1.0 - uiTransparency) * 255.0);
+    // 🔴 2026-11-01：页面底不再是「0 ~ 255 纯线性」。
+    //
+    // 原来 pageA = (1-uiTransparency)*255，默认 uiTransparency=1.0 → pageA=0，
+    // 页面底**完全透明**。后果不是「能看见壁纸」，而是**内容层彻底失去层次**：
+    // 实测浅色卡片实底 #F0F0F4 与页底 #DCDCE0 只差 1.20:1、深色 1.18:1 ——
+    // 一屏卡片全靠 1px 描边找边界，扫读时像一张糊在一起的纸。
+    // （这正是 DESIGN.md 里写的「chrome 玻璃 / content 承载面」两层没落地。）
+    //
+    // 现在页面底给一个**可读性下限** kPageFloor：滑条拉满时仍保留这一层底，
+    // 往 0 拉时在它之上继续加厚到完全不透明。两头都成立：
+    //   · 拉满 = 壁纸还能透出约 20%（看得出是动态背景）；
+    //   · 拉到底 = 页面完全不透明（想要实底也行）。
+    // 配合 QSS 里页底换成**冷灰蓝**（#DFE6F2 一档，比卡片暗），卡片浮在页底之上，
+    // 卡片/页底差 1.39:1 —— 这是「分层」而不是「描边找边界」。
+    constexpr int kPageFloor = 205;   // ≈80% 不透明
+    const int pageA = qRound(kPageFloor + (255 - kPageFloor) * (1.0 - uiTransparency));
     const int cardA = qRound(cardOpacity * cardBase);
 
     out.replace(QLatin1String(kAlphaPage), QString::number(pageA));
@@ -375,8 +425,9 @@ QString ThemeManager::expandGlassAlpha(const QString& qss) const
     // 拉到 0 时整张卡片彻底消失（不是留下一条灰边）。
     out.replace(QLatin1String(kAlphaCardHi), QString::number(qBound(0, qRound(cardA * 1.18), 255)));
     out.replace(QLatin1String(kAlphaCardLo), QString::number(qBound(0, qRound(cardA * 0.82), 255)));
-    out.replace(QLatin1String(kAlphaPageHi), QString::number(qBound(0, qRound(pageA * 1.06), 255)));
-    out.replace(QLatin1String(kAlphaPageLo), QString::number(qBound(0, qRound(pageA * 0.94), 255)));
+    // 页面渐变两端的摆幅收窄到 ±4%：页面底是「一整块面」，端点差太多会读成两条横带。
+    out.replace(QLatin1String(kAlphaPageHi), QString::number(qBound(0, qRound(pageA * 1.04), 255)));
+    out.replace(QLatin1String(kAlphaPageLo), QString::number(qBound(0, qRound(pageA * 0.96), 255)));
     return out;
 }
 

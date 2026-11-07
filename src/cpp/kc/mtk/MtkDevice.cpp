@@ -6,6 +6,14 @@
 #include <setupapi.h>
 #include <cfgmgr32.h>
 
+#ifndef KC_MTK_USB
+#define KC_MTK_USB 0
+#endif
+
+#if KC_MTK_USB
+#include <libusb.h>
+#endif
+
 namespace kc::mtk {
 namespace {
 
@@ -69,6 +77,32 @@ DeviceStage stageFromPid(uint16_t pid)
     default:            return DeviceStage::Disconnected;
     }
 }
+
+#if KC_MTK_USB
+/// BROM 阶段的 PID 集合（0x0003 + isBromPid() 里的那几个变体）都算 Brom。
+/// 只在 LibUsb 枚举里用（SetupAPI 那条维持原口径不变，避免行为漂移）。
+DeviceStage stageFromPidExtended(uint16_t pid)
+{
+    if (isBromPid(pid)) return DeviceStage::Brom;
+    return stageFromPid(pid);
+}
+
+/// 与 UsbTransport 内部的 foldPortPath 同口径（每级端口号 4 bit）。
+/// 两处各算一遍是为了不让 MtkDevice 依赖 UsbTransport 的实现细节 ——
+/// 但**必须**同口径，否则枚举到的地址拿去过 open() 会对不上。
+int foldPortPathLibusb(libusb_device* dev)
+{
+    uint8_t ports[8] = {};
+    const int depth = libusb_get_port_numbers(dev, ports, static_cast<int>(sizeof(ports)));
+    if (depth <= 0) return libusb_get_port_number(dev) & 0x0F;
+    int path = 0;
+    const int use = depth > 7 ? 7 : depth;
+    for (int i = 0; i < use; ++i) {
+        path = (path << 4) | (ports[i] > 15 ? 15 : ports[i]);
+    }
+    return path;
+}
+#endif
 
 } // namespace
 
@@ -137,24 +171,137 @@ bool findMtkDevice(DeviceStage atLeast, MtkUsbDevice* out)
 {
     const QVector<MtkUsbDevice> devices = scanMtkDevices();
 
+    // 🔴 atLeast == Disconnected 是"随便给我一个能连的设备"的意思，但"能连"在本
+    //    模块里只有一个含义：**设备还能做 BROM 握手**。它不等于"阶段最高的那个"。
+    //    旧实现直接套用 `stage >= atLeast`（Disconnected 的数值是 0）→ 过滤形同
+    //    虚设，一台已经跑在 DA（PID 0x2001）上的设备会被选中，然后拿去做 BROM
+    //    握手 —— 必失败。这就是"不拔线点第二次连接设备就再也连不上"的根因：
+    //    上一次连接已经把设备引导进 DA，UI 重新扫描时又把那台 DA 设备挑了出来。
+    //    因此这个特殊口径下只认 BROM 侧设备（BROM / Preloader），显式跳过 Da。
+    //    真正的 atLeast（Preloader / Da）语义不变，仍是"阶段 >= atLeast"。
+    const bool wantBromSide = (atLeast == DeviceStage::Disconnected);
+
+    // BROM 侧优先级：BROM > Preloader。这和 enum 的数值序**相反**（Preloader 的
+    // 数值更大）—— 因为 Preloader（0x2000）说明设备里已经驻留了下载代理，
+    // BROM 握手同样接不上它；同时看到两者时，敢用的只有还停在 BROM 的那台。
+    auto bromSideRank = [](DeviceStage stage) {
+        switch (stage) {
+        case DeviceStage::Brom:      return 2;
+        case DeviceStage::Preloader: return 1;
+        default:                     return 0; // Da / Disconnected：BROM 侧不认
+        }
+    };
+
     const MtkUsbDevice* best = nullptr;
     for (const MtkUsbDevice& device : devices) {
-        if (atLeast != DeviceStage::Disconnected
-            && static_cast<int>(device.stage) < static_cast<int>(atLeast)) {
+        if (wantBromSide) {
+            if (bromSideRank(device.stage) == 0) continue;
+        } else if (static_cast<int>(device.stage) < static_cast<int>(atLeast)) {
             continue;
         }
         if (!best) {
             best = &device;
             continue;
         }
-        // 优先：有 COM 口 > 阶段更高
+        // 优先：有 COM 口 > 阶段更高（BROM 侧口径下是 BROM 高于 Preloader）
         const bool hasPort = !device.comPort.isEmpty();
         const bool bestHasPort = !best->comPort.isEmpty();
         if (hasPort != bestHasPort) {
             if (hasPort) best = &device;
             continue;
         }
-        if (static_cast<int>(device.stage) > static_cast<int>(best->stage)) best = &device;
+        const int rank = wantBromSide ? bromSideRank(device.stage)
+                                      : static_cast<int>(device.stage);
+        const int bestRank = wantBromSide ? bromSideRank(best->stage)
+                                          : static_cast<int>(best->stage);
+        if (rank > bestRank) best = &device;
+    }
+
+    if (!best) return false;
+    if (out) *out = *best;
+    return true;
+}
+
+// ── LibUsb 侧枚举（并列链路，不替代上面那条）────────────────────────────────
+
+QVector<MtkUsbTarget> scanMtkUsbTargets()
+{
+    QVector<MtkUsbTarget> result;
+#if !KC_MTK_USB
+    // 本构建没编 libusb：明确返回空。调用方按"USB 不可用"回退串口，这是正常路径。
+    return result;
+#else
+    // 自己 init 一个临时上下文：暴露给 libusb 的设备列表是"当前系统状态"，
+    // 不复用 UsbTransport 的共享上下文，避免枚举期间把正在用设备的上下文 exit 掉。
+    libusb_context* ctx = nullptr;
+    if (libusb_init(&ctx) != 0 || !ctx) return result;
+
+    libusb_device** list = nullptr;
+    const ssize_t count = libusb_get_device_list(ctx, &list);
+    if (count > 0 && list) {
+        for (ssize_t i = 0; i < count; ++i) {
+            libusb_device_descriptor desc{};
+            if (libusb_get_device_descriptor(list[i], &desc) != 0) continue;
+            if (desc.idVendor != kVidMtk) continue;
+
+            // 🔴 只认上面那三种 PID（+ BROM 变体）。0x0E8D 底下还有一堆
+            //    网卡/蓝牙/串口器件，不加过滤会把它们全当刷机口。
+            const DeviceStage stage = stageFromPidExtended(desc.idProduct);
+            if (stage == DeviceStage::Disconnected) continue;
+
+            MtkUsbTarget target;
+            target.stage = stage;
+            target.vid = desc.idVendor;
+            target.pid = desc.idProduct;
+            target.busNumber = static_cast<int>(libusb_get_bus_number(list[i]));
+            target.portPath = foldPortPathLibusb(list[i]);
+            target.topoLabel = QStringLiteral("BUS %1 端口 %2")
+                                   .arg(target.busNumber)
+                                   .arg(target.portPath);
+            result.append(target);
+        }
+    }
+    libusb_free_device_list(list, 1);
+    libusb_exit(ctx);
+    return result;
+#endif
+}
+
+bool findMtkUsbTarget(DeviceStage atLeast, MtkUsbTarget* out)
+{
+    const QVector<MtkUsbTarget> targets = scanMtkUsbTargets();
+    if (targets.isEmpty()) return false;
+
+    // 挑选口径与 findMtkDevice() 逐条对齐（那边有完整的缺陷背景说明）：
+    //   · Disconnected → "BROM 侧可用"，只在 Brom/Preloader 里挑，显式跳过 Da；
+    //   · 其它 atLeast → 阶段 >= atLeast。
+    // 🔴 两条链路给出**不同**的答案会让"回退"变成掷骰子，所以口径必须一致。
+    const bool wantBromSide = (atLeast == DeviceStage::Disconnected);
+    auto bromSideRank = [](DeviceStage stage) {
+        switch (stage) {
+        case DeviceStage::Brom:      return 2;
+        case DeviceStage::Preloader: return 1;
+        default:                     return 0;
+        }
+    };
+
+    const MtkUsbTarget* best = nullptr;
+    for (const MtkUsbTarget& target : targets) {
+        if (wantBromSide) {
+            if (bromSideRank(target.stage) == 0) continue;
+        } else if (static_cast<int>(target.stage) < static_cast<int>(atLeast)) {
+            continue;
+        }
+        if (!best) {
+            best = &target;
+            continue;
+        }
+        // USB 侧没有"有没有 COM 口"这个维度可依，只按阶段优先级。
+        const int rank = wantBromSide ? bromSideRank(target.stage)
+                                      : static_cast<int>(target.stage);
+        const int bestRank = wantBromSide ? bromSideRank(best->stage)
+                                          : static_cast<int>(best->stage);
+        if (rank > bestRank) best = &target;
     }
 
     if (!best) return false;

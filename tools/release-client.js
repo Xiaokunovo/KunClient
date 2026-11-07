@@ -65,11 +65,23 @@ const force = !has('--no-force');
 const usePacked = has('--packed');
 const payloadArg = val('--payload');
 const suffix = val('--suffix');
+// --setup：用「安装包」作为分发载体，不再上传 47MB 的 .7z。
+//
+// 为什么加这个：以前每轮发版都要传 8.5MB exe + 47MB 7z，7z 那段是纯等待；
+// 用户还得手动下 7 个分卷解压。改成安装包后：
+//   · 线上多一个 KunClient-Setup-<ver>.exe，用户双击即装；
+//   · 不再上传 .7z（省掉 47MB/轮的传输）；
+//   · 主 exe 仍上传 —— 自动更新走它，老用户无需重装。
+// ⚠️ 安装包缺失时**硬失败**，绝不静默退回传 7z：那会让「这轮到底发没发安装包」
+//    变成靠猜，而用户下到的可能是上一轮的东西。
+const useSetup = has('--setup');
+const setupArg = val('--setup-path');
 
 const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 
 function checkArgs() {
   if (has('--payload') && !payloadArg) throw new Error('--payload 后面必须跟一个文件路径');
+  if (has('--setup-path') && !setupArg) throw new Error('--setup-path 后面必须跟一个文件路径');
   if (has('--suffix') && !suffix) throw new Error('--suffix 后面必须跟一个后缀（如 min）');
   // `--suffix --packed` 这种把开关当值的情况：val() 会原样把 `--packed` 当后缀，
   // 而 `--packed` 恰好能过下面的字符校验 ⇒ 必须单独拦。
@@ -119,6 +131,31 @@ function run(conn, cmd) {
 
 function put(sftp, local, remote) {
   return new Promise((resolve, reject) => sftp.fastPut(local, remote, (e) => (e ? reject(e) : resolve())));
+}
+
+/**
+ * 给更新包签名（ECDSA P-256），产出 `<远端文件名>.sig.json`。
+ *
+ * 🔴 为什么发版必须做：服务端 /api/v2/app/version 从 `assets/<file>.sig.json`
+ *    读 sha256 + sig 下发给客户端；文件不存在时两个字段为空，客户端
+ *    UpdateService 是 **fail-closed** 的 —— 直接拒绝自动更新，用户只会看到
+ *    「服务器未提供校验信息，无法安全地自动更新」（2026-11-01 实测事故）。
+ *    签名明文必须与客户端逐字一致：`version\nfile\nsha256`，file 用**远端文件名**。
+ */
+function signPackageToDist(localExe, remoteExeName, ver) {
+  const crypto = require('crypto');
+  const keyPath = path.join(ROOT, '.keys', 'update-private.pem');
+  if (!fs.existsSync(keyPath)) {
+    throw new Error(`缺少更新签名私钥 ${keyPath}（构建机必备，丢了就签不出可校验的新版本）`);
+  }
+  const priv = crypto.createPrivateKey(fs.readFileSync(keyPath, 'utf8'));
+  const sha256 = crypto.createHash('sha256').update(fs.readFileSync(localExe)).digest('hex');
+  const payload = `${ver}\n${remoteExeName}\n${sha256}`;
+  const sig = crypto.sign('sha256', Buffer.from(payload, 'utf8'), priv).toString('base64');
+  const manifest = { version: ver, file: remoteExeName, sha256, sig, signedAt: new Date().toISOString() };
+  const outPath = path.join(DIST, `${remoteExeName}.sig.json`);
+  fs.writeFileSync(outPath, JSON.stringify(manifest, null, 2), 'utf8');
+  return { manifest, outPath };
 }
 
 function get(url) {
@@ -197,9 +234,22 @@ function resolvePayload(ver) {
   const exeBytes = fs.existsSync(exePath) ? fs.statSync(exePath).size : 0;
   const zipBytes = fs.existsSync(zipPath) ? fs.statSync(zipPath).size : 0;
 
+  // 安装包：远端固定名 KunClient-Setup-<ver>.exe。
+  // --setup-path 可显式指定（比如手工构建的产物），否则按 dist-static 的约定名找。
+  const setupName = `KunClient-Setup-${ver}.exe`;
+  const setupPath = setupArg
+    ? path.resolve(setupArg)
+    : path.join(SRC, 'dist-static', setupName);
+  const setupBytes = fs.existsSync(setupPath) ? fs.statSync(setupPath).size : 0;
+
   console.log(`版本号（kc/version.h）：${ver}`);
   console.log(`主包来源（${p.label}）：${p.localExeName} ${exeBytes ? `✓ ${mb(exeBytes)}` : '✗ 缺失'}`);
-  console.log(`7z 来源：${p.localZipName} ${zipBytes ? `✓ ${mb(zipBytes)}` : '✗ 缺失'}`);
+  if (useSetup) {
+    console.log(`安装包：${setupName} ${setupBytes ? `✓ ${mb(setupBytes)}` : '✗ 缺失'}`);
+    console.log(`分发方式：安装包（跳过 .7z，省 ${mb(zipBytes || 0)}/轮传输）`);
+  } else {
+    console.log(`7z 来源：${p.localZipName} ${zipBytes ? `✓ ${mb(zipBytes)}` : '✗ 缺失'}`);
+  }
   console.log(`远端文件名：${REMOTE}/assets/${exeName}（固定，不随来源变化）`);
   if (exeBytes) {
     console.log(`预计线上体积变化：${mb(exeBytes)}（下载体积以此为准，7z 另算）`);
@@ -226,10 +276,15 @@ function resolvePayload(ver) {
       `先跑 src/cpp/build-static.sh --7z${suffix ? ` --suffix ${suffix}` : ''}，或加 --build；` +
       `确认参数写对了，别退回默认大包`);
   }
-  // 7z 与 exe 必须同轮：默认模式下沿用旧行为（缺了就跳过上传），显式选包模式下缺 7z 视为错误，
-  // 否则线上会留着上一轮的 .7z，用户下到的 7z 与 exe 不是同一版。
+  // --setup 模式：安装包缺失同样硬失败 —— 否则这一轮等于「说了发安装包但其实没发」，
+  // 用户点官网下载只会拿到上一轮的旧安装包。
+  if (useSetup && !setupBytes) {
+    throw new Error(`--setup 模式但找不到安装包 ${setupPath}。` +
+      `先构建安装器（见 src/cpp/installer/），或用 --setup-path 指定产物`);
+  }
+  // 非 --setup 模式才要求 7z。
   const explicitPick = Boolean(payloadArg || usePacked || suffix);
-  if (explicitPick && !fs.existsSync(zipPath)) {
+  if (!useSetup && explicitPick && !fs.existsSync(zipPath)) {
     throw new Error(`找不到配套 7z ${zipPath}。zipUrl 由 exe 地址派生，7z 与 exe 必须同轮构建；` +
       `先跑 build-static.sh --7z${suffix ? ` --suffix ${suffix}` : ''}`);
   }
@@ -237,12 +292,16 @@ function resolvePayload(ver) {
   if (dryRun) {
     console.log('\n[dry-run] 将执行：');
     console.log(`  1. 上传 ${p.localExeName}（${mb(exeBytes)}） → ${REMOTE}/assets/${exeName}`);
-    if (fs.existsSync(zipPath)) {
+    if (useSetup) {
+      console.log(`  2. 上传 ${setupName}（${mb(setupBytes)}） → ${REMOTE}/assets/${setupName}`);
+      console.log(`     （跳过 ${p.localZipName}，--setup 模式不再传 .7z）`);
+    } else if (fs.existsSync(zipPath)) {
       console.log(`  2. 上传 ${p.localZipName}（${mb(zipBytes)}） → ${REMOTE}/assets/${zipName}`);
     } else {
       console.log(`  2. 跳过 7z（${p.localZipName} 不存在，线上旧 .7z 保持不动）`);
     }
-    console.log(`  3. pm2 stop ${PM2_APP} → 改 app_settings（version=${ver}, download_url=/assets/${exeName}, force_update=${force ? 1 : 0}）→ pm2 start`);
+    console.log(`  3. 签名 ${p.localExeName} → ${exeName}.sig.json（服务端据此下发 sha256/sig，缺了客户端会拒绝自动更新）`);
+    console.log(`     pm2 stop ${PM2_APP} → 改 app_settings（version=${ver}, download_url=/assets/${exeName}, force_update=${force ? 1 : 0}）→ pm2 start`);
     console.log(`  4. 验收 ${LIVE}/api/app/version（含 sizeText 体积核对）`);
     console.log('\n[dry-run] 未连接服务器、未改线上数据。');
     return;
@@ -251,10 +310,26 @@ function resolvePayload(ver) {
   const conn = await connect();
   console.log(`已连接 ${DEPLOY.username}@${DEPLOY.host}`);
 
+  // 云端更新校验：先给主包签名（即使 --skip-upload 也要生成，便于人工核对/补传）
+  const signed = signPackageToDist(exePath, exeName, ver);
+  console.log(`签名 ${p.localExeName} → assets/${exeName}.sig.json（sha256 ${signed.manifest.sha256.slice(0, 12)}…）`);
+
   if (!skipUpload) {
     const sftp = await new Promise((res, rej) => conn.sftp((e, s) => (e ? rej(e) : res(s))));
-    // 本地来源名 → 远端固定名：只换内容，不换名字（downloadUrl / zipUrl 派生都靠它）
-    for (const [localFile, remoteName] of [[exePath, exeName], [zipPath, zipName]]) {
+    // --setup 模式：主 exe + 安装包 + 签名；**不上传 47MB 的 .7z**。
+    // 非 --setup 模式保持原行为（兼容旧流程）。
+    const uploads = useSetup
+      ? [
+          [exePath, exeName],
+          [setupPath, setupName],
+          [signed.outPath, `${exeName}.sig.json`],
+        ]
+      : [
+          [exePath, exeName],
+          [zipPath, zipName],
+          [signed.outPath, `${exeName}.sig.json`],
+        ];
+    for (const [localFile, remoteName] of uploads) {
       if (!fs.existsSync(localFile)) { console.log(`跳过（不存在）：${path.basename(localFile)}`); continue; }
       await put(sftp, localFile, `${REMOTE}/assets/${remoteName}`);
       await run(conn, `chown www:www ${REMOTE}/assets/${remoteName}`);
@@ -323,9 +398,39 @@ const [dbPath, jsonPath] = process.argv.slice(2);
   if (v.version !== ver) throw new Error(`版本号没生效（线上 ${v.version} ≠ ${ver}）`);
   if (v.downloadUrl && !v.downloadUrl.endsWith(exeName)) throw new Error(`downloadUrl 不是新包：${v.downloadUrl}`);
 
+  // 🔴 云端更新的必要条件：服务端必须从 .sig.json 读出并下发 sha256 + sig。
+  //    缺了它们 2.0.7+ 客户端会 fail-closed、拒绝自动更新（2026-11-01 事故）。
+  if (!v.sha256 || !v.sig) {
+    throw new Error('线上没有下发 sha256/sig（assets/<exe>.sig.json 未上传或被读不到）——' +
+      '客户端会拒绝自动更新，必须修复后再算发版成功');
+  }
+  if (!skipUpload) {
+    // 正常发版：线上必须等于**本次**刚签名的那一份。
+    if (v.sha256 !== signed.manifest.sha256 || v.sig !== signed.manifest.sig) {
+      throw new Error(`线上校验数据与本次签名不一致：sha256=${v.sha256} / sig=${String(v.sig).slice(0, 12)}…`);
+    }
+    console.log(`      校验数据 OK（sha256=${v.sha256.slice(0, 12)}…，sig 已下发）`);
+  } else {
+    // 🔴 --skip-upload（只改库 / 只验收）时**不能**拿本地签名去比。
+    //    `signPackageToDist()` 每次都按本地 exe 重新签一份，而线上那份是**上一轮**
+    //    按当时上传的包签的。只要本地留的不是同一个文件（典型：本地是未加壳大包、
+    //    线上是 `--packed` 传的 UPX 包），两者必然不等 —— 报
+    //    「线上校验数据与本次签名不一致」，但线上数据其实完全正确。
+    //    2026-11-03 发 2.2.0 就被这条误判了两次（线上 sha256 与线上 exe 完全匹配，
+    //    已用客户端自己的 UpdateVerifier 验过 hashOk=1 sigOk=1）。
+    //    这条分支只做自洽性展示，真正的「包与签名是否配对」由下面按体积核对兜底。
+    console.log(`      校验数据（--skip-upload：按线上现存的 sig.json 验收，不与本地重签比对）`);
+    console.log(`        sha256=${v.sha256.slice(0, 12)}…  sig 已下发`);
+  }
+
   // 🔴 体积核对：sizeText 是服务端对 /assets 上那个文件 stat 出来的，等于「用户实际下载的体积」。
   //    这条断言就是防止「又传成 42MB 未加壳包」——本地发的是哪个包，线上就该是多大。
-  if (v.sizeText) {
+  //    ⚠️ --skip-upload 时**没有**本次上传，线上的包是上一轮传的，本地 exeBytes
+  //       可能根本不是同一个文件（例如本地留着未加壳大包）。这条核对只在真上传时有效，
+  //       否则会拿 27.4MB 去比线上 8.4MB 然后误报发版失败。
+  if (v.sizeText && skipUpload) {
+    console.log(`      线上体积 ${v.sizeText}（--skip-upload：未上传，按线上现值展示，不做本地比对）`);
+  } else if (v.sizeText) {
     const localMb = exeBytes / 1024 / 1024;
     const got = parseFloat(String(v.sizeText));
     console.log(`      本地主包 ${exeBytes} B（${mb(exeBytes)}） → 线上 sizeText ${v.sizeText}`);

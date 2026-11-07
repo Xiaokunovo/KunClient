@@ -61,8 +61,15 @@ public:
     qint64 status(int timeoutMs = 5000);
 
     /// send_param：每个 param 单独一个包头，数据按 0x200 分块写；末尾读一次状态。
-    bool sendParam(const QVector<QByteArray>& params);
-    bool sendParam(const QByteArray& param) { return sendParam(QVector<QByteArray>{ param }); }
+    /// 发送参数并读回 DA 的 status。
+    /// @param cleanlyRejected 可选出参：失败时若为 true，表示 DA **完整地回了
+    ///        一个非 0 status 再拒绝**（帧边界完好，会话可继续用）；
+    ///        为 false 则表示写失败/取消这类会失步的失败。
+    bool sendParam(const QVector<QByteArray>& params, bool* cleanlyRejected = nullptr);
+    bool sendParam(const QByteArray& param, bool* cleanlyRejected = nullptr)
+    {
+        return sendParam(QVector<QByteArray>{ param }, cleanlyRejected);
+    }
 
     bool sendData(const QByteArray& data);
     bool ack();
@@ -87,6 +94,12 @@ public:
     bool setResetKey(uint32_t key, QString* error);
     bool slaEnabledStatus(bool* enabled, QString* error);
     bool getChipId(uint16_t* hwCode, uint16_t* hwSubCode, uint16_t* hwVersion, QString* error);
+
+    /// 探测设备的存储类型：先问 UFS，再问 eMMC。只发查询命令，不做任何读写，
+    /// **不触碰 StorageTransfer**（失败也不会把 m_usable 置 false）——
+    /// 探测失败只表示"问不出来"，调用方应退回调用者给的提示值。
+    /// 两个都问不出来时返回 false（*out 不变）。
+    bool probeStorageType(StorageType* out, QString* error = nullptr);
 
     // ── 存储操作 ────────────────────────────────────────────────────────
     bool sendEmi(const QByteArray& emi, QString* error);
@@ -128,5 +141,26 @@ private:
     uint32_t m_writePacket = 0x400;
     uint32_t m_readPacket = kXflashMaxPacketFallback;
 };
+
+// ── 读分区表的存储类型判定（探测 → 试读反证 → 交还用户）────────────────────
+/// 判定「读分区表该用哪个存储类型」。四种情形，按顺序：
+///   ① requested 不是 None（UI 下拉框给了明确值）→ 直接用它，**不发任何探测命令**，
+///      也不让探测结果覆盖用户的选择；
+///   ② requested == None 且 DA 能回答 GET_UFS_INFO / GET_EMMC_INFO → 用探测值；
+///   ③ 探测不出来 → **试读反证**：先用 UFS 的 USER parttype 读 512 字节 LBA0，
+///      被拒再换 eMMC 的。UFS 的 USER parttype=3、eMMC 的是 8，猜错时 DA 会
+///      干净地拒绝 READ_DATA —— 而「干净拒绝」**不再毒化会话**
+///      （见 readToDevice 里 cleanReject 的说明），所以第二次尝试仍然发得出去；
+///   ④ 两次试读都失败 → 返回 false，error 给可操作指示（去「存储」手动选后重试）。
+///
+/// error 只在**失败**时写入，成功时一律为空（成功的那一方日志里已有存储名）。
+/// 失败时 *out 不被改写。
+bool resolveReadStorage(XflashSession* xflash, StorageType requested,
+                        StorageType* out, QString* error);
+
+/// 试读反证：先试 UFS 再试 eMMC，用一个 512 字节的 LBA0 读来判定存储类型。
+/// 成功返回 true 并写 *out；两次都失败返回 false（*out 不改写）。
+/// 🔴 前提：`readToDevice` 在「DA 干净拒绝」时不毒化会话 —— 否则第二次尝试无效。
+bool detectStorageByRead(XflashSession* xflash, StorageType* out, QString* error);
 
 } // namespace kc::mtk

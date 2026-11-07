@@ -548,8 +548,17 @@ bool FirehoseClient::transact(const QString& xml, FirehoseResponse* response,
 {
     const QByteArray request = xml.toUtf8();
     if (m_log) m_log(QStringLiteral("发送 Firehose 命令：%1").arg(xml.section(QLatin1Char('<'), 3, 3).section(QLatin1Char(' '), 0, 0)));
-    if (!m_transport.writeAll(request, timeoutMs, error)) return false;
-    return receiveResponse(response, timeoutMs, error);
+    if (!m_transport.writeAll(request, timeoutMs, error)) {
+        m_transport.clear();   // 写失败时方向可能已乱，清残留再让上层重试/报错
+        return false;
+    }
+    if (!receiveResponse(response, timeoutMs, error)) {
+        // 超时后设备可能仍会把这条命令的 ACK 迟到地发上来；不清掉的话，
+        // 下一条命令（尤其是 <read>）会把旧 ACK 当成自己的响应。
+        m_transport.clear();
+        return false;
+    }
+    return true;
 }
 
 bool FirehoseClient::checkAck(const FirehoseResponse& response, const QString& operation,
@@ -784,16 +793,36 @@ bool FirehoseClient::getStorageInfo(quint32 lun, QString* error)
 bool FirehoseClient::getStorageInfo(quint32 lun, quint64* storageBytes, QString* error)
 {
     if (storageBytes) *storageBytes = 0;
-    FirehoseResponse response;
-    const QString command = xmlEnvelope(QStringLiteral("<getstorageinfo physical_partition_number=\"%1\" />").arg(lun));
-    // 响应里的 storage_info 要能归属到「本次查询的 LUN」：标量形态
-    // （total_blocks / lun_size 单值）只有靠这个上下文才知道是谁的。
-    m_storageInfoQueryLun = static_cast<int>(lun);
-    const bool ok = transact(command, &response, 8000, error) &&
-                    checkAck(response, QStringLiteral("读取存储信息"), error);
-    m_storageInfoQueryLun = -1;
-    if (ok && storageBytes) *storageBytes = m_lunStorageBytes.value(lun, 0);
-    return ok;
+    const QString command = xmlEnvelope(
+        QStringLiteral("<getstorageinfo physical_partition_number=\"%1\" />").arg(lun));
+    // Samsung UFS 首次 getstorageinfo 要初始化 fInitialized / 打印整段 UFS 参数，
+    // 实测可能超过 8 秒（超时后设备仍会把迟到的 ACK+日志发上来）。给足 20 秒，
+    // 并且失败后清掉串口残留再重试一次 —— 不清残留的话，下一次 <read> 会把
+    // 迟到的旧 ACK 当成自己的响应（表现为「进入读取模式失败：INFO: ...UFS...」，
+    // 这正是 2026-11-01 实机反馈的故障）。
+    QString lastError;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        FirehoseResponse response;
+        // 响应里的 storage_info 要能归属到「本次查询的 LUN」：标量形态
+        // （total_blocks / lun_size 单值）只有靠这个上下文才知道是谁的。
+        m_storageInfoQueryLun = static_cast<int>(lun);
+        const bool ok = transact(command, &response, 20000, &lastError) &&
+                        checkAck(response, QStringLiteral("读取存储信息"), &lastError);
+        m_storageInfoQueryLun = -1;
+        if (ok) {
+            if (storageBytes) *storageBytes = m_lunStorageBytes.value(lun, 0);
+            return true;
+        }
+        if (attempt == 0) {
+            m_transport.clear();   // 丢掉迟到/半截的帧，避免污染下一条命令
+            if (m_log) {
+                m_log(QStringLiteral("getstorageinfo 失败（%1），已清空串口残留并重试一次")
+                          .arg(lastError));
+            }
+        }
+    }
+    if (error) *error = lastError;
+    return false;
 }
 
 bool FirehoseClient::readToDevice(QIODevice& output, quint64 startSector, quint64 sectorCount,
@@ -847,17 +876,67 @@ bool FirehoseClient::readToDevice(QIODevice& output, quint64 startSector, quint6
             "start_sector=\"%3\" physical_partition_number=\"%4\"%5 />")
             .arg(sectorSize).arg(sectorCount).arg(startSector).arg(lun).arg(attributes));
 
+        // 不用 transact()：设备可能先把「上一条命令迟到的 ACK」发过来（没有
+        // rawmode 属性）。直接当成本次 read 的失败会误报「进入读取模式失败」——
+        // 这正是 2026-11-01 实机反馈（getstorageinfo 超时后 UFS 参数才吐出来）。
+        // 这里自己发命令、逐帧收，直到看到本次 read 的 rawmode ACK / NAK。
         response = {};
         QString attemptError;
-        if (!transact(command, &response, 8000, &attemptError)) {
+        if (!m_transport.writeAll(command.toUtf8(), 8000, &attemptError)) {
             if (error) *error = attemptError;
+            m_transport.clear();
             return false;
         }
-        if (response.ack && !response.nak && response.rawMode) {
-            enteredRawMode = true;
-            break;
+        QElapsedTimer readAckClock;
+        readAckClock.start();
+        bool sawAckWithoutRawMode = false;
+        for (int frame = 0; frame < 16; ++frame) {
+            const int remaining = 10000 - static_cast<int>(readAckClock.elapsed());
+            if (remaining <= 0) {
+                if (error) {
+                    *error = sawAckWithoutRawMode
+                        ? QStringLiteral("进入读取模式失败：设备返回 ACK 但未进入 RAW 模式（%1）")
+                              .arg(lastReject)
+                        : QStringLiteral("等待读取 ACK 超时");
+                }
+                m_transport.clear();
+                return false;
+            }
+            FirehoseResponse current;
+            if (!receiveResponse(&current, remaining, &attemptError)) {
+                if (error) *error = attemptError;
+                m_transport.clear();
+                return false;
+            }
+            response.xml += current.xml;
+            response.messages += current.messages;
+            if (current.nak) {
+                response.nak = true;
+                lastReject = joinedMessages(current);
+                break;
+            }
+            if (current.ack && current.rawMode) {
+                response.ack = true;
+                response.rawMode = true;
+                enteredRawMode = true;
+                break;
+            }
+            if (current.ack) {
+                // 没有 rawmode 的 ACK：几乎只可能是上一条命令的迟到响应。
+                sawAckWithoutRawMode = true;
+                if (m_log) {
+                    m_log(QStringLiteral("收到不带 rawmode 的 ACK，疑似上一条命令迟到，继续等待本次读取 ACK…"));
+                }
+                lastReject = joinedMessages(current);
+                continue;
+            }
         }
-        lastReject = joinedMessages(response);
+        if (enteredRawMode) break;
+        if (!response.nak && sawAckWithoutRawMode) {
+            lastReject = QStringLiteral(
+                "协议失步：收到不带 rawmode 的 ACK（疑似上一条命令迟到）。"
+                "请重新连接设备后再试；若持续出现请反馈完整日志。");
+        }
         if (m_oplusVip && index + 1 < identities.size() && m_log) {
             m_log(QStringLiteral("VIP READ：当前身份未通过，继续尝试"));
         }
@@ -992,17 +1071,62 @@ bool FirehoseClient::program(QIODevice& input, quint64 inputSize, quint64 startS
             "start_sector=\"%3\" physical_partition_number=\"%4\"%5 />")
             .arg(sectorSize).arg(sectors).arg(startSector).arg(lun).arg(attributes));
 
+        // 不用 transact()：设备可能先把「上一条命令迟到的 ACK」发过来（没有
+        // rawmode 属性）。直接当成本次 read 的失败会误报「进入读取模式失败」——
+        // 这正是 2026-11-01 实机反馈（getstorageinfo 超时后 UFS 参数才吐出来）。
+        // 这里自己发命令、逐帧收，直到看到本次 read 的 rawmode ACK / NAK。
         response = {};
         QString attemptError;
-        if (!transact(command, &response, 8000, &attemptError)) {
+        if (!m_transport.writeAll(command.toUtf8(), 8000, &attemptError)) {
             if (error) *error = attemptError;
+            m_transport.clear();
             return false;
         }
-        if (response.ack && !response.nak && response.rawMode) {
-            enteredRawMode = true;
-            break;
+        QElapsedTimer readAckClock;
+        readAckClock.start();
+        bool sawAckWithoutRawMode = false;
+        for (int frame = 0; frame < 16; ++frame) {
+            const int remaining = 10000 - static_cast<int>(readAckClock.elapsed());
+            if (remaining <= 0) {
+                if (error) *error = QStringLiteral("等待写入 ACK 超时");
+                m_transport.clear();
+                return false;
+            }
+            FirehoseResponse current;
+            if (!receiveResponse(&current, remaining, &attemptError)) {
+                if (error) *error = attemptError;
+                m_transport.clear();
+                return false;
+            }
+            response.xml += current.xml;
+            response.messages += current.messages;
+            if (current.nak) {
+                response.nak = true;
+                lastReject = joinedMessages(current);
+                break;
+            }
+            if (current.ack && current.rawMode) {
+                response.ack = true;
+                response.rawMode = true;
+                enteredRawMode = true;
+                break;
+            }
+            if (current.ack) {
+                // 没有 rawmode 的 ACK：几乎只可能是上一条命令的迟到响应。
+                sawAckWithoutRawMode = true;
+                if (m_log) {
+                    m_log(QStringLiteral("收到不带 rawmode 的 ACK，疑似上一条命令迟到，继续等待本次写入 ACK…"));
+                }
+                lastReject = joinedMessages(current);
+                continue;
+            }
         }
-        lastReject = joinedMessages(response);
+        if (enteredRawMode) break;
+        if (!response.nak && sawAckWithoutRawMode) {
+            lastReject = QStringLiteral(
+                "协议失步：收到不带 rawmode 的 ACK（疑似上一条命令迟到）。"
+                "请重新连接设备后再试；若持续出现请反馈完整日志。");
+        }
         if (m_oplusVip && index + 1 < identities.size() && m_log) {
             m_log(QStringLiteral("VIP PROGRAM：当前身份未通过，继续尝试"));
         }

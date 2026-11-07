@@ -317,4 +317,10 @@ struct DaTarget {
 ///   LU2=boot2 / LU3=rpmb）；不同 DA 版本对 LU 的解释可能不同，真机需复核。
 bool regionToTarget(const QString& region, StorageType storageHint, DaTarget* out);
 
+/// 把 (存储类型, LUN 序号) 映射成 DA 目标；lun 越界返回 false。
+///   eMMC: 0=USER, 1=BOOT1, 2=BOOT2, 3=RPMB, 4..7=GP1..GP4（capacity 盘 eMMC 只有 LU0）
+///   UFS : 0=USER, 1=BOOT1, 2=BOOT2, 3=RPMB —— 与 regionToTarget 的 LU 口径一致
+/// 不支持的存储类型（None/Nand/Nor/Sdmmc 的 LUN 语义）返回 false。
+bool lunToTarget(StorageType storage, quint32 lun, DaTarget* out);
+
 } // namespace kc::mtk

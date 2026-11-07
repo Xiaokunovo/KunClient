@@ -12,6 +12,7 @@
 //    脚本产出真实包）。本文件覆盖的是**拒绝路径**与**口径**——而那才是
 //    真正会出安全问题的地方：放行了不该放行的包。
 
+#include "kc/update/ApplyScript.h"
 #include "kc/update/UpdateVerifier.h"
 #include "tests/UpdateSignatureFixture.h"
 
@@ -215,6 +216,28 @@ int main()
         tampered[0] = (tampered[0] == '9') ? '8' : '9';
         check(!verifySignatureOnly(tampered, QString::fromLatin1(KC_TEST_SIG_B64)),
               "tampered payload fails signature verification");
+    }
+
+    // ── ⑧ 更新替换脚本：路径必须是 Windows 原生分隔符 ─────────────────────
+    // 2026-11-01 线上事故：applicationFilePath() 返回 `E:/…/KunClient.exe`，
+    // cmd 内建 move/copy 不认正斜杠 → 云更新「下载+校验都成功、安装时回滚」。
+    // 这条断言把「脚本里不允许出现正斜杠 exe 路径」钉死，防止回归。
+    {
+        const QString script = buildApplyUpdateScript(
+            QStringLiteral("E:/flashtool/tmp/cloudtest/KunClient.exe"),
+            QStringLiteral("C:/Users/x/AppData/Local/KunClientState/update/KunClient-2.1.3.exe"));
+        check(script.contains(QStringLiteral("E:\\flashtool\\tmp\\cloudtest\\KunClient.exe")),
+              "apply script OLD path uses native separators");
+        check(script.contains(QStringLiteral("C:\\Users\\x\\AppData\\Local\\KunClientState")),
+              "apply script NEW path uses native separators");
+        check(!script.contains(QStringLiteral("E:/flashtool")),
+              "apply script contains no forward-slash OLD path");
+        check(!script.contains(QStringLiteral("C:/Users")),
+              "apply script contains no forward-slash NEW path");
+        check(script.contains(QStringLiteral("move /y")), "apply script moves the old exe");
+        check(script.contains(QStringLiteral("copy /y")), "apply script copies the new exe");
+        check(script.contains(QStringLiteral("start \"\" \"%OLD%\"")),
+              "apply script relaunches the updated exe");
     }
 
     if (failures == 0)

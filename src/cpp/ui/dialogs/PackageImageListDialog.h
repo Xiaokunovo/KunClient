@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  PackageImageListDialog — 「包内镜像清单」。
 //
-//  移植自 tests/src/KunClient.App/Dialogs/PackageImageListDialog.xaml.cs。
+//  移植自 v1.x C# 客户端 PackageImageListDialog.xaml.cs。
 //  把资料目录里所有 rawprogram*.xml 的 <program> 条目逐个列出来：
 //  分区名 / 第几块 / LUN / 起始扇区（表达式原样保留）/ 扇区数 / 镜像 / 状态。
 //

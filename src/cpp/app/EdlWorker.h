@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Types.h"
+#include "storage/BackupResume.h"
 
 #include <QObject>
 #include <QHash>
@@ -60,6 +61,24 @@ public slots:
     void readStorageInfo();
     /// 整盘擦除指定 LUN（0 扇区起擦到容量末尾，分片执行 + 回读校验）。
     void eraseLun(quint32 lun);
+
+    /// 检查 misc 分区里是否残留 BCB（boot-recovery / boot-fastboot）标记。
+    ///
+    /// 为什么需要：BCB 是**先写 misc 再发 reboot** 的两步动作。第二步失败
+    /// （设备提前断开 / 端口被占）时，misc 里已经留了标记，下一次开机设备会
+    /// 直接进 Recovery —— 用户此时完全不知道原因，只会觉得「刷完开不了机」。
+    /// 所以连上设备后主动查一次并明确提示，同时提供一键清除。
+    void checkResidualBcb();
+
+    /// 清除 misc 里残留的 BCB 标记（只清 BCB 区，不动分区其余内容）。
+    void clearResidualBcb();
+
+    /// 采样校验分区：按 PartitionSampler 的计划读少量扇区回比对。
+    ///
+    /// 🔴 这**不是**完整校验：只能证明「采样点一致」，不能证明整盘正确。
+    ///    结果字符串必须带明确的覆盖比例，UI 不许把它显示成「校验通过」。
+    /// @param expectedDigest 由调用方提供的期望内容摘要（可选；为空时只做连通性回读）
+    void verifyPartitionSampled(const PartitionInfo& partition, int randomProbes);
     /// 把选定的 GPT 文件（gpt_mainN.bin）写入 LUN 起始扇区。
     void writeGptFile(const QString& path, quint32 lun);
     /// 从 LUN 起始扇区读回 GPT 并存为 .bin 文件。
@@ -113,6 +132,11 @@ private:
     /// 回读循环本体（进度 + 逐分区落盘 + 可选 XML 生成）。
     void runBackupPartitions(const QVector<PartitionInfo>& partitions,
                              const QString& outputDirectory, bool generateXml);
+    /// 按区间分片回读单个分区，每片落盘后更新续传记录。
+    /// 中断时半成品文件与 sidecar 都保留，下次调用从断点继续。
+    bool readPartitionWithResume(QFile& output, BackupResumeState& resume,
+                                 const PartitionInfo& partition, quint64 alreadyBytes,
+                                 quint64* writtenSectors, QString* error);
     /// 重启类命令成功后统一收尾：拆 Firehose 会话、清设备态、置 Disconnected。
     void closeSessionAfterReboot(const QString& destination, bool acknowledged);
     bool programFileRange(QFile& input, quint64 fileOffset, quint64 byteCount,

@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  WallpaperEnginePickerDialog — Wallpaper Engine 动态壁纸选择器。
 //
-//  移植自 tests/src/KunClient.App/Dialogs/WallpaperEnginePickerDialog.xaml.cs。
+//  移植自 v1.x C# 客户端 WallpaperEnginePickerDialog.xaml.cs。
 //  Wallpaper Engine 把「壁纸」放在 Steam 创意工坊的 431960 目录下，每张壁纸一个
 //  文件夹，里面有 project.json 描述类型与资源文件。type=video 的壁纸可以直接取
 //  它的 mp4/webm 来播，完全不需要 Wallpaper Engine 在后台跑。

@@ -53,33 +53,15 @@ cd e:\flashtool\tools; node selftest-api.js; node selftest-content.js; node self
 > 注入标记为 server.js 中的 `const cfg = require('./config');` 与 `seedSetting('feedback_notify', '1')`，
 > 若被改动脚本会报「注入失败」并中止，此时请同步更新 selftest-api.js 里的标记。
 
-## 客户端图标（`src/KunClient.App/Assets/logo.ico`）
+## 客户端图标（`src/cpp/resources/logo.ico`）
 
-应用图标必须**由脚本生成**，不要拿图片编辑器另存 ICO。
+C++ 客户端（Qt6）的应用图标是 `src/cpp/resources/logo.ico`，由
+`src/cpp/resources/app.rc` 在编译期打进 exe，同目录的 `logo.png` / `logo.svg` 是源素材。
 
-| 脚本 | 作用 |
-| --- | --- |
-| `make-app-icon.py` | 从 `Assets/logo.png` 重新生成多尺寸 `Assets/logo.ico`（16/24/32/48/64/128/256；≤128 写 BMP/DIB 帧，256 写 PNG 帧），生成后自动做结构校验 |
-| `make-app-icon.py --check` | 只校验现有 ico 是否目录自洽，不改文件（改过图标素材后先跑它） |
-
-```powershell
-python tools/make-app-icon.py --check   # 校验
-python tools/make-app-icon.py           # 重新生成
-```
-
-需要这样一份脚本的原因：历史 `logo.ico` 的 ICONDIR 声明有 6 张图，但只有第 0 项有效
-（宽高/长度/偏移全 0），真实存在的 32/48… 帧又没有任何目录项指向它们。Windows 解析失败后
-会退回默认占位图标，表现为任务栏、标题栏、资源管理器里「logo 没了」。
-
-两个容易踩的点：
-
-1. **图标是编译期打进 exe 的**。重新生成 ico 后必须重新发布
-   （`dotnet publish ... -o publish`），否则 `publish/` 里还是旧图标。
-   校验是否真的换掉了：确认新 ico 的各帧字节能在 exe 里找到（旧帧找不到）。
-2. **窗口图标有两处来源**：`KunClient.App.csproj` 的 `<ApplicationIcon>`（exe 自身图标）
-   与 `<Window Icon>` / `App.xaml` 里的隐式 `Window` 样式（窗口左上角与任务栏）。
-   只改一处会出现「exe 有图标、窗口没有」或反之。`dotnet KunClient.dll` 方式启动时，
-   窗口图标取的是 dotnet 的图标——所以窗口级 Icon 也要设。
+> 2026-11-07：原先配套的 `tools/make-app-icon.py` 服务于已移除的 C#/WPF 工程
+> （生成 `src/KunClient.App/Assets/logo.ico`），已随 C# 旧版一并删除。
+> 现在改图标直接替换 `src/cpp/resources/logo.ico` 后重新构建即可
+> （详见 [`src/cpp/BUILD.md`](../src/cpp/BUILD.md)）。
 
 ## 网站（Next.js 静态导出 → /www/wwwroot/KunClient-server/website）
 

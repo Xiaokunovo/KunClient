@@ -2,6 +2,10 @@
 
 #include "kc/auth/MembershipService.h"
 #include "kc/config/AppStatePaths.h"
+#include "kc/config/ClientConfig.h"
+#include "kc/net/ChunkedDownloader.h"
+#include "kc/tools/ZipReader.h"
+#include "kc/version.h"
 #include "kc/tools/PlatformToolsManager.h"
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/LogView.h"
@@ -18,7 +22,12 @@
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QEventLoop>
 #include <QJsonDocument>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QUrl>
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
@@ -398,15 +407,60 @@ void ScreenMirrorPage::buildUi()
     quickCard->addLayout(quickRow);
 
     // ── 日志 ────────────────────────────────────────────────────────────
-    auto* log = new LogView(this);
-    log->setMinimumHeight(120);
-    registerLogView(log);
-    layout->addWidget(log, 1);
+    // 🔴 2026-11-02：原来 LogView 直接挂在页面布局上 —— 这一页其余五块都是
+    //    「玻璃卡 + groupHeader」，只有日志是裸的：首行日志贴着卡顶（上下留白
+    //    完全不对称，顶 0px / 底 69px），整页看起来少了一块。补一张同款卡片。
+    {
+        auto* logCard = new QFrame(this);
+        logCard->setObjectName(QStringLiteral("card"));
+        logCard->setFrameShape(QFrame::StyledPanel);
+        auto* logLayout = new QVBoxLayout(logCard);
+        logLayout->setContentsMargins(14, 12, 14, 12);
+        logLayout->setSpacing(8);
+        auto* logHeader = new QLabel(QStringLiteral("运行日志"), logCard);
+        logHeader->setObjectName(QStringLiteral("groupHeader"));
+        logLayout->addWidget(logHeader);
+        auto* log = new LogView(logCard);
+        log->setMinimumHeight(120);
+        registerLogView(log);
+        logLayout->addWidget(log, 1);
+        layout->addWidget(logCard, 1);
+    }
 }
 
 void ScreenMirrorPage::onActivated()
 {
-    ensureScrcpy();
+    // 🔴 只做**本地探测**，绝不在这里触发云端下载（2026-11-03）。
+    //    恢复云端下载后 ensureScrcpy() 会拉 11.3 MB —— 挂在 onActivated 上等于
+    //    「用户只是点开投屏页，后台就开始下 11 MB」，流量和等待都不可接受；
+    //    截图探针也会因为等这次下载而超时（实测 300s 卡死）。
+    //    下载只由用户显式点「下载 scrcpy」触发。
+    if (m_isDownloading) return;
+
+    const QString scrcpyDir =
+        kc::AppStatePaths::ResolveCache(QStringLiteral("scrcpy"), QStringLiteral("scrcpy"),
+                                        QStringLiteral("scrcpy.exe"));
+    QString found = findScrcpyExe(scrcpyDir);
+    if (found.isEmpty()) {
+        const QString appDir = QCoreApplication::applicationDirPath();
+        found = findScrcpyExe(appDir);
+        if (found.isEmpty())
+            found = findScrcpyExe(QDir(appDir).filePath(QStringLiteral("scrcpy")));
+    }
+
+    if (!found.isEmpty()) {
+        m_scrcpyPath = found;
+        m_scrcpyLabel->setText(QStringLiteral("已就绪"));
+        m_scrcpyLabel->setToolTip(found);
+        setTone(m_scrcpyLabel, QStringLiteral("ok"));
+        m_downloadButton->hide();
+    } else {
+        m_scrcpyLabel->setText(QStringLiteral("未下载"));
+        m_scrcpyLabel->setToolTip(QStringLiteral("点「下载 scrcpy」从服务器获取（约 11 MB）"));
+        setTone(m_scrcpyLabel, QStringLiteral("failed"));
+        m_downloadButton->setText(QStringLiteral("下载 scrcpy"));
+        m_downloadButton->show();
+    }
 }
 
 void ScreenMirrorPage::onDeactivated()
@@ -436,22 +490,142 @@ void ScreenMirrorPage::ensureScrcpy()
     QThreadPool::globalInstance()->start(new LambdaTask([this] { ensureScrcpyCore(); }));
 }
 
+/// 从云端下载 scrcpy 并解压到 destDir。
+///
+/// ── 2026-11-04 提速：优先走静态 zip，JSON 端点只作兜底 ──────────────────────
+/// 实测（kunawa.cn，同一时刻、同一网络）：
+///   · /assets/scrcpy.zip          11.3 MB，cf-cache-status: HIT，360 KB/s
+///   · /api/v2/packages/scrcpy     15.0 MB（base64 膨胀 33%），DYNAMIC，170 KB/s
+/// 慢的原因有两条，都跟客户端无关：
+///   ① base64 让字节数多 33%；
+///   ② JSON 端点 cf-cache-status 是 DYNAMIC —— Cloudflare **不缓存**它，
+///      每个用户每次下载都回源，等于所有人挤源站带宽。
+/// 静态 zip 走 CF 边缘缓存，且没有膨胀，所以快一倍多。默认先试静态，失败再回落 JSON
+/// （老服务端 / 静态目录没放 zip 时仍能下载）。
+///
+/// 🔴 阻塞调用（内部局部 QEventLoop + 十几 MB 传输解码解压），只允许在 worker 线程跑。
+bool ScreenMirrorPage::downloadScrcpyFromCloud(const QString& destDir, QString* error)
+{
+    const QString base = kc::ClientConfig::ServerUrl();
+    if (base.isEmpty()) {
+        if (error) *error = QStringLiteral("未配置服务器地址");
+        return false;
+    }
+
+    QByteArray zipBytes;
+
+    // ── ① 静态 zip（首选：CF 边缘缓存 + 无 base64 膨胀）────────────────────
+    // 2026-11-05 加速：改走 ChunkedDownloader（HTTP/1.1 + 4 段并发 Range），
+    // 这个包约 11.3 MB，单连接被 CF 的 H2 多路复用压到 ~200 KB/s，并发后 ~500 KB/s。
+    {
+        const QString zipTmp = QDir(destDir).filePath(QStringLiteral(".scrcpy-cloud.zip"));
+        const QByteArray ua = QByteArray("KunClient/") + kc::kVersionString;
+        const auto r = kc::net::ChunkedDownloader::download(
+            base + QStringLiteral("/assets/scrcpy.zip"), zipTmp, /*parallel=*/4,
+            /*minChunkBytes=*/1 << 20, ua, /*progress=*/nullptr, /*cancelled=*/nullptr);
+        if (r.ok) {
+            QFile f(zipTmp);
+            if (f.open(QIODevice::ReadOnly)) {
+                zipBytes = f.readAll();
+                // 校验是 zip 头（PK\x03\x04）；否则不是有效压缩包，回退到 ② base64。
+                if (zipBytes.size() < 4 || !zipBytes.startsWith("PK")) zipBytes.clear();
+            }
+            QFile::remove(zipTmp);
+        }
+    }
+
+    // ── ② base64 JSON 兜底（老服务端 / 静态目录没有 zip 时）────────────────
+    if (zipBytes.isEmpty()) {
+        QNetworkAccessManager nam;
+        QNetworkRequest req{QUrl(base + QStringLiteral("/api/v2/packages/scrcpy"))};
+        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+        req.setRawHeader("User-Agent", QByteArray("KunClient/") + kc::kVersionString);
+
+        QNetworkReply* reply = nam.get(req);
+        QEventLoop loop;
+        QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+        loop.exec();
+
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QNetworkReply::NetworkError netErr = reply->error();
+        const QString netErrText = reply->errorString();
+        const QByteArray body = reply->readAll();
+        reply->deleteLater();
+
+        if (netErr != QNetworkReply::NoError || status < 200 || status >= 300) {
+            if (error) *error = QStringLiteral("下载失败（HTTP %1）：%2").arg(status).arg(netErrText);
+            return false;
+        }
+
+        const QJsonDocument doc = QJsonDocument::fromJson(body);
+        if (!doc.isObject()) {
+            if (error) *error = QStringLiteral("服务器返回格式异常");
+            return false;
+        }
+        const QJsonObject root = doc.object();
+        if (!root.value(QStringLiteral("success")).toBool()) {
+            if (error) *error = root.value(QStringLiteral("message"))
+                                    .toString(QStringLiteral("服务器返回失败"));
+            return false;
+        }
+        const QByteArray b64 = root.value(QStringLiteral("data")).toString().toLatin1();
+        if (b64.isEmpty()) {
+            if (error) *error = QStringLiteral("服务器没有下发 scrcpy 包");
+            return false;
+        }
+        zipBytes = QByteArray::fromBase64(b64);
+        if (zipBytes.isEmpty()) {
+            if (error) *error = QStringLiteral("scrcpy 包解码失败（base64 损坏）");
+            return false;
+        }
+    }
+
+    // ── ③ 解压到目标目录（ZipReader 已带 zip-slip 防护与 CRC 校验）────────
+    QDir().mkpath(destDir);
+    kc::tools::ZipReader reader;
+    QString zipError;
+    if (!reader.open(zipBytes, &zipError)) {
+        if (error) *error = QStringLiteral("scrcpy 包解析失败：%1").arg(zipError);
+        return false;
+    }
+    if (reader.extractTo(destDir, QStringList(), &zipError) < 0) {
+        if (error) *error = QStringLiteral("scrcpy 包解压失败：%1").arg(zipError);
+        return false;
+    }
+    return true;
+}
+
 void ScreenMirrorPage::ensureScrcpyCore()
 {
     const qint64 started = QDateTime::currentMSecsSinceEpoch();
 
-    // ── 停更离线版（2.0.6）：不再从服务器下载 scrcpy，改为本地查找 ──────────
-    //  服务器关停后 /api/v2/packages/scrcpy 已不可用。查找顺序：
-    //    ① 程序同目录（发布包可随包自带 scrcpy/ 子目录）
-    //    ② 缓存目录（老用户之前下载过的仍在）
-    //  两处都没有就在界面提示用户自行放置，不静默失败。
+    // ── 2026-11-03 恢复云端下载 ────────────────────────────────────────────
+    //  2.0.6 离线化时这里被砍成「只找本地」，但按钮文案还叫「下载 scrcpy」——
+    //  用户点了不下载、只说「未找到」，是最误导人的那种状态。
+    //  现在按 ① 本地已有 → ② 云端下载 → ③ 程序目录兜底 的顺序来。
     const QString scrcpyDir =
         kc::AppStatePaths::ResolveCache(QStringLiteral("scrcpy"), QStringLiteral("scrcpy"),
                                         QStringLiteral("scrcpy.exe"));
 
     QString found = findScrcpyExe(scrcpyDir);
+
+    // ② 云端下载（服务器 /api/v2/packages/scrcpy 返回 base64 JSON，约 11.3 MB）
     if (found.isEmpty()) {
-        // 程序同目录（含 scrcpy/ 子目录）
+        logInfo(QStringLiteral("[投屏] 本地没有 scrcpy，开始从云端下载…"));
+        QString dlError;
+        if (downloadScrcpyFromCloud(scrcpyDir, &dlError)) {
+            found = findScrcpyExe(scrcpyDir);
+            if (!found.isEmpty()) {
+                logSuccess(QStringLiteral("[投屏] scrcpy 下载完成: %1").arg(found));
+            }
+        } else if (!dlError.isEmpty()) {
+            logWarning(QStringLiteral("[投屏] 云端下载失败：%1").arg(dlError));
+        }
+    }
+
+    // ③ 程序目录兜底（随包 / 绿色版用户）
+    if (found.isEmpty()) {
         const QString appDir = QCoreApplication::applicationDirPath();
         found = findScrcpyExe(appDir);
         if (found.isEmpty()) {
@@ -460,8 +634,8 @@ void ScreenMirrorPage::ensureScrcpyCore()
     }
 
     if (found.isEmpty()) {
-        logError(QStringLiteral("[投屏] 未找到 scrcpy.exe。离线版不再自动下载，"
-                                "请把 scrcpy 解压到程序目录（或程序目录下的 scrcpy 文件夹）后重试"));
+        logError(QStringLiteral("[投屏] 未找到 scrcpy.exe，云端下载也没成功。"
+                                "请检查网络后点「重试下载」，或把 scrcpy 解压到程序目录"));
     }
 
     const QString result = found;

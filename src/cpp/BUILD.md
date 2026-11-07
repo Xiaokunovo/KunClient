@@ -1,8 +1,8 @@
 # KunClient C++/Qt6 构建指南
 
 > 2026-10-10 起 KunClient 主工程从 .NET/WPF 迁移到 **C++20 / Qt6 / CMake + Ninja（MSYS2 MinGW64）**。
-> 旧 .NET 链（`KunFlashTool.slnx` / `dotnet publish` / `tools/obfuscate-build.js` / Obfuscar）进入退役状态，
-> `tests/src/KunClient.*` 仅作移植参考，不再出产物。
+> 旧 .NET 链（`KunFlashTool.slnx` / `dotnet publish` / `tools/obfuscate-build.js` / Obfuscar）已于 2026-11-07 **彻底移除**，
+> C# 旧版源码与相关工具脚本均已从仓库删除，本仓库不再包含任何 .NET 构建链路。
 
 ## 工具链（本机已就绪）
 
@@ -234,4 +234,3 @@ const QString url = KC_STR("https://kunawa.cn", 0x5A);   // 每个调用点换 k
 | UI 框架（MainShell + 主题/动效/日志/通知/进度） | ✅ 已移植 |
 | 页面：DeviceHome / EdlFlash（嵌 SWT-EDL 全功能） | ✅ 可用 |
 | 其余 14 页 + 12 对话框 | ⏳ 占位（PlaceholderPage），逐页移植中 |
-| C# 工程（tests/src/KunClient.*） | 待退役，仅作移植参考 |

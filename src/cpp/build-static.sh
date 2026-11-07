@@ -20,7 +20,7 @@
 #  🔴 2026-10-14 实测：exe 是**代码主导**（`.text` 占 72%，无 ICU 数据块、TLS 走 schannel
 #     未链 OpenSSL）⇒ 任何压缩/编译选项都动不了本体，只能靠外壳压缩或重编 Qt。
 #  🔴 2026-10-24：换用自建精简 Qt（E:/qt6-min/6.12.0）后 strip 后 27,709,952 B，
-#     与基线 8/8 张截图逐字节相同，--netcheck / --env-check 均 rc=0。
+#     与基线 8/8 张截图逐字节相同，脱环境启动出图正常 / --env-check 均 rc=0。
 #  🔴 7-Zip 官方的 7z.sfx / 7zCon.sfx（v26.02 实测）**不读 SFX 配置** ⇒ 只能做
 #     「双击解出自解压包，用户再点一次」，做不到自动启动。
 #
@@ -246,7 +246,7 @@ log "[2/5] strip 调试符号"
 #    ⚠️ 注意别用「linker 自己的 TimeDateStamp」当 SDE：那个值本身随构建时间变，
 #    实测反而让两次构建 md5 不同（SDE 必须与构建时间无关才叫可复现）。
 #    代价：产物 PE 时间戳变成 1970-01-01（功能/版本资源都不受影响，已实测
-#    FileVersion 仍为 2.0.6.4、--netcheck rc=0）。要真实时间戳就 KC_REPRODUCIBLE=0。
+#    FileVersion 仍为 2.0.6.4、脱环境出图正常）。要真实时间戳就 KC_REPRODUCIBLE=0。
 if [ "${KC_REPRODUCIBLE:-1}" = "1" ]; then
     export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-0}"
     log "  strip 时间戳固定为 SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH（可复现构建；KC_REPRODUCIBLE=0 关闭）"
@@ -373,13 +373,21 @@ else
     warn "找不到 tools/check-package-deps.py 或 python，跳过单文件依赖闸门"
 fi
 
-log "[4/5] 联网自检（--netcheck）"
-NETCHECK_RC=0
-( cd "$DIST_DIR" && env -u KC_SKIP_LEGAL ./"$PKG_BASE.exe" --netcheck 2>&1 | sed 's/^/    /' ) || NETCHECK_RC=$?
-if [ "$NETCHECK_RC" -eq 0 ]; then
-    log "  --netcheck rc=0"
+# 2026-11-01：原 --netcheck 探针已随联网功能移除（main.cpp 明确写了），再调它等于
+# 直接启动 GUI —— 无头构建里会一直挂着（实测挂 18 分钟）。改成和 build-release.sh
+# 同口径的「剥离 mingw64 PATH 后启动截图」自检：真能验证单文件可运行 + UI 能起来。
+log "[4/5] 脱环境自检（剥离 mingw64 PATH，启动并出图）"
+SELF_SHOT="$DIST_DIR/.selfcheck.png"
+rm -f "$SELF_SHOT"
+SELF_RC=0
+( cd "$DIST_DIR" && env -u KC_SKIP_LEGAL KC_SKIP_LOGIN=1 KC_SHOT_DELAY=3500 \
+    PATH="/c/Windows/system32:/c/Windows" ./"$PKG_BASE.exe" --page About --screenshot "$SELF_SHOT" ) \
+    || SELF_RC=$?
+if [ -f "$SELF_SHOT" ]; then
+    log "  脱环境启动出图正常（--screenshot）"
+    rm -f "$SELF_SHOT"
 else
-    warn "--netcheck rc=$NETCHECK_RC（网络/服务端问题不阻断构建，但发布前需人工确认）"
+    warn "脱环境自检未出图（rc=$SELF_RC）—— 发布前需人工确认（可能是本机窗口/显卡环境问题）"
 fi
 
 log "[5/5] 产物清单 + md5"

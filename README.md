@@ -42,9 +42,6 @@ KunClient/
 │   │   ├── third_party/        swt-edl 引擎
 │   │   └── CMakeLists.txt
 │   └── rust/                   Rust 刷写栈（已冻结，历史保留）
-├── tests/
-│   ├── src/                    C# / WPF 版客户端（v1.x，已退役）
-│   └── KunFlashTool.Core.Tests/
 ├── _archive/
 │   ├── server/                 Node.js 服务端（Express + sql.js）
 │   ├── website/                Next.js 官网
@@ -63,25 +60,31 @@ KunClient/
 |---|---|
 | 桌面客户端 | C++20 / Qt 6（Widgets、SerialPort、Network、Xml）+ CMake + Ninja |
 | 编译工具链 | MSYS2 MinGW-w64 GCC 16.x |
-| 旧版客户端 | C# / .NET 10 / WPF（v1.x，已退役） |
 | 服务端 | Node.js / Express / sql.js（SQLite） |
 | 官网 | Next.js 16 / React 19 / Tailwind 4 |
 | 机器人 | Python + NapCat（OneBot） |
 
 ---
 
-## 功能一览（v2.0.6 离线版）
+## 功能一览（v2.3.1）
 
 | 分类 | 功能 |
 |---|---|
 | 高通 EDL | Qualcomm EDL 刷写、分区表读写、备份还原、Firehose 引导 |
 | Fastboot | 常规刷写、可视刷写、分区擦除 / 格式化 |
-| MTK | 联发科 BROM 握手、scatter 解析、DA 直写直读 |
+| **MTK** | **BROM 握手、scatter 解析、DA 直写直读、按 LUN 读设备 GPT（无需 scatter）、读全部 LUN 合并、DA 会话复用、存储类型自动判定（UFS/eMMC 试读反证）** |
 | 厂商 | 欧加（OPPO/一加）线刷、小米线刷 / FDL |
 | 镜像 | payload.bin 提取、OFP / OPS 解包、sparse / super 处理 |
 | 工具 | 安卓工具、应用管理、文件传输、投屏、命令行 |
+| **Y700 Root** | **一键免解 Root（四代 TB322FC 现场动态 + 五代 TB323FU + 无极 TB324ZC）、管理器自动安装、一键恢复原版** |
+| **Y700 下载** | **官方包 / 移植包（四代/五代/无极）内置 NDM 下载 + 7-Zip 解压** |
+| 云端 | 账号登录、云端驱动、日志上传、Bug 反馈 |
 
-> v2.0.6 起为纯离线版本：所有刷机、分区、备份、解包功能不依赖任何服务器。
+> v2.0.6 起刷机、分区、备份、解包等功能**全部纯本地**，不依赖服务器。
+> v2.1.0 新增的 Y700 一键 Root 同样完全离线（55 个资源文件随包 + SHA256 校验），
+> 移植自 Y700Remote cold v3.2.3，详见 [`docs/root/PORT-README.md`](docs/root/PORT-README.md)。
+> v2.2.0 起服务器重新在线，账号 / 云端驱动 / 日志上传 / 反馈恢复；
+> **刷机相关功能仍然完全离线可用**，不登录、不联网也能刷。
 
 ---
 

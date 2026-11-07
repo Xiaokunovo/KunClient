@@ -5,23 +5,29 @@
 //  移植自 KunFlashTool.Core.PlatformTools.PlatformToolsManager.cs（587 行）。
 //
 //  职责：
-//    · 确保 adb.exe / fastboot.exe 存在（服务器下载 → 解压）
+//    · 确保 adb.exe / fastboot.exe 存在（云端下载 → 解压 / 程序目录随包兜底）
 //    · 执行 adb / fastboot 命令并捕获 stdout/stderr
 //    · 流式执行 .bat 脚本（小米线刷：把工具目录前置进 PATH）
 //    · 用系统自带 tar.exe 解压 .tgz / .tar.gz 线刷包
 //    · 关闭随本工具启动的 adb 服务进程
 //
-//  端点顺序（与 C# 完全一致，逐级回落）：
-//    ① {ServerUrl}/assets/tools.zip        （CDN 边缘缓存）
-//    ② {ServerUrl}/api/packages/tools/file （二进制 API）
-//    ③ {ServerUrl}/api/packages/tools      （base64 JSON 回落）
+//  ── 2026-11-01 恢复云端下载 ────────────────────────────────────────────────
+//  2.0.6「停更离线版」曾把这里砍成「只从程序目录拷贝」（当时服务器要关停）。
+//  现在服务器回来了（云端更新 / 驱动 / 工具包都在线），而**单文件版 exe 旁边并不带
+//  adb / fastboot** —— 只拷程序目录等于新机器永远拿不到工具。所以恢复下载链路：
+//
+//  端点顺序（逐级回落，全部实测在线）：
+//    ① {ServerUrl}/api/v2/tools/<name>        （逐文件二进制，下载量最小；优先）
+//    ② {ServerUrl}/assets/tools.zip           （整包，CDN 边缘缓存）
+//    ③ {ServerUrl}/api/v2/packages/tools/file （整包二进制 API）
+//  都失败 → 回落「从程序目录拷贝」（随包 / 绿色版用户），再失败才报错。
 //
 //  工具目录 = %LOCALAPPDATA%\KunClientState\cache\platform-tools（跨会话保留），
 //  用 AppStatePaths::ResolveCache("platform-tools","tools","adb.exe") 迁移老位置。
 //
-//  ⚠️ 线程模型：本项目「一个 worker 线程跑一条流程」。下载用 kc::HttpClient /
-//     ChunkedDownloader（内部 QEventLoop 阻塞当前线程），子进程执行用 QProcess 的
-//     同步 waitForFinished —— 因此**不要**在 GUI 线程直接调用这些阻塞方法。
+//  ⚠️ 线程模型：本项目「一个 worker 线程跑一条流程」。下载用 QNetworkAccessManager
+//    + 局部 QEventLoop 阻塞当前线程，子进程执行用 QProcess 的同步 waitForFinished
+//    —— 因此**不要**在 GUI 线程直接调用这些阻塞方法。
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <QString>
@@ -68,8 +74,15 @@ public:
     // adb.exe 与 fastboot.exe 是否都已就位。
     bool checkToolsExist();
 
-    // 确保平台工具存在，必要时下载并解压。已存在 → 立即返回 true。
+    // 确保平台工具存在，必要时**从云端下载**并解压。已存在 → 立即返回 true。
+    // 下载失败时回落到「从程序目录拷贝」（随包 / 绿色版）；两者都不行才返回 false。
+    // 🔴 阻塞方法（内含局部 QEventLoop）：只允许在 worker 线程调用。
     bool ensureToolsExist(const ProgressFn& onProgress = nullptr);
+
+    // 云端服务根地址（如 https://kunawa.cn，不带尾斜杠）。为空时取
+    // kc::ClientConfig::ServerUrl()（环境变量 / 用户配置 / 内嵌默认值）。
+    void setServerUrl(const QString& base);
+    QString serverUrl() const;
 
     // 执行 adb 命令（同步阻塞）。deviceSerial 非空时前置 `-s <serial>`。
     // timeoutMs <= 0 表示不限时。
@@ -162,8 +175,18 @@ public:
 private:
     void log(const QString& message) const;
 
+    // 从云端下载并解出 needed 里的文件。成功返回 true（已落到工具目录）。
+    // 内部按「逐文件 → tools.zip → packages/tools/file」逐级回落。
+    bool downloadFromCloud(const QStringList& needed, const ProgressFn& onProgress);
+    // 从程序目录拷贝（随包 / 绿色版兜底）。
+    bool copyFromAppDir(const QStringList& needed, const ProgressFn& onProgress);
+    // 阻塞式单文件下载（内部局部 QEventLoop）。成功返回 true 且文件非空。
+    bool httpDownloadToFile(const QString& url, const QString& localPath,
+                            const ProgressFn& onProgress);
+
     std::function<void(const QString&)> m_log;
     QString m_toolsDirectory;
+    QString m_serverUrl;
 };
 
 } // namespace kc

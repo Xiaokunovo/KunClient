@@ -24,10 +24,13 @@
 #include "ui/pages/PayloadPage.h"
 #include "ui/pages/ScreenMirrorPage.h"
 #include "ui/pages/SettingsPage.h"
+#include "ui/pages/CloudDriverPage.h"   // 云端驱动（2026-11-02 恢复）
 #include "ui/pages/ShortcutsPage.h"
 #include "ui/pages/BatchFlashPage.h"
 #include "ui/pages/VisualFlashPage.h"
 #include "ui/pages/XiaomiFastbootPage.h"
+#include "ui/pages/Y700RootPage.h"
+#include "ui/pages/Y700DownloadPage.h"
 #include "ui/ShellStatus.h"
 #include "ui/theme/GlassSettings.h"   // 液态玻璃参数（顶栏胶囊 / 灵动岛共用）
 #include "ui/theme/Motion.h"
@@ -2212,7 +2215,7 @@ void MainShell::updateMarquee()
 void MainShell::registerPages()
 {
     pageTimingMark("registerPages 开始");
-    // 导航表**完全照抄** tests/src/KunClient.App/MainWindow.xaml.cs 的 Groups
+    // 导航表**完全照抄** v1.x C# 客户端 MainWindow.xaml.cs 的 Groups
     // （2026-10-03 重分类：按「是不是刷机」分成 6 / 7 / 2）。
     // 显示名也用 .NET 口径（EdlFlash 的页签名是 Qualcomm，key 不变）。
     // 2026-10-17 控制台重构：分组 tag（flash/device/advanced/cloud/settings）
@@ -2264,6 +2267,13 @@ void MainShell::registerPages()
             QStringLiteral("device"), deviceHome);
     addPage(QStringLiteral("AndroidTools"), QStringLiteral("安卓工具"),
             QStringLiteral("device"), new AndroidToolsPage(this));
+    // Y700 一键免解 Root（移植 Y700Remote v3.2.3）：9008 端口 + 机型/管理器/槽位，
+    // 确认后交 QThread 里的 RootWorker 现场修补；页面自管 worker 生命周期。
+    addPage(QStringLiteral("Y700Root"), QStringLiteral("一键 Root"),
+            QStringLiteral("device"), new Y700RootPage(this));
+    // Y700 固件下载（移植 Y700Remote「下载与解压」页）：内置 NDM 下载 + 7-Zip 解压。
+    addPage(QStringLiteral("Y700Download"), QStringLiteral("固件下载"),
+            QStringLiteral("device"), new Y700DownloadPage(this));
     addPage(QStringLiteral("ScreenMirror"), QStringLiteral("投屏"),
             QStringLiteral("device"), new ScreenMirrorPage(this));
     addPage(QStringLiteral("AppManager"), QStringLiteral("应用管理"),
@@ -2324,7 +2334,11 @@ void MainShell::registerPages()
     }
     }
 
-    // ── 云端（cloud）分组：云驱动页已随服务器功能移除（停更离线版）────────
+    // ── 云端（cloud）分组（2026-11-02 恢复）──────────────────────────────
+    //  2.0.6 离线化时整组清空（服务器关停）。现在服务器在线，云驱动页回来 ——
+    //  它只依赖 /api/v2/packages/drivers，不需要登录态，匿名也能浏览与下载。
+    addPage(QStringLiteral("CloudDriver"), QStringLiteral("云端驱动"),
+            QStringLiteral("cloud"), new CloudDriverPage(this));
 
     // ── 设置（settings，导航轨里沉底）────────────────────────────────────
     addPage(QStringLiteral("Settings"), QStringLiteral("设置"),

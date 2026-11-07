@@ -25,7 +25,12 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 
-const OUT = path.resolve(__dirname, "..", "website", "out");
+// 2026-11-01：站点已归档到 _archive/website，原「__dirname/../website/out」路径失效。
+// 改为优先读 WEBSITE_OUT，其次按调用时的工作目录找 out/（package.json 的 build
+// 就在 _archive/website 下执行，`npm run build` 即可直接命中）。
+const OUT = process.env.WEBSITE_OUT
+  ? path.resolve(process.env.WEBSITE_OUT)
+  : path.resolve(process.cwd(), "out");
 const CHUNKS = path.join(OUT, "_next", "static", "chunks");
 const HASHED = /\.[0-9a-f]{8}\.(js|css)$/;
 const TEXT = new Set([".html", ".txt", ".js", ".css", ".json", ".xml", ".svg"]);

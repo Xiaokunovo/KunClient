@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  WallpaperEngineService — Wallpaper Engine 动态壁纸发现服务（kc::tools）。
 //
-//  移植自 tests/src/KunClient.App/Services/WallpaperEngineService.cs。
+//  移植自 v1.x C# 客户端的 WallpaperEngineService.cs。
 //
 //  Wallpaper Engine 的壁纸按 project.json 里的 type 分三类：
 //   · video —— 视频壁纸（*.mp4 / *.webm）。本工具的动态背景本身就是视频播放器，

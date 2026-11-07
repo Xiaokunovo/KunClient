@@ -44,7 +44,19 @@ public:
                               QMessageBox::StandardButton defaultButton = QMessageBox::NoButton,
                               QWidget* parent = nullptr);
 
-    /// 自定义按钮版（封禁提示的「去申诉 / 退出」就靠它）；返回按钮下标，关窗返回 -1。
+    /// 自定义按钮版（封禁提示的「去申诉 / 退出」就靠它）。
+    ///
+    /// 🔴 返回值约定（务必按这个判断，2026-10-31 已因误用出过一次线上问题）：
+    ///      点击第 i 个按钮（i 从 0 起）  → 返回 **i + 1**（即 1..n）
+    ///      点右上角关闭 / Esc             → 返回 **0**
+    ///
+    ///   也就是说**第一个按钮返回 1，不是 0**。写成 `if (picked != 0) 取消` 会把
+    ///   「点第一项」误判成取消 —— 用户看到的现象就是「点继续直接取消」。
+    ///   判断「用户选了第 i 项」要写 `picked == i + 1`；判断取消写 `picked <= 0`。
+    ///
+    ///   历史备注：早期注释写的是「返回按钮下标，关窗返回 -1」，与实现不符
+    ///   （实现一直是 done(i + 1) / done(0)），FastbootFlashPage 的
+    ///   「禁用 vbmeta 校验」因此把「关窗」当成了「选项一」。已一并修正。
     static int custom(QWidget* parent, const QString& title, const QString& text,
                       const QStringList& buttonTexts, int defaultIndex = 0,
                       Severity severity = Severity::Info);

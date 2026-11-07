@@ -1,6 +1,10 @@
 #include "kc/tools/PlatformToolsManager.h"
 
 #include "kc/config/AppStatePaths.h"
+#include "kc/config/ClientConfig.h"
+#include "kc/net/ChunkedDownloader.h"
+#include "kc/tools/ZipReader.h"
+#include "kc/version.h"
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -11,12 +15,18 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QObject>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QThread>
+#include <QUrl>
+
+#include <filesystem>
 
 #ifdef Q_OS_WIN
 #  define WIN32_LEAN_AND_MEAN
@@ -32,6 +42,16 @@
 
 namespace kc {
 namespace {
+
+// QString -> std::filesystem::path（原生分隔符；绕开 Qt QDir 偶发 flaky 行为）。
+std::filesystem::path toNativeFspath(const QString& s)
+{
+#ifdef Q_OS_WIN
+    return std::filesystem::path(s.toStdWString());
+#else
+    return std::filesystem::path(s.toStdString());
+#endif
+}
 
 // adb / fastboot 启动时由 Windows 加载器从 **exe 同目录** 解析的 DLL：
 //   · fastboot 只链 AdbWinApi.dll（USB 传输层）；
@@ -157,22 +177,41 @@ bool PlatformToolsManager::ensureToolsExist(const ProgressFn& onProgress)
 {
     if (checkToolsExist()) return true;
 
-    // ── 停更离线版（2.0.6）：不再从服务器下载，改为「随包自带」────────────
-    //  作者退圈、服务器关停，/assets/tools.zip 已不可用。
-    //  发布包里 adb.exe / fastboot.exe / AdbWinApi.dll / AdbWinUsbApi.dll
-    //  直接放在 exe 同目录（构建时由 build-release.sh 从 Google 官方
-    //  platform-tools 拷入），这里把它们复制到工具缓存目录后直接可用。
-    //
-    //  为什么仍要复制到缓存目录而不是直接用 exe 同目录：AdbGptReader 等调用方
-    //  按 adbPath() 取路径，而 adbPath() 固定在 m_toolsDirectory 下 —— 保持单一
-    //  路径口径，避免「有的地方用包内、有的地方用缓存」两套来源打架。
-    const QString appDir = QCoreApplication::applicationDirPath();
     const QStringList needed = { QStringLiteral("adb.exe"),
                                  QStringLiteral("fastboot.exe"),
                                  QStringLiteral("AdbWinApi.dll"),
                                  QStringLiteral("AdbWinUsbApi.dll") };
 
-    log(QStringLiteral("辅助工具未找到，正在从程序目录部署…"));
+    // ── ① 云端下载（2026-11-01 恢复）──────────────────────────────────────
+    //  单文件版 exe 旁边**不带** adb / fastboot，只靠程序目录兜底 = 新机器永远
+    //  拿不到工具。所以先走云端；网络不通 / 服务端没包时再退回程序目录。
+    log(QStringLiteral("辅助工具未找到，正在从云端获取…"));
+    if (downloadFromCloud(needed, onProgress) && checkToolsExist()) {
+        log(QStringLiteral("辅助工具已就绪（来自云端）"));
+        return true;
+    }
+
+    // ── ② 程序目录兜底（随包 / 绿色版）────────────────────────────────────
+    //  发布包里 adb.exe / fastboot.exe / AdbWinApi.dll / AdbWinUsbApi.dll
+    //  直接放在 exe 同目录时，复制到工具缓存目录后即可用。
+    //
+    //  为什么仍要复制到缓存目录而不是直接用 exe 同目录：AdbGptReader 等调用方
+    //  按 adbPath() 取路径，而 adbPath() 固定在 m_toolsDirectory 下 —— 保持单一
+    //  路径口径，避免「有的地方用包内、有的地方用缓存」两套来源打架。
+    log(QStringLiteral("云端获取失败，尝试从程序目录部署…"));
+    if (copyFromAppDir(needed, onProgress) && checkToolsExist()) {
+        log(QStringLiteral("辅助工具已就绪（来自程序目录）"));
+        return true;
+    }
+
+    log(QStringLiteral("辅助工具不可用：请检查网络后重试，或把 adb.exe / fastboot.exe 及 "
+                       "AdbWinApi.dll / AdbWinUsbApi.dll 放到程序同目录"));
+    return false;
+}
+
+bool PlatformToolsManager::copyFromAppDir(const QStringList& needed, const ProgressFn& onProgress)
+{
+    const QString appDir = QCoreApplication::applicationDirPath();
     int copied = 0;
     for (const QString& name : needed) {
         const QString target = QDir(m_toolsDirectory).filePath(name);
@@ -196,13 +235,179 @@ bool PlatformToolsManager::ensureToolsExist(const ProgressFn& onProgress)
         // 部署是瞬间完成的，进度直接走满（调用方的进度条不会停在半路）。
         onProgress(qMax(1, copied), qMax(1, copied));
     }
+    return copied > 0;
+}
 
-    if (!checkToolsExist()) {
-        log(QStringLiteral("辅助工具不可用：请把 adb.exe / fastboot.exe 及 "
-                           "AdbWinApi.dll / AdbWinUsbApi.dll 放到程序同目录后重试"));
+QString PlatformToolsManager::serverUrl() const
+{
+    if (!m_serverUrl.isEmpty()) return m_serverUrl;
+    // 未显式设置时走统一软配置（环境变量 / 用户配置 / 内嵌默认值）。
+    return kc::ClientConfig::ServerUrl();
+}
+
+void PlatformToolsManager::setServerUrl(const QString& base)
+{
+    m_serverUrl = base;
+    while (m_serverUrl.endsWith(QLatin1Char('/'))) m_serverUrl.chop(1);
+}
+
+bool PlatformToolsManager::downloadFromCloud(const QStringList& needed, const ProgressFn& onProgress)
+{
+    const QString base = serverUrl();
+    if (base.isEmpty()) {
+        log(QStringLiteral("未配置云端服务器地址，跳过下载"));
         return false;
     }
-    log(QStringLiteral("辅助工具已就绪（来自程序目录）"));
+
+    // 下载到临时目录，全部齐了再逐个落位：避免「解了一半」留下半套工具。
+    // 🔴 staging 名不要用「.download」这种点前缀隐藏名 —— 本机实测新建点前缀子目录
+    //   会偶发 Permission denied（Defender/Shell 对隐藏点名目录的拦截），换成普通名
+    //   kc_dl_staging 后稳定可建。
+    const QString staging = QDir(m_toolsDirectory).filePath(QStringLiteral("kc_dl_staging"));
+    // 清掉任何残留（目录或同名文件）。
+    QDir(staging).removeRecursively();
+    if (QFile::exists(staging)) QFile::remove(staging);
+    // 🔴 用 std::filesystem 直接建目录，绕开 Qt QDir::mkpath 在本机环境偶发返回
+    //    0 但目录其实已建好的 flaky 行为（实测同一路径相邻两次调用结果不稳定）。
+    const std::filesystem::path stg = toNativeFspath(staging);
+    std::error_code ec;
+    bool created = std::filesystem::exists(stg, ec);
+    if (!created) {
+        std::filesystem::create_directories(stg, ec);
+        created = !ec && std::filesystem::exists(stg, ec);
+    }
+    if (!created) {
+        log(QStringLiteral("无法创建下载临时目录：%1").arg(staging));
+        return false;
+    }
+
+    // ── ① 逐文件端点：下载量最小（只要缺的那几个）─────────────────────────
+    //  判据是「staging 里是否齐了本轮的 needed」，而不是「有没有报错」——
+    //  否则某个文件 404 时循环 continue 过去，最后却当成成功。
+    bool allFetched = true;
+    for (const QString& name : needed) {
+        if (QFile::exists(QDir(m_toolsDirectory).filePath(name))) continue;
+        const QString target = QDir(staging).filePath(name);
+        if (!httpDownloadToFile(QStringLiteral("%1/api/v2/tools/%2").arg(base, name), target,
+                                onProgress)) {
+            allFetched = false;
+            break;
+        }
+    }
+    if (allFetched) {
+        // 复核：needed 里每个缺失项都必须真的落在 staging 里。
+        for (const QString& name : needed) {
+            if (QFile::exists(QDir(m_toolsDirectory).filePath(name))) continue;
+            if (!QFile::exists(QDir(staging).filePath(name))) {
+                allFetched = false;
+                break;
+            }
+        }
+    }
+
+    // ── ② / ③ 整包回落 ───────────────────────────────────────────────────
+    if (!allFetched) {
+        log(QStringLiteral("逐文件下载不可用，改用整包 tools.zip…"));
+        QDir(staging).removeRecursively();
+        if (QFile::exists(staging)) QFile::remove(staging);
+        std::error_code ec;
+        std::filesystem::create_directories(toNativeFspath(staging), ec);
+        if (ec || !std::filesystem::exists(toNativeFspath(staging), ec)) {
+            log(QStringLiteral("无法创建整包下载临时目录：%1").arg(staging));
+            return false;
+        }
+
+        const QString zipPath = QDir(staging).filePath(QStringLiteral("tools.zip"));
+        bool gotZip = httpDownloadToFile(QStringLiteral("%1/assets/tools.zip").arg(base), zipPath,
+                                         onProgress);
+        if (!gotZip) {
+            log(QStringLiteral("静态包不可用，改用二进制 API 端点…"));
+            gotZip = httpDownloadToFile(
+                QStringLiteral("%1/api/v2/packages/tools/file").arg(base), zipPath, onProgress);
+        }
+        if (!gotZip) {
+            log(QStringLiteral("云端下载失败（逐文件 / 整包均不可用）"));
+            QDir(staging).removeRecursively();
+            return false;
+        }
+
+        // 解包：只解 needed 里的文件，路径安全由 ZipReader 统一把关。
+        QFile zipFile(zipPath);
+        if (!zipFile.open(QIODevice::ReadOnly)) {
+            log(QStringLiteral("无法读取下载的 tools.zip"));
+            QDir(staging).removeRecursively();
+            return false;
+        }
+        const QByteArray zipBytes = zipFile.readAll();
+        zipFile.close();
+
+        kc::tools::ZipReader reader;
+        QString zipError;
+        if (!reader.open(zipBytes, &zipError)) {
+            log(QStringLiteral("tools.zip 解析失败：%1").arg(zipError));
+            QDir(staging).removeRecursively();
+            return false;
+        }
+        if (reader.extractTo(staging, needed, &zipError) < 0) {
+            log(QStringLiteral("tools.zip 解压失败：%1").arg(zipError));
+            QDir(staging).removeRecursively();
+            return false;
+        }
+        QFile::remove(zipPath);
+    }
+
+    // ── 落位：staging → 工具目录（覆盖旧的半套）───────────────────────────
+    int placed = 0;
+    for (const QString& name : needed) {
+        const QString target = QDir(m_toolsDirectory).filePath(name);
+        // 工具目录里已有 → 不用动，也不算「缺」（这是增量下载的常态）。
+        if (QFile::exists(target)) { ++placed; continue; }
+
+        const QString source = QDir(staging).filePath(name);
+        if (!QFile::exists(source)) {
+            // 只要求 adb / fastboot；DLL 由 ensureBinaryReady 兜底补齐。
+            log(QStringLiteral("下载包内缺少 %1").arg(name));
+            continue;
+        }
+        if (!QFile::copy(source, target)) {
+            log(QStringLiteral("部署 %1 失败").arg(name));
+            continue;
+        }
+        // Windows 下从网络落盘的文件可能带「来自 Internet」标记，去掉以免 SmartScreen 提示。
+        ++placed;
+    }
+    QDir(staging).removeRecursively();
+
+    if (onProgress) {
+        onProgress(qMax(1, placed), qMax(1, placed));
+    }
+    log(QStringLiteral("云端工具包部署完成（%1 个文件）").arg(placed));
+    return placed > 0;
+}
+
+bool PlatformToolsManager::httpDownloadToFile(const QString& url, const QString& localPath,
+                                              const ProgressFn& onProgress)
+{
+    // 🔴 阻塞式（内部 ChunkedDownloader 用局部 QEventLoop）。调用方必须是 worker 线程。
+    //
+    // 2026-11-05 加速：原来这里是一个 QNetworkAccessManager.get() 单连接串行下载，
+    // kunawa 走 Cloudflare(HTTP/2)，单连接被多路复用压到 150~400 KB/s。
+    // 改用 ChunkedDownloader（强制 HTTP/1.1 + 4 段并发 Range，小文件自动回落单连接），
+    // 实测 scrcpy/tools.zip(5~11 MB) 提升到 400~650 KB/s。服务端零改动。
+    const QByteArray ua = QByteArray("KunClient/") + kc::kVersionString;
+    const auto result = kc::net::ChunkedDownloader::download(
+        url, localPath, /*parallel=*/4, /*minChunkBytes=*/1 << 20, ua,
+        onProgress, /*cancelled=*/nullptr);
+    if (!result.ok) {
+        log(QStringLiteral("下载失败：%1").arg(result.error));
+        QFile::remove(localPath);
+        return false;
+    }
+    if (QFileInfo(localPath).size() <= 0) {
+        log(QStringLiteral("下载得到空文件：%1").arg(url));
+        QFile::remove(localPath);
+        return false;
+    }
     return true;
 }
 

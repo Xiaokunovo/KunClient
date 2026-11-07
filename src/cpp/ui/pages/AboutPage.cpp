@@ -34,7 +34,7 @@ constexpr int kVersionPulseOnMs = 160;          ///< 脉冲第一段（强调色
 constexpr int kVersionPulseSettleMs = 260;      ///< 脉冲第二段（回落到弱化色）时长
 
 // 鸣谢 / 反馈人员名单：口径与官网 website/src/components/Showcase.tsx 的 Team()
-// 一致，C# 参照页 tests/src/KunClient.App/Pages/AboutPage.xaml 同源。
+// 一致，C# 参照页 AboutPage.xaml 同源。
 //
 // 为什么必须分成两块：鸣谢偏「代码 / 资源 / 测试」投入，反馈偏「缺陷与体验
 // 问题上报」——两者是不同身份，混在一张表里会把这层区分抹掉。
@@ -54,6 +54,7 @@ constexpr CreditEntry kCreditList[] = {
     {"小楠xiaonan", "QQ: 487825006"},
     {"清辞", "QQ: 3756541352"},
     {"皓皓的小月", "QQ: 1541420886"},
+    {"木尘", "QQ: 1742192857"},
     {"GitHub", "技术平台"},
 };
 
@@ -311,11 +312,17 @@ QFrame* AboutPage::makeCard(const QString& title)
 {
     auto* card = new QFrame(this);
     card->setFrameShape(QFrame::StyledPanel);
+    // 🔴 2026-11-01：必须设 objectName，否则 QSS 的 QFrame#card 规则命中不了它 ——
+    //    卡片是透明的，整页文字直接压在壁纸上（浅色主题实测 2.28:1，几乎读不出）。
+    //    这条规则在 light.qss/dark.qss 里都有，漏的是这边的 objectName。
+    card->setObjectName(QStringLiteral("card"));
+    card->setAttribute(Qt::WA_StyledBackground, true);
     auto* layout = new QVBoxLayout(card);
     layout->setContentsMargins(14, 12, 14, 12);
     layout->setSpacing(8);
 
     auto* label = new QLabel(title, card);
+    label->setObjectName(QStringLiteral("groupHeader"));
     QFont font = label->font();
     font.setBold(true);
     label->setFont(font);

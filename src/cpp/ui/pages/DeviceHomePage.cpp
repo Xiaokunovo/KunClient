@@ -397,7 +397,7 @@ QWidget* DeviceHomePage::buildInfoCard()
     auto* grid = new QGridLayout(host);
     grid->setContentsMargins(0, 0, 0, 0);
     grid->setHorizontalSpacing(18);
-    grid->setVerticalSpacing(8);
+    grid->setVerticalSpacing(6);
 
     m_infoKeys = keys;
     m_infoValues.clear();
@@ -423,6 +423,10 @@ QWidget* DeviceHomePage::buildInfoCard()
     for (int c = 0; c < kColumns; ++c) grid->setColumnStretch(c, 1);
     // 末行下方留伸缩，读数不足一屏时不留一块拉伸的空行。
     grid->setRowStretch(keys.size() / kColumns + 1, 1);
+    // 🔴 2026-11-02：21 项 / 3 列 = 7 行，最后一行的**数值**（电量 / 电池温度 /
+    //    存储空间）被卡内滚动区切掉，只剩标签贴在卡片底边上（截图审计实测）。
+    //    给网格底部补一条与卡片内边距等量的留白，滚动到底时最后一行完整可见。
+    grid->setContentsMargins(0, 0, 0, 6);
 
     scroll->setWidget(host);
     cardLayout->addWidget(scroll, 1);

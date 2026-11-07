@@ -10,6 +10,9 @@
 #include "storage/DynamicSuper.h"
 #include "storage/LunCapacity.h"
 #include "storage/RawProgramParser.h"
+#include "app/PostRebootWatch.h"
+#include "storage/BackupResume.h"
+#include "storage/PartitionSampler.h"
 #include "storage/RawProgramWriter.h"
 #include "storage/SparseImage.h"
 #include "storage/SystemVersionReader.h"
@@ -959,6 +962,83 @@ void EdlWorker::backupPartitions(const QVector<PartitionInfo>& partitions,
     runBackupPartitions(partitions, outputDirectory, generateXml);
 }
 
+bool EdlWorker::readPartitionWithResume(QFile& output, BackupResumeState& resume,
+                                        const PartitionInfo& partition, quint64 alreadyBytes,
+                                        quint64* writtenSectors, QString* error)
+{
+    if (writtenSectors) *writtenSectors = 0;
+    const quint32 xmlSectorSize = sectorSize();
+    if (xmlSectorSize == 0 || partition.sectorCount() == 0) {
+        if (error) *error = QStringLiteral("分区几何无效");
+        return false;
+    }
+
+    // 分片读取：一次 readToDevice 覆盖整分区会让「已落盘」的粒度变成整分区，
+    // 断线就全丢。按固定片长切分，每片写完立刻记进 sidecar。
+    // 片长取 sectorCount 与 sliceBytes() 的较小者，至少 1 片，保证不会除零。
+    const quint64 sliceSectors = qMax<quint64>(
+        1, sliceBytes() / xmlSectorSize);
+    const quint64 totalSectors = partition.sectorCount();
+    QElapsedTimer saveThrottle;
+    quint64 written = 0;
+
+    for (quint64 offset = resume.nextPendingOffset(); offset < totalSectors;) {
+        if (m_cancelled.load(std::memory_order_relaxed)) {
+            if (error) *error = QStringLiteral("操作已停止");
+            return false;
+        }
+        // 跳过已完成的区间：续传时可能有多段（中间失败过多次）。
+        bool alreadyDone = false;
+        for (const SectorRange& range : resume.ranges()) {
+            if (range.contains(offset)) {
+                offset = range.end();
+                alreadyDone = true;
+                break;
+            }
+        }
+        if (alreadyDone) continue;
+
+        const quint64 chunk = qMin(sliceSectors, totalSectors - offset);
+        const quint64 absolute = partition.firstLba + offset;
+        if (!output.seek(static_cast<qint64>(offset * xmlSectorSize))) {
+            if (error) *error = QStringLiteral("定位备份文件失败：%1").arg(output.errorString());
+            return false;
+        }
+        QString readError;
+        if (!m_firehose->readToDevice(output, absolute, chunk, partition.lun, xmlSectorSize,
+                                      &readError, partition.name,
+                                      partition.name + QStringLiteral(".bin"))) {
+            if (error) *error = readError;
+            return false;
+        }
+        // 每片写完立刻落盘 + 记 sidecar，否则崩溃时这片等于白读。
+        output.flush();
+        resume.markCompleted(offset, chunk);
+        written += chunk;
+        if (writtenSectors) *writtenSectors = written;
+
+        // sidecar 不必每片都写（tiny slice 场景会放大 IO），但不能拖太久：
+        // 掉电时最多丢 1 秒的进度，重读成本可控。
+        if (!saveThrottle.isValid() || saveThrottle.elapsed() >= 1000
+            || offset + chunk >= totalSectors) {
+            QString saveError;
+            if (!resume.save(BackupResumeState::sidecarPath(output.fileName()), &saveError)) {
+                // 记录失败不该中断备份本身，但必须让用户看见。
+                emit logMessage(QStringLiteral("续传记录写入失败（不影响本次备份）：%1")
+                                    .arg(saveError));
+            }
+            if (!saveThrottle.isValid()) saveThrottle.start();
+            else saveThrottle.restart();
+        }
+
+        const quint64 doneBytes = (alreadyBytes + written) * xmlSectorSize;
+        const quint64 totalBytes = totalSectors * xmlSectorSize;
+        emit progressChanged(doneBytes, totalBytes);
+        offset += chunk;
+    }
+    return true;
+}
+
 void EdlWorker::runBackupPartitions(const QVector<PartitionInfo>& partitions,
                                     const QString& outputDirectory, bool generateXml)
 {
@@ -1002,18 +1082,52 @@ void EdlWorker::runBackupPartitions(const QVector<PartitionInfo>& partitions,
             emit logOperationEnd(opEndBody, ok);
         };
 
-        QSaveFile output(outputPath);
-        if (!output.open(QIODevice::WriteOnly)) {
+        const quint64 partitionBytes = partition.sectorCount() * sectorSize();
+
+        // 续传状态：几何指纹 + 已完成区间。sidecar 与镜像同目录，进程崩溃后
+        // 仍可恢复。几何不一致（刷过机/换了 LUN）时 load 返回 false，按全新备份处理。
+        BackupResumeState::Geometry geometry;
+        geometry.partition = partition.name;
+        geometry.lun = partition.lun;
+        geometry.firstLba = partition.firstLba;
+        geometry.sectorCount = partition.sectorCount();
+        geometry.sectorSize = sectorSize();
+        const QString sidecar = BackupResumeState::sidecarPath(outputPath);
+        BackupResumeState resume;
+        const bool resumed = resume.load(sidecar, geometry) && !resume.ranges().isEmpty();
+        if (resumed) {
+            const quint64 doneBytes = resume.completedSectors() * geometry.sectorSize;
+            emit logMessage(QStringLiteral("续传 %1：已完成 %2 / %3 字节，从断点继续")
+                                .arg(partition.name)
+                                .arg(doneBytes).arg(partitionBytes));
+        } else {
+            resume.reset(geometry);
+        }
+
+        // 🔴 这里不能用 QSaveFile：它只在 commit() 时落盘，中途失败等于全部丢弃，
+        //    断点续传就没有可续的东西了。改成普通文件 + 预分配到完整大小，让
+        //    已读出的分片立刻落盘，崩溃后仍可校验续传。
+        QFile output(outputPath);
+        const QIODevice::OpenMode openMode = resumed
+            ? (QIODevice::ReadWrite) : (QIODevice::ReadWrite | QIODevice::Truncate);
+        if (!output.open(openMode)) {
             opEnd(false);
             fail(QStringLiteral("创建备份文件失败：%1").arg(output.errorString()), false);
             return;
         }
+        if (!resumed && !output.resize(static_cast<qint64>(partitionBytes))) {
+            opEnd(false);
+            fail(QStringLiteral("预分配备份文件失败：%1").arg(output.errorString()), false);
+            return;
+        }
+
         const quint64 base = completed;
-        const quint64 partitionBytes = partition.sectorCount() * sectorSize();
-        emit progressChanged(0, partitionBytes);
-        emit overallProgressChanged(completed, totalBytes);
+        // 续传时基准进度扣掉已完成部分，避免进度条从 0 开始跳。
+        const quint64 resumedBytes = resume.completedSectors() * geometry.sectorSize;
+        emit progressChanged(resumedBytes, partitionBytes);
+        emit overallProgressChanged(saturatingAdd(base, resumedBytes), totalBytes);
         progressThrottle.invalidate();
-        m_firehose->setProgressCallback([this, base, totalBytes, &progressThrottle](
+        m_firehose->setProgressCallback([this, base, totalBytes, resumedBytes, &progressThrottle](
                                             quint64 current, quint64 currentTotal) {
             const bool finalUpdate = current >= currentTotal;
             if (progressThrottle.isValid() && !finalUpdate &&
@@ -1022,29 +1136,38 @@ void EdlWorker::runBackupPartitions(const QVector<PartitionInfo>& partitions,
             }
             if (progressThrottle.isValid()) progressThrottle.restart();
             else progressThrottle.start();
-            emit progressChanged(current, currentTotal);
-            emit overallProgressChanged(saturatingAdd(base, current), totalBytes);
+            emit progressChanged(saturatingAdd(resumedBytes, current), currentTotal);
+            emit overallProgressChanged(saturatingAdd(base, saturatingAdd(resumedBytes, current)),
+                                        totalBytes);
         });
         QString error;
-        if (!m_firehose->readToDevice(output, partition.firstLba, partition.sectorCount(),
-                                      partition.lun, sectorSize(), &error,
-                                      partition.name, outputName)) {
-            output.cancelWriting();
+        quint64 writtenSectors = 0;
+        if (!readPartitionWithResume(output, resume, partition, resumedBytes, &writtenSectors,
+                                     &error)) {
+            output.close();
             opEnd(false);
-            fail(QStringLiteral("读取分区 %1 失败：%2").arg(partition.name, error));
+            // 保留 sidecar 与半成品文件：下次进来能接着读，这是续传的全部意义。
+            fail(QStringLiteral("读取分区 %1 失败（已完成 %2 字节，可续传）：%3")
+                     .arg(partition.name)
+                     .arg(resumedBytes + writtenSectors * geometry.sectorSize)
+                     .arg(error));
             return;
         }
         if (m_cancelled.load(std::memory_order_relaxed)) {
-            output.cancelWriting();
+            output.close();
             opEnd(false);
-            fail(QStringLiteral("操作已停止，未提交备份文件"));
+            fail(QStringLiteral("操作已停止（已完成 %1 字节，可续传）")
+                     .arg(resumedBytes + writtenSectors * geometry.sectorSize));
             return;
         }
-        if (!output.commit()) {
+        if (!output.flush()) {
+            output.close();
             opEnd(false);
             fail(QStringLiteral("保存备份失败：%1").arg(output.errorString()), false);
             return;
         }
+        output.close();
+        BackupResumeState::remove(sidecar);
         completed = saturatingAdd(completed, partition.sectorCount() * sectorSize());
         emit progressChanged(partitionBytes, partitionBytes);
         emit overallProgressChanged(completed, totalBytes);
@@ -2138,10 +2261,39 @@ void EdlWorker::closeSessionAfterReboot(const QString& destination, bool acknowl
     emit partitionsReady(QVector<PartitionInfo>{});
     m_busy = false;
     setState(SessionState::Disconnected, QStringLiteral("设备正在重启到%1").arg(destination));
-    emit operationFinished(true, QStringLiteral("重启到%1命令已提交%2")
-                               .arg(destination,
-                                    acknowledged ? QStringLiteral("（设备已确认）")
-                                                 : QStringLiteral("（未获确认）")));
+
+    // 命令已发出之后的确认阶段：会话已拆、设备已放手，这里只观测。
+    // 超时不算失败（见 PostRebootWatch 的说明），所以始终按「已提交」收尾，
+    // 额外把观测结论写进日志和结果文本。
+    const QString submitted = QStringLiteral("重启到%1命令已提交%2")
+                                  .arg(destination,
+                                       acknowledged ? QStringLiteral("（设备已确认）")
+                                                    : QStringLiteral("（未获确认）"));
+    emit logMessage(QStringLiteral("等待设备重新枚举（目标：%1）…")
+                        .arg(PostRebootWatch::expectedTypeText(destination)));
+    RebootOutcome outcome;
+    {
+        // watcher 只在本函数内活着：重启确认是「一次性观测」，没有理由让它
+        // 常驻并持续轮询 USB（那会在整场刷写里反复唤醒）。
+        kc::DeviceWatcher watcher;
+        watcher.start();
+        outcome = PostRebootWatch::await(
+            watcher, destination, PostRebootWatch::kDefaultTimeoutMs,
+            [this] { return m_cancelled.load(std::memory_order_relaxed); },
+            [this](int elapsedMs) {
+                if (elapsedMs > 0 && elapsedMs % 5000 < PostRebootWatch::kPollIntervalMs) {
+                    emit logMessage(QStringLiteral("等待设备进入目标模式…已 %1 秒")
+                                        .arg(elapsedMs / 1000));
+                }
+            });
+        watcher.stop();
+    }
+    if (outcome.reached() && !outcome.observed.portName.isEmpty()) {
+        emit logMessage(QStringLiteral("设备端口：%1").arg(outcome.observed.portName));
+    }
+    emit logMessage(outcome.describe(destination));
+    emit operationFinished(true, QStringLiteral("%1；%2").arg(submitted,
+                                                             outcome.describe(destination)));
 }
 
 const PartitionInfo* EdlWorker::findPartition(const QStringList& names) const
@@ -2364,6 +2516,205 @@ void EdlWorker::readStorageInfo()
     }
     finish(QStringLiteral("存储信息读取完成：%1/%2 个 LUN，合计 %3")
                .arg(okCount).arg(lunCount).arg(describeBytes(totalBytes)));
+}
+
+void EdlWorker::checkResidualBcb()
+{
+    if (!ensureReady(QStringLiteral("检查 BCB 残留"))) return;
+    const PartitionInfo* misc = findPartition({QStringLiteral("misc")});
+    if (!misc) {
+        // 没有 misc 分区（部分老机型）就没有 BCB 机制，不是问题。
+        emit logMessage(QStringLiteral("未找到 misc 分区，跳过 BCB 残留检查"));
+        emit operationFinished(true, QStringLiteral("BCB 检查跳过：该机型没有 misc 分区"));
+        return;
+    }
+
+    QByteArray sector;
+    QString error;
+    if (!m_firehose->readToByteArray(&sector, misc->firstLba, 1, misc->lun, sectorSize(),
+                                     &error, QStringLiteral("misc"),
+                                     QStringLiteral("misc.bin"))) {
+        fail(QStringLiteral("读取 misc 失败，无法判断 BCB 残留：%1").arg(error), false);
+        return;
+    }
+
+    // BCB 的结构：command[32] + status[32] + ...。这里只看 command 区，
+    // 与 buildBcbPayload 写入口径一致（它把命令写在 [0,32)）。
+    const qsizetype commandBytes = qMin<qsizetype>(32, sector.size());
+    const QByteArray command = sector.left(commandBytes);
+    const int nul = command.indexOf('\0');
+    const QByteArray trimmed = nul >= 0 ? command.left(nul) : command;
+    if (trimmed.isEmpty()) {
+        emit logMessage(QStringLiteral("misc 无 BCB 残留，开机将正常进入系统"));
+        emit operationFinished(true, QStringLiteral("BCB 检查完成：无残留标记"));
+        return;
+    }
+
+    const QString text = QString::fromLatin1(trimmed);
+    emit logMessage(QStringLiteral(
+        "⚠️ misc 分区残留 BCB 标记「%1」：设备下次开机会直接进入对应模式，"
+        "而不是正常系统。这通常是上一次「重启到 Recovery/FastbootD」失败留下的。"
+        "可用「清除 BCB 残留」一键清除。")
+            .arg(text));
+    emit operationFinished(true, QStringLiteral("发现 BCB 残留：%1（下次开机会进入对应模式）")
+                                   .arg(text));
+}
+
+void EdlWorker::clearResidualBcb()
+{
+    if (!ensureReady(QStringLiteral("清除 BCB 残留"))) return;
+    const PartitionInfo* misc = findPartition({QStringLiteral("misc")});
+    if (!misc) {
+        fail(QStringLiteral("未找到 misc 分区"), false);
+        return;
+    }
+
+    setState(SessionState::Writing, QStringLiteral("清除 BCB 残留"));
+    emit progressChanged(0, 1);
+    emit overallProgressChanged(0, 1);
+
+    QByteArray sector;
+    QString error;
+    if (!m_firehose->readToByteArray(&sector, misc->firstLba, 1, misc->lun, sectorSize(),
+                                     &error, QStringLiteral("misc"),
+                                     QStringLiteral("misc.bin"))) {
+        fail(QStringLiteral("读取 misc 失败：%1").arg(error), false);
+        return;
+    }
+    if (sector.isEmpty()) {
+        fail(QStringLiteral("misc 读取结果为空，拒绝写入"), false);
+        return;
+    }
+
+    // 只清 BCB 的命令/状态区（前 1088 字节，与 AOSP bootloader.cpp 的
+    // struct bootloader_message 尺寸对齐），分区其余内容原样保留 ——
+    // misc 里还有别的系统在用（如 A/B 槽位元数据），整扇区清零会误伤。
+    constexpr qsizetype kBcbBytes = 1088;
+    const qsizetype clearBytes = qMin(kBcbBytes, sector.size());
+    bool dirty = false;
+    for (qsizetype i = 0; i < clearBytes; ++i) {
+        if (sector.at(i) != 0) {
+            sector[i] = 0;
+            dirty = true;
+        }
+    }
+    if (!dirty) {
+        emit progressChanged(1, 1);
+        emit overallProgressChanged(1, 1);
+        finish(QStringLiteral("misc 已无 BCB 标记，无需清除"));
+        return;
+    }
+
+    QBuffer buffer;
+    buffer.setData(sector);
+    buffer.open(QIODevice::ReadOnly);
+    if (!m_firehose->program(buffer, static_cast<quint64>(sector.size()), misc->firstLba, 1,
+                             misc->lun, sectorSize(), &error, QStringLiteral("misc"),
+                             QStringLiteral("misc.bin"))) {
+        fail(QStringLiteral("写回 misc 失败：%1").arg(error));
+        return;
+    }
+
+    // 回读确认真的清掉了：loader 对 program 回 ACK 不等于数据落地
+    // （本项目在 erase 路径上已经踩过这个坑，这里沿用同一判据）。
+    QByteArray verify;
+    QString verifyErrorText;
+    if (!m_firehose->readToByteArray(&verify, misc->firstLba, 1, misc->lun, sectorSize(),
+                                     &verifyErrorText, QStringLiteral("misc"),
+                                     QStringLiteral("misc.bin"))) {
+        fail(QStringLiteral("回读 misc 失败，清除结果未确认：%1").arg(verifyErrorText), false);
+        return;
+    }
+    for (qsizetype i = 0; i < clearBytes && i < verify.size(); ++i) {
+        if (verify.at(i) != 0) {
+            fail(QStringLiteral("BCB 清除后回读仍有非零字节（偏移 %1），清除未落地").arg(i),
+                 false);
+            return;
+        }
+    }
+
+    emit progressChanged(1, 1);
+    emit overallProgressChanged(1, 1);
+    finish(QStringLiteral("BCB 残留已清除并回读确认，设备下次开机将正常进入系统"));
+}
+
+void EdlWorker::verifyPartitionSampled(const PartitionInfo& partition, int randomProbes)
+{
+    if (!ensureReady(QStringLiteral("采样校验分区"))) return;
+
+    QString error;
+    if (!validateEraseRange(partition, &error)) {
+        fail(error, false);
+        return;
+    }
+
+    const quint32 xmlSectorSize = sectorSize();
+    setState(SessionState::Reading, QStringLiteral("采样校验 %1").arg(partition.name));
+
+    // 分片长度用于「片边界采样」：边界处的衔接错位是刷写最常见的失败形态。
+    const quint64 sliceSectors = qMax<quint64>(1, sliceBytes() / xmlSectorSize);
+    const QVector<PartitionSampler::Probe> probes =
+        PartitionSampler::plan(partition.sectorCount(), sliceSectors, randomProbes);
+
+    if (probes.isEmpty()) {
+        fail(QStringLiteral("分区 %1 无法生成采样计划").arg(partition.name), false);
+        return;
+    }
+
+    const quint64 covered = PartitionSampler::coveredSectors(probes);
+    const quint64 totalSectors = partition.sectorCount();
+    emit logMessage(QStringLiteral("采样校验 %1：%2 个采样点，覆盖 %3 / %4 扇区（%5%）")
+                        .arg(partition.name)
+                        .arg(probes.size())
+                        .arg(covered)
+                        .arg(totalSectors)
+                        .arg(totalSectors ? 100.0 * static_cast<double>(covered)
+                                                / static_cast<double>(totalSectors)
+                                          : 0.0,
+                             0, 'f', 3));
+
+    emit progressChanged(0, probes.size());
+    emit overallProgressChanged(0, probes.size());
+
+    quint64 done = 0;
+    QStringList failures;
+    for (const PartitionSampler::Probe& probe : probes) {
+        if (m_cancelled.load(std::memory_order_relaxed)) {
+            fail(QStringLiteral("采样校验已停止"), false);
+            return;
+        }
+        QByteArray block;
+        QString readError;
+        const quint64 absolute = partition.firstLba + probe.offset;
+        if (!m_firehose->readToByteArray(&block, absolute, probe.sectors, partition.lun,
+                                         xmlSectorSize, &readError, partition.name,
+                                         partition.name + QStringLiteral(".bin"))) {
+            failures.push_back(QStringLiteral("%1（偏移 %2）：读取失败 %3")
+                                   .arg(probe.reason).arg(probe.offset).arg(readError));
+        } else if (block.size() != static_cast<qsizetype>(probe.sectors * xmlSectorSize)) {
+            // 长度不对本身就是信号：要么 loader 少给了，要么分区尾部越界。
+            failures.push_back(QStringLiteral("%1（偏移 %2）：长度 %3，期望 %4")
+                                   .arg(probe.reason).arg(probe.offset).arg(block.size())
+                                   .arg(probe.sectors * xmlSectorSize));
+        }
+        ++done;
+        emit progressChanged(done, probes.size());
+        emit overallProgressChanged(done, probes.size());
+    }
+
+    const double ratio = totalSectors
+        ? 100.0 * static_cast<double>(covered) / static_cast<double>(totalSectors) : 0.0;
+    if (!failures.isEmpty()) {
+        // 采样失败是「有问题」的强信号：采样点都读不出来/读不全，不能当成通过。
+        fail(QStringLiteral("采样校验失败：%1 个采样点异常\n%2")
+                 .arg(failures.size()).arg(failures.join(QStringLiteral("\n"))),
+             false);
+        return;
+    }
+    // 措辞必须诚实：这是采样，不是整盘结论。
+    finish(QStringLiteral("分区 %1 采样校验完成：%2 个采样点全部可读（覆盖 %3%，"
+                         "非完整校验，不能证明整盘正确）")
+               .arg(partition.name).arg(probes.size()).arg(ratio, 0, 'f', 3));
 }
 
 void EdlWorker::eraseLun(quint32 lun)

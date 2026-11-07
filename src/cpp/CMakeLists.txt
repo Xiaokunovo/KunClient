@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 #  工具链：MSYS2 MinGW64 GCC 16.x + Qt6 (系统级安装于 mingw64/)
 # ─────────────────────────────────────────────────────────────────────────────
 
-project(KunClient VERSION 2.0.8 LANGUAGES CXX)
+project(KunClient VERSION 2.3.1 LANGUAGES CXX)
 
 # ── KC_FORCE_STATIC_DEPS：单文件构建开关 ─────────────────────────────────────
 #  让 find_library 优先选静态 .a（否则 MinGW 默认先命中 .dll.a 导入库，
@@ -45,6 +45,88 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS Core Widgets SerialPort Xml Network)
 
 qt_standard_project_setup()
 
+# ── MTK LibUsb 直连传输（2026-11-04，可选依赖）────────────────────────────────
+#  用途：给 MTK 的 BROM/DA 加一条 libusb bulk 通道，跳过 usbser 转发的 COM 口。
+#  见 kc/mtk/MtkUsbTransport.h 的完整说明（需要什么驱动、怎么判断走哪条通道）。
+#
+#  🔴 这是**可选**依赖，而且是"没有也必须能编"的那种：
+#     · 装了 libusb（本机 ucrt64）→ KC_MTK_USB=1，编进真实实现；
+#     · 没装（本机 mingw64 / 别人的机器）→ 只打一条 WARNING，KC_MTK_USB=0，
+#       MtkUsbTransport 编成一个恒失败的空壳，MtkDeviceSession 静默回退串口。
+#     目标只有一个：**配置阶段不许因为缺 libusb 而失败**。
+option(KC_MTK_USB "Enable the optional LibUsb bulk transport for MTK (skips usbser)" ON)
+
+set(KC_MTK_USB_AVAILABLE OFF)
+if(KC_MTK_USB AND WIN32)
+    # 只认**编译器自己前缀**下的 libusb：MinGW 的静态库不能跨工具链混用
+    # （mingw64 的 gcc 链 ucrt64 的 .a 会报符号/运行时对不上）。本机两套并存，
+    # 不做这个约束就会"配置成功、链接炸掉"或更糟："链接成功、运行时崩"。
+    get_filename_component(KC_TOOLCHAIN_PREFIX "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    get_filename_component(KC_TOOLCHAIN_PREFIX "${KC_TOOLCHAIN_PREFIX}" DIRECTORY)
+    # ucrt64 的 libusb 头文件在 <prefix>/include/libusb-1.0/libusb.h
+    find_path(KC_LIBUSB_INCLUDE_DIR
+        NAMES libusb.h
+        HINTS "${KC_TOOLCHAIN_PREFIX}/include/libusb-1.0"
+        NO_DEFAULT_PATH)
+    # 优先静态 .a（单文件 exe 承诺）；退而求其次才接受导入库。
+    find_library(KC_LIBUSB_LIBRARY
+        NAMES libusb-1.0.a usb-1.0 libusb-1.0
+        HINTS "${KC_TOOLCHAIN_PREFIX}/lib"
+        NO_DEFAULT_PATH)
+    if(KC_LIBUSB_INCLUDE_DIR AND KC_LIBUSB_LIBRARY)
+        set(KC_MTK_USB_AVAILABLE ON)
+        # 🔴 单文件 exe 承诺：如果只找到 .dll.a / .lib 导入库，链接出来的 exe 会
+        #    在**运行时**要求 libusb-1.0.dll —— 那就不再是单文件了。静态包发出去
+        #    到用户机器上会变成"点开没反应"（缺 DLL）。所以这种情况必须喊出来。
+        #    注意不能用 get_filename_component(... EXT)：它把 "libusb-1.0.dll.a"
+        #    的扩展名算成 ".0.dll.a"（按第一个点切），判不出来。用整体后缀匹配。
+        if(KC_LIBUSB_LIBRARY MATCHES "\\.dll\\.a$|\\.lib$")
+            message(WARNING
+                "MTK LibUsb 直连：只找到导入库 ${KC_LIBUSB_LIBRARY}（不是静态 .a）—— "
+                "链接后 exe 在运行时会依赖 libusb-1.0.dll，破坏单文件分发。"
+                "要发单文件包请装静态版（ucrt64/mingw64 的 libusb-1.0.a 由 "
+                "mingw-w64-*-libusb 提供），或 -DKC_MTK_USB=OFF 关掉直连通道。")
+        endif()
+    else()
+        message(WARNING
+            "MTK LibUsb 直连：在 ${KC_TOOLCHAIN_PREFIX} 下没找到 libusb"
+            "（头 ${KC_LIBUSB_INCLUDE_DIR} / 库 ${KC_LIBUSB_LIBRARY}）—— "
+            "本次构建不启用直连通道，MTK 一律走 usbser/COM 口（功能完整，只是慢一些）。"
+            "要启用：pacman -S mingw-w64-ucrt-x86_64-libusb（或在对应工具链下装 libusb）。"
+            "显式关掉这个探测：-DKC_MTK_USB=OFF")
+    endif()
+endif()
+
+if(KC_MTK_USB_AVAILABLE)
+    message(STATUS "MTK LibUsb 直连：已启用（${KC_LIBUSB_LIBRARY}）")
+else()
+    message(STATUS "MTK LibUsb 直连：未启用 —— MTK 只走 usbser/COM 口")
+endif()
+
+#  🔴 这个宏必须**按目标**下发（target_compile_definitions），不能用全局
+#     add_compile_definitions：只有真正链了 usb-1.0 的目标才允许把宏开到 1，
+#     否则别的目标编出对 libusb 符号的引用却没人解 —— 链接期 undefined reference。
+#     没拿到这个宏的目标里，源文件用 `#ifndef KC_MTK_USB / #define KC_MTK_USB 0`
+#     自动落到空壳实现，一行都不会缺。
+#
+#  用法：kc_link_mtk_usb(<target>)。没装 libusb 时它是**空操作**（不是错误）。
+function(kc_link_mtk_usb _target)
+    if(NOT KC_MTK_USB_AVAILABLE)
+        return()
+    endif()
+    target_compile_definitions(${_target} PRIVATE KC_MTK_USB=1)
+    # include 路径用 SYSTEM：libusb.h 里有大量 C 风格注释/宏，作为三方头不该
+    # 让 -Wall -Wextra -Wpedantic 在我们这边报出噪声。
+    target_include_directories(${_target} SYSTEM PRIVATE "${KC_LIBUSB_INCLUDE_DIR}")
+    target_link_libraries(${_target} PRIVATE "${KC_LIBUSB_LIBRARY}")
+    if(WIN32)
+        # libusb 的 Windows 后端用 SetupAPI + cfgmgr32 枚举设备节点。
+        # 已经在主目标上链过一遍，重复列无害（CMake 会去重）；这里列是为了让
+        # 单测目标也能独立链上（kc-mtkproto-tests 只编 PROTO/DEVICE 子集）。
+        target_link_libraries(${_target} PRIVATE setupapi cfgmgr32)
+    endif()
+endfunction()
+
 # ── EDL 引擎源文件（从 SWT-EDL 移入，命名空间 swt::edl，不做改动）─────────────
 # 拆为两层：
 #   EDL_CORE_SOURCES — 纯逻辑层（core/storage/oplus），无 transport/protocol/app 依赖，
@@ -60,6 +142,10 @@ set(EDL_CORE_SOURCES
     storage/LunCapacity.h        storage/LunCapacity.cpp
     storage/RawProgramParser.h   storage/RawProgramParser.cpp
     storage/RawProgramWriter.h   storage/RawProgramWriter.cpp
+    # 备份断点续传：sidecar 状态（几何指纹 + 已完成区间），纯逻辑、可单测
+    storage/BackupResume.h       storage/BackupResume.cpp
+    # 分区采样校验：挑首尾/片边界/随机点比对，纯逻辑、可单测
+    storage/PartitionSampler.h   storage/PartitionSampler.cpp
     storage/SparseImage.h        storage/SparseImage.cpp
     storage/DynamicSuper.h       storage/DynamicSuper.cpp
     storage/SystemVersionReader.h storage/SystemVersionReader.cpp
@@ -80,6 +166,8 @@ set(EDL_FULL_SOURCES
     protocol/Sahara.h            protocol/Sahara.cpp
     protocol/Firehose.h          protocol/Firehose.cpp
     app/EdlWorker.h              app/EdlWorker.cpp
+    # 重启后模式确认：观测设备是否真的重新枚举为目标模式（超时不算失败）
+    app/PostRebootWatch.h        app/PostRebootWatch.cpp
 )
 
 # ── KunClient 核心源文件（新增，命名空间 kc::）─────────────────────────────────
@@ -96,9 +184,19 @@ set(MTK_PARSER_SOURCES
 set(MTK_PROTO_SOURCES
     kc/mtk/MtkTypes.cpp
     kc/mtk/MtkTransport.h           kc/mtk/MtkTransport.cpp
+    # LibUsb 直连传输：SerialTransport 的**并列**实现，只依赖 ITransport 抽象
+    # （可选依赖 libusb，见上面的 KC_MTK_USB 探测）。放 PROTO 而不是 DEVICE：
+    # 归 DEVICE 会让 kc-mtkproto-tests 编不到它，而它本身跟 MtkBrom/MtkXflash
+    # 一样是"只认字节流"的一层。消费方是 MtkDeviceSession（DEVICE 层）。
+    kc/mtk/MtkUsbTransport.h        kc/mtk/MtkUsbTransport.cpp
     kc/mtk/MtkDaFile.h              kc/mtk/MtkDaFile.cpp
     kc/mtk/MtkBrom.h                kc/mtk/MtkBrom.cpp
     kc/mtk/MtkXflash.h              kc/mtk/MtkXflash.cpp
+    # XML（文本）DA 会话：MTK_DA_v6 XML DA 覆盖了一批 XFlash 覆盖不到的新平台。
+    # 线格式与 XFlash 的二进制包头完全不同（命令体 + NUL），故单列两个文件。
+    # 放 PROTO 而不是 DEVICE：它只依赖 ITransport 抽象，接假设备即可单测。
+    kc/mtk/MtkXmlSession.h          kc/mtk/MtkXmlSession.cpp
+    kc/mtk/MtkXmlDa.h               kc/mtk/MtkXmlDa.cpp
 )
 set(MTK_DEVICE_SOURCES
     kc/mtk/MtkDevice.h              kc/mtk/MtkDevice.cpp
@@ -138,15 +236,23 @@ set(KC_CORE_SOURCES
     # ── 网络层 / 自动更新（2026-10-31 恢复）──────────────────────────────
     # v2 接口客户端：握手 + HMAC 签名 + 票据下载
     kc/net/ApiClient.h              kc/net/ApiClient.cpp
+    # 分段并发下载（2026-11-04）：单连接吞吐受限时按 Range 多段并行，实测快 4 倍
+    kc/net/ChunkedDownloader.h      kc/net/ChunkedDownloader.cpp
     # 更新包校验：SHA-256 完整性 + ECDSA P-256 真实性（修 SECURITY.md 的严重问题）
     kc/update/UpdateVerifier.h      kc/update/UpdateVerifier.cpp
     # 自动更新服务（2026-10-31）：检查 → 下载 → 校验 → 外部脚本替换
     kc/update/UpdateService.h       kc/update/UpdateService.cpp
+    # 登录态（2026-11-02 恢复云端功能）：token 持久化 / 恢复 / 清除
+    kc/auth/AuthSession.h           kc/auth/AuthSession.cpp
     # FDL 签名数据的解析口径（十六进制 / Base64）：纯本地，FdlAuthDialog 与
     # XiaomiEdlPage 共用。服务器关停不影响它 —— 签名是用户手工粘贴的。
     kc/auth/SignCodec.h             kc/auth/SignCodec.cpp
     kc/diag/SessionLog.h            kc/diag/SessionLog.cpp
     kc/diag/LogCollector.h          kc/diag/LogCollector.cpp
+    # 云端日志上传（2026-11-02 恢复）：收集 → 裁剪 → base64 → POST /api/v2/client/logs
+    kc/diag/LogUploadService.h      kc/diag/LogUploadService.cpp
+    # 环境检测上报（2026-11-02 恢复）：匿名 challenge + HMAC 上报，只报不判
+    kc/security/EnvReportService.h  kc/security/EnvReportService.cpp
     # 刷机记录（2026-10-29）：每次写入/擦除/回读的成败落盘 + CSV 导出
     kc/diag/FlashHistory.h          kc/diag/FlashHistory.cpp
     # 刷机前自动备份（GPT + 关键分区，2026-10-31）：纯逻辑，不碰设备/UI
@@ -155,6 +261,8 @@ set(KC_CORE_SOURCES
     kc/diag/DiagnosticBundle.h      kc/diag/DiagnosticBundle.cpp
     # 极简 ZIP（method 0 = stored）：诊断包用，不引 zlib/QuaZip
     kc/tools/ZipWriter.h            kc/tools/ZipWriter.cpp
+    # 极简 ZIP 解压（stored + deflate）：平台工具包 tools.zip 用，复用已链的 zlib
+    kc/tools/ZipReader.h            kc/tools/ZipReader.cpp
     # 分区表导出的 CSV / 等宽文本口径（Excel BOM、RFC4180、CJK 对齐）
     kc/tools/TextTable.h            kc/tools/TextTable.cpp
     # 快捷指令的数据模型 / 文本序列化 / 执行编排（纯逻辑，只依赖 QtCore）
@@ -216,6 +324,7 @@ set(UI_SOURCES
     ui/widgets/IosStepper.h       ui/widgets/IosStepper.cpp
     ui/widgets/IosBadge.h         ui/widgets/IosBadge.cpp
     ui/widgets/IosSwipeRow.h      ui/widgets/IosSwipeRow.cpp
+    ui/widgets/TableEmptyHint.h   ui/widgets/TableEmptyHint.cpp
     ui/pages/BasePage.h             ui/pages/BasePage.cpp
     ui/pages/ConsolePage.h          ui/pages/ConsolePage.cpp
     ui/pages/ControlCenterPage.h    ui/pages/ControlCenterPage.cpp
@@ -225,6 +334,8 @@ set(UI_SOURCES
     ui/pages/FileTransferPage.h     ui/pages/FileTransferPage.cpp
     ui/pages/ScreenMirrorPage.h     ui/pages/ScreenMirrorPage.cpp
     ui/pages/SettingsPage.h         ui/pages/SettingsPage.cpp
+    # 云端驱动（2026-11-02 恢复）：清单来自 /api/v2/packages/drivers
+    ui/pages/CloudDriverPage.h      ui/pages/CloudDriverPage.cpp
     ui/pages/AboutPage.h            ui/pages/AboutPage.cpp
     ui/pages/FastbootFlashPage.h    ui/pages/FastbootFlashPage.cpp
     ui/pages/PayloadPage.h          ui/pages/PayloadPage.cpp
@@ -239,6 +350,10 @@ set(UI_SOURCES
     ui/pages/ShortcutsPage.h        ui/pages/ShortcutsPage.cpp
     # 批量刷机队列页（2026-10-31）：排队 + 逐个提示换设备
     ui/pages/BatchFlashPage.h       ui/pages/BatchFlashPage.cpp
+    # Y700 一键免解 Root 页（2026-10-31，移植 Y700Remote v3.2.3；线程/流程在 kc/root）
+    ui/pages/Y700RootPage.h         ui/pages/Y700RootPage.cpp
+    # Y700 固件下载页（2026-11-01，内置 NDM 下载 + 7-Zip 解压；引擎在 kc/y700）
+    ui/pages/Y700DownloadPage.h     ui/pages/Y700DownloadPage.cpp
     # 视频动态背景解码器：直接走 Windows Media Foundation，不依赖 Qt6::Multimedia
     # （mingw64 没装该模块；ucrt64 静态 Qt 无 FFmpeg 后端，走 Qt 会让单文件包丢掉 mp4）。
     kc/media/VideoBackground.h      kc/media/VideoBackground.cpp
@@ -257,6 +372,11 @@ set(DIALOG_SOURCES
     ui/dialogs/FdlAuthDialog.h       ui/dialogs/FdlAuthDialog.cpp
     # ── 停更离线版（2.0.6）：FDL 授权 / 登录 / 更新 / 启动预载 / 云端引导库 /
     #    申诉 / 日志上传 这些联网对话框全部移除。
+    # 2026-11-02 恢复云端功能：登录窗 + 申诉窗回来（服务器仍在，契约见 _archive/server）。
+    ui/dialogs/LoginDialog.h        ui/dialogs/LoginDialog.cpp
+    ui/dialogs/AppealDialog.h       ui/dialogs/AppealDialog.cpp
+    ui/dialogs/LogUploadDialog.h    ui/dialogs/LogUploadDialog.cpp
+    ui/dialogs/FeedbackDialog.h     ui/dialogs/FeedbackDialog.cpp
     ui/dialogs/WelcomeDialog.h     ui/dialogs/WelcomeDialog.cpp
     ui/dialogs/DisclaimerDialog.h  ui/dialogs/DisclaimerDialog.cpp
     ui/dialogs/ComplianceConfirmDialog.h ui/dialogs/ComplianceConfirmDialog.cpp
@@ -275,6 +395,31 @@ set(CLI_SOURCES
     cli/HeadlessMain.cpp
 )
 
+# ── Y700 一键免解 Root（移植自 Y700Remote cold v3.2.3，2026-10-31）─────────────
+#  目录归属（各自独立实现，新增 .cpp 自动进构建，不需要再改本文件）：
+#    kc/root/img/   镜像层：boot/init_boot 头、cpio newc、gzip/LZ4、LKM 修补（纯逻辑）
+#    kc/root/avb/   AVB：vbmeta 解析/验签/重签、RSA 密钥（纯逻辑）
+#    kc/root/flow/  三代流程实现（依赖 EDL 会话，不进单测目标）
+#    kc/root/*.cpp  RootTypes / Y700Resources / RootEdlSession / RootWorker
+file(GLOB ROOT_IMG_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/kc/root/img/*.cpp)
+file(GLOB ROOT_AVB_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/kc/root/avb/*.cpp)
+file(GLOB ROOT_FLOW_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/kc/root/flow/*.cpp)
+file(GLOB ROOT_CORE_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/kc/root/*.cpp)
+# Y700 固件下载（内置 NDM 下载 + 7-Zip 解压）：kc/y700/*.cpp
+file(GLOB ROOT_Y700_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/kc/y700/*.cpp)
+set(ROOT_SOURCES
+    ${ROOT_CORE_SOURCES}
+    ${ROOT_IMG_SOURCES}
+    ${ROOT_AVB_SOURCES}
+    ${ROOT_FLOW_SOURCES}
+    ${ROOT_Y700_SOURCES}
+)
+
 # ── 资源 ──────────────────────────────────────────────────────────────────────
 set(RESOURCE_FILES
     resources/resources.qrc
@@ -288,9 +433,28 @@ qt_add_executable(KunClient WIN32
     ${UI_SOURCES}
     ${DIALOG_SOURCES}
     ${CLI_SOURCES}
+    ${ROOT_SOURCES}
     ${RESOURCE_FILES}
     resources/app.rc              # exe 图标 + Windows 版本信息（资源管理器/任务栏）
 )
+
+# ── Y700 Root 资源随包分发：复制 resources/y700root → exe 旁 y700root\ ─────────
+#  约 62 MiB 二进制（引导/efisp/ABL/ko/管理器 APK/NDM/7-Zip），不进 Qt 资源系统；用 stamp
+#  文件避免每次 ninja 都全量复制。
+file(GLOB_RECURSE Y700_RESOURCE_FILES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/resources/y700root/*)
+set(Y700_RESOURCE_STAMP ${CMAKE_CURRENT_BINARY_DIR}/y700root-resources.stamp)
+add_custom_command(OUTPUT ${Y700_RESOURCE_STAMP}
+    COMMAND ${CMAKE_COMMAND} -E remove_directory $<TARGET_FILE_DIR:KunClient>/y700root
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/resources/y700root
+            $<TARGET_FILE_DIR:KunClient>/y700root
+    COMMAND ${CMAKE_COMMAND} -E touch ${Y700_RESOURCE_STAMP}
+    DEPENDS ${Y700_RESOURCE_FILES}
+    COMMENT "复制 Y700 Root 资源到输出目录"
+    VERBATIM)
+add_custom_target(kc-y700-resources ALL DEPENDS ${Y700_RESOURCE_STAMP})
+add_dependencies(kc-y700-resources KunClient)
 
 target_include_directories(KunClient PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
@@ -301,6 +465,7 @@ target_link_libraries(KunClient PRIVATE
     Qt6::Xml
     Qt6::Network
     ${KC_COMPRESSION_LIBS}
+    z                         # Y700 Root：ramdisk gzip 解压/压缩（zlib）
 )
 
 # ── Win32 系统库（kc:: DPAPI / EnvInspector / WMI 用）──────────────────────────
@@ -344,6 +509,9 @@ if(WIN32)
     endif()
     target_link_libraries(KunClient PRIVATE ws2_32 rpcrt4)
 endif()
+
+# MTK LibUsb 直连（可选）：装了 libusb 就往主程序里编，没装就是空操作。
+kc_link_mtk_usb(KunClient)
 
 # ── 编译选项 ──────────────────────────────────────────────────────────────────
 if(MSVC)
@@ -544,6 +712,49 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME usbsticky-tests COMMAND kc-usbsticky-tests)
 
+    # 备份断点续传：区间合并 / 几何指纹校验 / sidecar 损坏容错
+    add_executable(kc-backupresume-tests
+        tests/BackupResumeTest.cpp
+        storage/BackupResume.cpp
+    )
+    target_include_directories(kc-backupresume-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-backupresume-tests PRIVATE Qt6::Core)
+    if(MSVC)
+        target_compile_options(kc-backupresume-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-backupresume-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME backupresume-tests COMMAND kc-backupresume-tests)
+
+    # 分区采样校验计划：首尾覆盖 / 越界防护 / 合并无重叠 / 固定种子可复现
+    add_executable(kc-sampler-tests
+        tests/PartitionSamplerTest.cpp
+        storage/PartitionSampler.cpp
+    )
+    target_include_directories(kc-sampler-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-sampler-tests PRIVATE Qt6::Core)
+    if(MSVC)
+        target_compile_options(kc-sampler-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-sampler-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME sampler-tests COMMAND kc-sampler-tests)
+
+    # 重启后模式确认：目标映射 / 超时语义（超时≠失败）/ 取消响应
+    add_executable(kc-rebootwatch-tests
+        tests/PostRebootWatchTest.cpp
+        app/PostRebootWatch.cpp
+        kc/devices/DeviceWatcher.cpp
+    )
+    target_include_directories(kc-rebootwatch-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-rebootwatch-tests PRIVATE Qt6::Core Qt6::SerialPort setupapi cfgmgr32)
+    if(MSVC)
+        target_compile_options(kc-rebootwatch-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-rebootwatch-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME rebootwatch-tests COMMAND kc-rebootwatch-tests)
+
     # OFP / OPS 解包测试（AES 向量 / 密钥派生 / MTK·QC OFP 合成样本 / OPS 三套 MBox）
     add_executable(kc-oplus-tests
         tests/OplusPackageTest.cpp
@@ -586,10 +797,14 @@ if(BUILD_TESTING)
         # 这两个源文件必须一起链进来，否则 undefined reference。
         kc/config/AppSettings.cpp
         kc/config/AppStatePaths.cpp
+        # EdlWorker 的重启收尾会短暂观测设备重新枚举（PostRebootWatch），
+        # 这两个源文件因此成为 EDL 全量源的传递依赖，必须一起链。
+        app/PostRebootWatch.cpp
+        kc/devices/DeviceWatcher.cpp
     )
     target_include_directories(kc-edlproto-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(kc-edlproto-tests PRIVATE Qt6::Core Qt6::SerialPort bcrypt
-        ${KC_COMPRESSION_LIBS})
+        setupapi cfgmgr32 ${KC_COMPRESSION_LIBS})
     add_test(NAME edlproto-tests COMMAND kc-edlproto-tests)
 
     # MTK scatter 解析测试（纯逻辑：经典 .txt + v6 XML + 错误路径）
@@ -620,6 +835,10 @@ if(BUILD_TESTING)
     # SerialPort：BromSession::openSerial 引用 SerialTransport（即便单测走假设备，
     # 该函数仍会被编进目标文件，符号必须能解析）。
     target_link_libraries(kc-mtkproto-tests PRIVATE Qt6::Core Qt6::SerialPort)
+    # MTK_PROTO_SOURCES 现在含 MtkUsbTransport.cpp —— 装了 libusb 就必须在这里也把
+    # 它链上（否则该目标对 libusb_* 有引用却没人解）。没装就是空操作。
+    # 🔴 注意：纯解析的 kc-mtk-tests **不要**加这一行，它必须保持零外部依赖。
+    kc_link_mtk_usb(kc-mtkproto-tests)
     if(MSVC)
         target_compile_options(kc-mtkproto-tests PRIVATE /W4 /permissive- /utf-8)
     else()
@@ -753,6 +972,33 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME zip-tests COMMAND kc-zip-tests)
 
+    # ZIP 解压单测（平台工具包 tools.zip 的底层）：store / deflate 往返、
+    # CRC 损坏拒绝、截断拒绝、路径安全（zip-slip）、按名解压。
+    add_executable(kc-zipreader-tests
+        tests/ZipReaderTest.cpp
+        kc/tools/ZipReader.cpp
+        kc/tools/ZipWriter.cpp
+    )
+    target_include_directories(kc-zipreader-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    # zlib：deflate 解压（与 Y700 ramdisk 用同一套，不新增依赖）
+    target_link_libraries(kc-zipreader-tests PRIVATE Qt6::Core z)
+    if(MSVC)
+        target_compile_options(kc-zipreader-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-zipreader-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME zipreader-tests COMMAND kc-zipreader-tests)
+
+    # 分段并发下载手动验证工具（需要联网，不进 ctest 默认集合）：
+    #   chunk-dl-test <url> <outPath> <parallel> [minChunkBytes]
+    # 用来对比「单连接 vs 4/6 段并发」的实际吞吐，验证 Range 分段真的更快。
+    add_executable(kc-chunkdl-tool
+        tests/ChunkedDownloaderTest.cpp
+        kc/net/ChunkedDownloader.cpp
+    )
+    target_include_directories(kc-chunkdl-tool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-chunkdl-tool PRIVATE Qt6::Core Qt6::Network)
+
     # 表格导出单测（分区表 CSV / 等宽 TXT）：RFC4180 转义 / UTF-8 BOM / CJK 宽度。
     add_executable(kc-texttable-tests
         tests/TextTableTest.cpp
@@ -791,11 +1037,12 @@ if(BUILD_TESTING)
         ${KC_CORE_SOURCES}
         ${UI_SOURCES}
         ${DIALOG_SOURCES}
+        ${ROOT_SOURCES}
         ${RESOURCE_FILES}
     )
     target_include_directories(kc-ios-features-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(kc-ios-features-tests PRIVATE
-        Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS})
+        Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS} z)
     if(WIN32)
         target_link_libraries(kc-ios-features-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid)
     endif()
@@ -838,11 +1085,12 @@ if(BUILD_TESTING)
         ${KC_CORE_SOURCES}
         ${UI_SOURCES}
         ${DIALOG_SOURCES}
+        ${ROOT_SOURCES}
         ${RESOURCE_FILES}
     )
     target_include_directories(kc-flash-history-ui-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(kc-flash-history-ui-tests PRIVATE
-        Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS})
+        Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS} z)
     if(WIN32)
         target_link_libraries(kc-flash-history-ui-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid)
     endif()
@@ -860,11 +1108,12 @@ if(BUILD_TESTING)
         ${KC_CORE_SOURCES}
         ${UI_SOURCES}
         ${DIALOG_SOURCES}
+        ${ROOT_SOURCES}
         ${RESOURCE_FILES}
     )
     target_include_directories(kc-ui-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(kc-ui-tests PRIVATE
-        Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS})
+        Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS} z)
     if(WIN32)
         # cfgmgr32：MTK 设备枚举用 CM_Get_Parent 读父设备（KC_CORE_SOURCES 里带进来）。
         # mf*：MainShell 的视频背景解码器随 UI_SOURCES 一起被带进测试目标。
@@ -877,6 +1126,33 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME ui-tests COMMAND kc-ui-tests)
 
+    # MTK 页「多数据源合并」回归（2026-11-03）：scatter + 每个 GPT LUN 各一组
+    # 合并进同一张表。钉住四条不变量：读新 LUN 不冲掉旧 LUN / 重读同一 LUN 不翻倍 /
+    # 「来源」列按需出现且标签正确 / 来源筛选只显示该来源的行。
+    # 用 makeProbeGpt 合成 GPT 字节 + injectGptForProbe 走真机同一条解析路径，
+    # 无设备、无文件、无网络依赖。
+    add_executable(kc-mtk-merge-ui-tests
+        tests/MtkFlashPageMergeTest.cpp
+        ${EDL_FULL_SOURCES}
+        ${KC_CORE_SOURCES}
+        ${UI_SOURCES}
+        ${DIALOG_SOURCES}
+        ${ROOT_SOURCES}
+        ${RESOURCE_FILES}
+    )
+    target_include_directories(kc-mtk-merge-ui-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-mtk-merge-ui-tests PRIVATE
+        Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS} z)
+    if(WIN32)
+        target_link_libraries(kc-mtk-merge-ui-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid)
+    endif()
+    if(MSVC)
+        target_compile_options(kc-mtk-merge-ui-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-mtk-merge-ui-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME mtk-merge-ui-tests COMMAND kc-mtk-merge-ui-tests)
+
     # EDL 高级功能页 UI 结构回归（竞品 9 项功能补齐的界面侧）：页签切换 / 九项操作 /
     # LUN 选择器 / 重启菜单四项 / 未连接置灰。无头下不依赖 show()，沿用 ui-tests 范式。
     add_executable(kc-maintenance-ui-tests
@@ -885,11 +1161,12 @@ if(BUILD_TESTING)
         ${KC_CORE_SOURCES}
         ${UI_SOURCES}
         ${DIALOG_SOURCES}
+        ${ROOT_SOURCES}
         ${RESOURCE_FILES}
     )
     target_include_directories(kc-maintenance-ui-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(kc-maintenance-ui-tests PRIVATE
-        Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS})
+        Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS} z)
     if(WIN32)
         target_link_libraries(kc-maintenance-ui-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid)
     endif()
@@ -1002,4 +1279,57 @@ if(BUILD_TESTING)
         target_compile_options(kc-firmware-precheck-tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME firmware-precheck-tests COMMAND kc-firmware-precheck-tests)
+
+    # ── Y700 一键 Root 单测（纯逻辑：镜像层 + AVB + 资源清单）──────────────────
+    #  ⚠️ flow/ 与 RootEdlSession/RootWorker 依赖 EDL 栈，不进本目标；
+    #     这里只编 kc/root/img、kc/root/avb、Y700Resources 与 RootTypes。
+    #  约定：tests/root/ 下每个 .cpp 是**独立测试程序**（各自 main()），
+    #        一个文件一个可执行目标（kc-root-<文件名>-tests）；`kc-root-tests`
+    #        是聚合目标：构建并依次运行全部子测试（`ninja kc-root-tests`）。
+    file(GLOB ROOT_TEST_SOURCES CONFIGURE_DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/root/*.cpp)
+    set(KC_ROOT_TEST_TARGETS)
+    set(KC_Y700_TEST_SOURCES)
+    foreach(_y700_src kc/y700/DownloadTypes.cpp kc/y700/NdmProtocol.cpp kc/y700/SevenZip.cpp)
+        if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${_y700_src})
+            list(APPEND KC_Y700_TEST_SOURCES ${_y700_src})
+        endif()
+    endforeach()
+    foreach(_test_src ${ROOT_TEST_SOURCES})
+        get_filename_component(_test_name ${_test_src} NAME_WE)
+        string(REGEX REPLACE "Test$" "" _test_name ${_test_name})
+        string(TOLOWER ${_test_name} _test_name)
+        set(_target "kc-root-${_test_name}-tests")
+        add_executable(${_target}
+            ${_test_src}
+            ${ROOT_IMG_SOURCES}
+            ${ROOT_AVB_SOURCES}
+            kc/root/RootTypes.cpp
+            kc/root/Y700Resources.cpp
+            ${KC_Y700_TEST_SOURCES}
+            kc/security/Sha256.cpp
+            kc/security/Digest.cpp
+        )
+        target_include_directories(${_target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_link_libraries(${_target} PRIVATE Qt6::Core bcrypt z)
+        target_compile_definitions(${_target} PRIVATE
+            KC_Y700_RESOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources/y700root")
+        if(MSVC)
+            target_compile_options(${_target} PRIVATE /W4 /permissive- /utf-8)
+        else()
+            target_compile_options(${_target} PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+        add_test(NAME ${_target} COMMAND ${_target})
+        list(APPEND KC_ROOT_TEST_TARGETS ${_target})
+    endforeach()
+    if(KC_ROOT_TEST_TARGETS)
+        # ⚠️ 不能写 COMMAND ${KC_ROOT_TEST_TARGETS}：列表展开后只有第一个是命令，
+        #    其余会变成它的 argv（实测只跑了第一个测试）。交给 ctest 统一跑。
+        add_custom_target(kc-root-tests
+            COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure -R "^kc-root-"
+            DEPENDS ${KC_ROOT_TEST_TARGETS}
+            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
+            COMMENT "运行 Y700 Root 全部单测（ctest -R ^kc-root-）"
+            VERBATIM)
+    endif()
 endif()

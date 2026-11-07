@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  XiaomiFastbootPage — 小米线刷（类 MiFlash）
 //
-//  移植自 tests/src/KunClient.App/Pages/XiaomiFastbootPage.{xaml,xaml.cs}。
+//  移植自 v1.x C# 客户端 XiaomiFastbootPage.{xaml,xaml.cs}。
 //  C# 原页核心流程：
 //   · 选 ROM：解压后的线刷包目录（根目录含 flash_all.bat + images），或直接选
 //     官方 .tgz（自动 extractTarGz 解压到同目录，解压后处理「带一层根目录」的包）；

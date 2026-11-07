@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build && node ../tools/hash-assets.js",
+    "build": "next build && node ../../tools/hash-assets.js",
     "start": "next start",
     "lint": "eslint"
   },

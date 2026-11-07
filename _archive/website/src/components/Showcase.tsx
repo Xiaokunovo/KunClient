@@ -133,6 +133,7 @@ export function Team() {
     { name: "小楠xiaonan", qq: "487825006" },
     { name: "清辞", qq: "3756541352" },
     { name: "皓皓的小月", qq: "1541420886" },
+    { name: "木尘", qq: "1742192857" },
   ];
   const reporters = [
     { name: "河南省省长-青墨", qq: "2117598242" },

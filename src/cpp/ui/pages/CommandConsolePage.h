@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  CommandConsolePage — 命令控制台
 //
-//  移植自 tests/src/KunClient.App/Pages/CommandConsolePage.{xaml,xaml.cs}。
+//  移植自 v1.x C# 客户端 CommandConsolePage.{xaml,xaml.cs}。
 //  C# 原版是「每条命令开一个 cmd.exe /c」的一次性执行；本移植按交互控制台的
 //  形态落地（任务要求）：**每 种模式一个持久 QProcess**，输出流式进只读控制台：
 //   · adb shell —— adb shell 交互会话；
@@ -58,6 +58,8 @@ private:
 
     // ── 控制台输出 ─────────────────────────────────────────────────────────
     void appendOut(const QString& text);
+    /// 空控制台占位提示的显隐（输出为空才显示）。
+    void updateConsoleEmptyHint();
 
     // ── 工具就绪（检测工具按钮 / 首次进入页面静默跑一次）──────────────────
     void checkTools(bool silent);
@@ -68,6 +70,8 @@ private:
 
     NotificationBar* m_notify = nullptr;
     QPlainTextEdit* m_console = nullptr;
+    /// 控制台空态提示（浮在控制台 viewport 上，不参与布局）。
+    QLabel* m_consoleEmpty = nullptr;
     QComboBox* m_modeCombo = nullptr;
     QLineEdit* m_inputEdit = nullptr;
     QPushButton* m_runButton = nullptr;

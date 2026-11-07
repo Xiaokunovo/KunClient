@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  ScreenMirrorPage — 屏幕镜像（scrcpy 投屏）
 //
-//  移植自 tests/src/KunClient.App/Pages/ScreenMirrorPage.{xaml,xaml.cs}。
+//  移植自 v1.x C# 客户端 ScreenMirrorPage.{xaml,xaml.cs}。
 //  C# 原页核心（此处保留）：
 //   · scrcpy 就绪：缓存目录 %LOCALAPPDATA%\KunClientState\cache\scrcpy 递归探测
 //     scrcpy.exe；缺失时从服务器下载 scrcpy.zip（二进制端点 /api/packages/scrcpy/file
@@ -69,6 +69,8 @@ private:
     void buildUi();
     void ensureScrcpy();                       // UI 线程触发
     void ensureScrcpyCore();                   // 线程池
+    /// 从云端下载并解压 scrcpy 到 destDir。阻塞，只能在线程池里调。
+    bool downloadScrcpyFromCloud(const QString& destDir, QString* error);
     void startScrcpy(const QString& mode, const QString& recordPath, bool fullscreen);
     void startScrcpyCore(const MirrorSettings& s, const QString& recordPath, bool fullscreen);
     void stopScrcpy();

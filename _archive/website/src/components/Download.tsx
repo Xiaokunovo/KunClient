@@ -21,6 +21,12 @@ interface DownloadProps {
 export function Download({ info, site }: DownloadProps) {
   const zipUrl = info.downloadUrl.replace(/\.exe$/, ".7z");
   const open = site.downloadEnabled !== false;
+  // 国内加速：Gitee 镜像分支（免登录）。主程序按版本拼直链（8.3 MB < Gitee
+  // 匿名单文件上限 ~10 MB）；完整包 53 MB 拆 6 个 <10 MB 分卷放在同一分支，
+  // 走「镜像页面」逐个下载后用 7-Zip 打开 .001 解压。
+  const mirrorBase = "https://gitee.com/Xiaokunovoawa/kun-client";
+  const mirrorExe = `${mirrorBase}/raw/mirror/KunClient-${info.version}.exe`;
+  const mirrorPage = `${mirrorBase}/tree/mirror`;
 
   if (!open) {
     return (
@@ -91,14 +97,22 @@ export function Download({ info, site }: DownloadProps) {
                 <div className="release-meta">
                   {info.buildDate ? `发布日期：${info.buildDate}` : "发布时间以服务器为准"}
                 </div>
-                <a href={info.downloadUrl} className="btn btn-primary btn-block" download>
-                  下载 KunClient.exe
+                <a href={mirrorExe} className="btn btn-primary btn-block">
+                  Gitee 国内加速下载（推荐）
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M12 4v11m0 0l-4-4m4 4l4-4M4 20h16" />
                   </svg>
                 </a>
                 <p className="release-alt">
-                  体积敏感？<a href={zipUrl} download>下载 7z 压缩包</a>（约 10.6 MB，解压后与上方完全一致）。
+                  备用：<a href={info.downloadUrl} download>Cloudflare 直连下载</a>
+                  （Gitee 镜像打不开时再用）。
+                </p>
+                <p className="release-alt">
+                  Y700 Root / 固件下载需要随包资源：<a href={mirrorPage}
+                    target="_blank" rel="noreferrer">Gitee 完整包（6 个分卷）</a>
+                  —— 全部下载后用 7-Zip 打开 .001 解压（含 y700root，约 53 MB，免登录）。
+                  单文件 exe 可直接运行，仅 Y700 两页会提示资源缺失；备用：
+                  <a href={zipUrl} download>Cloudflare 7z 直连</a>。
                 </p>
                 <p className="release-legal">
                   仅限对本人合法拥有、或已获得所有者明确授权的设备使用；

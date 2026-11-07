@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  LogView — 日志视图（替代 PageLog.cs，987 行）
 //
-//  移植自 tests/src/KunClient.App/Services/PageLog.cs（该类实际定义在 Notify.cs 里）。
+//  移植自 v1.x C# 客户端 PageLog.cs（该类实际定义在 Notify.cs 里）。
 //  一个 QWidget 包裹 QTextEdit + QTextDocument，提供：
 //   · 级别着色（时间戳压暗、级别徽章着级别色，WARN/ERROR 连正文一起着色）；
 //   · 批量渲染（80ms flush 一批，避免逐行 ScrollToEnd 把文档重排上千遍）；
@@ -26,6 +26,8 @@
 
 #include <functional>
 
+class QLabel;
+class QResizeEvent;
 class QTextEdit;
 class QTextCursor;
 class QTimer;
@@ -113,6 +115,10 @@ public:
     /// 批量渲染间隔。
     static constexpr int FlushIntervalMs = 80;
 
+protected:
+    /// 尺寸变化时重摆空态浮层（它不参与布局，位置得手动跟）。
+    void resizeEvent(QResizeEvent* event) override;
+
 private:
     /// 一行日志的结构化记录（只记字段，不记渲染结果 —— 筛选取时整篇重放）。
     struct Line {
@@ -156,7 +162,12 @@ private:
     /// 调用方退化为「新增一行完成行」。
     bool patchOpenOperation(const PendingOpStatus& op);
 
+    /// 空态提示的显隐（文档为空才显示）。flush() 与 clear() 两处调。
+    void updateEmptyHint();
+
     QTextEdit* m_edit = nullptr;
+    /// 空态提示（日志为空时显示；首行日志进来即隐藏）。
+    QLabel* m_emptyHint = nullptr;
     QTimer* m_flushTimer = nullptr;
 
     // 待渲染队列 + 历史（都由 m_mutex 保护）。

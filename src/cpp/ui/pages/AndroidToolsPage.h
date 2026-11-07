@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  AndroidToolsPage — Android 工具箱
 //
-//  移植自 tests/src/KunClient.App/Pages/AndroidToolsPage.{xaml,xaml.cs}。
+//  移植自 v1.x C# 客户端 AndroidToolsPage.{xaml,xaml.cs}。
 //  C# 页面是「左列 设备信息+日志 / 右列 5 个工具分组框（可滚）」的两列版式，
 //  这里照搬：
 //   · OPLUS Super 合并 —— SuperMergeService（super_def.*.json 解析 +

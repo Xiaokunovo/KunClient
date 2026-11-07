@@ -11,11 +11,14 @@
 //       → { sid, secret, expiresIn, serverTime }
 //       secret 只在内存里，**不落盘**（它是本次会话的签名密钥）。
 //    ② 每个请求带四个头：
-//         X-KC-Sid   : sid
-//         X-KC-Ts    : 毫秒时间戳
-//         X-KC-Nonce : 一次性随机串（服务端记 usedNonces，重放直接 401）
-//         X-KC-Sig   : base64(HMAC-SHA256(secret,
+//         X-Sig-Sid   : sid
+//         X-Sig-Ts    : 毫秒时间戳
+//         X-Sig-Nonce : 一次性随机串（服务端记 usedNonces，重放直接 401）
+//         X-Sig       : base64(HMAC-SHA256(secret,
 //                        ts + "\n" + nonce + "\n" + METHOD + "\n" + path + "\n" + bodyHash))
+//       🔴 头名必须与服务端 sigGuard 读的 'x-sig-*' 一致（C# RequestSigner 同）。
+//          写错不会报「签名无效」，而是服务端看不到头 → SIG_REQUIRED，
+//          看起来像版本闸门问题（2026-11-02 实测踩到并修正）。
 //       其中 bodyHash = sha256hex(rawBody)，无 body 时是空串的 sha256。
 //    ③ 时间戳窗口：服务端允许 ±SIG_TS_WINDOW（默认 5 分钟）。本机时钟不准会
 //       直接 401 SIG_EXPIRED —— 所以握手时记下 serverTime 与本机时间的差，
@@ -58,6 +61,19 @@ public:
     /// 是否已完成握手且 secret 未过期。
     bool signedIn() const { return !m_sid.isEmpty() && !m_secret.isEmpty(); }
 
+    /// 登录态（Bearer token）。传 AuthSession::authorizationHeader() 的整串
+    /// （含 "Bearer " 前缀）；传空串 = 清除。
+    ///
+    /// 为什么需要它：服务端有**两道独立守卫** ——
+    ///   · sigGuard（X-Sig-*）：证明「这是可信客户端」；
+    ///   · authMiddleware（Authorization: Bearer）：证明「这是哪个用户」。
+    /// 需要登录的端点（日志上传 / 反馈 / 环境上报 / profile）两道都要过。
+    /// 以前只有签名，没有 token，等于只有「客户端身份」没有「用户身份」。
+    ///
+    /// 🔴 这是**内存态**：不落盘、不写日志。落盘由 AuthSession 负责。
+    void setAuthToken(const QString& authorizationHeaderValue);
+    QString authToken() const { return m_authHeader; }
+
     /// 握手（拿 sid + secret）。失败时 error 说明原因。
     /// 回调在 UI 线程执行。
     void handshake(std::function<void(bool ok, const QString& error)> done);
@@ -76,6 +92,13 @@ public:
                   std::function<void(qint64 received, qint64 total)> progress,
                   std::function<void(const ApiResult&)> done);
 
+    /// 与 download() 同签名，但走 ChunkedDownloader（HTTP/1.1 + 多段并发 Range），
+    /// 适合大文件（驱动 / 安装包，几 MB～几十 MB）。🔴 内部仍是阻塞下载，只是
+    /// 搬到 worker 线程跑，progress/done 都**回到 UI 线程**回调，页面无需改线程模型。
+    void downloadChunked(const QString& url, const QString& localPath,
+                         std::function<void(qint64 received, qint64 total)> progress,
+                         std::function<void(const ApiResult&)> done);
+
 private:
     /// 组装签名头。path 必须是「参与签名的那一段」（与服务器 req.path 同口径：
     /// 含 query 的完整 path）。
@@ -85,12 +108,17 @@ private:
     /// 用握手得到的 serverTime 偏差校正本机时间戳。
     qint64 correctedNowMs() const;
 
+    /// 把 Authorization 头注入请求（有 token 时才加）。
+    /// 与 signRequest() 分开：签名可能因未握手而跳过，但 token 该带还是要带。
+    void applyAuthHeader(QNetworkRequest& req) const;
+
     QNetworkAccessManager* m_nam = nullptr;
     QString m_base;
     QString m_sid;
     QByteArray m_secret;
     qint64 m_serverSkewMs = 0;   ///< 服务端时间 - 本机时间
     qint64 m_secretExpiresAtMs = 0;
+    QString m_authHeader;        ///< "Bearer <token>"；空 = 不带 Authorization
 };
 
 } // namespace kc::net

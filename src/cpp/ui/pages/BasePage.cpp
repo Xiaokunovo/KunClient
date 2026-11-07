@@ -2,6 +2,7 @@
 
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/TableEmptyHint.h"
 
 #include <QCoreApplication>
 #include <QHBoxLayout>
@@ -9,6 +10,7 @@
 #include <QMetaObject>
 #include <QPushButton>
 #include <QStyle>
+#include <QTableView>
 #include <QThread>
 
 #include <utility>
@@ -22,6 +24,22 @@ BasePage::BasePage(QWidget* parent)
 }
 
 BasePage::~BasePage() = default;
+
+void BasePage::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+
+    // 🔴 空表格占位（2026-11-02）：项目里有 41 个 QTableWidget，绝大多数没数据时
+    //    只剩表头 + 一大块空白。页底不再透明之后，那块空白在浅色主题下是一整片
+    //    刺眼的白，用户看不出是「还没加载」还是「加载失败」。
+    //    在首次显示时统一挂占位提示（此时页面的表格都已构造完），页面不用改。
+    //    只挂一次：m_emptyHintsAttached 兜住「切页回来又触发 showEvent」。
+    if (!m_emptyHintsAttached) {
+        m_emptyHintsAttached = true;
+        for (QTableView* table : findChildren<QTableView*>())
+            TableEmptyHint::attach(table);
+    }
+}
 
 void BasePage::setTitle(const QString& title)
 {

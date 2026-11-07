@@ -81,6 +81,7 @@
 #include <QStandardPaths>
 #include <QStyledItemDelegate>
 #include <QTableWidget>
+#include <QScrollArea>
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
@@ -665,6 +666,12 @@ MainWindow::MainWindow(QWidget* parent, bool embedded)
     connect(this, &MainWindow::rebootRequested, m_worker, &EdlWorker::rebootDevice);
     connect(this, &MainWindow::rebootWithBcbRequested, m_worker, &EdlWorker::rebootWithBcb);
     connect(this, &MainWindow::factoryResetRequested, m_worker, &EdlWorker::factoryReset);
+    connect(this, &MainWindow::verifyPartitionSampledRequested, m_worker,
+            &EdlWorker::verifyPartitionSampled);
+    connect(this, &MainWindow::checkResidualBcbRequested, m_worker,
+            &EdlWorker::checkResidualBcb);
+    connect(this, &MainWindow::clearResidualBcbRequested, m_worker,
+            &EdlWorker::clearResidualBcb);
     connect(this, &MainWindow::enableOemUnlockRequested, m_worker, &EdlWorker::enableOemUnlock);
     connect(this, &MainWindow::backupBasebandRequested, m_worker,
             &EdlWorker::backupBasebandPartitions);
@@ -973,6 +980,12 @@ QWidget* MainWindow::buildLeftCard()
                   QStringLiteral("修改 devinfo 分区解锁开关；2024+ 机型可能因 AR fuse 失效"));
         addAction(QStringLiteral("备份基带分区"), QStringLiteral("basebandBackup"),
                   QStringLiteral("一键回读 modem / modemst1 / modemst2 / fsg / fsc / bluetooth"));
+        addAction(QStringLiteral("检查 BCB 残留"), QStringLiteral("checkBcb"),
+                  QStringLiteral("读 misc 首扇区，看是否遗留了「下次开机进 Recovery/FastbootD」"
+                                 "的启动命令。上次重启失败时最常见，会让用户以为刷坏了"));
+        addAction(QStringLiteral("清除 BCB 残留"), QStringLiteral("clearBcb"),
+                  QStringLiteral("清除 misc 里的启动命令（只清命令区，不动分区其余内容），"
+                                 "写后回读确认。设备恢复正常开机"));
         addHeader(QStringLiteral("── 存储与分区 ──"));
         addAction(QStringLiteral("读取存储信息"), QStringLiteral("storageInfo"),
                   QStringLiteral("逐 LUN 查询 getstorageinfo：存储类型、产品型号与容量"));
@@ -982,6 +995,10 @@ QWidget* MainWindow::buildLeftCard()
                   QStringLiteral("从左侧所选 LUN 的起始扇区读回 GPT，存为 .bin 文件"));
         addAction(QStringLiteral("写入 GPT 文件"), QStringLiteral("writeGpt"),
                   QStringLiteral("把选定的 gpt_mainN.bin 写到左侧所选 LUN 的起始扇区"));
+        addAction(QStringLiteral("采样校验分区"), QStringLiteral("sampleVerify"),
+                  QStringLiteral("对勾选的分区读少量扇区（首部 / 尾部 / 分片边界 / 随机点）"
+                                 "确认可读。几秒出结果，但**不是完整校验**——"
+                                 "整盘回读要再读一遍全部分区，几十 GB 要几十分钟"));
         addHeader(QStringLiteral("── 检测 ──"));
         addAction(QStringLiteral("字库牌子（UFS / eMMC）"), QStringLiteral("storageBrand"),
                   QStringLiteral("用当前选中的引导程序读一次存储芯片：厂商 / 类型 / 芯片序列号。"
@@ -1049,6 +1066,10 @@ QWidget* MainWindow::buildLeftCard()
                     confirmEnableOemUnlock();
                 } else if (action == QLatin1String("basebandBackup")) {
                     chooseBasebandBackup();
+                } else if (action == QLatin1String("checkBcb")) {
+                    requestResidualBcbCheck();
+                } else if (action == QLatin1String("clearBcb")) {
+                    confirmClearResidualBcb();
                 } else if (action == QLatin1String("storageInfo")) {
                     requestStorageInfo();
                 } else if (action == QLatin1String("eraseLun")) {
@@ -1057,6 +1078,8 @@ QWidget* MainWindow::buildLeftCard()
                     readGptToFile();
                 } else if (action == QLatin1String("writeGpt")) {
                     writeGptFromFile();
+                } else if (action == QLatin1String("sampleVerify")) {
+                    chooseSampledVerifyPartition();
                 } else if (action == QLatin1String("storageBrand")) {
                     probeStorageBrand();
                 } else if (action == QLatin1String("exportDeviceReport")) {
@@ -1125,15 +1148,26 @@ QWidget* MainWindow::buildLeftCard()
     m_partitionTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
     m_partitionTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     m_partitionTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
-    m_partitionTable->setMinimumHeight(260);
+    // 2026-10-31 小屏适配：260 -> 170。
+    // 本页总需求原本 1124px 而窗口最小只有 700px，压下来只能牺牲表格。
+    // 170 仍能完整显示表头 + 4 行分区；配合外层滚动区，
+    // 窗口小的时候宁可滚动，也不要把表格压成一条缝。
+    m_partitionTable->setMinimumHeight(170);
     mark("表头配置完成");
     tableStack->addWidget(m_partitionTable, 0, 0);
     mark("表加入布局");
-    m_emptyState = new QLabel(QStringLiteral("选择 rawprogram XML 后，这里会显示分区镜像\n\n连接设备后可双击分区选择独立镜像"), tableHost);
+    m_emptyState = new QLabel(QStringLiteral("还没有分区表\n\n"
+                                             "连上设备后点「连接并读分区」，\n"
+                                             "或者直接点「选择资料」载入刷机包 XML 预览"),
+                              tableHost);
     m_emptyState->setObjectName(QStringLiteral("emptyState"));
     m_emptyState->setAlignment(Qt::AlignCenter);
     m_emptyState->setAttribute(Qt::WA_TransparentForMouseEvents);
-    tableStack->addWidget(m_emptyState, 0, 0, Qt::AlignCenter);
+    // 🔴 2026-11-02：这里原来是 `Qt::AlignCenter` —— 那只是让**标签本身**在单元格里
+    //    居中（标签只有三行高），空表状态下视觉重心落在表格偏下 66px 处，和右栏
+    //    日志空态的精确居中不在一条水平线上（截图审计实测）。
+    //    去掉 AlignCenter 让它铺满单元格，靠 QLabel 自己的 AlignCenter 把文字摆中间。
+    tableStack->addWidget(m_emptyState, 0, 0);
     bodyLayout->addWidget(tableHost, 1);
     mark("分区表就绪");
 
@@ -1143,7 +1177,13 @@ QWidget* MainWindow::buildLeftCard()
     m_selectAllCheck->move(9, 9);
     m_selectAllCheck->raise();
     m_checkedCountLabel = new QLabel(card);
-    m_checkedCountLabel->hide();
+    // 细节（2026-10-31）：这个 label 以前创建后从没进过任何布局，等于永远不显示。
+    // 现在作为分区表下方的信息条常驻，用小字、弱化颜色，不占视觉重心。
+    m_checkedCountLabel->setObjectName(QStringLiteral("settingsHint"));
+    m_checkedCountLabel->setContentsMargins(2, 0, 2, 0);
+    m_checkedCountLabel->setText(QStringLiteral(
+        "尚未载入分区 · 先选 rawprogram XML 或连接设备读取分区表"));
+    bodyLayout->addWidget(m_checkedCountLabel);
     connect(m_selectAllCheck, &QCheckBox::toggled, this, [this](bool checked) {
         const QSignalBlocker blocker(m_partitionTable);
         for (int row = 0; row < m_partitionTable->rowCount(); ++row) {
@@ -1237,6 +1277,10 @@ QWidget* MainWindow::buildLeftCard()
 
     auto* directoryRow = new QHBoxLayout;
     m_firmwareDirectoryEdit = new QLineEdit(card);
+    // 2026-10-31 小屏适配：允许压到 80px。
+    // 默认 sizeHint 有 120+，而这一行还有三个按钮 —— 1024 宽的窗口里
+    // 整行会超出左卡片宽度、拉出横向滚动条。
+    m_firmwareDirectoryEdit->setMinimumWidth(80);
     m_firmwareDirectoryEdit->setReadOnly(true);
     m_firmwareDirectoryEdit->setPlaceholderText(QStringLiteral("选择 rawprogram XML..."));
     m_firmwareBrowseButton = new QPushButton(QStringLiteral("选择资料"), card);
@@ -1255,16 +1299,19 @@ QWidget* MainWindow::buildLeftCard()
     connect(m_autoXmlButton, &QPushButton::clicked, this,
             &MainWindow::autoSelectFirmwareXml);
     directoryRow->addWidget(m_autoXmlButton);
-    bodyLayout->addLayout(directoryRow);
-    m_edlPreflightButton = new QPushButton(QStringLiteral("预检刷写计划"), card);
+    // 🔴 2026-10-31：「预检刷写计划」原来独占一整行（36px + 间距）。它和「选包」
+    //    是同一件事的两步（选完就想校），并进这一行既省高度也更顺手。
+    m_edlPreflightButton = new QPushButton(QStringLiteral("预检计划"), card);
     m_edlPreflightButton->setObjectName(QStringLiteral("edlPreflightButton"));
     m_edlPreflightButton->setToolTip(QStringLiteral(
-        "仅离线检查源包，不连接、不刷写；动态起点和 LUN 容量仍需设备确认"));
+        "预检刷写计划：仅离线检查源包，不连接、不刷写；动态起点和 LUN 容量仍需设备确认"));
     connect(m_edlPreflightButton, &QPushButton::clicked, this, &MainWindow::preflightXmlPlan);
-    bodyLayout->addWidget(m_edlPreflightButton);
+    directoryRow->addWidget(m_edlPreflightButton);
+    bodyLayout->addLayout(directoryRow);
 
     auto* programmerRow = new QHBoxLayout;
     m_programmerEdit = new QLineEdit(card);
+    m_programmerEdit->setMinimumWidth(80);   // 小屏适配，同 m_firmwareDirectoryEdit
     m_programmerEdit->setPlaceholderText(QStringLiteral("双击选择 firehose 文件..."));
     m_programmerEdit->installEventFilter(this);
     auto* modeLabel = new QLabel(QStringLiteral("模式"), card);
@@ -1275,20 +1322,16 @@ QWidget* MainWindow::buildLeftCard()
     programmerRow->addWidget(m_programmerEdit, 1);
     programmerRow->addWidget(modeLabel);
     programmerRow->addWidget(m_modeCombo);
-    bodyLayout->addLayout(programmerRow);
-
-    auto* chipsetRow = new QHBoxLayout;
-    m_chipsetCombo = new QComboBox(card);
-    m_chipsetCombo->setObjectName(QStringLiteral("chipsetCombo"));
-    m_chipsetCombo->addItem(QStringLiteral("官方高通骁龙芯片（Qualcomm EDL）"));
-    // 停更离线版（2.0.6）：云端引导库已随服务器关停移除 —— 下拉里只剩第 0 项
-    // （官方高通芯片），引导程序一律走下方「引导程序」输入框 + 浏览按钮选本地文件。
-    m_connectButton = new QPushButton(QStringLiteral("查找分区"), card);
+    // 🔴 2026-10-31：「官方高通骁龙芯片」那个下拉**整行删掉**。
+    //    它只剩 1 个选项（云端引导库随服务器关停移除后就是死控件），
+    //    占一整行 36px 却没有任何可选项。真正要点的「查找分区」并进本行。
+    m_connectButton = new QPushButton(QStringLiteral("连接并读分区"), card);
     m_connectButton->setObjectName(QStringLiteral("secondaryButton"));
+    m_connectButton->setToolTip(QStringLiteral(
+        "用所选引导程序连接设备并读取分区表（原来的「查找分区」）"));
     connect(m_connectButton, &QPushButton::clicked, this, &MainWindow::toggleConnection);
-    chipsetRow->addWidget(m_chipsetCombo, 1);
-    chipsetRow->addWidget(m_connectButton);
-    bodyLayout->addLayout(chipsetRow);
+    programmerRow->addWidget(m_connectButton);
+    bodyLayout->addLayout(programmerRow);
 
     m_vipDirectoryEdit = new QLineEdit(card);
     m_vipDirectoryEdit->hide();
@@ -1298,14 +1341,16 @@ QWidget* MainWindow::buildLeftCard()
             &MainWindow::chooseVipPackage);
 
     auto* optionsRow = new QHBoxLayout;
-    optionsRow->setSpacing(10);
+    optionsRow->setSpacing(6);   // 小屏适配：10 -> 6
     m_autoRebootCheck = new QCheckBox(QStringLiteral("自动重启"), card);
     m_autoRebootCheck->setToolTip(QStringLiteral(
         "读取/写入/刷机任务完成后自动重启到系统；\n擦除任务完成后自动重启回 9008，便于继续下发引导"));
     connect(m_autoRebootCheck, &QCheckBox::toggled, this, [](bool checked) {
         QSettings().setValue(QStringLiteral("operation/autoReboot"), checked);
     });
-    m_vipCheck = new QCheckBox(QStringLiteral("OPPO VIP"), card);
+    m_vipCheck = new QCheckBox(QStringLiteral("VIP"), card);
+    // 小屏适配（2026-10-31）：标签缩成 VIP，全称放 tooltip。
+    m_vipCheck->setToolTip(QStringLiteral("OPPO VIP 模式：刷写 OPPO 机型时按 VIP 流程处理"));
     m_vipCheck->setToolTip(QStringLiteral("执行 Digest → Verify → Sign → SHA-256 → Configure 序列"));
     m_generateXmlCheck = new QCheckBox(QStringLiteral("生成 XML"), card);
     m_generateXmlCheck->setChecked(
@@ -1322,7 +1367,8 @@ QWidget* MainWindow::buildLeftCard()
         QSettings().setValue(QStringLiteral("operation/protectPartitions"), checked);
         for (int row = 0; row < m_partitions.size(); ++row) refreshPartitionRowStatus(row);
     });
-    m_readInfoCheck = new QCheckBox(QStringLiteral("读取信息"), card);
+    m_readInfoCheck = new QCheckBox(QStringLiteral("读信息"), card);
+    m_readInfoCheck->setToolTip(QStringLiteral("刷写后回读并校验分区信息"));
     m_readInfoCheck->setToolTip(QStringLiteral("读取 GPT 后自动解析系统版本、Android 版本与安全补丁"));
     connect(m_readInfoCheck, &QCheckBox::toggled, this, [](bool checked) {
         QSettings().setValue(QStringLiteral("operation/readVersionInfo"), checked);
@@ -1330,7 +1376,7 @@ QWidget* MainWindow::buildLeftCard()
     // 保留用户数据（移植自 TMFTool 的「保数据 / 保留用户数据」）：XML 刷写时
     // 跳过 userdata / metadata。默认**关闭** —— 刷机默认行为是「整包覆盖」，
     // 静默保数据会让用户以为刷干净了，实际旧数据还在。
-    m_keepUserDataCheck = new QCheckBox(QStringLiteral("保留用户数据"), card);
+    m_keepUserDataCheck = new QCheckBox(QStringLiteral("留数据"), card);
     m_keepUserDataCheck->setChecked(
         QSettings().value(QStringLiteral("operation/keepUserData"), false).toBool());
     m_keepUserDataCheck->setToolTip(QStringLiteral(
@@ -1369,11 +1415,31 @@ QWidget* MainWindow::buildLeftCard()
     });
 
     auto* actionRow = new QHBoxLayout;
-    m_readGptButton = new QPushButton(QStringLiteral("读取分区表"), card);
-    m_readVersionButton = new QPushButton(QStringLiteral("读取版本"), card);
-    m_backupButton = new QPushButton(QStringLiteral("读取分区"), card);
-    m_eraseButton = new QPushButton(QStringLiteral("擦除分区"), card);
-    m_flashButton = new QPushButton(QStringLiteral("写入分区"), card);
+    actionRow->setSpacing(6);   // 小屏适配：6 个按钮挤一行
+    m_readGptButton = new QPushButton(QStringLiteral("读分区表"), card);
+    m_readGptButton->setMinimumWidth(76);
+    m_readGptButton->setToolTip(QStringLiteral("从设备读取 GPT 分区表（只读，不写任何东西）"));   // 小屏适配：按钮不按文字宽度撑开
+    m_readVersionButton = new QPushButton(QStringLiteral("读版本"), card);
+    m_readVersionButton->setMinimumWidth(76);
+    m_readVersionButton->setToolTip(QStringLiteral("读取设备型号 / 系统版本 / 安全补丁 / 存储型号等信息"));   // 小屏适配：按钮不按文字宽度撑开
+    m_backupButton = new QPushButton(QStringLiteral("读分区"), card);
+    m_backupButton->setMinimumWidth(76);
+    m_backupButton->setToolTip(QStringLiteral("把选中的分区回读成镜像文件（只读）。写坏了可以用它先备份救急"));   // 小屏适配：按钮不按文字宽度撑开
+    m_eraseButton = new QPushButton(QStringLiteral("擦除"), card);
+    m_eraseButton->setMinimumWidth(76);
+    m_eraseButton->setToolTip(QStringLiteral("擦除勾选的分区（写入全 0）。不可撤销，会二次确认"));   // 小屏适配：按钮不按文字宽度撑开
+    m_flashButton = new QPushButton(QStringLiteral("写入"), card);
+    m_flashButton->setMinimumWidth(76);
+    m_flashButton->setToolTip(QStringLiteral("写入分区：没勾选分区时选 XML 整包刷，勾选了就刷选中项"));   // 小屏适配：按钮不按文字宽度撑开
+    // 🔴 自动化钩子（2026-10-31）：用**动态属性**而不是 objectName。
+    //    原因：写入按钮的 objectName 紧接着会被设成 primaryButton，
+    //    因为 QSS 里有 `QPushButton#primaryButton` 规则；拿 objectName 当测试 id
+    //    会被覆盖、也会牵连样式。动态属性既不参与样式匹配，又能被测试稳定找到。
+    m_readGptButton->setProperty("edlRole", QStringLiteral("readGpt"));
+    m_readVersionButton->setProperty("edlRole", QStringLiteral("readVersion"));
+    m_backupButton->setProperty("edlRole", QStringLiteral("readPartition"));
+    m_eraseButton->setProperty("edlRole", QStringLiteral("erase"));
+    m_flashButton->setProperty("edlRole", QStringLiteral("write"));
     m_xmlFlashButton = m_flashButton;
     m_flashButton->setObjectName(QStringLiteral("primaryButton"));
     connect(m_readGptButton, &QPushButton::clicked, this, [this] {
@@ -1409,13 +1475,30 @@ QWidget* MainWindow::buildLeftCard()
     actionRow->addWidget(m_eraseButton);
     actionRow->addWidget(m_flashButton);
     bodyLayout->addLayout(actionRow);
-    bodyLayout->addSpacing(28);
-    // 2026-10-16：原 QStackedWidget（0=刷机界面 / 1=高级功能）撤掉，本卡只剩
-    // 刷机界面一个视图；高级功能 2026-10-19 起是页签条右侧的下拉框（见上）。
-    layout->addWidget(body, 1);
+
+    // 🔴 2026-10-31 小屏适配：把整块内容装进滚动区。
+    //
+    //    之前这里是 `layout->addWidget(body, 1)` —— 没有滚动区。
+    //    而本页的固定高度（441px）+ 各处最小高度（683px）合计 1124px，
+    //    窗口最小尺寸却只有 700px：差出来的 400 多像素全被压到分区表上，
+    //    小屏上分区表只剩一条缝。加滚动区之后，窗口够大时正常铺满，
+    //    窗口太小时**出现滚动条**而不是把表格压扁。
+    //
+    //    widgetResizable(true)：让 body 跟着视口一起变宽（否则会出现横向滚动），
+    //    但高度仍按 body 的最小需要走 —— 这正是我们要的效果。
+    auto* scroll = new QScrollArea(card);
+    scroll->setObjectName(QStringLiteral("edlBodyScroll"));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    // 滚动区自身透明：卡片的玻璃底来自外层，这里再刷一层会盖出「双层玻璃」。
+    scroll->setAttribute(Qt::WA_TranslucentBackground, true);
+    scroll->viewport()->setAutoFillBackground(false);
+    scroll->setWidget(body);
+    layout->addWidget(scroll, 1);
     mark("buildLeftCard 结束");
-    return card;
-}
+    return card;}
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  FDL 流程窗（2026-10-16）
@@ -1600,7 +1683,7 @@ QWidget* MainWindow::buildRightCard()
     m_logView = new kc::ui::LogView(card);
     m_logView->setObjectName(QStringLiteral("logView"));
     m_logView->setContentsMargins(8, 8, 8, 0);
-    m_logView->setMinimumHeight(255);
+    m_logView->setMinimumHeight(170);   // 小屏适配：255 -> 170
     m_logView->setMaximumHeight(280);
     // 默认「常规」档：Firehose 高频协议流水（Trace）不进界面，但整条流水仍落
     // SessionLog，开发者拿「上传日志」时不会缺料。
@@ -1624,7 +1707,7 @@ QWidget* MainWindow::buildRightCard()
     layout->addWidget(infoHeader);
 
     auto* infoBody = new QWidget(card);
-    infoBody->setMinimumHeight(168);
+    infoBody->setMinimumHeight(132);   // 小屏适配：168 -> 132
     auto* infoGrid = new QGridLayout(infoBody);
     infoGrid->setContentsMargins(14, 9, 14, 9);
     infoGrid->setHorizontalSpacing(38);
@@ -2059,7 +2142,12 @@ void MainWindow::loadFirmwareXmlPaths(const QStringList& selectedPaths)
             }
         }
         m_emptyState->hide();
+
+        // 记录 XML 计划规模，供表格下方统计条使用（XML 模式下 m_partitions 为空）。
+        m_xmlPlanEntries = static_cast<int>(plan.entries.size());
+        m_xmlPlanBytes = plan.totalSourceBytes;
     }
+    updateCheckedCount();   // XML 载入后同步刷新统计条
     appendLog(QStringLiteral("%1 资料已载入：%2 个 XML，%3 个可刷写条目")
                   .arg(category).arg(plan.xmlPaths.size()).arg(plan.entries.size()));
     for (const QString& warning : plan.warnings) appendLog(warning);
@@ -2169,9 +2257,35 @@ QVector<PartitionInfo> MainWindow::checkedPartitions() const
 
 void MainWindow::updateCheckedCount()
 {
-    const int count = checkedPartitions().size();
+    const QVector<PartitionInfo> checked = checkedPartitions();
+    const int count = checked.size();
     if (m_checkedCountLabel) {
-        m_checkedCountLabel->setText(QStringLiteral("已勾选 %1 个分区").arg(count));
+        // 细节增强（2026-10-31）：原来只显示「已勾选 N 个分区」，而且这个 label
+        // 根本没被加进任何布局 —— 等于建了但永远不显示。
+        // 现在做成表格下方的常驻信息条，并且把**合计容量**算出来：
+        // 刷机前最想知道的除了「选了哪些」就是「这次要写多少」。
+        const int total = m_partitionTable->rowCount();
+        if (total <= 0) {
+            m_checkedCountLabel->setText(QStringLiteral(
+                "尚未载入分区 · 先选 rawprogram XML 或连接设备读取分区表"));
+        } else if (m_partitions.isEmpty() && m_xmlPlanEntries > 0) {
+            // XML 模式：条目是「整包要刷的清单」，没有勾选的概念，
+            // 所以报条目数与合计体积，而不是「已选 N 个」。
+            m_checkedCountLabel->setText(
+                QStringLiteral("来自 XML 的刷写计划：%1 个条目 · 合计 %2（未连接设备）")
+                    .arg(m_xmlPlanEntries).arg(formatBytes(m_xmlPlanBytes)));
+        } else if (count == 0) {
+            m_checkedCountLabel->setText(
+                QStringLiteral("共 %1 个分区 · 未勾选（双击某行可单独指定镜像）").arg(total));
+        } else {
+            const quint64 sectorSize =
+                m_storageCombo->currentData().toInt() == static_cast<int>(StorageType::Ufs)
+                    ? 4096ULL : 512ULL;
+            quint64 bytes = 0;
+            for (const PartitionInfo& p : checked) bytes += p.sectorCount() * sectorSize;
+            m_checkedCountLabel->setText(QStringLiteral("共 %1 个分区 · 已选 %2 个 · 合计 %3")
+                                            .arg(total).arg(count).arg(formatBytes(bytes)));
+        }
     }
     if (m_selectAllCheck) {
         const QSignalBlocker blocker(m_selectAllCheck);
@@ -2500,9 +2614,13 @@ void MainWindow::exportDeviceReport()
             .arg(in.partitions.size()),
         {QStringLiteral("导出文本（TXT）"), QStringLiteral("导出 JSON"), QStringLiteral("取消")},
         /*defaultIndex=*/0, ThemedMessageBox::Severity::Info);
-    if (picked != 0 && picked != 1) return;
+    // 🔴 custom() 的返回值是「按钮下标 + 1」，关闭窗口返回 0
+    //    （见 ThemedMessageBox.cpp 的 done(i + 1)）。
+    //    这里以前按 0 起判断，导致点第一个按钮被当成越界、点关闭反被当成
+    //    「导出文本」—— 关闭对话框却弹出保存框。
+    if (picked != 1 && picked != 2) return;
 
-    const bool asJson = (picked == 1);
+    const bool asJson = (picked == 2);
     const QString suffix = asJson ? QStringLiteral("json") : QStringLiteral("txt");
     const QString suggested = QDir(QDir::homePath())
                                   .filePath(kc::tools::suggestedReportFileName(suffix));
@@ -2570,7 +2688,8 @@ void MainWindow::diffPartitionTables()
 
     appendLog(QStringLiteral("[对比] %1").arg(kc::tools::describeDiff(diff).split(QLatin1Char('\n')).first()));
 
-    if (picked == 0) {
+    // custom() 返回「按钮下标 + 1」：1 = 设为新基线，2 = 保留原基线，0 = 关闭。
+    if (picked == 1) {
         m_gptBaseline = m_partitions;
         appendLog(QStringLiteral("[对比] 基线已更新：%1 个分区").arg(m_partitions.size()));
     }
@@ -2617,7 +2736,10 @@ bool MainWindow::confirmDryRun(const swt::edl::RawProgramPlan& plan)
         hasOverlap ? ThemedMessageBox::Severity::Warning
                    : ThemedMessageBox::Severity::Info);
 
-    if (picked != 0) {
+    // custom() 返回「按钮下标 + 1」：**1 = 继续刷写**，2 = 取消，0 = 关闭。
+    // 🔴 这里之前写的是 `picked != 0`，于是点「继续」返回 1 被当成取消 ——
+    //    用户看到的现象就是「点继续直接取消了」。
+    if (picked != 1) {
         appendLog(QStringLiteral("[预演] 用户取消刷写"));
         return false;
     }
@@ -2681,7 +2803,8 @@ bool MainWindow::ensureFirmwarePrecheckPasses(const QStringList& xmlPaths)
             this, QStringLiteral("固件包预检提醒"), lines.join(QLatin1Char('\n')),
             {QStringLiteral("继续刷写"), QStringLiteral("取消")},
             /*defaultIndex=*/1, ThemedMessageBox::Severity::Warning);
-        if (picked != 0) {
+        // custom() 返回「按钮下标 + 1」：1 = 继续刷写，2/0 = 取消。
+        if (picked != 1) {
             appendLog(QStringLiteral("[预检] 用户在提醒后取消刷写"));
             return false;
         }
@@ -2967,6 +3090,92 @@ void MainWindow::confirmErase()
                         summarizePartitions(partitions));
     setBusy(true);
     emit erasePartitionsRequested(partitions, allowProtected);
+}
+
+void MainWindow::chooseSampledVerifyPartition()
+{
+    if (!m_connected) return;
+    QVector<PartitionInfo> partitions = checkedPartitions();
+    if (partitions.isEmpty()) {
+        ThemedMessageBox::information(
+            this, QStringLiteral("采样校验分区"),
+            QStringLiteral("请先勾选需要校验的分区。\n\n"
+                           "采样校验只读少量扇区（首部 / 尾部 / 分片边界 / 随机点），"
+                           "几秒就能给出「这些位置读得回来且长度对得上」的结论。\n"
+                           "它不是完整校验：不能证明整盘内容都正确。"));
+        return;
+    }
+    // 一次只校验一个分区：多选时逐盘跑会让「哪个盘出问题」变得难读，
+    // 而且采样校验本身很便宜，用户完全可以逐个来。
+    if (partitions.size() > 1) {
+        ThemedMessageBox::information(
+            this, QStringLiteral("采样校验分区"),
+            QStringLiteral("已勾选 %1 个分区。采样校验一次只处理一个分区，"
+                           "请只保留一个勾选后重试。")
+                .arg(partitions.size()));
+        return;
+    }
+    const PartitionInfo partition = partitions.first();
+
+    const quint64 bytesPerSector =
+        m_storageCombo->currentData().toInt() == static_cast<int>(StorageType::Ufs)
+            ? 4096ULL : 512ULL;
+    // 随机点数量：默认 3 个。分片边界已经自动取样，随机点只是补一层覆盖，
+    // 点太多会把「几秒」拖成「几十秒」，反而背离快速体检的初衷。
+    constexpr int kRandomProbes = 3;
+    const QString expectedCoverage = QStringLiteral("约 %1")
+        .arg(formatBytes(static_cast<quint64>(3 + 8) * 4 * bytesPerSector));
+
+    if (ThemedMessageBox::question(
+            this, QStringLiteral("采样校验分区"),
+            QStringLiteral("将对分区 %1（LUN %2，共 %3）做采样校验。\n\n"
+                           "· 读取位置：首部、尾部、刷写分片边界、%4 个随机点\n"
+                           "· 每个采样点读 4 个扇区，预计共读 %5\n"
+                           "· 只读，不写任何分区\n\n"
+                           "⚠️ 这是快速体检，不是完整校验。\n"
+                           "要确认整盘正确，仍需整盘回读比对。\n\n"
+                           "继续吗？")
+                .arg(partition.name)
+                .arg(partition.lun)
+                .arg(formatBytes(partition.sectorCount() * bytesPerSector))
+                .arg(kRandomProbes)
+                .arg(expectedCoverage),
+            QMessageBox::Yes | QMessageBox::Cancel,
+            QMessageBox::Cancel) != QMessageBox::Yes) {
+        return;
+    }
+
+    appendLog(QStringLiteral("采样校验：%1（LUN %2），仅读取采样点，不写入")
+                  .arg(partition.name).arg(partition.lun));
+    setBusy(true);
+    emit verifyPartitionSampledRequested(partition, kRandomProbes);
+}
+
+void MainWindow::requestResidualBcbCheck()
+{
+    if (!m_connected || m_busy) return;
+    appendLog(QStringLiteral("检查 misc 分区的 BCB 残留…"));
+    setBusy(true);
+    emit checkResidualBcbRequested();
+}
+
+void MainWindow::confirmClearResidualBcb()
+{
+    if (!m_connected || m_busy) return;
+    if (ThemedMessageBox::question(
+            this, QStringLiteral("清除 BCB 残留"),
+            QStringLiteral("将清除 misc 分区里的启动命令（前 1088 字节），"
+                           "分区其余内容保持不变，写后会自动回读确认。\n\n"
+                           "适用场景：上次「重启到 Recovery / FastbootD」失败，"
+                           "导致设备每次开机都进 Recovery 而不是系统。\n\n"
+                           "清除后设备下次开机会正常进入系统。继续吗？"),
+            QMessageBox::Yes | QMessageBox::Cancel,
+            QMessageBox::Cancel) != QMessageBox::Yes) {
+        return;
+    }
+    appendLog(QStringLiteral("清除 misc 的 BCB 残留（只清命令区，写后回读校验）…"));
+    setBusy(true);
+    emit clearResidualBcbRequested();
 }
 
 void MainWindow::confirmReboot(bool toEdl)
@@ -3745,8 +3954,22 @@ void MainWindow::showPartitions(const QVector<PartitionInfo>& partitions)
         m_partitionImagePaths.push_back(QString());
     }
     m_partitionTable->setRowCount(partitions.size());
+    m_xmlPlanEntries = 0;   // 设备读表覆盖了 XML 计划，清掉旧统计
+    m_xmlPlanBytes = 0;
     m_selectAllCheck->setChecked(false);
-    m_emptyState->setText(QStringLiteral("选择 rawprogram XML 后，这里会显示分区镜像\n\n连接设备后可双击分区选择独立镜像"));
+    // 细节（2026-10-31）：空状态不再是一句通用文案，按**当前所处阶段**给不同指引。
+    // 原来无论连没连上、读没读到表，都显示同一句「选择 rawprogram XML 后…」，
+    // 用户读到空表时不知道下一步该干嘛。
+    if (partitions.isEmpty()) {
+        m_emptyState->setText(
+            m_connected
+                ? QStringLiteral("已连接，但这个 LUN 没读到分区表\n\n"
+                                 "可能是 LUN 选错了（试试左侧切换 LUN），"
+                                 "或者这块盘本来就没有 GPT")
+                : QStringLiteral("还没有分区表\n\n"
+                                 "连上设备后点「连接并读分区」，\n"
+                                 "或者直接点「选择资料」载入刷机包 XML 预览"));
+    }
     m_emptyState->setVisible(partitions.isEmpty());
     const quint64 bytesPerSector =
         m_storageCombo->currentData().toInt() == static_cast<int>(StorageType::Ufs) ? 4096ULL : 512ULL;
@@ -3769,8 +3992,30 @@ void MainWindow::showPartitions(const QVector<PartitionInfo>& partitions)
                     ? (m_darkTheme ? QStringLiteral("#f4c95d") : QStringLiteral("#a96c09"))
                     : (m_darkTheme ? QStringLiteral("#3ddc97") : QStringLiteral("#138451"))));
             }
-            item->setToolTip(QStringLiteral("LUN %1，起始扇区 %2，扇区数 %3")
-                                 .arg(p.lun).arg(p.firstLba).arg(p.sectorCount()));
+            // 细节（2026-10-31）：tooltip 从「一行三个数」补成一张小卡片 ——
+            // 分区行被列宽截断时（文件名长、分区名长），这是唯一能看到全貌的地方。
+            QStringList tipLines;
+            tipLines << QStringLiteral("%1").arg(p.name);
+            tipLines << QStringLiteral("LUN %1 · 起始扇区 %2 ~ %3")
+                            .arg(p.lun).arg(p.firstLba).arg(p.lastLba);
+            tipLines << QStringLiteral("大小：%1（%2 扇区 × %3 B）")
+                            .arg(formatBytes(p.sectorCount() * bytesPerSector))
+                            .arg(p.sectorCount())
+                            .arg(bytesPerSector);
+            if (guarded) {
+                tipLines << QStringLiteral("⚠ 保护分区：已开启保护，写入时会跳过并二次确认");
+            }
+            if (!p.typeGuid.trimmed().isEmpty()) {
+                tipLines << QStringLiteral("类型 GUID：%1").arg(p.typeGuid);
+            }
+            const QString imagePath =
+                (row < m_partitionImagePaths.size()) ? m_partitionImagePaths.at(row) : QString();
+            if (!imagePath.trimmed().isEmpty()) {
+                tipLines << QStringLiteral("镜像：%1").arg(QDir::toNativeSeparators(imagePath));
+            } else {
+                tipLines << QStringLiteral("镜像：未指定（双击本行可单独选择）");
+            }
+            item->setToolTip(tipLines.join(QLatin1Char('\n')));
             m_partitionTable->setItem(row, column, item);
         }
     }
@@ -3849,7 +4094,6 @@ void MainWindow::setBusy(bool busy)
     m_portCombo->setEnabled(!busy && !m_connected);
     m_storageCombo->setEnabled(!busy && !m_connected);
     m_modeCombo->setEnabled(!busy && !m_connected);
-    m_chipsetCombo->setEnabled(!busy && !m_connected);
     m_programmerEdit->setEnabled(!busy && !m_connected);
     m_firmwareDirectoryEdit->setEnabled(!busy);
     m_firmwareBrowseButton->setEnabled(!busy);

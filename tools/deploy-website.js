@@ -22,7 +22,11 @@ const os = require('os');
 const path = require('path');
 const DEPLOY = require('./deploy-config');
 
-const LOCAL_BASE = path.resolve(__dirname, '..', 'website', 'out');
+// 2026-11-01：站点已归档到 _archive/website，原「../website/out」路径失效；
+// 支持 WEBSITE_OUT 覆盖，默认指向归档站点构建产物。
+const LOCAL_BASE = process.env.WEBSITE_OUT
+  ? path.resolve(process.env.WEBSITE_OUT)
+  : path.resolve(__dirname, '..', '_archive', 'website', 'out');
 const REMOTE_BASE = '/www/wwwroot/KunClient-server';
 const KEY = path.join(os.homedir(), '.ssh', 'kunkun_admin_ed25519');
 const APP_PORT = process.env.DEPLOY_APP_PORT || 3000;
@@ -67,7 +71,7 @@ function put(sftp, local, remote) {
 
 (async () => {
   if (!fs.existsSync(path.join(LOCAL_BASE, 'index.html'))) {
-    throw new Error(`本地产物不存在：${LOCAL_BASE}/index.html（先 cd website && npm run build）`);
+    throw new Error(`本地产物不存在：${LOCAL_BASE}/index.html（先 cd _archive/website && npm run build）`);
   }
 
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);

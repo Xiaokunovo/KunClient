@@ -250,7 +250,7 @@ void CcTile::paintEvent(QPaintEvent*) {
     const QColor fg = m_active ? QColor(Qt::white)
                               : (dark ? QColor(0xEC, 0xF1, 0xF8) : QColor(0x1B, 0x22, 0x2C));
     const QColor fgDim = m_active ? QColor(255, 255, 255, 190)
-                                  : (dark ? QColor(0xA9, 0xB6, 0xC6) : QColor(0x6A, 0x76, 0x85));
+                                  : (dark ? QColor(0xB4, 0xC0, 0xCE) : QColor(0x4A, 0x55, 0x63));
 
     // 图标：左上角。
     drawIcon(p, QRectF(r.left() + 15, r.top() + 14, 26, 26), fg);

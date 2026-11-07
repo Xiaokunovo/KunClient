@@ -5,6 +5,399 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 
 ---
 
+## 2.3.1：存储类型自动判定 + 修掉「一次失败即失效」（2026-11-06）
+
+上一版留了两个尾巴（XML DA 数据帧、试读反证），这一版都收了；过程中还挖出一个
+比原需求更重要的老 bug。
+
+### 1. 存储类型：探测失败后改为「试读反证」（先 UFS 再 eMMC）
+
+2.3.0 的实现是「探测不出来就报错，让用户手选」。现在按需求改成自动判定：
+
+1. 用 UFS 的 USER parttype（=3）读 512 字节 LBA0；
+2. 被拒再换 eMMC 的（=8）；
+3. 哪个读通就是哪种存储。
+
+UI 下拉框仍是**最高优先级**——用户手选的值不会被探测结果覆盖。
+
+`detectStorageByRead()` 每次尝试后检查 `isUsable()`：若是帧边界失步则立即停止，
+不拿一条已经坏掉的会话继续盲试。
+
+### 2. 🔴 修掉「一次干净拒绝就毒化整条会话」（本次核心）
+
+**这是 2.3.0 没能实现试读反证的真正原因，也是「MTK 失败一次就必须重连」的根子。**
+
+旧实现里 `readToDevice()` 一进来就构造 `StorageTransfer(m_usable)`，析构时只要
+不是完整成功就把 `m_usable` 置 false。但"失败"其实分两类：
+
+| 情况 | 通信状态 | 正确处置 |
+|---|---|---|
+| DA 完整回了非 0 status 再拒绝 | **完好** | 换参数重试 |
+| 读不满 / magic 不对 / 写失败 | **已失步** | 必须重连 |
+
+旧实现把第一类也当成了第二类。更隐蔽的是：`sendParam()` **内部自己读 status**，
+DA 拒绝时它返回 false，而那条路径**根本没机会**调用任何"干净拒绝"标记——
+所以单纯在 `readToDevice` 里加标记是不够的。
+
+修法：
+- `sendParam()` 增加 `bool* cleanlyRejected` 出参，把「DA 回了非 0 status」与
+  「写失败」区分开；
+- `readToDevice()` 在 `status() != 0` 与 `sendParam` 被干净拒绝两条路径上置
+  `transfer.complete = true`，不再毒化；
+- 只有读不满 / magic 不对 / 写失败才真的置 `m_usable = false`。
+
+### 3. XML DA：协议按真实格式重写 + 数据帧读写实现
+
+**上一版的线格式是错的。** 2.3.0 认为 XML DA 是「命令 + NUL / 应答 + NUL」的纯文本流；
+查证后确认：**XML DA 与 XFlash 共用同一套 12 字节包头**（magic/datatype/length 小端），
+差别只在 payload——XFlash 放二进制命令字，XML DA 放 XML 文本 + 结尾 NUL。
+`datatype=2` 是 DA 日志包，多 4 字节优先级，必须整段消费后跳过。
+
+帧层：12 字节包头收发、Message 包跳过、magic 校验、按 length 精确读满、超时、取消。
+
+命令层（`MtkXmlDa`）：
+- 会话：`START` / `END` / `CLEAR` / `SET-HOST-INFO` / `HOST-SUPPORTED-COMMANDS`
+- 查询：`READ-PARTITION-TABLE`（解析 `<pt><name>/<start>/<size>`）、`GET-SYS-PROPERTY`
+- 拼装：固定模板 `<da><version>1.0</version><command>CMD:X</command><arg>…</arg></da>`
+  + XML 转义（分区名带 `&`/`<` 会变非法 XML，DA 直接不认）
+
+**数据帧层（本版新增）**：`readFlash()` / `writeFlash()` 实现了完整握手：
+
+- 读：`READ-FLASH` → `CMD:UPLOAD-FILE` → `OK@0x<总长>` → 逐块读 + 逐块 ACK → `CMD:END`
+- 写：`WRITE-FLASH` → `CMD:DOWNLOAD-FILE`（含 `packet_length`）→ `OK@0x<总长>`
+  → 每块先 `OK@0x0` 再发数据帧 → `CMD:END` → `CMD:START`
+
+⚠️ **数据帧不能像文本帧那样削结尾 NUL** —— 二进制镜像里的 `0x00` 是有效内容。
+`readFrame()` 增加 `rawData` 模式，测试用「结尾全 `0x00` 的数据块」专门锁这条不变量。
+
+⚠️ 仍未接进 UI / `MtkWorker`：数据流虽按公开协议实现并有用例覆盖，但**没有真机验证**，
+不接入是刻意的（接错会让用户以为能用）。`storageNameForLun()` 已备好
+（`EMMC-USER` / `EMMC-BOOT1/2` / `UFS-LU<n>`）。
+
+### 测试与验证
+
+- `ninja` 全量构建 0 失败；`ctest` **42/42 全过**。
+- MTK 协议用例 **496 项断言全过**（2.3.0 时 471）。
+- 新增：试读反证三路（UFS 命中 / UFS 被拒改 eMMC / 两条都拒）、
+  「干净拒绝不毒化会话」、XML DA 12 字节包头逐字节断言、Message 包跳过、
+  读存储逐块 ACK、写存储 `OK@0x0` 握手、数据帧 NUL 保真。
+
+### 已知限制
+
+- 全部 MTK 改动仍未真机验证（本机无 MTK 设备）。
+- XML DA 数据帧层未接 UI，用户目前感知不到。
+- LibUsb 直连仍需用户自行绑 WinUSB 驱动。
+
+### 版本
+
+- 2.3.0 → 2.3.1。
+
+---
+
+## 2.3.0：MTK 三项能力补齐（存储类型 / XML DA / LibUsb）（2026-11-05）
+
+参考了 GeekFlashCore（gitee, AGPL-3.0）的**能力清单**来定优先级；其实现派生自
+mtkclient(GPLv3) / penumbra(AGPL-3.0)，与本项目 MIT 不兼容，**未读取其代码**，
+全部按公开协议事实独立实现。
+
+### 1. 存储类型：探测失败不再猜 eMMC（P1 修复）
+
+原先 `MtkWorker` 在 `probeStorageType()` 失败时静默 `storage = StorageType::Emmc`。
+UFS 的 USER parttype=**3**、eMMC 是 **8**，猜错时 DA 干净拒绝 READ_DATA，用户只看到
+「读分区表失败」——这是「MTK 读写时好时坏」的首要嫌疑。
+
+**原计划「先试 UFS 再试 eMMC」被证伪**：
+`MtkXflash.cpp` 的 `StorageTransfer` 在 `readToDevice()` **发出第一条命令之前**就构造，
+析构时 `!complete` 即把 `m_usable` 置 false；而「READ_DATA 被拒」（正是猜错的表现）
+走的就是这条路径。于是第二枪连字节都发不出去，还会报出误导性的「会话已失效」。
+⇒ 试错法结构上不成立。
+
+改为 `XflashSession::resolveReadStorage()` 三路决策：
+- UI 已给类型 → 直接用，**零探测命令**；
+- UI 未给（None）→ `probeStorageType()`（该路径不碰 StorageTransfer，失败不毒化）；
+- 探测失败 → **报错并要求用户在「存储」下拉里选**，绝不再猜。
+
+测试 `[17]` 覆盖三路；变异测试（改回猜 eMMC）会让 7 条断言失败。
+
+### 2. XML DA 会话（骨架 + 基础命令，未接 UI）
+
+新增 `kc/mtk/MtkXmlSession.{h,cpp}`、`MtkXmlDa.{h,cpp}`，以及
+`MtkDeviceSession::xml()` / `bootDaXml()`。会话所有权与 XFlash 一致（**借用** transport，
+由 BromSession 拥有）。
+
+已实现（可确证的线格式）：命令体 + `\0`、响应读到 `\0`、整帧 `QDeadlineTimer`、
+64 KiB 帧上限、取消、正文含 NUL 拒绝；`fieldValue()`（整词匹配、属性、自闭合）、
+`resultOk()`（ACK / `result=OK` / `ERR!x`，**无法识别一律 false**）；
+`CMD:START` / `CMD:END` / `CMD:CLEAR`。
+
+**刻意留 TODO**：`readPartition` / `writePartition` / `getStorageInfo` 的参数编码与
+数据帧结束符无法从公开资料确证，`bootDaXml` 的文本就绪握手同理。这些方法
+**发零字节、返回 false**，测试专门断言「零字节」——伪造的帧在真机上表现为
+「DA 不响应」，把用户引去查线材而不是查代码，比不实现更糟。
+
+### 3. LibUsb 直连传输（带回退）
+
+新增 `kc/mtk/MtkUsbTransport.{h,cpp}` 实现 `ITransport`；`MtkDevice` 增加并列的
+`scanMtkUsbTargets()` / `findMtkUsbTarget()`（**不替换** SetupAPI 那套）；
+`openBrom()` 增加默认参数 `preferUsb = true`。
+
+回退是**默认且静默**的：未编 libusb / 枚举不到 / open 失败（驱动非 WinUSB）/
+claim 失败 / 无成对 bulk 端点 / USB 通了但 BROM 握手没过 —— 任一情况只记一行日志
+落到串口路径，**没有任何一条 `return nullptr`**。DA 重枚举同样二级降级。
+
+两个刻意的取舍：
+- `maxWritePacket()` 返回 EP 真值 `wMaxPacketSize`，比串口的 0x400 回退准；
+- `mtkPacketDelayMs()` 的 3 ms 兼容间隔**不套用到 USB** —— 那是 usbser 丢字节的补偿，
+  bulk 有包边界，套上去 512B/3ms ≈ 170 KB/s，比串口还慢，等于抹掉直连的意义。
+
+CMake：`option(KC_MTK_USB)` + `find_path/find_library`，缺失时 `WARNING` 并降级编译；
+按编译器前缀限定搜索路径（跨工具链混用 .a 会链炸）；`.dll.a` 检测触发告警
+（否则运行时依赖 libusb DLL，破坏单文件分发）。只链进 `KunClient` 与
+`kc-mtkproto-tests`，`kc-mtk-tests` 保持零依赖。
+
+**已验证**：ucrt64 静态构建导入表 **0 个 libusb-1.0.dll**，116 个 libusb 符号已进 exe，
+`check-package-deps.py` 判定「真单文件」。
+
+### 4. 修复：「写入后校验」是个死开关
+
+该复选框于 2.2.0 与 EDL 页对齐时加入，但只写 `QSettings`、**没有任何代码读它**。
+勾上之后什么都不会发生 —— 用户会以为数据已核对，比没有这个开关更危险。
+
+现已接通：写入成功后按当前勾选快照，用已有的 `readJobs` 通道逐块回读到临时目录，
+与源镜像**逐字节比对**（只比源镜像实际长度，分区尾部历史数据本就不该相等）。
+不一致时日志明确指出第几字节、源值、设备值。校验走 `m_verifyInFlight` 标志
+分流 `jobsFinished`，不使用「一次性 connect + 槽内自删连接」的写法（自删隐患）。
+「自动重启」顺延到校验结束后，且仅在校验通过时触发。
+
+### 测试与验证
+
+- `ninja` 全量构建 0 失败（期间多次遇到 `as.exe/cc1plus.exe CreateProcess failed`
+  的瞬时故障，与代码无关；表现为同文件在其他目标能编过，并可能留下 0 字节 exe）。
+- `ctest` **42/42 全过**（2.2.0 时 39 套，新增 3 套）。
+- MTK 协议用例 471 通过 / 0 失败，含变异测试验证。
+
+### 已知限制
+
+- **三项均未在真机验证**（本机无 MTK 设备）。
+- LibUsb 直连需要用户自行给设备绑 WinUSB 驱动，否则自动回退串口 —— 代码通了，
+  但「更快」这个收益目前拿不到。
+- XML DA 只有骨架，UI 未接线，用户目前感知不到。
+
+### 版本
+
+- 2.2.0 → 2.3.0（`CMakeLists.txt`、`kc/version.h`、UA 头）。
+
+---
+
+## 2.2.0：云端功能恢复 + MTK 页重做（2026-11-03）
+
+两个方向：**服务器恢复在线**，把 2.0.6 离线化时砍掉的云端功能接回来；
+**MTK 页重做**，修掉「无法自由读写」并让界面与 Qualcomm/EDL 页同一套结构。
+
+### 云端功能恢复（2026-11-02）
+
+> 2.0.6 那次是服务器**关停**导致的整体离线化，不是功能做得不好。服务器现在在线。
+
+- **账号与登录态**（`kc/auth/AuthSession`，672 行）：登录态集中一处持有，四个消费方
+  （启动闸门 / 设置页 / 云端请求 / 401 回调）不再各存一份 —— 各存必然漂，症状是
+  「一会儿能用一会儿提示请重新登录」。落盘 `%LOCALAPPDATA%\KunClientState\login.dat`，
+  **绝不存密码**（2026-10-09 源码审计后的决定）。`hasToken()` 与 `isLoggedIn()` 两个
+  口径分开，两者都只用于 UI 决策，**不是授权依据**（授权永远在服务端，401 才权威）。
+- **云端驱动页**（`ui/pages/CloudDriverPage`，650 行）：浏览 / 下载云端驱动包，
+  匿名可用。解压走 `kc/tools/ZipReader`（新增，stored + deflate，复用已链的 zlib）。
+- **上传日志**（`kc/diag/LogUploadService`，460 行 + `ui/dialogs/LogUploadDialog`，511 行）：
+  收集 → 裁剪 → base64 → `POST /api/v2/client/logs`。设置页「诊断与日志」入口。
+- **Bug 反馈**（`ui/dialogs/FeedbackDialog`，548 行）：在线提交与本机导出两条路并存。
+- **环境检测上报**（`kc/security/EnvReportService`，761 行）：
+  - 只做「采集 + 上报」，**处置权完全在服务端** —— 不封号 / 不踢人 / 不退出 / 不改登录态；
+  - 🔴 「系统代理指向 127.0.0.1」**不等于**抓包：Clash / v2rayN / SS 全都这么干，
+    线上 7 天曾有 4 个用户被误记、1 个被自动封 3 天，**全是 VPN 用户**。现在的判据是
+    「必须有抓包工具进程同时在跑」；
+  - 只读进程名 / 注册表代理项 / 证书 Subject，不读文件内容 / 密码 / 浏览记录 / 用户名；
+  - 所有公开方法吞异常，检测失败绝不影响刷机。
+
+### MTK 页重做（2026-11-03）
+
+**根因不是协议，是 UI 状态机**：`connectDevice()` 先 `m_busy.fetchAndAddAcquire(1)`，
+成功路径**没有任何一处** `fetchAndSubRelease(1)`（只有失败分支减了）。于是
+`downloadSelected()` 开头的 `if (m_busy != 0) return;` 恒成立 ——
+**连上设备之后下载 / 读回 / 擦除全部「点了没反应」**，同一处 `setBusy(true)` 还把按钮
+全置灰；断开连接同样不复位。现在连接成功 / 失败 / DA 结束 / 断开 / 操作结束五条路径都复位。
+
+新增能力：
+
+- **读设备分区表**（不需要 scatter）：`MtkWorker::readGpt(lun, sectorSize, storageType)`
+  + `gptRead` 信号；`XflashSession::probeStorageType()` 在 storageType==0 时探一次
+  （非破坏性：只发查询命令、任何路径都不改 `m_usable`）。**每次调用恰好发一次 gptRead**
+  —— UI 的 `setBusy(false)` 只有一次机会，不会挂死。
+- **按 LUN 分组合并**：`Row::sourceKey`（`gpt:<LUN>` / `scatter`）+ `m_sources`。
+  读新 LUN **只替换自己那组**，不再 `m_rows.clear()` 冲掉别人的表。
+- **「来源」列 / 来源筛选**：多数据源时才出现（单源白占一列宽度），与搜索框 AND 组合。
+- **「读全部 LUN」**：UFS 6 个 / eMMC 8 个逐 LUN 接力，单 LUN 失败只记警告继续。
+- **独立「引导 DA」入口**：旧版 DA 只在 connect 时顺带引导一次，失败只能拔插重连。
+- **界面**：换成 EDL 页那套左右卡片（左配置 + 分区表 / 右日志 + 设备信息 + 双进度条），
+  分栏 3:2（不是 EDL 的 1:1 —— 左卡要容纳 7 列表格，1:1 会裁掉右侧按钮）。
+
+顺带修掉的危险缺陷：
+
+| 缺陷 | 后果 |
+|---|---|
+| 全选在过滤词**零匹配**时走进「全表」分支 | 勾上所有隐藏行 → 擦除 = 整盘清零 |
+| 过滤态勾选含隐藏行但不提示 | 以为只擦了几个 |
+| `stopWorker` 无视 `wait()` 返回值就 delete 运行中的 QThread | DA 引导期间关窗**必崩** |
+| 发完 shutdown 立刻自标「未连接」 | SHUTDOWN 失败也谎报成功 |
+| `file_name: NONE` 被当真实路径 | 「镜像缺失」永不触发，勾上必失败 |
+| boot / vbmeta / recovery 被标「保护分区」 | 每次刷机弹无关确认框 → 用户学会无脑点是 |
+| 「重新解析」建后从未 enable | 死按钮 |
+| 断开不清外壳状态栏 | 底部常挂「已连接」绿点 |
+
+引擎侧（`kc/mtk`，10 文件 +2234/−433）：
+
+- DA 失败后**重试不再必须拔插**：`ensureReady` 先重新发现端口（`findMtkDevice`），
+  自动重连 BROM 则日志打「已自动重连 BROM」；
+- `reopenDaTransport` 不再对死通道 `return true`（旧行为是静默跑 DA2 握手 + 40×250ms 超时），
+  改为确认找到带 COM 口的 DA 设备才继续，找不到按三种情形给针对性错误；
+- `findMtkDevice(Disconnected)` 收敛为 **BROM 侧**口径（跳过 Da、BROM 优先于 Preloader），
+  修「第二次点连接必失败」。
+
+### 测试
+
+- `ctest` **39/39 全过**（2.1.4 时 38 套）；新增 `kc-mtk-merge-ui-tests`。
+- MTK 协议 362 用例全过，含**变异测试**验证（改坏 Boot1→Boot2 抓 2 条、放开 LUN 边界
+  抓 7 条，还原后逐字节 diff 确认）。
+- 新增的合并测试钉住四条不变量，并**真实抓到过一个 bug**：`refreshTable()` 里
+  `applyHeaderLayout()` 排在填行之后，导致首次单源→多源时「来源」列整列空白
+  （表头有、行里没有）。已把定列数提到填行前。
+
+### 已知限制
+
+- **MTK 改动未在真机验证**：本机无 MTK 设备，协议与枚举时序靠 MockMtkDevice + 单测。
+  上真机时看日志有没有「已自动重连 BROM」—— 那是免拔插恢复生效的直接证据。
+- 「读全部 LUN」实际耗时未知（每 LUN 一次 1 MiB DA 读取，慢链路可能十几秒）。
+- 环境检测只在服务端处置，客户端上报的只是信号。
+
+### 版本
+
+- 2.1.4 → 2.2.0（`CMakeLists.txt`、`kc/version.h`、UA 头）。
+
+---
+
+## 2.1.4：修复读取模式失败（getstorageinfo 迟到 ACK 污染 read）（2026-11-01）
+
+### 修复
+
+- **「进入读取模式失败」**：Samsung UFS 首次 getstorageinfo 可能超过 8s 超时，
+  迟到的旧 ACK（无 rawmode）被下一条 `<read>` 当成自己的响应 → 直接失败。
+  修复：getstorageinfo 超时 20s + 失败清残留重试；transact 失败清残留；
+  read/program 等待 ACK 时跳过「不带 rawmode 的 ACK」继续等本次响应。
+- 新增协议回归：`tests/EdlProtocolTest.cpp` 两条用例（迟到 ACK / storageinfo 重试）。
+- 版本 2.1.3 → 2.1.4。
+
+---
+
+## 2.1.3：修复云端更新「安装失败、回滚」（2026-11-01）
+
+### 修复
+
+- **云端更新安装失败**：`applyUpdate` 生成的 cmd 替换脚本里，当前 exe 路径来自
+  `QCoreApplication::applicationFilePath()`（Qt 永远返回正斜杠 `E:/…`），而 cmd 内建
+  `move` / `copy` 不认正斜杠 → 重试 60 次后回滚。用户侧表现为「下载、校验都成功，
+  点安装后提示更新失败，已回滚」。
+- 修复：脚本路径统一 `QDir::toNativeSeparators()`（OLD/NEW/脚本自身三处）。
+- 回归测试：新增 `kc/update/ApplyScript.h` 纯函数 + `tests/UpdateVerifierTest.cpp`
+  断言「脚本中不允许出现正斜杠 exe 路径」。
+- 注意：2.0.8 ~ 2.1.2 的旧客户端自身带此 bug，无法远程修复，需手动下载一次 2.1.3；
+  之后 2.1.3 → 新版本的云端更新可正常安装。
+- 版本 2.1.2 → 2.1.3。
+
+---
+
+## 2.1.2：鸣谢名单新增 木尘（2026-11-01）
+
+- 「关于」页鸣谢列表新增 **木尘（QQ: 1742192857）**（同时同步归档官网鸣谢列表）。
+- 版本 2.1.1 → 2.1.2；其它功能无变化。
+
+---
+
+## 2.1.1：机型列表补齐 一代/二代/三代（2026-11-01）
+
+### 变更
+
+- Root 页机型下拉从 3 项补到 **6 项**（与原工具一致）：Y700 一代 / 二代 / 三代 /
+  四代 / 五代 / 无极，默认仍选四代。
+- 一代/二代/三代**仅识别、不支持 Root**：选中后「一键免解 Root」「安装管理器」禁用，
+  提示沿用原工具 `Bd.ResourceStatus` 原文：
+  「缺少本机型已核验的引导、免解 ABL 和内核适配资源，暂不能执行免解 Root。」
+  Worker 侧同样在参数检查处按同一文案拒绝（防止绕过 UI）。
+- 版本 2.1.0 → 2.1.1（`CMakeLists.txt`、`kc/version.h`、UA）。Root/下载功能无变化。
+
+### 为什么不做这三代的 Root
+
+Y700Remote v3.2.3 的机型表 `BE.models` 里 y700_1/2/3 没有 `available` 标记；
+Root 入口 `BE.A(facts, modelId)` 对 `!Available` 直接抛错；`root_profiles.json` 里
+相关条目全部 `placeholder=true, files=[]`（含恢复原版）。**源工具本身没有这三代的
+Root 实现与资源**，因此不存在可移植内容（不是本移植漏做）。
+
+---
+
+## 2.1.0：Y700 一键免解 Root（移植 Y700Remote cold v3.2.3，2026-10-31）
+
+### 新增：侧栏「一键 Root」页
+
+从同机安装的 Y700Remote（.NET WinForms）反编译并解密字符串后**整套移植**，覆盖三代机型：
+
+| 路线 | 做法 | 写入（每目标槽） |
+|---|---|---|
+| 四代 TB322FC | 现场动态 Root：读 boot/init_boot/vbmeta/abl → 内核或 ramdisk 修补 → AVB 重签 → 写回 | boot / init_boot / vbmeta（非 legacy 时 abl） |
+| 五代 TB323FU | LKM：读 init_boot → ksuinit+ko 补 ramdisk | efisp / init_boot |
+| 无极 TB324ZC | LKM + 固定 ABL | abl / efisp / init_boot |
+
+- 管理器：KernelSU / SukiSU（三代）、APatch（仅四代，kptools 内核补丁）；槽位 A / B / 双槽。
+- 写后**整分区回读 + SHA256**；资源（59 个文件 / 约 58 MiB）随包分发，按
+  `manifest.json` 每次校验 size+SHA256，缺一个都停止。
+- 「一键进 9008」：未选端口时先用随包 ADB 重启平板进 EDL（勾选 root 权限时先试
+  `su -c reboot edl`），再自动枚举 9008 端口；随包 platform-tools 让「等启动 +
+  自动装管理器」完全离线可用。
+- Root 完成后自动等 Android 启动并用 ADB 安装匹配管理器 APK（核对 versionCode、
+  签名冲突时询问卸载重装）；四代支持「恢复原版」（本地配套原包镜像写回）。
+- 代码：`ui/pages/Y700RootPage`（1069 行）、`kc/root/`（约 12,000 行：img 镜像层 /
+  avb 层 / flow 流程层 / RootEdlSession / RootWorker）、`tests/root/`（约 2,500 行，3 个测试程序）。
+
+### 新增：侧栏「固件下载」页（内置 NDM + 7-Zip）
+
+移植 Y700Remote「下载与解压」：`download_catalog.json` 16 个包（官方包四代/五代/无极 +
+移植包四代）→ 内置 **NDM 1.4.10** 下载（WebSocket 本机接口 127.0.0.1:10007 提交链接 +
+NDM 任务库 `%APPDATA%\NeatDM\NeatDB.db` 轮询状态/进度 + 文件大小校验，完成后原地使用）→
+内置便携版 **7-Zip** 解压（`7z l -slt` 预检磁盘/路径 → `7z x -bsp1` 解压并逐文件核对）。
+资源：`NeatDM.exe`、`7z.exe/7z.dll`、`7z2603-x64.exe`、`download_catalog.json` 随包。
+与原工具差异：进度改用 NDM 任务库 + 临时文件大小（不依赖 UI Automation 读列表行）；
+解压优先用随包便携版 7z.exe（免管理员），「安装 7-Zip」按钮仍保留。
+
+### 与直接照搬的差异
+
+- 原工具调外部 `fh_loader.exe` / `QSaharaServer.exe` 解析 XML；本移植改用项目已有
+  `swt::edl` 协议栈：Sahara **多镜像**引导（新增 `SaharaClient::uploadFirmwareImages`）
+  + Firehose 读写 + 整分区回读校验。只有 APatch 内核补丁仍调随包的 `kptools.exe`。
+- 新增 AVB 子模块：解析/验签/重签 vbmeta（RSA-4096 + AOSP 测试密钥，公钥 blob 的
+  n0inv/rr 自实现、CNG 签名），四代免解路线依赖它。
+- 版本 2.0.8 → 2.1.0（`CMakeLists.txt`、`kc/version.h`、UA）。
+- 未移植（原工具依赖云端付费资源）：预制分路 Root 下载（RootCache / 69 对象）、
+  卡密授权、更新公告、NDM 下载、投屏/文件传输/整包刷机/9008 退出等（KunClient 已有
+  等价能力或与本功能无关）。
+
+### 测试与验证
+
+- `ctest` 全量 **35/35 通过**（含新增 `kc-root-rootimage-tests` / `-rootavb-tests` /
+  `-rootresources-tests` 三个程序，镜像/AVB/资源层共 400+ 断言；AVB 用真实 AOSP 测试
+  密钥做了公钥 blob SHA256 与签/验往返硬断言）。
+- `-Wall -Wextra -Wpedantic` 零警告；`--page Y700Root --screenshot` GUI 冒烟通过。
+- **未在真实 Y700 实机上做完整回归**（Y700Remote 自身文档也标注多条路线尚无实机
+  结果）；Root 有风险，操作前请自行备份并准备恢复手段。
+- 移植说明：[`docs/root/PORT-README.md`](docs/root/PORT-README.md)；逆向规范：
+  `docs/root/SPEC-{FLOWS,SUPPORT,UI,AVB}.md`（约 5000 行）。
+
+---
+
 ## 修复：分发包漏 DLL（「找不到 liblzma-5.dll」，2026-10-31）
 
 用户反馈原话：「由于找不到 liblzma-5.dll，无法继续执行代码。重新安装程序可能解决此问题」。

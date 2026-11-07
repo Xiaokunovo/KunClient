@@ -32,7 +32,10 @@ const QString ClientConfig::LocalConfigFileName = QStringLiteral("KunClient.conf
 QString ClientConfig::DefaultServerUrl()
 {
     // 片段拼接：不做成单个字面量，避免成为「字符串加密碰不到」的元数据常量。
-    return QStringLiteral("https://") + QStringLiteral("your-domain") + QStringLiteral(".example.com");
+    // 🔴 开源脱敏时这里曾被换成 your-domain.example.com，但**发行版没有替换回来** ——
+    //    结果是「检查更新」硬编码 kunawa.cn 能用，而走 ClientConfig 的其它链路
+    //    （平台工具下载等）全部解析到不存在的域名。现在统一回真实地址。
+    return QStringLiteral("https://") + QStringLiteral("kunawa") + QStringLiteral(".cn");
 }
 
 QString ClientConfig::ConfigFilePath()
@@ -122,7 +125,9 @@ bool ClientConfig::IsTrustedHost(const QString& url)
 QStringList ClientConfig::OfficialDomains()
 {
     // 拼接而非字面量：与 DefaultServerUrl 同因（避免进常量表）。
-    return { QStringLiteral("your-domain") + QStringLiteral(".example.com") };
+    // 🔴 必须与 DefaultServerUrl 指向同一个域，否则 Accept() 会把自家地址判成
+    //    「不可信」再回落 —— 表现为所有走 ClientConfig 的请求都解析到占位域名。
+    return { QStringLiteral("kunawa") + QStringLiteral(".cn") };
 }
 
 bool ClientConfig::IsLocalHost(const QString& host)

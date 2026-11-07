@@ -1,0 +1,196 @@
+[
+  {
+    "id": "official_1.5.10.229",
+    "label": "ZUXOS 1.5.10.229",
+    "kernel_release": "6.6.118-android15-8-g350f378eb496-ab14943902-4k",
+    "inputs": [
+      {
+        "name": "boot",
+        "length": 100663296,
+        "sha256": "e6352a26f44150b0bb6cbde269ef5838e664cd83b15d0ee55b2760fdc31c7fbb"
+      },
+      {
+        "name": "init_boot",
+        "length": 8388608,
+        "sha256": "5f20a1de418afd8b2c24bc6483a151821f19d62b4bf1502c2364e15b9fdce3fa"
+      },
+      {
+        "name": "vbmeta",
+        "length": 12288,
+        "sha256": "620485ae07e58d2e8b05b9a8bff547fa16225c235ecffeba345998647ab1e862"
+      }
+    ],
+    "profile_ids": [
+      "z229_ksu330",
+      "z229_suki420",
+      "z229_apatch",
+      "restore_official_1.5.10.229"
+    ],
+    "requires_complete_firmware": true,
+    "device_boot_tested": false,
+    "hash_checks": [
+      {
+        "partition": "dtbo",
+        "image_size": 23347019,
+        "hash_algorithm": "sha256",
+        "salt": "8435194046eecc83e0a22340feb0a1b79fcc93e0fbebcbfe06f69b2957dfd4df",
+        "digest": "d21b633a9f6f3912df4931333a781913143a4d65c47684608038d77fd515b2a5"
+      },
+      {
+        "partition": "vendor_boot",
+        "image_size": 15155200,
+        "hash_algorithm": "sha256",
+        "salt": "8435194046eecc83e0a22340feb0a1b79fcc93e0fbebcbfe06f69b2957dfd4df",
+        "digest": "36f622029c67ea839fb6f276a2186ae8d0092564de2bfa02d93d13a94ac2fad7"
+      }
+    ],
+    "chain_checks": [
+      {
+        "partition": "boot",
+        "key_sha256": "7b34b55104c8f0f48ae3763b1b20990aa9f8f5f0dffb838d7e31ef506c819281"
+      },
+      {
+        "partition": "recovery",
+        "key_sha256": "7b34b55104c8f0f48ae3763b1b20990aa9f8f5f0dffb838d7e31ef506c819281"
+      },
+      {
+        "partition": "vbmeta_system",
+        "key_sha256": "7b34b55104c8f0f48ae3763b1b20990aa9f8f5f0dffb838d7e31ef506c819281"
+      }
+    ]
+  },
+  {
+    "id": "official_1.5.10.117",
+    "label": "ZUXOS 1.5.10.117",
+    "kernel_release": "6.6.89-android15-8-g14220ae4ce65-ab13680582-4k",
+    "inputs": [
+      {
+        "name": "boot",
+        "length": 100663296,
+        "sha256": "5c7a1ef18b204da2adf902fc78e06ca4a9cb862d3ed186f02a8a62d1cea12ce7"
+      },
+      {
+        "name": "init_boot",
+        "length": 8388608,
+        "sha256": "542b6c3e204c697530c2c63837c4d139e20ebe05216ae04004da7cd9bbea4e85"
+      },
+      {
+        "name": "vbmeta",
+        "length": 65536,
+        "sha256": "5f28dc5a010c853f61121f2d4f26d70e5fa7ec4fb59a0079b827d3a5ee2103eb"
+      }
+    ],
+    "profile_ids": [
+      "z117_ksu330",
+      "z117_suki420",
+      "z117_apatch",
+      "restore_official_1.5.10.117"
+    ],
+    "requires_complete_firmware": true,
+    "device_boot_tested": false,
+    "hash_checks": [
+      {
+        "partition": "dtbo",
+        "image_size": 23347019,
+        "hash_algorithm": "sha256",
+        "salt": "8b4abbb3ac11578886493d4541834c6902fe635657c395b7df4cfa7f728e262f",
+        "digest": "8579e9486dc1e1bf7803b252ab7f47983b6612ec759a7c079ccaa840754bdd95"
+      },
+      {
+        "partition": "vendor_boot",
+        "image_size": 15155200,
+        "hash_algorithm": "sha256",
+        "salt": "8b4abbb3ac11578886493d4541834c6902fe635657c395b7df4cfa7f728e262f",
+        "digest": "1ea46ed1496b0a5d7d0c29253f4a7607055bcfc1c012d0c659fe2863f3ef7115"
+      }
+    ],
+    "chain_checks": [
+      {
+        "partition": "boot",
+        "key_sha256": "7728e30f50bfa5cea165f473175a08803f6a8346642b5aa10913e9d9e6defef6"
+      },
+      {
+        "partition": "recovery",
+        "key_sha256": "7728e30f50bfa5cea165f473175a08803f6a8346642b5aa10913e9d9e6defef6"
+      },
+      {
+        "partition": "vbmeta_system",
+        "key_sha256": "22de3994532196f61c039e90260d78a93a4c57362c7e789be928036e80b77c8c"
+      }
+    ]
+  },
+  {
+    "id": "official_1.5.10.063",
+    "label": "ZUXOS 1.5.10.063",
+    "kernel_release": "6.6.89-android15-8-g14220ae4ce65-ab13680582-4k",
+    "inputs": [
+      {
+        "name": "boot",
+        "length": 100663296,
+        "sha256": "29587643edc8c56afb808624d3a3b3500958adea3001c018291660487d490337"
+      },
+      {
+        "name": "init_boot",
+        "length": 8388608,
+        "sha256": "9b677f4abd734e61c08804f2adda142ed4f5f895e36cbb3c1493aea70e5f7335"
+      },
+      {
+        "name": "vbmeta",
+        "length": 65536,
+        "sha256": "dc44c3bb72246d612848eae6bd41571f3283eb4df20f0d1dc97238acdd6fa0e4"
+      }
+    ],
+    "profile_ids": [
+      "z063_ksu330",
+      "z063_suki420",
+      "z063_apatch",
+      "restore_official_1.5.10.063"
+    ],
+    "requires_complete_firmware": true,
+    "device_boot_tested": false,
+    "hash_checks": [
+      {
+        "partition": "dtbo",
+        "image_size": 23346967,
+        "hash_algorithm": "sha256",
+        "salt": "e1465bf10e5fcf838f8ae21205c0da2b5cb364a00cf7e58fd51630b49257db59",
+        "digest": "eba8e275e67094ded48b0fac441b168ccac5e78c3b233790ea4fae0ad1ad58a7"
+      },
+      {
+        "partition": "vendor_boot",
+        "image_size": 15155200,
+        "hash_algorithm": "sha256",
+        "salt": "e1465bf10e5fcf838f8ae21205c0da2b5cb364a00cf7e58fd51630b49257db59",
+        "digest": "3469e58d13503d734bfaf5da6c7819e01a25bf8330b85cd41ceb6482358075a3"
+      }
+    ],
+    "chain_checks": [
+      {
+        "partition": "boot",
+        "key_sha256": "7728e30f50bfa5cea165f473175a08803f6a8346642b5aa10913e9d9e6defef6"
+      },
+      {
+        "partition": "recovery",
+        "key_sha256": "7728e30f50bfa5cea165f473175a08803f6a8346642b5aa10913e9d9e6defef6"
+      },
+      {
+        "partition": "vbmeta_system",
+        "key_sha256": "22de3994532196f61c039e90260d78a93a4c57362c7e789be928036e80b77c8c"
+      }
+    ]
+  },
+  {
+    "id": "official_1.5.10.358",
+    "label": "ZUXOS 1.5.10.358",
+    "kernel_release": "6.6.118-android15-8-g350f378eb496-ab14943902-4k",
+    "profile_ids": [
+      "z358_ksu330",
+      "z358_suki420",
+      "z358_sukigki",
+      "z358_apatch",
+      "restore_official_1.5.10.358"
+    ],
+    "requires_complete_firmware": false,
+    "requires_matching_a_startup_chain": true
+  }
+]

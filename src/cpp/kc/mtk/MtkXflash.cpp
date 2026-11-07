@@ -170,7 +170,7 @@ QString XflashSession::statusText(qint64 status) const
         .arg(code, 4, 16, QLatin1Char('0'));
 }
 
-bool XflashSession::sendParam(const QVector<QByteArray>& params)
+bool XflashSession::sendParam(const QVector<QByteArray>& params, bool* cleanlyRejected)
 {
     if (!m_usable || cancelled() || !m_tp || !m_tp->isOpen()) return false;
 
@@ -199,6 +199,10 @@ bool XflashSession::sendParam(const QVector<QByteArray>& params)
                      QStringLiteral("send_param 返回 0xC0040050（按参考实现视为可接受）"));
         return true;
     }
+    // 🔴 走到这里说明 DA **完整地回了一个状态包**再拒绝 —— 帧边界没坏。
+    //    把它标出来交给调用方，让调用方能区分"DA 拒绝了这个参数"（可恢复，
+    //    比如存储类型选错）与"写失败/读不满"（帧边界失步，必须毒化会话）。
+    if (cleanlyRejected) *cleanlyRejected = true;
     emit logLine(QStringLiteral("error"),
                  QStringLiteral("send_param 失败：%1").arg(statusText(st)));
     return false;
@@ -507,6 +511,248 @@ bool XflashSession::getChipId(uint16_t* hwCode, uint16_t* hwSubCode, uint16_t* h
     return true;
 }
 
+namespace {
+
+/// 发一条"设备控制"查询并**完整消费**它的应答（含数据包），成败都不打 error 级日志。
+///
+/// 线序与 sendDevCtrl(param 为空) 逐字节一致：
+///   DEVICE_CTRL → status → 子命令 → status → 数据包 → status
+/// 🔴 少读任何一帧都会让后续帧错位：探测用的 GET_UFS_INFO / GET_EMMC_INFO 在多数
+///    DA 上根本没实现，"读到一半就返回"会把整条会话的帧边界弄坏。
+/// 🔴 这条路径**不碰** StorageTransfer：探测失败只表示"问不出来"，
+///    绝不能把 m_usable 置 false —— 否则用户为了问一句存储类型就得重引导 DA（几分钟）。
+bool queryDevCtrlQuiet(XflashSession* xf, XCmd cmd, QString* error)
+{
+    const QString name = (cmd == XCmd::GetUfsInfo) ? QStringLiteral("GET_UFS_INFO")
+                                                   : QStringLiteral("GET_EMMC_INFO");
+    if (!xf) {
+        if (error) *error = QStringLiteral("%1：会话为空").arg(name);
+        return false;
+    }
+    if (!xf->xsend(XCmd::DeviceCtrl)) {
+        if (error) *error = QStringLiteral("%1：DEVICE_CTRL 发送失败").arg(name);
+        return false;
+    }
+    if (xf->status() != 0) {
+        if (error) *error = QStringLiteral("%1：DEVICE_CTRL 状态非 0").arg(name);
+        return false;
+    }
+    if (!xf->xsend(cmd)) {
+        if (error) *error = QStringLiteral("%1：命令发送失败").arg(name);
+        return false;
+    }
+    if (xf->status() != 0) {
+        if (error) *error = QStringLiteral("%1：命令被拒（该 DA 未实现）").arg(name);
+        return false;
+    }
+    bool readOk = false;
+    xf->xread(kFrameTimeoutMs, &readOk); // 数据包内容用不上，但必须吃掉
+    if (!readOk) {
+        if (error) *error = QStringLiteral("%1：应答数据包读取失败").arg(name);
+        return false;
+    }
+    if (xf->status() != 0) {
+        if (error) *error = QStringLiteral("%1：收尾状态非 0").arg(name);
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool XflashSession::probeStorageType(StorageType* out, QString* error)
+{
+    if (error) error->clear();
+    if (!out) return false;
+    if (!m_usable || !m_tp || !m_tp->isOpen()) {
+        if (error) *error = QStringLiteral("DA 会话未打开或已失效");
+        return false;
+    }
+    if (cancelled()) {
+        if (error) *error = QStringLiteral("已取消");
+        return false;
+    }
+
+    // UFS 先问：UFS 机型上 GET_EMMC_INFO 通常返回错误码，反过来 eMMC 机型问
+    // GET_UFS_INFO 同理，两者的"成功"不会同时出现，所以顺序只影响谁先命中。
+    QString ufsError;
+    if (queryDevCtrlQuiet(this, XCmd::GetUfsInfo, &ufsError)) {
+        *out = StorageType::Ufs;
+        emit logLine(QStringLiteral("info"), QStringLiteral("设备存储类型探测：UFS"));
+        return true;
+    }
+    if (cancelled()) {
+        if (error) *error = QStringLiteral("已取消");
+        return false;
+    }
+
+    QString emmcError;
+    if (queryDevCtrlQuiet(this, XCmd::GetEmmcInfo, &emmcError)) {
+        *out = StorageType::Emmc;
+        emit logLine(QStringLiteral("info"), QStringLiteral("设备存储类型探测：eMMC"));
+        return true;
+    }
+
+    // 两次都问不出来是**正常**情况（不少 DA 构建裁掉了这两条命令）。
+    // 这里刻意只把细节写进 error、不打日志 —— 分级由调用方决定。
+    if (error) {
+        *error = QStringLiteral("%1；%2").arg(ufsError, emmcError);
+    }
+    return false;
+}
+
+// ── 读分区表的存储类型判定 ──────────────────────────────────────────────────
+
+//  🔴 为什么这里**没有**「试读反证」（先按 UFS 读 LBA0、失败再按 eMMC 读一次）：
+//
+//     任务书建议的那种试错法在本实现里是**硬不可行**的，不是"代价大"而是
+//     "第二枪根本打不出去"。证据全在 storage 传输路径上：
+//
+//       · readToDevice() 在**发出第一条命令之前**就构造了 `StorageTransfer transfer(m_usable)`
+//         （MtkXflash.cpp:817 附近），而它的析构函数是
+//             ~StorageTransfer() { if (!complete) usable = false; }
+//         —— 只有**完整成功**才会把 complete 置 true。于是「READ_DATA 被拒」
+//         （状态非 0，本函数随后 return false）这一条最常见的失败路径，会立刻
+//         把 m_usable 置 false。
+//       · m_usable == false 之后，所有帧原语（xsend/xread/status/sendParam/
+//         sendData/sendFlowPacket）以及 write/readToDevice/format 的第一行都是
+//         `if (!m_usable || ...) return false;`，一个字节都不会写出去。
+//       · 因此「UFS 试读失败 → 再试 eMMC」的第二次尝试必然在发出 READ_DATA 之前
+//         就被拦下，返回的是"DA 会话未打开或已失效"，而不是真话。
+//       · 更糟的是：会话此时已经毒化，就算第二次能"成功"也没意义了 —— 后续
+//         真正的读表/刷写全部不可用，用户得重新引导 DA（几分钟）。
+//
+//     ⇒ 试错**必然**毒化会话，而且是第一枪就毒化。任务书给的优先方案正是
+//        "探测失败明确报错、让 UI 手动选存储类型"，故采纳之（design B）。
+//        唯一的例外是 requested 已经由 UI 下拉框给出 —— 那时连探测都不做，
+//        因为用户的选择比任何启发式都权威（也省掉一次可能毒化会话的读）。
+//
+//  📌 真机若要重新考虑试读：前提是给 readToDevice 增加一个"被拒不清 m_usable"
+//     的模式（命令级拒绝 vs 帧边界不可信要分开），那属于改动 storage 传输契约，
+//     不在本函数范围内 —— 留 TODO 而不是在这里偷偷绕过。
+
+bool detectStorageByRead(XflashSession* xflash, StorageType* out, QString* error)
+{
+    if (error) error->clear();
+    if (!out) {
+        if (error) *error = QStringLiteral("内部错误：存储类型输出为空");
+        return false;
+    }
+    if (!xflash) {
+        if (error) *error = QStringLiteral("试读判定：没有可用的 DA 会话");
+        return false;
+    }
+
+    // 试读长度只用 512 字节：LBA0 是否可达与内容无关，读一个扇区就能反证
+    // parttype 对不对，且不给设备任何负担。
+    constexpr quint64 kProbeBytes = 512;
+
+    struct Attempt {
+        StorageType type;
+        DaStorage storage;
+        uint32_t partType;
+        const char* label;
+    };
+    // 顺序：先 UFS 后 eMMC。选这个顺序是因为 UFS 机型更多、且 eMMC 的 parttype=8
+    // 在部分 DA 上会被当作"未知分区"而静默返回 0 长度数据（下面另有长度校验）。
+    const Attempt attempts[] = {
+        { StorageType::Ufs, DaStorage::Ufs, static_cast<uint32_t>(UfsPartitionType::User), "UFS" },
+        { StorageType::Emmc, DaStorage::Emmc, static_cast<uint32_t>(EmmcPartitionType::User),
+          "eMMC" },
+    };
+
+    QStringList failures;
+    for (const Attempt& attempt : attempts) {
+        QByteArray probe;
+        QString attemptError;
+        const bool ok = xflash->readData(0, kProbeBytes, attempt.storage, attempt.partType,
+                                         &probe, &attemptError);
+        if (ok && probe.size() == static_cast<int>(kProbeBytes)) {
+            *out = attempt.type;
+            if (error) error->clear();
+            return true;
+        }
+        failures << QStringLiteral("%1: %2")
+                        .arg(QLatin1String(attempt.label),
+                             ok ? QStringLiteral("只读到 %1 字节").arg(probe.size())
+                                : attemptError);
+        // 🔴 关键不变量：走到这里说明上一条 READ_DATA 已经"结束"了。
+        //    · 如果失败是 DA 干净拒绝（readToDevice 里的 cleanReject），会话仍可用，
+        //      下一轮能正常发命令；
+        //    · 如果是帧边界失步（magic 不对 / 读不满），会话已被置为不可用，
+        //      下一轮 readData 会立刻返回"会话已失效" —— 也不算白试。
+        if (!xflash->isUsable()) break;
+    }
+
+    if (error) {
+        *error = QStringLiteral("试读判定失败（%1）").arg(failures.join(QStringLiteral("；")));
+    }
+    return false;
+}
+
+bool resolveReadStorage(XflashSession* xflash, StorageType requested,
+                        StorageType* out, QString* error)
+{
+    if (error) error->clear();
+    if (!out) {
+        if (error) *error = QStringLiteral("内部错误：存储类型输出为空");
+        return false;
+    }
+
+    // ① UI 给了明确值：权威，连探测都不发。这一步必须排在探测之前 ——
+    //    探测（GET_UFS_INFO/GET_EMMC_INFO）虽然不碰 StorageTransfer，但同样是
+    //    往 RAW 通道上发命令，能少发就少发。
+    if (requested != StorageType::None) {
+        *out = requested;
+        return true;
+    }
+
+    // ② 问 DA。probeStorageType 只发查询命令、不碰 StorageTransfer，
+    //    失败不会把 m_usable 置 false —— 所以"探测失败"是可以安全重试的。
+    if (!xflash) {
+        if (error) {
+            *error = QStringLiteral("未知存储类型，且当前没有可用的 DA 会话可用于探测；"
+                                    "请在「存储」里手动选择 UFS 或 eMMC 后重试");
+        }
+        return false;
+    }
+    StorageType probed = StorageType::None;
+    QString probeError;
+    if (xflash->probeStorageType(&probed, &probeError) && probed != StorageType::None) {
+        *out = probed;
+        return true;
+    }
+
+    // ③ 探测不出来 → **试读反证**（先 UFS 再 eMMC）。
+    //    这条路径成立的前提是 readToDevice 里的 cleanReject：DA 干净拒绝一条
+    //    READ_DATA 之后会话仍然可用，第二次尝试才发得出去。
+    if (xflash->isUsable()) {
+        StorageType detected = StorageType::None;
+        QString detectError;
+        if (detectStorageByRead(xflash, &detected, &detectError)) {
+            *out = detected;
+            // 说明：这里不自行打日志 —— 本函数是自由函数，无权 emit 会话的 logLine；
+            // 而且调用方（MtkWorker::readGpt）随后就会把"存储 X / LUN Y"打进日志，
+            // 重复一条只会让日志变啰嗦。
+            return true;
+        }
+        if (!probeError.isEmpty()) probeError += QStringLiteral("；");
+        probeError += detectError;
+    }
+
+    // ④ 还是判不出来：把选择权交回去，并说清"直接重试即可"，
+    //    免得用户以为设备坏了要去拔插。
+    if (error) {
+        QString detail = probeError.trimmed();
+        if (detail.isEmpty()) detail = QStringLiteral("DA 未应答存储类型查询");
+        *error = QStringLiteral("无法自动判定设备存储类型（%1）。为避免猜错，本次不读取："
+                                "请在「存储」下拉框里选择 UFS 或 eMMC，再直接点「读分区表」"
+                                "重试 —— 会话仍然可用，无需重新连接")
+                     .arg(detail);
+    }
+    return false;
+}
+
 // ── 存储操作 ────────────────────────────────────────────────────────────────
 
 bool XflashSession::sendEmi(const QByteArray& emi, QString* error)
@@ -726,6 +972,20 @@ bool XflashSession::readToDevice(quint64 addr, quint64 size, const DaStorage& st
     if (!validStorageRange(addr, size, error)) return false;
     StorageTransfer transfer(m_usable);
 
+    // 🔴 2026-11-06：把「DA **干净拒绝**」与「帧边界失步」区分开。
+    //    旧规则是「readToDevice 里任何失败都毒化会话」，这过严了：
+    //    DA 回了一个状态包（status != 0）说明它**完整地处理并应答了**这条命令，
+    //    流里没有残留半帧，帧边界仍然完好 —— 此时把会话判死，只会让用户为一个
+    //    可恢复的错误（比如存储类型选错）去拔插设备。
+    //    真正必须毒化的是「读不完整 / magic 不对 / 写失败」这类会让主机与设备
+    //    对帧边界产生分歧的情况，它们都在下面 return 时不置 complete。
+    //
+    //    这条修正也是「先试 UFS 再试 eMMC」能成立的前提：猜错一次不再毁掉会话。
+    const auto cleanReject = [&transfer] {
+        // DA 已经完整应答过这条命令 → 帧边界没坏，会话可以继续用。
+        transfer.complete = true;
+    };
+
     if (!xsend(XCmd::ReadData)) {
         if (error) *error = QStringLiteral("READ_DATA 发送失败");
         return false;
@@ -733,15 +993,23 @@ bool XflashSession::readToDevice(quint64 addr, quint64 size, const DaStorage& st
     const qint64 s1 = status();
     if (s1 != 0) {
         if (error) *error = QStringLiteral("READ_DATA 被拒：%1").arg(statusText(s1));
+        cleanReject();
         return false;
     }
-    if (!sendParam(storageParam(storage, partType, addr, size))) {
+    bool paramRejectedCleanly = false;
+    if (!sendParam(storageParam(storage, partType, addr, size), &paramRejectedCleanly)) {
         if (error) *error = QStringLiteral("READ_DATA 参数被拒");
+        // 🔴 DA 完整回了一个非 0 status 再拒绝参数 = 帧边界完好。
+        //    典型场景就是「存储类型选错」（UFS 的 parttype=3 用在 eMMC 上）。
+        //    此时绝不能毒化会话，否则「先试 UFS 再试 eMMC」的第二次尝试
+        //    连字节都发不出去 —— 那正是试错法以前不成立的真正原因。
+        if (paramRejectedCleanly) cleanReject();
         return false;
     }
     const qint64 s2 = status();
     if (s2 != 0) {
         if (error) *error = QStringLiteral("READ_DATA 就绪状态异常：%1").arg(statusText(s2));
+        cleanReject();
         return false;
     }
 

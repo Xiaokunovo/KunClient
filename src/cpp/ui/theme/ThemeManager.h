@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  ThemeManager — 运行时主题引擎
 //
-//  移植自 tests/src/KunClient.App/ThemeManager.cs + DesignTokens.xaml。
+//  移植自 v1.x C# 客户端 ThemeManager.cs + DesignTokens.xaml。
 //  把当前主题色板暴露为访问器：QWidget 子类通过 ThemeManager 取色，
 //  避免在每个控件里写死色值（写死 = 深色主题下的一块浅色补丁）。
 //

@@ -115,6 +115,13 @@ signals:
     void eraseLunRequested(quint32 lun);
     void writeGptRequested(const QString& path, quint32 lun);
     void readGptToFileRequested(const QString& path, quint32 lun);
+    /// 采样校验指定分区（不是完整校验，只读首尾/片边界/随机点）。
+    void verifyPartitionSampledRequested(const swt::edl::PartitionInfo& partition,
+                                         int randomProbes);
+    /// 检查 misc 里是否残留 BCB（上次「重启到 Recovery/FastbootD」失败留下的）。
+    void checkResidualBcbRequested();
+    /// 清除 misc 里的 BCB 残留标记（只清命令区，不动分区其余内容）。
+    void clearResidualBcbRequested();
     void stopRequested();
 
 private slots:
@@ -147,6 +154,14 @@ private slots:
     /// 2026-10-21 从独立页 StorageBrandPage 搬进来，日志与结果都进 EDL 日志。
     void probeStorageBrand();
     void finishStorageBrandProbe(const kc::devices::StorageBrandProbeOutcome& out);
+    /// 「高级功能 ▾ → 采样校验分区」：让用户选一个分区，读少量扇区确认可读。
+    /// 用途：整盘回读校验要再读一遍全盘（几十 GB 要几十分钟），这里几秒给出
+    /// 「首尾/片边界/随机点是否可读」的粗检。**不是完整校验**，UI 与日志都会说明。
+    void chooseSampledVerifyPartition();
+    /// 「高级功能 ▾ → 检查 BCB 残留」：读 misc 首扇区，看有没有遗留的启动命令。
+    void requestResidualBcbCheck();
+    /// 「高级功能 ▾ → 清除 BCB 残留」：确认后清除并回读校验。
+    void confirmClearResidualBcb();
     /// 把当前分区表导出成 CSV（csv=true）或等宽 TXT。右键菜单与「高级功能 ▾」共用。
     void exportPartitionTable(bool csv);
     /// 记一条刷机记录（在 operationFinished 里调用；kind 为空则不记）。
@@ -225,6 +240,11 @@ private:
     bool m_readGptAfterConnect = false;
     bool m_readVersionAfterGpt = false;
     QVector<PartitionInfo> m_partitions;
+    /// XML 计划统计（2026-10-31）：XML 模式下 m_partitions 是空的，
+    /// 分区表下方那条统计需要一个独立来源，否则会显示成「尚未载入分区」。
+    quint64 m_xmlPlanBytes = 0;
+    int m_xmlPlanEntries = 0;
+
     /// 分区表对比的基线快照（2026-10-31）。空 = 还没拍过快照。
     QVector<PartitionInfo> m_gptBaseline;
     QStringList m_selectedXmlPaths;
@@ -248,10 +268,9 @@ private:
     QComboBox* m_portCombo = nullptr;
     QComboBox* m_storageCombo = nullptr;
     QComboBox* m_modeCombo = nullptr;
-    /// 云端引导入口 2026-10-18 已并入 m_chipsetCombo 的「云端引导…」条目，
-    /// 独立的 m_cloudLoaderButton 删除（用户要求：按钮删掉、放进选择框里）。
-    /// 最终形态：索引拉回来后把条目**直接追加进这个下拉**（按品牌分组）。
-    QComboBox* m_chipsetCombo = nullptr;
+    // 2026-10-31：m_chipsetCombo 已删除 —— 云端引导库随服务器关停移除后，
+    // 这个下拉只剩「官方高通骁龙芯片」一项，占一整行却没有任何可选项。
+    // 原来的「查找分区」按钮改名为「连接并读分区」并并入引导程序行。
     QLineEdit* m_programmerEdit = nullptr;
     QLineEdit* m_firmwareDirectoryEdit = nullptr;
     QCheckBox* m_vipCheck = nullptr;

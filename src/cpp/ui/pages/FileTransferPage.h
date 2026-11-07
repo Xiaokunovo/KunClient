@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  FileTransferPage — 文件传输（ADB push / pull）
 //
-//  移植自 tests/src/KunClient.App/Pages/FileTransferPage.{xaml,xaml.cs}。
+//  移植自 v1.x C# 客户端 FileTransferPage.{xaml,xaml.cs}。
 //  C# 原页核心（此处保留）：
 //   · 推送：本地文件 → 设备路径（adb push "local" "remote"）；
 //   · 拉取：设备路径 → 本地文件（保存对话框，adb pull "remote" "local"）；
@@ -76,6 +76,8 @@ private:
     QLineEdit* m_batchDir = nullptr;
     QLineEdit* m_devicePath = nullptr;
     QListWidget* m_deviceFiles = nullptr;
+    /// 设备文件列表的空态提示（浮在列表 viewport 上，不参与布局）。
+    QLabel* m_deviceFilesEmpty = nullptr;
     QProgressBar* m_progressBar = nullptr;
     QLabel* m_progressText = nullptr;
     QLabel* m_storageValue = nullptr;

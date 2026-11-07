@@ -1,0 +1,1318 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="dark light">
+<title>KunClient · Instrument</title>
+<link rel="stylesheet" href="assets/tokens.css">
+<link rel="stylesheet" href="assets/components.css">
+<link rel="stylesheet" href="assets/shell.css">
+<link rel="stylesheet" href="assets/pages.css">
+</head>
+
+<body data-screen="Workbench">
+<div class="desk">
+<div class="app">
+
+  <!-- ══ 标题栏 ══════════════════════════════════════════════════════════ -->
+  <header class="titlebar">
+    <div class="brand">
+      <span class="brand__mark" id="brandMark"></span>
+      <span class="brand__name">KunClient</span>
+      <span class="brand__ver">2.1.1</span>
+    </div>
+
+    <nav class="crumbs">
+      <span id="crumbGroup">工作台</span>
+      <span class="crumbs__sep">/</span>
+      <span class="crumbs__cur" id="crumbCur">概览</span>
+    </nav>
+
+    <div class="titlebar__mid">
+      <div class="devchip" title="当前设备状态">
+        <span class="dot dot--idle" id="devDot"></span>
+        <span class="devchip__mode" id="devMode">NO DEVICE</span>
+        <span class="devchip__sep"></span>
+        <span class="devchip__id" id="devId">未连接</span>
+      </div>
+    </div>
+
+    <div class="titlebar__right">
+      <button class="tbtn" id="themeBtn" title="切换主题"></button>
+      <button class="tbtn" id="bellBtn" title="通知"></button>
+      <span class="tbtn__sep"></span>
+      <button class="tbtn tbtn--win" id="winMin" title="最小化"></button>
+      <button class="tbtn tbtn--win" id="winMax" title="最大化"></button>
+      <button class="tbtn tbtn--win tbtn--close" id="winClose" title="关闭"></button>
+    </div>
+  </header>
+
+  <!-- ══ 主体 ══════════════════════════════════════════════════════════ -->
+  <div class="body">
+
+    <aside class="rail">
+      <div class="rail__scroll" id="rail"></div>
+      <div class="rail__foot">
+        <div class="rail__footrow"><span class="dot dot--ok" style="width:5px;height:5px"></span>平台工具已就绪</div>
+        <div class="rail__footrow">adb · fastboot · 7z</div>
+        <div class="rail__footrow">构建 2026-11-01</div>
+      </div>
+    </aside>
+
+    <main class="main" id="main">
+      <!-- ═══ 工作台 ═══════════════════════════════════════════════════ -->
+      <section class="screen is-on" data-key="Workbench">
+        <div class="pagehead">
+          <div class="pagehead__text">
+            <div class="pagehead__title">工作台</div>
+            <div class="pagehead__desc">设备状态、就绪检查与最近任务</div>
+          </div>
+          <div class="pagehead__actions">
+            <button class="btn btn--ghost btn--sm" id="refreshBtn"></button>
+            <button class="btn btn--default btn--sm" id="scanBtn"></button>
+          </div>
+        </div>
+
+        <div class="pagebody">
+          <div class="workbench fill">
+            <div class="workbench__left">
+
+              <div class="panel">
+                <div class="panel__head">
+                  <span class="panel__title">设备</span>
+                  <span class="badge badge--mute">未连接</span>
+                  <span class="panel__spacer"></span>
+                  <button class="btn btn--text btn--sm">刷新</button>
+                </div>
+                <div class="panel__body">
+                  <div class="devhero">
+                    <span class="devhero__icon" id="devHeroIcon"></span>
+                    <div class="devhero__main">
+                      <div class="devhero__name">未连接设备</div>
+                      <div class="devhero__sub">连接手机后自动识别；也可手动指定 9008 端口</div>
+                    </div>
+                  </div>
+                  <div class="devhero__stats">
+                    <div class="dstat"><div class="dstat__k">模式</div><div class="dstat__v dstat__v--dim">—</div></div>
+                    <div class="dstat"><div class="dstat__k">芯片</div><div class="dstat__v dstat__v--dim">—</div></div>
+                    <div class="dstat"><div class="dstat__k">存储</div><div class="dstat__v dstat__v--dim">—</div></div>
+                    <div class="dstat"><div class="dstat__k">系统</div><div class="dstat__v dstat__v--dim">—</div></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel__head"><span class="panel__title">快速开始</span></div>
+                <div class="panel__body">
+                  <div class="quickgrid" id="quickGrid"></div>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel__head">
+                  <span class="panel__title">最近任务</span>
+                  <span class="panel__spacer"></span>
+                  <button class="btn btn--text btn--sm">查看全部</button>
+                </div>
+                <div class="panel__body panel__body--flush">
+                  <div class="tasklist">
+                    <div class="taskrow">
+                      <span class="dot dot--ok"></span>
+                      <span class="taskrow__name">扫描串口</span>
+                      <span class="taskrow__meta">13:27:24</span>
+                      <span class="taskrow__dur">0.4s</span>
+                    </div>
+                    <div class="taskrow">
+                      <span class="dot dot--ok"></span>
+                      <span class="taskrow__name">EDL 引擎初始化</span>
+                      <span class="taskrow__meta">13:27:24</span>
+                      <span class="taskrow__dur">1.1s</span>
+                    </div>
+                    <div class="taskrow">
+                      <span class="dot dot--ok"></span>
+                      <span class="taskrow__name">Root 资源校验（65 项）</span>
+                      <span class="taskrow__meta">13:27:37</span>
+                      <span class="taskrow__dur">2.3s</span>
+                    </div>
+                    <div class="taskrow">
+                      <span class="dot dot--idle"></span>
+                      <span class="taskrow__name t3">尚未执行刷写任务</span>
+                      <span class="taskrow__meta">—</span>
+                      <span class="taskrow__dur">—</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel__head">
+                  <span class="panel__title">运行环境</span>
+                  <span class="panel__sub">只读诊断</span>
+                  <span class="panel__spacer"></span>
+                  <button class="btn btn--text btn--sm">诊断</button>
+                </div>
+                <div class="panel__body" style="display:flex;flex-direction:column">
+                  <div class="envgrid">
+                    <div class="envcell"><div class="envcell__k">系统</div><div class="envcell__v">Windows 11 · 26100</div></div>
+                    <div class="envcell"><div class="envcell__k">CPU</div><div class="envcell__v">16 核 · 32 线程</div></div>
+                    <div class="envcell"><div class="envcell__k">内存占用</div><div class="envcell__v">148 MB</div></div>
+                    <div class="envcell"><div class="envcell__k">工作目录</div><div class="envcell__v mono">D:\Y700FlashWork</div></div>
+                    <div class="envcell"><div class="envcell__k">磁盘可用</div><div class="envcell__v">412 GB</div></div>
+                    <div class="envcell"><div class="envcell__k">渲染</div><div class="envcell__v">D3D11 · 60 fps</div></div>
+                  </div>
+
+                  <div class="panel__foot" style="margin:auto -12px -12px;padding:0 12px">
+                    <span class="dot dot--ok" style="width:5px;height:5px"></span>
+                    <span>运行正常 · KunClient.exe · PID 8216 · 24 线程</span>
+                    <span class="grow"></span>
+                    <span>采样 1.0 s</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="workbench__right">
+              <div class="panel">
+                <div class="panel__head">
+                  <span class="panel__title">就绪检查</span>
+                  <span class="panel__spacer"></span>
+                  <span class="badge badge--ok">4 / 4</span>
+                </div>
+                <div class="panel__body panel__body--flush">
+                  <div class="checklist">
+                    <div class="checkitem"><span class="checkitem__icon c-ok" id="ci1"></span><span class="checkitem__name">平台工具</span><span class="checkitem__val">adb 36.0</span></div>
+                    <div class="checkitem"><span class="checkitem__icon c-ok" id="ci2"></span><span class="checkitem__name">EDL 引导库</span><span class="checkitem__val">已加载</span></div>
+                    <div class="checkitem"><span class="checkitem__icon c-ok" id="ci3"></span><span class="checkitem__name">Root 资源</span><span class="checkitem__val">65 / 65</span></div>
+                    <div class="checkitem"><span class="checkitem__icon c-ok" id="ci4"></span><span class="checkitem__name">7-Zip</span><span class="checkitem__val">26.03</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel panel--grow">
+                <div class="panel__head"><span class="panel__title">链路</span><span class="panel__spacer"></span><span class="badge badge--mute">未连接</span></div>
+                <div class="panel__body" style="display:flex;flex-direction:column">
+                  <div class="statrow">
+                    <div class="statbox"><div class="statbox__k">ADB</div><div class="statbox__v t3">—</div></div>
+                    <div class="statbox"><div class="statbox__k">9008</div><div class="statbox__v t3">—</div></div>
+                    <div class="statbox"><div class="statbox__k">Fastboot</div><div class="statbox__v t3">—</div></div>
+                  </div>
+                  <div class="kv" style="margin-top:12px">
+                    <span class="kv__k">ADB 服务</span><span class="kv__v">端口 5037</span>
+                    <span class="kv__k">驱动</span><span class="kv__v">WinUSB</span>
+                    <span class="kv__k">自动接管</span><span class="kv__v">已开启</span>
+                  </div>
+
+                  <div class="hr" style="margin:12px 0 8px"></div>
+                  <div class="row" style="gap:6px;margin-bottom:6px">
+                    <span class="field__label">传输速率</span>
+                    <span class="grow"></span>
+                    <span class="t4 mono" style="font-size:10px">近 24 s</span>
+                  </div>
+                  <!-- 空态：没有设备就没有速率。不画任何柱（画一条上扬的曲线会自相矛盾，
+                       压平的柱子又会变成一条虚线噪点），直接给一条基线 + 一句"在等什么"。 -->
+                  <div class="spark-empty" aria-hidden="true">
+                    <span>等待设备连接后显示</span>
+                  </div>
+
+                  <div class="panel__foot" style="margin:auto -12px -12px;padding:0 12px">
+                    <span class="dot dot--idle" style="width:5px;height:5px"></span>
+                    <span>无设备 · 等待 9008 / ADB</span>
+                    <span class="grow"></span>
+                    <span>—</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel__head">
+                  <span class="panel__title">日志</span>
+                  <span class="panel__spacer"></span>
+                  <button class="btn btn--text btn--sm" data-go="CommandConsole">全部</button>
+                </div>
+                <div class="panel__body panel__body--flush logwrap">
+                  <div class="log">
+                    <div class="log__line log__line--ok"><span class="log__t">13:27:24</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">EDL 引擎就绪</span></div>
+                    <div class="log__line log__line--ok"><span class="log__t">13:27:24</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">扫描到 1 个串口</span></div>
+                    <div class="log__line"><span class="log__t">13:27:37</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">Root 资源校验通过</span></div>
+                    <div class="log__line"><span class="log__t">13:27:41</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">平台工具自检：adb / 7z</span></div>
+                    <div class="log__line log__line--ok"><span class="log__t">13:27:42</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">工作目录就绪 D:\Y700FlashWork</span></div>
+                  </div>
+                </div>
+                <div class="panel__foot">
+                  <span class="dot dot--ok" style="width:5px;height:5px"></span>
+                  <span>日志实时写入</span>
+                  <span class="grow"></span>
+                  <span>5 条</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══ EDL 刷写 ═════════════════════════════════════════════════ -->
+      <!-- 控件清单严格对齐 third_party/swt-edl/src/ui/MainWindow.h：
+           端口 / 自动扫描 / 存储(UFS|eMMC) / 模式 / 芯片 / Programmer / 资料目录 / VIP 包
+           + 复选（自动重启·OPPO VIP·生成 XML·保护分区·读取信息）
+           + 读取分区表·读取版本·读取分区·擦除·XML 刷写·停止·写入分区
+           + 双进度（当前任务 / 总体）+ 4 列分区表（分区名·文件名·大小·状态） -->
+      <section class="screen" data-key="EdlFlash">
+        <div class="pagehead">
+          <div class="pagehead__text">
+            <div class="pagehead__title">Qualcomm EDL 刷写</div>
+            <div class="pagehead__desc">9008 直连 · Firehose 引导 · rawprogram XML 与逐分区写入</div>
+          </div>
+          <div class="pagehead__actions">
+            <span class="badge badge--accent" id="edlStateBadge">写入中 · boot_a</span>
+            <button class="btn btn--ghost btn--sm" id="edlAdvBtn"></button>
+          </div>
+        </div>
+
+        <div class="pagebody" style="padding-bottom:14px">
+
+          <div class="portbar" style="margin-bottom:12px">
+            <span class="portbar__lbl">串口</span>
+            <select class="select select--sm" style="width:172px">
+              <option>COM7 · Qualcomm HS-USB QDLoader 9008</option>
+              <option>COM1 · 通信端口</option>
+            </select>
+            <label class="check is-on"><span class="check__box" id="cbAutoScan"></span>自动扫描</label>
+
+            <span class="vr"></span>
+            <span class="portbar__lbl">存储</span>
+            <div class="segmented">
+              <span class="segmented__item is-on">UFS</span>
+              <span class="segmented__item">eMMC</span>
+            </div>
+
+            <span class="vr"></span>
+            <span class="portbar__lbl">模式</span>
+            <span class="badge badge--accent">EDL</span>
+
+            <span class="vr"></span>
+            <span class="portbar__lbl">芯片</span>
+            <select class="select select--sm" style="width:172px">
+              <option>官方高通骁龙芯片</option>
+            </select>
+
+            <span class="portbar__sep-grow"></span>
+            <button class="btn btn--primary btn--sm" id="connectBtn"></button>
+          </div>
+
+          <div class="edl">
+            <div class="edl__grid">
+
+              <div class="edl__main">
+                <div class="panel" style="flex:1;min-height:0">
+
+                  <div class="tabbar">
+                    <span class="tab is-on">刷机界面</span>
+                    <span class="tab">其他界面</span>
+                    <button class="btn btn--text btn--sm" style="margin-left:auto">清空</button>
+                  </div>
+
+                  <div class="tabletools">
+                    <label class="check is-on"><span class="check__box" id="cbSelectAll"></span>全选</label>
+                    <span class="tabletools__count">已选 <b>4</b> / 12 个分区</span>
+                    <span class="panel__spacer"></span>
+                    <span class="tabletools__count">合计 <b>2.14 GB</b></span>
+                  </div>
+
+                  <div class="parttable">
+                    <table class="table">
+                      <colgroup>
+                        <col class="col-chk"><col class="col-name"><col class="col-file">
+                        <col class="col-size"><col class="col-stat">
+                      </colgroup>
+                      <thead>
+                        <tr>
+                          <th></th>
+                          <th>分区名</th>
+                          <th>文件名</th>
+                          <th class="right">大小</th>
+                          <th>状态</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr class="is-done">
+                          <td><span class="check is-on"><span class="check__box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.8 12.4 4.8 4.8L19.2 7.6"/></svg></span></span></td>
+                          <td><span class="cellname">xbl_a</span></td>
+                          <td><span class="cellfile">xbl.elf</span></td>
+                          <td class="cellsize">1.2 MB</td>
+                          <td><span class="badge badge--ok">已完成</span></td>
+                        </tr>
+                        <tr class="is-done">
+                          <td><span class="check is-on"><span class="check__box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.8 12.4 4.8 4.8L19.2 7.6"/></svg></span></span></td>
+                          <td><span class="cellname">xbl_config_a</span></td>
+                          <td><span class="cellfile">xbl_config.elf</span></td>
+                          <td class="cellsize">96 KB</td>
+                          <td><span class="badge badge--ok">已完成</span></td>
+                        </tr>
+                        <tr class="is-run">
+                          <td><span class="check is-on"><span class="check__box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.8 12.4 4.8 4.8L19.2 7.6"/></svg></span></span></td>
+                          <td><span class="cellname">boot_a</span></td>
+                          <td><span class="cellfile">boot.img</span></td>
+                          <td class="cellsize">100.7 MB</td>
+                          <td>
+                            <span class="badge badge--accent">写入 62%</span>
+                            <div class="rowprog"><i style="width:62%"></i></div>
+                          </td>
+                        </tr>
+                        <tr>
+                          <td><span class="check is-on"><span class="check__box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.8 12.4 4.8 4.8L19.2 7.6"/></svg></span></span></td>
+                          <td><span class="cellname">super</span></td>
+                          <td><span class="cellfile">super.img</span></td>
+                          <td class="cellsize">1.82 GB</td>
+                          <td><span class="badge badge--mute">待写入</span></td>
+                        </tr>
+                        <tr>
+                          <td><span class="check"><span class="check__box"></span></span></td>
+                          <td><span class="cellname">vbmeta_a</span></td>
+                          <td><span class="cellfile">vbmeta.img</span></td>
+                          <td class="cellsize">8 KB</td>
+                          <td><span class="badge badge--mute">未选</span></td>
+                        </tr>
+                        <tr>
+                          <td><span class="check"><span class="check__box"></span></span></td>
+                          <td><span class="cellname">dtbo_a</span></td>
+                          <td><span class="cellfile">dtbo.img</span></td>
+                          <td class="cellsize">8 MB</td>
+                          <td><span class="badge badge--mute">未选</span></td>
+                        </tr>
+                        <tr>
+                          <td><span class="check"><span class="check__box"></span></span></td>
+                          <td><span class="cellname">persist</span></td>
+                          <td><span class="cellfile">—</span></td>
+                          <td class="cellsize">32 MB</td>
+                          <td><span class="badge badge--warn">受保护</span></td>
+                        </tr>
+                        <tr>
+                          <td><span class="check"><span class="check__box"></span></span></td>
+                          <td><span class="cellname">modem_a</span></td>
+                          <td><span class="cellfile">NON-HLOS.bin</span></td>
+                          <td class="cellsize">184 MB</td>
+                          <td><span class="badge badge--mute">未选</span></td>
+                        </tr>
+                        <tr>
+                          <td><span class="check"><span class="check__box"></span></span></td>
+                          <td><span class="cellname">vendor_a</span></td>
+                          <td><span class="cellfile">vendor.img</span></td>
+                          <td class="cellsize">1.06 GB</td>
+                          <td><span class="badge badge--mute">未选</span></td>
+                        </tr>
+                        <tr>
+                          <td><span class="check"><span class="check__box"></span></span></td>
+                          <td><span class="cellname">system_a</span></td>
+                          <td><span class="cellfile">system.img</span></td>
+                          <td class="cellsize">892 MB</td>
+                          <td><span class="badge badge--mute">未选</span></td>
+                        </tr>
+                        <tr>
+                          <td><span class="check"><span class="check__box"></span></span></td>
+                          <td><span class="cellname">userdata</span></td>
+                          <td><span class="cellfile">—</span></td>
+                          <td class="cellsize">486 GB</td>
+                          <td><span class="badge badge--mute">未选</span></td>
+                        </tr>
+                        <tr>
+                          <td><span class="check"><span class="check__box"></span></span></td>
+                          <td><span class="cellname">frp</span></td>
+                          <td><span class="cellfile">—</span></td>
+                          <td class="cellsize">512 KB</td>
+                          <td><span class="badge badge--warn">受保护</span></td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <div class="tablefoot">
+                    <span>12 个分区 · 已选 4 · 合计 2.14 GB</span>
+                    <span class="grow"></span>
+                    <span>表尾固定显示，滚动时不必回顶部核对</span>
+                  </div>
+
+                  <div class="pathrow">
+                    <span class="pathrow__lbl">引导</span>
+                    <input class="input input--mono input--sm" value="D:\rom\TB322FC\prog_firehose_ddr.elf" readonly>
+                    <button class="btn btn--ghost btn--sm">浏览</button>
+                  </div>
+                  <div class="pathrow" style="border-top:0;padding-top:0">
+                    <span class="pathrow__lbl">资料</span>
+                    <input class="input input--mono input--sm" value="D:\rom\TB322FC\images" readonly>
+                    <button class="btn btn--ghost btn--sm">选择资料</button>
+                    <button class="btn btn--ghost btn--sm">VIP 包</button>
+                  </div>
+
+                  <div class="optbar">
+                    <label class="check is-on"><span class="check__box"></span>自动重启</label>
+                    <label class="check"><span class="check__box"></span>OPPO VIP</label>
+                    <label class="check is-on"><span class="check__box"></span>生成 XML</label>
+                    <label class="check is-on"><span class="check__box"></span>保护分区</label>
+                    <label class="check is-on"><span class="check__box"></span>读取信息</label>
+                  </div>
+
+                  <div class="actionbar">
+                    <div class="actionbar__group">
+                      <button class="btn btn--ghost btn--sm">读取分区表</button>
+                      <button class="btn btn--ghost btn--sm">读取版本</button>
+                      <button class="btn btn--ghost btn--sm">读取分区</button>
+                    </div>
+                    <span class="actionbar__spacer"></span>
+                    <div class="actionbar__group">
+                      <button class="btn btn--ghost btn--sm">擦除分区</button>
+                      <button class="btn btn--ghost btn--sm" id="xmlFlashBtn"></button>
+                      <button class="btn btn--danger btn--sm">停止</button>
+                      <button class="btn btn--primary btn--sm">写入分区</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="edl__side">
+                <div class="panel">
+                  <div class="panel__head">
+                    <span class="panel__title">进度</span>
+                    <span class="panel__spacer"></span>
+                    <span class="badge badge--accent">写入中</span>
+                  </div>
+                  <div class="panel__body">
+                    <div class="progread">
+                      <div class="progrow">
+                        <span class="progrow__k">当前任务</span>
+                        <div class="progress"><div class="progress__fill" style="width:62%"></div></div>
+                        <span class="progrow__v">62%</span>
+                      </div>
+                      <div class="progrow">
+                        <span class="progrow__k">总体进度</span>
+                        <div class="progress"><div class="progress__fill" style="width:41%"></div></div>
+                        <span class="progrow__v">41%</span>
+                      </div>
+                    </div>
+                    <div class="kv" style="margin-top:11px">
+                      <span class="kv__k">当前分区</span><span class="kv__v">boot_a</span>
+                      <span class="kv__k">速度</span><span class="kv__v">18.4 MB/s</span>
+                      <span class="kv__k">已用时</span><span class="kv__v">00:01:24</span>
+                    </div>
+                    <div class="statebanner" style="margin-top:10px">
+                      <span class="dot dot--accent"></span>
+                      <span class="grow">正在写入 boot_a（100.7 MB）</span>
+                    </div>
+                    <div class="row" style="gap:8px;margin-top:10px">
+                      <button class="btn btn--ghost btn--sm grow">重启到系统</button>
+                      <button class="btn btn--ghost btn--sm grow">重启到 EDL</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="panel">
+                  <div class="panel__head">
+                    <span class="panel__title">设备信息</span>
+                    <span class="panel__spacer"></span>
+                    <button class="btn btn--text btn--sm">复制</button>
+                  </div>
+                  <div class="panel__body">
+                    <div class="infoGrid">
+                      <div class="kv"><span class="kv__k">品牌</span><span class="kv__v">Lenovo</span></div>
+                      <div class="kv"><span class="kv__k">芯片</span><span class="kv__v">SM8550</span></div>
+                      <div class="kv"><span class="kv__k">CPUID</span><span class="kv__v mono" style="font-size:11px">0x0018A3F2</span></div>
+                      <div class="kv"><span class="kv__k">用户区</span><span class="kv__v">512 GB</span></div>
+                      <div class="kv"><span class="kv__k">当前模式</span><span class="kv__v">EDL 9008</span></div>
+                      <div class="kv"><span class="kv__k">存储型号</span><span class="kv__v">UFS 4.0</span></div>
+                      <div class="kv"><span class="kv__k">设备名称</span><span class="kv__v">TB322FC</span></div>
+                      <div class="kv"><span class="kv__k">Android</span><span class="kv__v">15</span></div>
+                      <div class="kv"><span class="kv__k">系统版本</span><span class="kv__v">ZUI 17.0.1</span></div>
+                      <div class="kv"><span class="kv__k">安全补丁</span><span class="kv__v">2026-09-05</span></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="panel" style="flex:1;min-height:0">
+                  <div class="panel__head">
+                    <span class="panel__title">操作日志</span>
+                    <span class="badge badge--mute">6</span>
+                    <span class="panel__spacer"></span>
+                    <button class="btn btn--text btn--sm">Debug</button>
+                    <button class="btn btn--text btn--sm">导出</button>
+                  </div>
+                  <div class="panel__body panel__body--flush" style="padding:8px 10px;flex:1;min-height:0;overflow:auto">
+                    <div class="log">
+                      <div class="log__line log__line--ok"><span class="log__t">13:27:24</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">Sahara 握手成功，已下发 Firehose 引导</span></div>
+                      <div class="log__line log__line--ok"><span class="log__t">13:27:26</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">读取分区表完成，共 12 个分区</span></div>
+                      <div class="log__line"><span class="log__t">13:27:28</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">载入 rawprogram0.xml，匹配到 8 个镜像</span></div>
+                      <div class="log__line log__line--ok"><span class="log__t">13:27:41</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">xbl_a 写入完成，回读校验一致</span></div>
+                      <div class="log__line log__line--ok"><span class="log__t">13:27:43</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">xbl_config_a 写入完成，回读校验一致</span></div>
+                      <div class="log__line"><span class="log__t">13:27:45</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">正在写入 boot_a …</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══ 一键 Root ════════════════════════════════════════════════ -->
+      <section class="screen" data-key="Y700Root">
+        <div class="pagehead">
+          <div class="pagehead__text">
+            <div class="pagehead__title">Y700 一键免解 Root</div>
+            <div class="pagehead__desc">读取实际启动分区 · 现场修补与重签 · 完整回读校验 · 自动安装管理器</div>
+          </div>
+          <div class="pagehead__actions">
+            <span class="badge badge--ok">资源就绪 65 / 65</span>
+            <button class="btn btn--default btn--sm" id="reverifyBtn"></button>
+          </div>
+        </div>
+
+        <div class="pagebody">
+          <div class="root fill">
+            <div class="edl__main">
+              <div class="notice">
+                <span id="noticeIcon"></span>
+                <div>本流程会改写引导分区（<b>boot / init_boot / vbmeta / abl</b>）。请保持电量 50% 以上、全程不要断开 USB。失败时不要反复重启 —— 日志与工作目录会自动保留，便于排查。</div>
+              </div>
+
+              <div class="panel">
+                <div class="panel__head">
+                  <span class="panel__title">参数</span>
+                  <span class="panel__spacer"></span>
+                  <span class="badge badge--warn">9008 未连接</span>
+                </div>
+                <div class="panel__body">
+                  <div class="paramgrid">
+                    <div class="field">
+                      <span class="field__label">机型</span>
+                      <select class="select"><option>Y700 四代 · TB322FC</option><option>Y700 五代 · TB323FU</option><option>Y700 无极 · TB324ZC</option></select>
+                      <span class="field__hint">自动识别失败时手动指定</span>
+                    </div>
+                    <div class="field">
+                      <span class="field__label">管理器</span>
+                      <select class="select"><option>KernelSU</option><option>SukiSU（杂鱼）</option><option>APatch</option><option>恢复原版</option></select>
+                      <span class="field__hint">选「恢复原版」执行原包恢复</span>
+                    </div>
+                    <div class="field">
+                      <span class="field__label">槽位</span>
+                      <div class="segmented">
+                        <span class="segmented__item is-on">A 槽</span>
+                        <span class="segmented__item">B 槽</span>
+                        <span class="segmented__item">A+B</span>
+                      </div>
+                      <span class="field__hint">双槽分别修补，保留当前启动槽</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel__head">
+                  <span class="panel__title">执行</span>
+                  <span class="panel__spacer"></span>
+                  <span class="badge badge--mute">尚未执行</span>
+                </div>
+                <div class="panel__body">
+                  <div class="row" style="gap:8px;margin-bottom:12px">
+                    <button class="btn btn--primary btn--lg">一键免解 Root</button>
+                    <button class="btn btn--default btn--lg">仅安装管理器</button>
+                    <span class="grow"></span>
+                    <button class="btn btn--ghost btn--sm">取消</button>
+                  </div>
+                  <div class="steps">
+                    <div class="step is-done"><span class="step__num" id="s1"></span><span class="step__label">读取实际启动分区</span><span class="step__meta">boot · init_boot</span></div>
+                    <div class="step is-done"><span class="step__num" id="s2"></span><span class="step__label">修补内核 / ramdisk</span><span class="step__meta">KernelSU LKM</span></div>
+                    <div class="step"><span class="step__num">3</span><span class="step__label">AVB 重签（AOSP 测试密钥）</span><span class="step__meta">vbmeta</span></div>
+                    <div class="step"><span class="step__num">4</span><span class="step__label">写回并完整回读校验</span><span class="step__meta">SHA-256</span></div>
+                    <div class="step"><span class="step__num">5</span><span class="step__label">重启并自动安装管理器</span><span class="step__meta">ADB</span></div>
+                  </div>
+                  <div class="stepbar">
+                    <div class="stepbar__fill" style="width:40%"></div>
+                  </div>
+                  <div class="row t3" style="gap:6px;margin-top:8px;font-size:11px">
+                    <span>进度 2 / 5</span>
+                    <span class="grow"></span>
+                    <span>预计剩余 1 分 40 秒</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel__head">
+                  <span class="panel__title">运行日志</span>
+                  <span class="panel__spacer"></span>
+                  <button class="btn btn--text btn--sm">导出</button>
+                </div>
+                <div class="panel__body panel__body--flush" style="padding:8px 10px;flex:1;min-height:0;overflow:auto">
+                  <div class="log">
+                    <div class="log__line log__line--ok"><span class="log__t">13:27:37</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">内置 Root 资源校验通过（65 项，长度 + SHA-256 一致）</span></div>
+                    <div class="log__line"><span class="log__t">13:27:38</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">机型 TB322FC（四代）· 目标槽位 A</span></div>
+                    <div class="log__line log__line--ok"><span class="log__t">13:27:41</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">读取 boot_a / init_boot_a 完成</span></div>
+                    <div class="log__line"><span class="log__t">13:27:44</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">KernelSU LKM 修补 ramdisk 完成，等待重签</span></div>
+                  </div>
+                </div>
+                <div class="panel__foot">
+                  <span class="dot dot--ok" style="width:5px;height:5px"></span>
+                  <span>4 条记录</span>
+                  <span class="grow"></span>
+                  <span>13:27:44</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="edl__side">
+              <div class="panel">
+                <div class="panel__head">
+                  <span class="panel__title">内置资源</span>
+                  <span class="panel__spacer"></span>
+                  <button class="btn btn--text btn--sm">打开目录</button>
+                </div>
+                <div class="panel__body">
+                  <div class="reslist">
+                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">引导 / efisp / ABL</span><span class="resrow__val">42.1 MiB</span></div>
+                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">内核模块（LKM）</span><span class="resrow__val">8.4 MiB</span></div>
+                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">管理器 APK × 3</span><span class="resrow__val">4.5 MiB</span></div>
+                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">ADB / Fastboot</span><span class="resrow__val">5.1 MiB</span></div>
+                  </div>
+                  <div class="kv" style="margin-top:12px">
+                    <span class="kv__k">清单项</span><span class="kv__v">65</span>
+                    <span class="kv__k">校验通过</span><span class="kv__v c-ok">65</span>
+                    <span class="kv__k">缺失</span><span class="kv__v">0</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel__head"><span class="panel__title">方案说明</span><span class="panel__spacer"></span><span class="badge badge--mute">四代</span></div>
+                <div class="panel__body" style="display:flex;flex-direction:column">
+                  <div class="kv">
+                    <span class="kv__k">机型</span><span class="kv__v">TB322FC（四代）</span>
+                    <span class="kv__k">写入分区</span><span class="kv__v">boot · init_boot · vbmeta</span>
+                    <span class="kv__k">签名</span><span class="kv__v">AVB · AOSP 测试密钥</span>
+                    <span class="kv__k">回读校验</span><span class="kv__v">整分区 SHA-256</span>
+                    <span class="kv__k">工作目录</span><span class="kv__v mono" style="font-size:11px">D:\Y700FlashWork</span>
+                  </div>
+                  <div class="notice" style="margin-top:12px;border-left-color:var(--text-4)">
+                    <div class="t3">四代支持现场动态修补；一 / 二 / 三代原工具仅有识别、无 Root 实现，本工具同样禁用。</div>
+                  </div>
+
+                  <div class="hr" style="margin:14px 0 10px"></div>
+                  <div class="field__label" style="margin-bottom:6px">机型支持</div>
+                  <div class="reslist">
+                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">四代 · TB322FC</span><span class="resrow__val">支持</span></div>
+                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">五代 · TB323FU</span><span class="resrow__val">仅识别</span></div>
+                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">无极 · TB324ZC</span><span class="resrow__val">仅识别</span></div>
+                    <div class="resrow"><span class="dot dot--idle"></span><span class="resrow__name t3">一 / 二 / 三代</span><span class="resrow__val">禁用</span></div>
+                  </div>
+
+                  <div class="panel__foot" style="margin:auto -12px -12px;padding:0 12px">
+                    <span>资源随包内置 · 完全离线</span>
+                    <span class="grow"></span>
+                    <span>65 / 65</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══ 设置 ═════════════════════════════════════════════════════ -->
+      <section class="screen" data-key="Settings">
+        <div class="pagehead">
+          <div class="pagehead__text">
+            <div class="pagehead__title">设置</div>
+            <div class="pagehead__desc">外观、刷写行为与诊断</div>
+          </div>
+          <div class="pagehead__actions">
+            <button class="btn btn--ghost btn--sm">恢复默认</button>
+            <button class="btn btn--primary btn--sm" id="saveBtn"></button>
+          </div>
+        </div>
+
+        <div class="pagebody">
+          <div class="settings fill">
+            <div class="settings__col">
+              <div class="panel">
+                <div class="panel__head"><span class="panel__title">外观</span></div>
+                <div class="panel__body">
+                  <div class="srow">
+                    <span class="srow__label">主题</span>
+                    <div class="srow__ctrl">
+                      <div class="segmented" style="flex:1">
+                        <span class="segmented__item" style="flex:1">浅色</span>
+                        <span class="segmented__item is-on" style="flex:1">深色</span>
+                        <span class="segmented__item" style="flex:1">跟随系统</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="srow">
+                    <span class="srow__label">强调色</span>
+                    <div class="srow__ctrl">
+                      <span style="width:16px;height:16px;border-radius:4px;background:#5B9DFF;box-shadow:0 0 0 1.5px var(--line-3)"></span>
+                      <span class="mono" style="font-size:11px;color:var(--text-2)">#5B9DFF</span>
+                      <span class="grow"></span>
+                      <button class="btn btn--ghost btn--sm">更改</button>
+                    </div>
+                  </div>
+                  <div class="srow">
+                    <span class="srow__label">界面密度</span>
+                    <div class="srow__ctrl">
+                      <div class="segmented" style="flex:1">
+                        <span class="segmented__item" style="flex:1">紧凑</span>
+                        <span class="segmented__item is-on" style="flex:1">标准</span>
+                        <span class="segmented__item" style="flex:1">宽松</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="srow">
+                    <span class="srow__label">背景</span>
+                    <div class="srow__ctrl">
+                      <input class="input input--mono" value="E:/steam/…/wallpaper.mp4" readonly>
+                      <button class="btn btn--ghost btn--sm">浏览</button>
+                      <button class="btn btn--text btn--sm">清除</button>
+                    </div>
+                  </div>
+                  <div class="srow">
+                    <span class="srow__label">背景不透明度</span>
+                    <div class="srow__ctrl">
+                      <div class="slider" style="--p:100">
+                        <div class="slider__track">
+                            <div class="slider__rail"><div class="slider__fill"></div><div class="slider__thumb"></div></div>
+                          </div>
+                        <span class="slider__val">100%</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="srow">
+                    <span class="srow__label">背景模糊</span>
+                    <div class="srow__ctrl">
+                      <div class="slider" style="--p:0">
+                        <div class="slider__track">
+                            <div class="slider__rail"><div class="slider__fill"></div><div class="slider__thumb"></div></div>
+                          </div>
+                        <span class="slider__val">0 px</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel" style="flex:1;min-height:0">
+                <div class="panel__head"><span class="panel__title">玻璃材质</span><span class="panel__sub">实时预览</span></div>
+                <div class="panel__body">
+                  <div class="gpreview">
+                    <div class="gpreview__chip">
+                      <strong>Liquid Glass</strong>
+                      <span>边缘折射 · 顶高光 · 指针镜面</span>
+                    </div>
+                  </div>
+                  <div style="margin-top:11px">
+                    <div class="field__label" style="margin-bottom:6px">预设</div>
+                    <div class="presets">
+                      <div class="preset"><div class="preset__name">水晶</div><div class="preset__desc">最通透</div></div>
+                      <div class="preset is-on"><div class="preset__name">标准</div><div class="preset__desc">出厂</div></div>
+                      <div class="preset"><div class="preset__name">磨砂</div><div class="preset__desc">更稳</div></div>
+                      <div class="preset"><div class="preset__name">极简</div><div class="preset__desc">最省</div></div>
+                    </div>
+                  </div>
+                  <div style="margin-top:11px;display:flex;flex-direction:column;gap:6px">
+                    <div class="srow" style="grid-template-columns:78px minmax(0,1fr);min-height:28px;padding:2px 0;border:0">
+                      <span class="srow__label" style="font-size:11px">玻璃浓度</span>
+                      <div class="slider" style="--p:58">
+                        <div class="slider__track">
+                            <div class="slider__rail"><div class="slider__fill"></div><div class="slider__thumb"></div></div>
+                          </div>
+                        <span class="slider__val">58%</span>
+                      </div>
+                    </div>
+                    <div class="srow" style="grid-template-columns:78px minmax(0,1fr);min-height:28px;padding:2px 0;border:0">
+                      <span class="srow__label" style="font-size:11px">磨砂强度</span>
+                      <div class="slider" style="--p:34">
+                        <div class="slider__track">
+                            <div class="slider__rail"><div class="slider__fill"></div><div class="slider__thumb"></div></div>
+                          </div>
+                        <span class="slider__val">22 px</span>
+                      </div>
+                    </div>
+                    <div class="srow" style="grid-template-columns:78px minmax(0,1fr);min-height:28px;padding:2px 0;border:0">
+                      <span class="srow__label" style="font-size:11px">边缘折射</span>
+                      <div class="slider" style="--p:62">
+                        <div class="slider__track">
+                            <div class="slider__rail"><div class="slider__fill"></div><div class="slider__thumb"></div></div>
+                          </div>
+                        <span class="slider__val">62%</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings__col">
+              <div class="panel">
+                <div class="panel__head"><span class="panel__title">刷写行为</span></div>
+                <div class="panel__body">
+                  <div class="srow">
+                    <span class="srow__label">写入线程</span>
+                    <div class="srow__ctrl"><select class="select"><option>自动（按 CPU 核心数）</option><option>4 线程</option><option>8 线程</option></select></div>
+                  </div>
+                  <div class="srow">
+                    <span class="srow__label">分片大小</span>
+                    <div class="srow__ctrl"><select class="select"><option>64 MB（默认）</option><option>32 MB</option><option>8 MB（兼容模式）</option></select></div>
+                  </div>
+                  <div class="srow">
+                    <span class="srow__label">失败重试</span>
+                    <div class="srow__ctrl"><select class="select"><option>不重试</option><option>重试 1 次</option><option>重试 3 次</option></select></div>
+                  </div>
+                  <div class="togglerow">
+                    <div class="togglerow__text">
+                      <div class="togglerow__title">写后完整回读校验</div>
+                      <div class="togglerow__sub">每个分区写完后整分区读回比对 SHA-256，慢但能保证写对</div>
+                    </div>
+                    <span class="switch is-on"></span>
+                  </div>
+                  <div class="togglerow">
+                    <div class="togglerow__text">
+                      <div class="togglerow__title">兼容模式</div>
+                      <div class="togglerow__sub">把分片降到 8 MB，部分老设备更稳</div>
+                    </div>
+                    <span class="switch"></span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel__head"><span class="panel__title">通知</span></div>
+                <div class="panel__body">
+                  <div class="togglerow">
+                    <div class="togglerow__text"><div class="togglerow__title">任务完成提示</div><div class="togglerow__sub">刷写结束后弹一次摘要</div></div>
+                    <span class="switch is-on"></span>
+                  </div>
+                  <div class="togglerow">
+                    <div class="togglerow__text"><div class="togglerow__title">任务期间置顶窗口</div><div class="togglerow__sub">防止刷机中途被其他窗口盖住</div></div>
+                    <span class="switch is-on"></span>
+                  </div>
+                  <div class="togglerow">
+                    <div class="togglerow__text"><div class="togglerow__title">失败时播放提示音</div><div class="togglerow__sub">只响一次，不循环</div></div>
+                    <span class="switch"></span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel" style="flex:1;min-height:0">
+                <div class="panel__head"><span class="panel__title">诊断与日志</span><span class="panel__spacer"></span><span class="badge badge--ok">正常</span></div>
+                <div class="panel__body" style="display:flex;flex-direction:column">
+                  <div class="kv">
+                    <span class="kv__k">日志目录</span><span class="kv__v mono" style="font-size:11px">%LOCALAPPDATA%\KunClient\logs</span>
+                    <span class="kv__k">保留天数</span><span class="kv__v">30 天</span>
+                    <span class="kv__k">当前占用</span><span class="kv__v">18.4 MB</span>
+                    <span class="kv__k">最近写入</span><span class="kv__v">13:27:44 · 4 条</span>
+                  </div>
+                  <div class="row" style="gap:8px;margin-top:12px">
+                    <button class="btn btn--ghost btn--sm grow">打开日志目录</button>
+                    <button class="btn btn--default btn--sm grow">导出诊断包</button>
+                  </div>
+                  <div class="row" style="gap:8px;margin-top:8px">
+                    <button class="btn btn--text btn--sm">再看一次新手引导</button>
+                    <span class="grow"></span>
+                    <button class="btn btn--text btn--sm">检查更新</button>
+                  </div>
+
+                  <div class="panel__foot" style="margin:auto -12px -12px;padding:0 12px">
+                    <span>上次自检 13:27:24</span>
+                    <span class="grow"></span>
+                    <span>全部通过</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══ 固件下载 ═════════════════════════════════════════════════ -->
+      <section class="screen" data-key="Y700Download">
+        <div class="pagehead">
+          <div class="pagehead__text">
+            <div class="pagehead__title">固件下载</div>
+            <div class="pagehead__desc">内置 NDM 下载器与 7-Zip，全程离线可用</div>
+          </div>
+          <div class="pagehead__actions">
+            <button class="btn btn--ghost btn--sm">打开 NDM</button>
+            <button class="btn btn--default btn--sm">选择目录</button>
+          </div>
+        </div>
+
+        <div class="pagebody">
+          <div class="dl fill">
+            <div class="panel">
+              <div class="panel__head">
+                <span class="panel__title">可用固件</span>
+                <span class="panel__spacer"></span>
+                <div class="segmented">
+                  <span class="segmented__item is-on">全部</span>
+                  <span class="segmented__item">官方</span>
+                  <span class="segmented__item">移植</span>
+                </div>
+              </div>
+              <div class="panel__body panel__body--flush">
+                <div class="fwrow">
+                  <span class="fwrow__icon" id="fw1"></span>
+                  <div style="min-width:0">
+                    <div class="fwrow__name">Y700 四代 TB322FC · 官方固件</div>
+                    <div class="fwrow__meta">SHA-256 已内置</div>
+                  </div>
+                  <span class="fwrow__size">6.8 GB</span>
+                  <span class="fwrow__date">2026-09-12</span>
+                  <button class="btn btn--default btn--sm">下载</button>
+                </div>
+                <div class="fwrow">
+                  <span class="fwrow__icon" id="fw2"></span>
+                  <div style="min-width:0">
+                    <div class="fwrow__name">Y700 五代 TB323FU · 官方固件</div>
+                    <div class="fwrow__meta">SHA-256 已内置</div>
+                  </div>
+                  <span class="fwrow__size">7.1 GB</span>
+                  <span class="fwrow__date">2026-10-02</span>
+                  <button class="btn btn--default btn--sm">下载</button>
+                </div>
+                <div class="fwrow">
+                  <span class="fwrow__icon" id="fw3"></span>
+                  <div style="min-width:0">
+                    <div class="fwrow__name">Y700 无极 TB324ZC · 官方固件</div>
+                    <div class="fwrow__meta">SHA-256 已内置</div>
+                  </div>
+                  <span class="fwrow__size">7.4 GB</span>
+                  <span class="fwrow__date">2026-10-18</span>
+                  <button class="btn btn--default btn--sm">下载</button>
+                </div>
+                <div class="fwrow">
+                  <span class="fwrow__icon" id="fw4"></span>
+                  <div style="min-width:0">
+                    <div class="fwrow__name">移植包 · 四代 TB322FC</div>
+                    <div class="fwrow__meta">第三方移植 · 需自行校验</div>
+                  </div>
+                  <span class="fwrow__size">5.2 GB</span>
+                  <span class="fwrow__date">2026-08-30</span>
+                  <button class="btn btn--default btn--sm">下载</button>
+                </div>
+
+                <div class="fwsec">
+                  <span class="field__label">本地已下载</span>
+                  <span class="grow"></span>
+                  <button class="btn btn--text btn--sm">打开目录</button>
+                </div>
+                <div class="fwrow is-local">
+                  <span class="fwrow__icon" id="fw5"></span>
+                  <div style="min-width:0">
+                    <div class="fwrow__name">TB322FC · 2.1.3 完整包</div>
+                    <div class="fwrow__meta">SHA-256 校验通过</div>
+                  </div>
+                  <span class="fwrow__size">6.8 GB</span>
+                  <span class="fwrow__date">11-01</span>
+                  <button class="btn btn--ghost btn--sm">解压</button>
+                </div>
+                <div class="fwrow is-local">
+                  <span class="fwrow__icon" id="fw6"></span>
+                  <div style="min-width:0">
+                    <div class="fwrow__name">TB323FU · 2.1.2 完整包</div>
+                    <div class="fwrow__meta">SHA-256 校验通过</div>
+                  </div>
+                  <span class="fwrow__size">7.1 GB</span>
+                  <span class="fwrow__date">10-31</span>
+                  <button class="btn btn--ghost btn--sm">解压</button>
+                </div>
+                <div class="fwrow is-local">
+                  <span class="fwrow__icon" id="fw7"></span>
+                  <div style="min-width:0">
+                    <div class="fwrow__name">TB324ZC · 2.1.1 完整包</div>
+                    <div class="fwrow__meta">SHA-256 校验通过</div>
+                  </div>
+                  <span class="fwrow__size">7.4 GB</span>
+                  <span class="fwrow__date">10-18</span>
+                  <button class="btn btn--ghost btn--sm">解压</button>
+                </div>
+                <div class="fwrow is-local">
+                  <span class="fwrow__icon" id="fw8"></span>
+                  <div style="min-width:0">
+                    <div class="fwrow__name">TB322FC · 2.1.0 完整包</div>
+                    <div class="fwrow__meta">SHA-256 校验通过</div>
+                  </div>
+                  <span class="fwrow__size">6.8 GB</span>
+                  <span class="fwrow__date">11-01</span>
+                  <button class="btn btn--ghost btn--sm">解压</button>
+                </div>
+
+                <div class="fwempty">
+                  <span class="fwempty__icon" id="fwEmptyIcon"></span>
+                  <div class="fwempty__title">没有更多固件</div>
+                  <div class="fwempty__desc">新固件随版本发布内置，不联网拉取；也可用「选择目录」导入本地包。</div>
+                </div>
+              </div>
+              <div class="panel__foot">
+                <span>4 个可用固件 · 4 个已下载 · 合计 26.5 GB</span>
+                <span class="grow"></span>
+                <span>校验值随包内置</span>
+              </div>
+            </div>
+
+            <div class="edl__side">
+              <div class="panel">
+                <div class="panel__head">
+                  <span class="panel__title">下载任务</span>
+                  <span class="panel__spacer"></span>
+                  <span class="badge badge--accent">进行中</span>
+                </div>
+                <div class="panel__body">
+                  <div class="row" style="gap:7px;margin-bottom:8px">
+                    <span class="dot dot--accent"></span>
+                    <span class="grow ellip" style="font-size:12px">TB322FC 官方固件</span>
+                    <span class="mono" style="font-size:11px;color:var(--text-3)">2.4 / 6.8 GB</span>
+                  </div>
+                  <div class="progress progress--lg"><div class="progress__fill" style="width:35%"></div></div>
+                  <div class="kv" style="margin-top:10px">
+                    <span class="kv__k">速度</span><span class="kv__v">12.4 MB/s</span>
+                    <span class="kv__k">剩余</span><span class="kv__v">5 分 52 秒</span>
+                    <span class="kv__k">引擎</span><span class="kv__v">NDM 1.4.10</span>
+                  </div>
+                  <div class="row" style="gap:8px;margin-top:12px">
+                    <button class="btn btn--ghost btn--sm grow">暂停</button>
+                    <button class="btn btn--text btn--sm">取消等待</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="panel" style="flex:1;min-height:0">
+                <div class="panel__head"><span class="panel__title">解压</span><span class="panel__spacer"></span><span class="badge badge--mute">就绪</span></div>
+                <div class="panel__body" style="display:flex;flex-direction:column">
+                  <div class="kv">
+                    <span class="kv__k">引擎</span><span class="kv__v">7-Zip 26.03（便携）</span>
+                    <span class="kv__k">目标目录</span><span class="kv__v mono" style="font-size:11px">D:\Y700FlashWork\rom</span>
+                    <span class="kv__k">磁盘可用</span><span class="kv__v c-ok">412 GB</span>
+                  </div>
+                  <button class="btn btn--primary btn--sm btn--block" style="margin-top:12px">解压到工作目录</button>
+                  <div class="notice" style="margin-top:10px;border-left-color:var(--text-4)">
+                    <div class="t3">解压前自动做磁盘空间与路径安全预检，解压后逐文件核对大小。</div>
+                  </div>
+
+                  <div class="hr" style="margin:14px 0 10px"></div>
+                  <div class="field__label" style="margin-bottom:6px">最近解压</div>
+                  <div class="reslist">
+                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">TB322FC · images</span><span class="resrow__val">09-14</span></div>
+                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">TB323FU · images</span><span class="resrow__val">10-03</span></div>
+                    <div class="resrow"><span class="dot dot--idle"></span><span class="resrow__name t3">暂无更多</span><span class="resrow__val">—</span></div>
+                  </div>
+                  <div class="panel__foot" style="margin:auto -12px -12px;padding:0 12px">
+                    <span>2 次成功 · 0 次失败</span>
+                    <span class="grow"></span>
+                    <span>保留 30 天</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══ 命令行 ═══════════════════════════════════════════════════ -->
+      <section class="screen" data-key="CommandConsole">
+        <div class="pagehead">
+          <div class="pagehead__text">
+            <div class="pagehead__title">命令行</div>
+            <div class="pagehead__desc">直接执行 adb / fastboot / 内置工具</div>
+          </div>
+          <div class="pagehead__actions">
+            <button class="btn btn--ghost btn--sm">清空</button>
+            <button class="btn btn--default btn--sm">导出</button>
+          </div>
+        </div>
+
+        <div class="pagebody" style="gap:12px">
+          <div class="panel fill">
+            <div class="panel__head">
+              <span class="panel__title">输出</span>
+              <span class="panel__sub">stdout + stderr</span>
+              <span class="panel__spacer"></span>
+              <span class="badge badge--mute">adb</span>
+            </div>
+            <div class="panel__body panel__body--flush consolebody">
+              <div class="log">
+                <div class="log__line"><span class="log__t">13:27:24</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">KunClient 命令行 · 输入 help 查看可用命令</span></div>
+                <div class="log__line"><span class="log__t">13:27:24</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">平台工具路径：E:\flashtool\bin\platform-tools</span></div>
+                <div class="log__line"><span class="log__t">13:27:31</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">adb devices</span></div>
+                <div class="log__line"><span class="log__t">13:27:31</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">List of devices attached</span></div>
+                <div class="log__line"><span class="log__t">13:27:31</span><span class="log__lv log__lv--warn">WARN</span><span class="log__m">（无设备）</span></div>
+              </div>
+              <div class="cmdempty">
+                <span class="cmdempty__icon" id="cmdEmptyIcon"></span>
+                <div class="cmdempty__title">输入命令开始</div>
+                <div class="cmdempty__desc">支持 adb / fastboot / 内置工具；↑ ↓ 翻历史，Tab 补全命令名。</div>
+              </div>
+            </div>
+            <div class="cmdquick">
+              <span class="cmdquick__lbl">常用</span>
+              <span class="chip">adb devices</span>
+              <span class="chip">adb reboot edl</span>
+              <span class="chip">fastboot devices</span>
+              <span class="chip">help</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid var(--line);background:var(--surface-2)">
+              <span class="mono" style="font-size:12px;color:var(--accent)">›</span>
+              <input class="input input--mono" placeholder="输入命令，Enter 执行" style="flex:1">
+              <button class="btn btn--primary btn--sm">执行</button>
+            </div>
+            <div class="panel__foot">
+              <span>5 条输出</span>
+              <span class="grow"></span>
+              <span>历史仅本会话 · 不落盘</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══ 关于 ═════════════════════════════════════════════════════ -->
+      <section class="screen" data-key="About">
+        <div class="pagehead">
+          <div class="pagehead__text">
+            <div class="pagehead__title">关于</div>
+            <div class="pagehead__desc">版本、构建与许可</div>
+          </div>
+        </div>
+
+        <div class="pagebody">
+          <div class="about fill">
+            <div class="panel">
+              <div class="panel__body" style="display:flex;align-items:center;gap:18px;padding:22px 20px">
+                <span class="brand__mark about__mark" style="width:56px;height:56px;border-radius:14px" id="aboutMark"></span>
+                <div class="grow">
+                  <div class="about__name">KunClient</div>
+                  <div class="about__tag">v2.1.1 · 完整开源版 · C++20 / Qt6 · 完全离线</div>
+                </div>
+                <div class="row" style="gap:6px">
+                  <span class="badge badge--mute">MIT</span>
+                  <span class="badge badge--ok">已停止维护</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="about__grid">
+              <div class="stack" style="gap:12px">
+                <div class="panel">
+                  <div class="panel__head"><span class="panel__title">构建信息</span></div>
+                  <div class="panel__body">
+                    <div class="kv">
+                      <span class="kv__k">版本</span><span class="kv__v">2.1.1</span>
+                      <span class="kv__k">构建日期</span><span class="kv__v">2026-11-01</span>
+                      <span class="kv__k">编译器</span><span class="kv__v">MSVC 19.4x</span>
+                      <span class="kv__k">Qt</span><span class="kv__v">6.8 · static</span>
+                      <span class="kv__k">运行模式</span><span class="kv__v c-ok">完全离线</span>
+                      <span class="kv__k">可执行文件</span><span class="kv__v mono" style="font-size:11px">KunClient.exe · 8.2 MB</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="panel" style="flex:1;min-height:0">
+                  <div class="panel__head"><span class="panel__title">功能范围</span><span class="panel__spacer"></span><span class="badge badge--mute">18 个页面</span></div>
+                  <div class="panel__body" style="display:flex;flex-direction:column">
+                    <div class="about__feat">
+                      <div class="feat"><span class="feat__k">刷写</span><span class="feat__v">Qualcomm EDL · Fastboot · MTK · Payload · 欧加 · 小米</span></div>
+                      <div class="feat"><span class="feat__k">设备</span><span class="feat__v">投屏 · 应用管理 · 文件传输 · 安卓工具</span></div>
+                      <div class="feat"><span class="feat__k">Y700</span><span class="feat__v">一键免解 Root（四 / 五 / 无极）· 固件下载与解压</span></div>
+                      <div class="feat"><span class="feat__k">工具</span><span class="feat__v">命令行 · 快捷指令 · 批量刷机 · 设置</span></div>
+                    </div>
+
+                    <div class="hr" style="margin:14px 0 10px"></div>
+                    <div class="field__label" style="margin-bottom:6px">最近更新</div>
+                    <div class="reslist">
+                      <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">2.1.3 · 云更新安装路径修复</span><span class="resrow__val">11-01</span></div>
+                      <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">2.1.0 · Y700 一键免解 Root</span><span class="resrow__val">11-01</span></div>
+                      <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">2.0.8 · 主题包与刷机安全</span><span class="resrow__val">10-31</span></div>
+                    </div>
+
+                    <div class="panel__foot" style="margin:auto -12px -12px;padding:0 12px">
+                      <span>共 18 个页面 · 4 组功能</span>
+                      <span class="grow"></span>
+                      <span>v2.1.1</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="stack" style="gap:12px">
+                <div class="panel">
+                  <div class="panel__head"><span class="panel__title">开源与许可</span></div>
+                  <div class="panel__body">
+                    <div class="t3" style="font-size:12px;line-height:1.7">本项目已停止维护并完整开源。客户端 v2.0.6 起为完全离线版本，登录 / 云端更新 / 云端引导库 / 环境检测等联网功能已全部移除。</div>
+                    <div class="row" style="gap:6px;margin-top:12px;flex-wrap:wrap">
+                      <span class="badge badge--mute">MIT</span>
+                      <span class="badge badge--mute">Phosphor Icons</span>
+                      <span class="badge badge--mute">7-Zip 26.03</span>
+                      <span class="badge badge--mute">NDM 1.4.10</span>
+                      <span class="badge badge--mute">swt-edl</span>
+                      <span class="badge badge--mute">liblzma</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="panel" style="flex:1;min-height:0">
+                  <div class="panel__head"><span class="panel__title">风险提示</span><span class="panel__spacer"></span><span class="badge badge--warn">高权限操作</span></div>
+                  <div class="panel__body" style="display:flex;flex-direction:column">
+                    <div class="t3" style="font-size:12px;line-height:1.7">刷写与 Root 会改写设备分区。请自行确认风险并备份重要数据；因误操作导致的设备损坏由使用者自行承担。</div>
+                    <div class="hr" style="margin:12px 0 10px"></div>
+                    <div class="about__feat">
+                      <div class="feat"><span class="feat__k">会改动</span><span class="feat__v">boot · init_boot · vbmeta · abl · super</span></div>
+                      <div class="feat"><span class="feat__k">不改动</span><span class="feat__v">用户数据 · 基带 · 校准分区（默认跳过）</span></div>
+                    </div>
+
+                    <div class="hr" style="margin:14px 0 10px"></div>
+                    <div class="field__label" style="margin-bottom:6px">操作前检查</div>
+                    <div class="reslist">
+                      <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">电量 ≥ 50%</span><span class="resrow__val">必读</span></div>
+                      <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">USB 全程不断开</span><span class="resrow__val">必读</span></div>
+                      <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">重要数据已备份</span><span class="resrow__val">建议</span></div>
+                    </div>
+
+                    <div class="row" style="gap:8px;margin-top:auto;padding-top:14px">
+                      <button class="btn btn--ghost btn--sm">查看免责声明</button>
+                      <button class="btn btn--ghost btn--sm">查看更新日志</button>
+                      <span class="grow"></span>
+                      <button class="btn btn--text btn--sm">检查更新</button>
+                    </div>
+
+                    <div class="panel__foot" style="margin:12px -12px -12px;padding:0 12px">
+                      <span class="dot dot--warn" style="width:5px;height:5px"></span>
+                      <span>以上为静态声明 · 客户端全程离线</span>
+                      <span class="grow"></span>
+                      <span>v2.1.1</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ══ 状态栏 ══════════════════════════════════════════════════════════ -->
+  <footer class="statusbar">
+    <span class="sb"><span class="sb__k">设备</span><span class="sb__v">—</span></span>
+    <span class="sb"><span class="sb__k">模式</span><span class="sb__v">—</span></span>
+    <span class="sb sb--sep"><span class="sb__k">链路</span><span class="sb__v">等待连接</span></span>
+    <span class="sb"><span class="sb__k">任务</span><span class="sb__v">空闲</span></span>
+    <span class="sb"><span class="sb__k">分区</span><span class="sb__v">—</span></span>
+    <span class="sb"><span class="sb__k">协议</span><span class="sb__v">正常</span></span>
+    <span class="statusbar__spacer"></span>
+    <span class="sb"><span class="sb__k">速度</span><span class="sb__v">—</span></span>
+    <span class="sb"><span class="sb__k">总量</span><span class="sb__v">—</span></span>
+    <span class="sb"><span class="sb__k">进度</span><span class="sb__v">0%</span></span>
+    <span class="statusbar__hint"><kbd>Ctrl</kbd>+<kbd>K</kbd> 命令面板</span>
+  </footer>
+
+</div>
+</div>
+
+<script src="assets/icons.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

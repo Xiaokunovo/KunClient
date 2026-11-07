@@ -5,6 +5,8 @@
 
 #include <QApplication>
 #include <QFont>
+#include <QLabel>
+#include <QResizeEvent>
 #include <QMetaObject>
 #include <QMutexLocker>
 #include <QScrollBar>
@@ -154,9 +156,23 @@ void LogView::buildUi() {
     mono.setPointSizeF(9.0);
     m_edit->setFont(mono);
 
-    layout->addWidget(m_edit);
+    // 空态提示：日志面板在多数页面里是 flex:1 撑满的，没有日志时是一整块空白
+    // （浅色主题下就是一块刺眼的白板）。这里垫一句"做什么才会出日志"。
+    // 🔴 必须是**浮在编辑框上**的兄弟控件，不能排进布局 ——
+    //    排进布局会把 QTextEdit 挤小，有日志时布局还会跳一下。
+    m_emptyHint = new QLabel(m_edit);
+    m_emptyHint->setObjectName(QStringLiteral("logEmptyHint"));
+    m_emptyHint->setAlignment(Qt::AlignCenter);
+    m_emptyHint->setWordWrap(true);
+    m_emptyHint->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    m_emptyHint->setText(QStringLiteral("暂无日志 · 开始操作后这里会逐行记录"));
+    m_emptyHint->hide();
 
+    layout->addWidget(m_edit);
     m_edit->document()->setMaximumBlockCount(MaxLines + m_trimSlack);
+
+    // 构造完立刻按当前文档状态摆一次（页面初始化时 flush/clear 都不会跑）。
+    QTimer::singleShot(0, this, [this] { updateEmptyHint(); });
 }
 
 // ── 追加接口 ──────────────────────────────────────────────────────────────
@@ -340,6 +356,32 @@ void LogView::clear() {
     m_lastRenderedMs = 0;
     m_opStartedMs.storeRelease(0);
     m_openOpBlockPos = -1;
+    updateEmptyHint();
+}
+
+// 空态提示：文档为空才显示，有内容立刻收起。
+// 放在 flush() 末尾与 clear() 里各调一次 —— 这两个是文档内容变化的唯一入口。
+// 🔴 提示是 m_edit 的子控件，位置要手动摆到编辑框的**视口**中央：
+//    它是浮层，不参与布局，不摆位置就停在 (0,0)。
+void LogView::updateEmptyHint()
+{
+    if (!m_emptyHint) return;
+    const bool empty = m_edit->document()->isEmpty();
+    if (empty == !m_emptyHint->isHidden()) return;   // 状态没变
+    m_emptyHint->setVisible(empty);
+    if (empty) {
+        const QRect vp = m_edit->viewport()->geometry();
+        m_emptyHint->setGeometry(vp);
+        m_emptyHint->raise();
+    }
+}
+
+// 窗口尺寸变了也要重摆浮层（日志面板经常跟着布局伸缩）。
+void LogView::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    if (m_emptyHint && !m_emptyHint->isHidden())
+        m_emptyHint->setGeometry(m_edit->viewport()->geometry());
 }
 
 // ── 筛选 ──────────────────────────────────────────────────────────────────
@@ -477,6 +519,9 @@ void LogView::flush() {
         auto* bar = m_edit->verticalScrollBar();
         bar->setValue(bar->maximum());
     }
+
+    // 有内容了就把空态提示收起来（文档内容变化的第二个入口）。
+    updateEmptyHint();
 
     if (m_onAppended) m_onAppended(rendered);
 }

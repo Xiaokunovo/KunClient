@@ -1,0 +1,331 @@
+{
+ "schema": 1,
+ "source": "Y700Remote cold v3.2.3 (C:\\Program Files\\Y700Remote)",
+ "files": [
+  {
+   "path": "download/7z2603-x64.exe",
+   "size": 1661239,
+   "sha256": "0859c524b8a63551848f0c246abddcb1d0b7b656b0fbfe879f8d85e61a9e6edd"
+  },
+  {
+   "path": "download/7zip/7z.dll",
+   "size": 1316352,
+   "sha256": "51075af59f6696d5dc5446ba39fabfd0022628cdcfa41c80e7cb66e3bf4ee55d"
+  },
+  {
+   "path": "download/7zip/7z.exe",
+   "size": 357376,
+   "sha256": "b1e06a424f2e7e3b9a5bf676665bd14bc39785fbc48cfdcc54ab63c574de0b01"
+  },
+  {
+   "path": "download/7zip_config.json",
+   "size": 487,
+   "sha256": "0339d1a42f58e91f72e931a50e9590c1d1d7d0d8d449277a402dfb39018a9a77"
+  },
+  {
+   "path": "download/NeatDM.exe",
+   "size": 675840,
+   "sha256": "f19d3dda1904e95c81e5f319056757066844f082be8840d1b721afd1429c8dd2"
+  },
+  {
+   "path": "download/download_catalog.json",
+   "size": 7944,
+   "sha256": "076bf09775c80c1aca8256beb9832edb2938a6f38e5351918dc46bfeeeaea1ef"
+  },
+  {
+   "path": "dynamic-root/aosp-test-avb.xml",
+   "size": 3219,
+   "sha256": "7fd927c893e0e1fd7c89d3ec6e9303b82ccec149cfd2480d4386f65452064811"
+  },
+  {
+   "path": "dynamic-root/apatch.apk",
+   "size": 6569091,
+   "sha256": "f1986f9a9c3b2b2d5ca09aa6b9ef24226fef662f8faf5677ce1447ffcae68590"
+  },
+  {
+   "path": "dynamic-root/dynamic_legacy_init.json",
+   "size": 453,
+   "sha256": "8c00a9a50ce103201b0e37573a1fb571839d37bbb223a06c9de8e61735463d6a"
+  },
+  {
+   "path": "dynamic-root/dynamic_restore.json",
+   "size": 3933,
+   "sha256": "a2a170151a49ade7ecc2f38b082ba16992710b547087acc1545739c4d66f2dcf"
+  },
+  {
+   "path": "dynamic-root/dynamic_trust.json",
+   "size": 246,
+   "sha256": "83318b08db3e85e7182b5309b5818f2f0a5a2e444cf7d5357492833441d76507"
+  },
+  {
+   "path": "dynamic-root/kpimg",
+   "size": 190816,
+   "sha256": "8f472d389d00f11c2d34c7059e1df8d580b9cb7d8c9f99b70877801b52992e2a"
+  },
+  {
+   "path": "dynamic-root/kptools.exe",
+   "size": 772057,
+   "sha256": "7f77e10da77d71ae27f5712482e984adc2a10f45f81aa3937c5c1ac17c56bcfd"
+  },
+  {
+   "path": "dynamic-root/ksu.apk",
+   "size": 13637206,
+   "sha256": "b4a059ace71de2fa65cc7f12b1c58d55fc23ab25e057ee4230ce779742abe450"
+  },
+  {
+   "path": "dynamic-root/ksu.ko",
+   "size": 330664,
+   "sha256": "e57ce23de951be6b0dee5030f6724322fed126aa4af71828994437bfb0bb61ad"
+  },
+  {
+   "path": "dynamic-root/ksuinit",
+   "size": 603008,
+   "sha256": "365c66e5435a9ecdb3dbb23ceda2d9253568defeee3682af95220087094eff5d"
+  },
+  {
+   "path": "dynamic-root/msys-2.0.dll",
+   "size": 3367041,
+   "sha256": "cfe7bd8e8b36b851bdf788b95dd2b2a0beec5ebf83b579fdec480445f5919545"
+  },
+  {
+   "path": "dynamic-root/msys-z.dll",
+   "size": 91648,
+   "sha256": "f548bb1632160282c3853415182d695c655d0eb7c12aa42a0538161898694b6f"
+  },
+  {
+   "path": "dynamic-root/root_stock_systems.json",
+   "size": 6228,
+   "sha256": "f3c66be23e80b6cff22d09a31be8ca1e268e412cbf5e7a799a4184911190d870"
+  },
+  {
+   "path": "dynamic-root/suki.apk",
+   "size": 14084162,
+   "sha256": "4ca9810e6355fbff0bbe4bf5ce159808e64a40d85987a11894030cd990a6bdf3"
+  },
+  {
+   "path": "dynamic-root/suki.ko",
+   "size": 327520,
+   "sha256": "fc57ff64d6e5a0c7dc05bc7f2d0f7b42bc830a4e3f7efd58fa306f05e86bb9c5"
+  },
+  {
+   "path": "dynamic-root/sukiinit",
+   "size": 607360,
+   "sha256": "b49fff3252cdcd14bf80472becbd96c4f17028a632b364e8d455d335b94f1345"
+  },
+  {
+   "path": "dynamic-root/test-abl.bin",
+   "size": 1048576,
+   "sha256": "c086aba52332a213256f5234a332e37eb3437a2ced1f3fbe75bde1847b1f865a"
+  },
+  {
+   "path": "dynamic-root/来源与许可.txt",
+   "size": 503,
+   "sha256": "a9f71b50bbd7aed44ddd1319d6c81189c44a93d9b98d27af1cd7fc1eca85619b"
+  },
+  {
+   "path": "gen5-root/2.0.02.083/multi_image.mbn",
+   "size": 12088,
+   "sha256": "eee2e640631aca715335db325ef0c905f52378b03f6cd2bfddea135934cb388c"
+  },
+  {
+   "path": "gen5-root/2.0.02.083/multi_image_qti.mbn",
+   "size": 12088,
+   "sha256": "a98c7ae167f5d0daf947dc707e3c3679ea438f30ea6ebc510edf15655a14d223"
+  },
+  {
+   "path": "gen5-root/2.0.02.083/prog_firehose_ddr.elf",
+   "size": 315384,
+   "sha256": "85f3b1de0b957c073f7032f571ec70450357d4bb6cf95f2727018962b25850aa"
+  },
+  {
+   "path": "gen5-root/2.0.02.083/qsahara_device_programmer.xml",
+   "size": 564,
+   "sha256": "433749ae084aa0f1b4016b29619b0b0c377d4b2cd22d8a48b423ca6d9cbc83ca"
+  },
+  {
+   "path": "gen5-root/2.0.02.083/sequencer_ram.elf",
+   "size": 4864,
+   "sha256": "d7dc67ddd77332e558d14b7acb82bc42e1be66a07786403c96b655f46d019636"
+  },
+  {
+   "path": "gen5-root/2.0.02.083/signed_firmware_soc_view.elf",
+   "size": 203840,
+   "sha256": "3a225237f38e3d75610ad2efff6f015bb4e7a7d4164488ec99c7dfbca3069404"
+  },
+  {
+   "path": "gen5-root/2.0.02.083/tme_config.elf",
+   "size": 43760,
+   "sha256": "f9b6691bbf5826709c013a51010a011792e80ad725e678c39d9d87a86e0ffd5a"
+  },
+  {
+   "path": "gen5-root/2.0.02.083/xbl_config_devprg.elf",
+   "size": 180928,
+   "sha256": "9ac2e9c73aed84364d9bd57ab4db1c125c4a3081b9af2e5abba03a2de664cbf6"
+  },
+  {
+   "path": "gen5-root/2.0.02.083/xbl_sc.elf",
+   "size": 1174496,
+   "sha256": "2507784efd8d7a99fb2834378d0e9a9aa2d53b17b998ea11c7d263480a653da4"
+  },
+  {
+   "path": "gen5-root/2.0.11.043/multi_image.mbn",
+   "size": 12088,
+   "sha256": "9dd679f3b38e59af6a7e22598ed85a1918cad41a0af84eac2c33e1b02d6166f8"
+  },
+  {
+   "path": "gen5-root/2.0.11.043/multi_image_qti.mbn",
+   "size": 12088,
+   "sha256": "a98c7ae167f5d0daf947dc707e3c3679ea438f30ea6ebc510edf15655a14d223"
+  },
+  {
+   "path": "gen5-root/2.0.11.043/prog_firehose_ddr.elf",
+   "size": 315384,
+   "sha256": "109338f05b2597b1238f8b724f400f6753a393f6d84c5c534ff36294bbc2da3e"
+  },
+  {
+   "path": "gen5-root/2.0.11.043/qsahara_device_programmer.xml",
+   "size": 564,
+   "sha256": "433749ae084aa0f1b4016b29619b0b0c377d4b2cd22d8a48b423ca6d9cbc83ca"
+  },
+  {
+   "path": "gen5-root/2.0.11.043/sequencer_ram.elf",
+   "size": 4864,
+   "sha256": "d7dc67ddd77332e558d14b7acb82bc42e1be66a07786403c96b655f46d019636"
+  },
+  {
+   "path": "gen5-root/2.0.11.043/signed_firmware_soc_view.elf",
+   "size": 203840,
+   "sha256": "dbfdf2602cadb02fe8272abbce55f3f804ad1e98a8481586bf40fa1cbe2960e3"
+  },
+  {
+   "path": "gen5-root/2.0.11.043/tme_config.elf",
+   "size": 43760,
+   "sha256": "91f17966306617d1a47336ada238865d4faea014a12edc92f08ea79a773e667a"
+  },
+  {
+   "path": "gen5-root/2.0.11.043/xbl_config_devprg.elf",
+   "size": 180928,
+   "sha256": "199e60752d9f0db398bbc3524839a627f3ae32ab47fb58b90df124b3e0affbbb"
+  },
+  {
+   "path": "gen5-root/2.0.11.043/xbl_sc.elf",
+   "size": 1174496,
+   "sha256": "5d277384cac8fb1512562028ca30c67b2314810ad26b2546a6c8653119a056d4"
+  },
+  {
+   "path": "gen5-root/efisp.efi",
+   "size": 819200,
+   "sha256": "efaee06c95adb8fbd0539c646847ada01959339851d33cc1acfdb54e617687d4"
+  },
+  {
+   "path": "gen5-root/ksu-android16-6.12.ko",
+   "size": 404928,
+   "sha256": "7e25d68419d08535d35e3630d9f0ff1a08e97a7026d36e878991eecb13554d9f"
+  },
+  {
+   "path": "gen5-root/suki-android16-6.12.ko",
+   "size": 390480,
+   "sha256": "0410c3b9112e9930f6434cdc4a6c354af1636e6fa0a948b063fd42706609046f"
+  },
+  {
+   "path": "licenses/7zip_license.txt",
+   "size": 6031,
+   "sha256": "3a184aa13dc8ad30734e28ff901b478ccbcb5b41be52427a5e7609c8fd9e5ddb"
+  },
+  {
+   "path": "licenses/KernelSU_GPL-2.0.txt",
+   "size": 35149,
+   "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+  },
+  {
+   "path": "loader.melf",
+   "size": 1697740,
+   "sha256": "18536b406f8cffac80de9dc9d6ac4bb8b075c5812e8a869b0f11f732ea0f27cd"
+  },
+  {
+   "path": "platform-tools/AdbWinApi.dll",
+   "size": 97792,
+   "sha256": "d60103a5e99bc9888f786ee916f5d6e45493c3247972cb053833803de7e95cf9"
+  },
+  {
+   "path": "platform-tools/AdbWinUsbApi.dll",
+   "size": 62976,
+   "sha256": "25207c506d29c4e8dceb61b4bd50e8669ba26012988a43fbf26a890b1e60fc97"
+  },
+  {
+   "path": "platform-tools/adb.exe",
+   "size": 5220352,
+   "sha256": "6463a60aafbaac5944432c1fcbf3d06ae21e3dd1170464d6af305976bc3c8fdf"
+  },
+  {
+   "path": "platform-tools/fastboot.exe",
+   "size": 2429080,
+   "sha256": "b2d9cbff4ce9ae7eb448cfc831bafc867935f50f5be38f8f81057fd7eb3b8d86"
+  },
+  {
+   "path": "wuji-root/abl.img",
+   "size": 1048576,
+   "sha256": "8c23d4fdca37a9e49f01721242564176dd245fc286a02ae49083c6cdda7a2a7b"
+  },
+  {
+   "path": "wuji-root/efisp.efi",
+   "size": 200704,
+   "sha256": "be36de1232a1f57863de68b6f4f4ed3259513db6c80db96691898f83238b6239"
+  },
+  {
+   "path": "wuji-root/ksu-android16-6.12.ko",
+   "size": 404928,
+   "sha256": "7e25d68419d08535d35e3630d9f0ff1a08e97a7026d36e878991eecb13554d9f"
+  },
+  {
+   "path": "wuji-root/multi_image.mbn",
+   "size": 12088,
+   "sha256": "895989f0c14e56905fa44e94264936474dcf01575b6853a48f10d1e5c3f62396"
+  },
+  {
+   "path": "wuji-root/multi_image_qti.mbn",
+   "size": 12088,
+   "sha256": "a98c7ae167f5d0daf947dc707e3c3679ea438f30ea6ebc510edf15655a14d223"
+  },
+  {
+   "path": "wuji-root/prog_firehose_ddr.elf",
+   "size": 315384,
+   "sha256": "1bde8d021431e40a25ce518b258933abba19262c7c382235db035000e2d521cc"
+  },
+  {
+   "path": "wuji-root/qsahara_device_programmer.xml",
+   "size": 564,
+   "sha256": "433749ae084aa0f1b4016b29619b0b0c377d4b2cd22d8a48b423ca6d9cbc83ca"
+  },
+  {
+   "path": "wuji-root/sequencer_ram.elf",
+   "size": 4864,
+   "sha256": "d7dc67ddd77332e558d14b7acb82bc42e1be66a07786403c96b655f46d019636"
+  },
+  {
+   "path": "wuji-root/signed_firmware_soc_view.elf",
+   "size": 203840,
+   "sha256": "1afac0cae6a5fbe03b1f033d82d49b67b34b41556f26b370c4863b93b0e42c6b"
+  },
+  {
+   "path": "wuji-root/suki-android16-6.12.ko",
+   "size": 390480,
+   "sha256": "0410c3b9112e9930f6434cdc4a6c354af1636e6fa0a948b063fd42706609046f"
+  },
+  {
+   "path": "wuji-root/tme_config.elf",
+   "size": 43760,
+   "sha256": "051127cebd9def6a7f9160f86fcd561a875b33904c09a83dcec16287786371fa"
+  },
+  {
+   "path": "wuji-root/xbl_config_devprg.elf",
+   "size": 185100,
+   "sha256": "6ca168de7319e7cff3ac0cf02ad940e8c8fc7e03144ac59c9f05fad27e1cb66b"
+  },
+  {
+   "path": "wuji-root/xbl_sc.elf",
+   "size": 1182688,
+   "sha256": "138dcf8943db0e75835544eac05a4c0dfd0b29dd385c5f6e6132c4b892236239"
+  }
+ ]
+}

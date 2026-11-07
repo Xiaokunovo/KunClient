@@ -15,6 +15,11 @@
 #include "ui/pages/EdlFlashPage.h" // 探针：--xml 直接喂 rawprogram XML（免合并取证）
 #include "ui/pages/MtkFlashPage.h" // 探针：--scatter 直接喂散列文件
 #include "ui/dialogs/DisclaimerDialog.h"
+#include "ui/dialogs/LoginDialog.h"     // 登录闸门（2026-11-02 恢复）
+#include "ui/dialogs/AppealDialog.h"    // 被封账号的申诉入口
+#include "ui/dialogs/LogUploadDialog.h" // 探针：--cloud-dialog logup
+#include "ui/dialogs/FeedbackDialog.h"  // 探针：--cloud-dialog feedback
+#include "kc/auth/AuthSession.h"        // 登录态恢复 / 校验
 #include "ui/dialogs/AnimatedDialog.h"
 #include "ui/dialogs/ThemedMessageBox.h"
 #include "ui/dialogs/EraseConfirmDialog.h"
@@ -54,6 +59,7 @@
 #include <QDialog>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFrame>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -69,6 +75,7 @@
 #include <QTableWidget>
 #include <QSettings>
 #include <QSslSocket>
+#include <QPointer>
 #include <QTimer>
 
 #include <cstdio>
@@ -170,6 +177,40 @@ int main(int argc, char* argv[])
     // 否则第一批后台任务（更新检查、驱动下载）会按默认线程数起跑。
     kc::AppSettings::current().applyRuntime();
 
+    // ── 探针：--tools-fetch 验证「平台工具云端下载」整条链路（不建窗口）────────
+    //  清空缓存后跑：应能看到「正在从云端获取…」→ 下载进度 → 四个文件落位。
+    //  退出码 0 = adb.exe / fastboot.exe 都到位；1 = 失败。
+    if (app.arguments().contains(QStringLiteral("--tools-fetch"))) {
+        kc::PlatformToolsManager tools([](const QString& line) {
+            std::fprintf(stdout, "[tools] %s\n", line.toUtf8().constData());
+        });
+        std::fprintf(stdout, "server : %s\n", tools.serverUrl().toUtf8().constData());
+        std::fprintf(stdout, "dir    : %s\n", tools.toolsDirectory().toUtf8().constData());
+
+        qint64 lastReport = -1;
+        const bool ok = tools.ensureToolsExist([&lastReport](qint64 got, qint64 total) {
+            // 每 10% 打一行，避免刷屏（探针日志要能一眼看完）。
+            if (total <= 0) return;
+            const qint64 pct = got * 100 / total;
+            if (pct / 10 != lastReport / 10) {
+                lastReport = pct;
+                std::fprintf(stdout, "progress: %lld%% (%lld/%lld)\n",
+                             static_cast<long long>(pct), static_cast<long long>(got),
+                             static_cast<long long>(total));
+            }
+        });
+
+        std::fprintf(stdout, "adb    : %s (%lld bytes)\n",
+                     QFileInfo::exists(tools.adbPath()) ? "OK" : "MISSING",
+                     static_cast<long long>(QFileInfo(tools.adbPath()).size()));
+        std::fprintf(stdout, "fastboot: %s (%lld bytes)\n",
+                     QFileInfo::exists(tools.fastbootPath()) ? "OK" : "MISSING",
+                     static_cast<long long>(QFileInfo(tools.fastbootPath()).size()));
+        std::fprintf(stdout, "result : %s\n", ok ? "READY" : "FAILED");
+        std::fflush(stdout);
+        return ok ? 0 : 1;
+    }
+
     // ── 探针：--adb-takeover 跑一次 adb 服务接管并打印结论（不建窗口）──────────
     //  复现「5037 被别的 adb 版本占着」：先用 System32 里那个 adb 起 server，
     //  再跑本探针 —— 期望把服务端换成随包 adb。退出码 0 = 接管成功。
@@ -196,6 +237,76 @@ int main(int argc, char* argv[])
                      result.detail.toUtf8().constData());
         std::fflush(stdout);
         return result.ok ? 0 : 1;
+    }
+
+    // ── 探针：--cloud-dialog <login|appeal|logup|feedback> <png> 抓云功能弹窗 ──
+    //  这些弹窗都要登录态才在正常流程里出现，单测建窗不 show、也拍不到；
+    //  统一给一个探针，省得每加一个弹窗就复制一遍定时器代码。
+    if (app.arguments().contains(QStringLiteral("--cloud-dialog"))) {
+        const int di = app.arguments().indexOf(QStringLiteral("--cloud-dialog"));
+        const QString kind = (di + 1 < app.arguments().size()) ? app.arguments().at(di + 1) : QString();
+        const QString out = (di + 2 < app.arguments().size())
+                                ? app.arguments().at(di + 2)
+                                : QDir::current().filePath(QStringLiteral("dialog.png"));
+        QWidget* dlg = nullptr;
+        if (kind == QLatin1String("login")) {
+            dlg = new kc::ui::LoginDialog;
+        } else if (kind == QLatin1String("appeal")) {
+            auto* a = new kc::ui::AppealDialog(QStringLiteral("demo_user"));
+            a->setBanInfo(QStringLiteral("检测到环境异常：系统代理指向本机 127.0.0.1:7897，"
+                                         "且同时检测到抓包工具进程。"),
+                          QDateTime::currentDateTime().addDays(3), false);
+            dlg = a;
+        } else if (kind == QLatin1String("logup")) {
+            dlg = new kc::ui::LogUploadDialog;
+        } else if (kind == QLatin1String("feedback")) {
+            dlg = new kc::ui::FeedbackDialog;
+        }
+        if (!dlg) {
+            std::fprintf(stderr, "unknown --cloud-dialog kind: %s\n", kind.toUtf8().constData());
+            return 2;
+        }
+        dlg->show();
+        QTimer::singleShot(1200, dlg, [dlg, out] {
+            const QPixmap shot = dlg->grab();
+            if (!shot.isNull()) {
+                shot.save(out);
+                std::fprintf(stdout, "[cloud-dialog] saved %s (%dx%d)\n",
+                             out.toUtf8().constData(), shot.width(), shot.height());
+            }
+            std::fflush(stdout);
+            dlg->close();
+            QCoreApplication::quit();
+        });
+        return app.exec();
+    }
+
+    // ── 探针：--login-shot <png> 抓登录框（2026-11-02 恢复登录后新增）──────────
+    //  登录框的视觉没法用单测断言，只能抓图取证。放在法务闸门之后、登录闸门之前，
+    //  自己开窗、抓图、退出 —— 不依赖登录态，也不进主界面。
+    if (app.arguments().contains(QStringLiteral("--login-shot"))) {
+        const int li = app.arguments().indexOf(QStringLiteral("--login-shot"));
+        const QString out = (li + 1 < app.arguments().size())
+                                ? app.arguments().at(li + 1)
+                                : QDir::current().filePath(QStringLiteral("login.png"));
+        kc::ui::LoginDialog dlg;
+        dlg.show();
+        QTimer::singleShot(900, &dlg, [&dlg, out] {
+            const QPixmap shot = dlg.grab();
+            if (!shot.isNull()) {
+                shot.save(out);
+                std::fprintf(stdout, "[login-shot] saved %s (%dx%d)\n",
+                             out.toUtf8().constData(), shot.width(), shot.height());
+            } else {
+                std::fprintf(stdout, "[login-shot] grab failed\n");
+            }
+            std::fflush(stdout);
+            // 🔴 必须 reject() 而不是 quit()：AnimatedDialog 的退场动画要走 done() 路径，
+            //    直接 quit 会跳过它（项目踩过的坑）。
+            dlg.reject();
+        });
+        dlg.exec();
+        return 0;
     }
 
     // 截图模式（用于探针 / CI）。⚠️ 参数与「模态窗抓取」定时器必须排在法务闸门**之前**：
@@ -603,12 +714,118 @@ int main(int argc, char* argv[])
 
     // ── --env-check 探针已随环境检测上报功能移除 ──────────────────────────
 
-    // ── 停更离线版（2.0.6）：不再登录、不再检查更新、不再做环境检测上报 ─────
-    //  作者退圈、服务器即将关停，这些联网功能全部移除。启动直接进主界面，
-    //  本地刷机功能（EDL / Fastboot / MTK / 小米 / OPPO / 解包 / 分区）照常可用。
+    // ── 登录闸门（2026-11-02 恢复云端功能）──────────────────────────────────
+    //  2.0.6「停更离线版」曾把登录整块删掉（当时服务器要关停）。现在服务器回来了，
+    //  登录恢复为**启动必经**——账号态是会员/云驱动/云端更新/反馈的前提。
+    //
+    //  几条刻意的设计：
+    //   · 已有有效 token（上次登录没过期）→ 直接放行，不弹窗；
+    //   · KC_SKIP_LOGIN=1 → 整体跳过（CI / 截图探针 / 自动化，与 KC_SKIP_LEGAL 同口径）；
+    //   · 截图探针一律跳过 —— 否则每次抓图只能拍到登录框；
+    //   · 关窗 / 取消 = 退出程序，与法务闸门一致（未登录不留口子）。
+    const bool skipLogin = qEnvironmentVariable("KC_SKIP_LOGIN")
+                               .compare(QLatin1String("1"), Qt::CaseInsensitive) == 0;
+    if (!skipLogin && screenshotIndex < 0) {
+        auto& session = kc::auth::AuthSession::instance();
+        session.restore();   // 从 %LOCALAPPDATA%\KunClientState\login.dat 恢复上次登录态
+        if (!session.isLoggedIn()) {
+            kc::ui::LoginDialog login;
+
+            // 接线：LoginDialog 只发「用户想干什么」，真正的网络往返归 AuthSession，
+            // 结果再灌回弹窗（reportLoginSuccess / reportLoginFailure）。
+            // 这样弹窗对网络层零依赖，单测里可以只建窗不发请求。
+            // 🔴 回调里**不能**捕裸引用 `&login`：AuthSession 的登录是异步的，
+            //    万一 exec() 先返回（用户点关闭）而网络回调后到，引用就悬垂了。
+            //    用 QPointer 守卫（项目在 ApiClient 回调上也踩过同一个坑）。
+            QPointer<kc::ui::LoginDialog> loginGuard(&login);
+            QObject::connect(&login, &kc::ui::LoginDialog::loginRequested, &login,
+                             [&session, loginGuard](const QString& user, const QString& pass,
+                                                    bool remember) {
+                                 if (!loginGuard) return;
+                                 loginGuard->setBusy(true);
+                                 session.login(user, pass, remember,
+                                               [loginGuard](const kc::auth::LoginResult& r) {
+                                                   if (!loginGuard) return;
+                                                   if (r.ok()) {
+                                                       loginGuard->reportLoginSuccess(r.username);
+                                                   } else if (r.outcome
+                                                              == kc::auth::LoginOutcome::Banned) {
+                                                       loginGuard->reportAccountBanned(r.message);
+                                                   } else {
+                                                       loginGuard->reportLoginFailure(r.message);
+                                                   }
+                                               });
+                             });
+
+            // 其余页签（密钥登录 / 邮箱验证码 / 注册 / 找回密码）在 AuthSession 里
+            // 还没有对应实现 —— 先明确告知「暂未开放」，而不是静默无反应。
+            // 这样用户不会以为是网络卡住；等这些链路补齐后再逐个接上。
+            const auto notReady = [&login](const QString& what) {
+                login.showInfo(QStringLiteral("%1暂未开放，请用「密码登录」页签。").arg(what));
+            };
+            QObject::connect(&login, &kc::ui::LoginDialog::keyLoginRequested, &login,
+                             [notReady](const QString&, bool) { notReady(QStringLiteral("密钥登录")); });
+            QObject::connect(&login, &kc::ui::LoginDialog::emailLoginRequested, &login,
+                             [notReady](const QString&, const QString&, bool) {
+                                 notReady(QStringLiteral("邮箱验证码登录"));
+                             });
+            QObject::connect(&login, &kc::ui::LoginDialog::sendCodeRequested, &login,
+                             [&login](const QString&, bool) {
+                                 login.reportCodeSendFailed(QStringLiteral("注册与找回密码暂未开放"));
+                             });
+            QObject::connect(&login, &kc::ui::LoginDialog::forgotPasswordRequested, &login,
+                             [notReady](const QString&) { notReady(QStringLiteral("找回密码")); });
+            QObject::connect(&login, &kc::ui::LoginDialog::registerSubmitted, &login,
+                             [notReady](const QString&, const QString&, const QString&,
+                                        const QString&) { notReady(QStringLiteral("注册")); });
+
+            // 被封账号：登录框报 BANNED 后发 appealRequested —— 这里弹申诉窗。
+            // 申诉是**公开端点**（/api/v2/appeal 不需 token），所以未登录状态下
+            // 也必须能提交，否则被误封的用户连申诉入口都没有。
+            QObject::connect(&login, &kc::ui::LoginDialog::appealRequested, &login,
+                             [&login](const QString& username) {
+                                 kc::ui::AppealDialog appeal(username, &login);
+                                 appeal.exec();
+                                 if (appeal.isSubmitted()) {
+                                     login.showInfo(QStringLiteral(
+                                         "申诉已提交，请等待人工复核。结果会通过邮件通知。"));
+                                 }
+                             });
+
+            if (login.exec() != QDialog::Accepted) {
+                return 0;   // 未登录 → 退出，不进主界面
+            }
+        }
+    }
 
     kc::ui::MainShell window;
     bootMark("主界面已构造");
+
+    // 可选：--window-size <宽>x<高> 强制窗口尺寸（探针，2026-10-31）。
+    //
+    // 为什么需要：用户报「大屏好好的，小屏上分区表被压成一条缝」。
+    // 这类问题**只能在小尺寸下复现** —— 默认 1280×820 永远看不出来。
+    // 有了这个参数就能把同一页在小屏下抓出来对照。
+    // 🔴 必须在 show() 之前 resize：show() 之后窗口会走 saved geometry / 居中逻辑
+    //    把尺寸改回去，那时再 resize 已经晚了。
+    if (app.arguments().contains(QStringLiteral("--window-size"))) {
+        const int si = app.arguments().indexOf(QStringLiteral("--window-size"));
+        if (si + 1 < app.arguments().size()) {
+            const QString spec = app.arguments().at(si + 1).trimmed().toLower();
+            const QStringList wh = spec.split(QLatin1Char('x'));
+            bool okW = false, okH = false;
+            const int w = wh.value(0).toInt(&okW);
+            const int h = wh.value(1).toInt(&okH);
+            if (okW && okH && w >= 640 && h >= 480) {
+                // 绕开 minimumSize：有些页面把最小尺寸钉死在 1000×640，
+                // 直接 resize 会被夹回去。探针要的是「真的这么小」，所以先放开下限。
+                window.setMinimumSize(320, 240);
+                window.resize(w, h);
+                bootMark("窗口尺寸已强制设定");
+            }
+        }
+    }
+
     window.show();
     bootMark("主界面已显示");
 
@@ -721,6 +938,33 @@ int main(int argc, char* argv[])
             if (auto* mtk = window.findChild<kc::ui::MtkFlashPage*>()) {
                 QTimer::singleShot(300, mtk,
                                    [mtk, scatterPath] { mtk->loadScatterFile(scatterPath); });
+            }
+        }
+    }
+
+    // 可选：--mtk-fake-gpt <lun1,lun2,...> 给 MTK 页注入**合成的 GPT 数据**
+    // （探针 / 调试用）。本机没有 MTK 真机，但「多 LUN 合并 + 来源列 + 来源筛选」
+    // 是纯 UI 逻辑，必须能在无设备环境下取到效果图和结构断言 —— 走的是和真机
+    // 读回完全相同的 applyGptData 解析路径，只是数据来源换成合成字节。
+    // 语法：`--mtk-fake-gpt 0` 注入一个 LUN；`--mtk-fake-gpt 0,1` 注入两个（验证合并）。
+    {
+        const int fakeIndex = app.arguments().indexOf(QStringLiteral("--mtk-fake-gpt"));
+        if (fakeIndex >= 0 && fakeIndex + 1 < app.arguments().size()) {
+            const QString list = app.arguments().at(fakeIndex + 1);
+            if (auto* mtk = window.findChild<kc::ui::MtkFlashPage*>()) {
+                int delay = 300;
+                for (const QString& token : list.split(QLatin1Char(','))) {
+                    bool ok = false;
+                    const uint lun = token.trimmed().toUInt(&ok);
+                    if (!ok) continue;
+                    const QByteArray gpt = kc::ui::makeProbeGpt(lun);
+                    QTimer::singleShot(delay, mtk, [mtk, lun, gpt] {
+                        mtk->injectGptForProbe(lun, 512, gpt,
+                                               static_cast<quint32>(
+                                                   kc::mtk::StorageType::Ufs));
+                    });
+                    delay += 250;
+                }
             }
         }
     }

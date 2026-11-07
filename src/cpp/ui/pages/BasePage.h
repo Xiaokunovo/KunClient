@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  BasePage — 所有页面基类
 //
-//  移植自 tests/src/KunClient.App/Services/BasePage.cs（172 行）。
+//  移植自 v1.x C# 客户端 BasePage.cs（172 行）。
 //  提供页面通用能力，页面子类不用各自实现一遍：
 //   · 页面内通知条（NotificationBar）访问 —— notify() / success() / error() / hideNotify()；
 //   · 页面日志目标（LogView）访问 —— logInfo() / logSuccess() / logWarning() / logError()；
@@ -114,6 +114,10 @@ protected:
     /// 执行一段「读 / 写本页可视元素」的动作；非 UI 线程会排队。
     void onUiThread(std::function<void()> action);
 
+protected:
+    /// 首次显示时给页面里的所有 QTableWidget 挂空态占位（见 .cpp 注释）。
+    void showEvent(QShowEvent* event) override;
+
 private:
     bool isOnUiThread() const;
 
@@ -121,6 +125,7 @@ private:
     NotificationBar* m_notifyBar = nullptr;
     LogView* m_logView = nullptr;
     bool m_glassSheet = false;
+    bool m_emptyHintsAttached = false;
 };
 
 } // namespace kc::ui

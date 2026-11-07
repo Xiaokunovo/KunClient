@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  AppManagerPage — 应用管理（ADB 包管理）
 //
-//  移植自 tests/src/KunClient.App/Pages/AppManagerPage.{xaml,xaml.cs}。
+//  移植自 v1.x C# 客户端 AppManagerPage.{xaml,xaml.cs}。
 //  C# 原页核心（此处保留）：
 //   · 包列表：`adb shell pm list packages -3`（勾选「显示系统应用」时去掉 -3）；
 //   · 搜索：300ms 防抖（防每键一轮 adb 查询）+ 搜索按钮；过滤在客户端做；

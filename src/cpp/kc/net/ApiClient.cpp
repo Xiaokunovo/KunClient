@@ -1,11 +1,14 @@
 #include "kc/net/ApiClient.h"
 
+#include "kc/net/ChunkedDownloader.h"
 #include "kc/security/Sha256.h"
+#include "kc/version.h"
 
 #include <QDateTime>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMetaObject>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -13,6 +16,7 @@
 #include <QUrl>
 
 #include <functional>
+#include <thread>
 
 namespace kc::net {
 
@@ -85,10 +89,15 @@ void ApiClient::signRequest(QNetworkRequest& req, const QByteArray& method,
                            + path + QLatin1Char('\n') + sha256Hex(body);
     const QByteArray mac = kc::crypto::hmacSha256(m_secret, toSign.toUtf8());
 
-    req.setRawHeader("X-KC-Sid", m_sid.toUtf8());
-    req.setRawHeader("X-KC-Ts", ts.toUtf8());
-    req.setRawHeader("X-KC-Nonce", nonce.toUtf8());
-    req.setRawHeader("X-KC-Sig", mac.toBase64());
+    // 🔴 头名必须是 X-Sig-*，不是 X-KC-*（2026-11-02 修）。
+    //    服务端 sigGuard 读的是 req.headers['x-sig-sid'|'x-sig-ts'|'x-sig-nonce'|'x-sig']，
+    //    C# 参考 RequestSigner.cs 也是 X-Sig-*。这一层写错**不会报签名无效**，
+    //    而是服务端根本看不到头 → 直接 SIG_REQUIRED「客户端版本过旧」，
+    //    排查时极容易被误导成「版本闸门」问题。已用 curl 实测两套头名对照确认。
+    req.setRawHeader("X-Sig-Sid", m_sid.toUtf8());
+    req.setRawHeader("X-Sig-Ts", ts.toUtf8());
+    req.setRawHeader("X-Sig-Nonce", nonce.toUtf8());
+    req.setRawHeader("X-Sig", mac.toBase64());
 }
 
 void ApiClient::handshake(std::function<void(bool, const QString&)> done)
@@ -153,10 +162,28 @@ void ApiClient::handshake(std::function<void(bool, const QString&)> done)
     });
 }
 
+void ApiClient::setAuthToken(const QString& authorizationHeaderValue)
+{
+    // 只存整串（含 "Bearer "），不做任何拼接 —— 调用方传的就是
+    // AuthSession::authorizationHeader() 的返回值，两处口径必须一致。
+    m_authHeader = authorizationHeaderValue.trimmed();
+}
+
+void ApiClient::applyAuthHeader(QNetworkRequest& req) const
+{
+    // 🔴 为什么单独抽一个函数而不是塞进 signRequest()：
+    //    signRequest() 在 !signedIn() 时**开头就 return** —— 那时 token 反而更需要带上
+    //    （比如「会话过期了但用户还登录着，要拿 401 的 code 走重新握手」）。
+    //    两件事分开，谁也不会被谁短路掉。
+    if (!m_authHeader.isEmpty())
+        req.setRawHeader("Authorization", m_authHeader.toUtf8());
+}
+
 void ApiClient::get(const QString& path, std::function<void(const ApiResult&)> done)
 {
     QNetworkRequest req(QUrl(m_base + path));
     signRequest(req, "GET", path, QByteArray());
+    applyAuthHeader(req);
 
     QNetworkReply* reply = m_nam->get(req);
     connect(reply, &QNetworkReply::finished, this, [reply, done] {
@@ -180,6 +207,7 @@ void ApiClient::post(const QString& path, const QByteArray& jsonBody,
     QNetworkRequest req(QUrl(m_base + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     signRequest(req, "POST", path, jsonBody);
+    applyAuthHeader(req);
 
     QNetworkReply* reply = m_nam->post(req, jsonBody);
     connect(reply, &QNetworkReply::finished, this, [reply, done] {
@@ -248,6 +276,48 @@ void ApiClient::download(const QString& url, const QString& localPath,
         }
         done(r);
     });
+}
+
+void ApiClient::downloadChunked(const QString& url, const QString& localPath,
+                               std::function<void(qint64 received, qint64 total)> progress,
+                               std::function<void(const ApiResult&)> done)
+{
+    // 站内相对路径（/assets/x.exe）补全成绝对地址。
+    const QString abs = url.startsWith(QLatin1String("http"))
+                           ? url
+                           : m_base + (url.startsWith(QLatin1Char('/')) ? url : (QLatin1Char('/') + url));
+
+    // 🔴 ChunkedDownloader 是阻塞式，必须离开 UI 线程跑；progress/done 都要投回
+    //    UI 线程（this 属于 UI 线程，invokeMethod 即投到它）。🔴 重点：progress 不能
+    //    直接让 ChunkedDownloader 在 worker 线程里回调页面 lambda（那样会碰 UI 控件），
+    //    必须包一层 Queued 投递。
+    std::thread worker([this, abs, localPath, progress, done] {
+        const QByteArray ua = QByteArray("KunClient/") + kc::kVersionString;
+        const auto r = kc::net::ChunkedDownloader::download(
+            abs, localPath, /*parallel=*/4, /*minChunkBytes=*/1 << 20, ua,
+            [this, progress](qint64 received, qint64 total) {
+                if (progress) {
+                    QMetaObject::invokeMethod(this, [progress, received, total] {
+                        progress(received, total);
+                    }, Qt::QueuedConnection);
+                }
+            },
+            /*cancelled=*/nullptr);
+
+        ApiResult result;
+        result.ok = r.ok;
+        result.httpStatus = r.ok ? 200 : 0;
+        if (!r.ok) result.error = r.error;
+
+        // 失败要清掉半成品，和 download() 行为对齐。
+        if (!r.ok) QFile::remove(localPath);
+
+        QMetaObject::invokeMethod(this, [progress, done, result] {
+            if (progress) progress(result.ok ? -1 : 0, -1);
+            done(result);
+        }, Qt::QueuedConnection);
+    });
+    worker.detach();
 }
 
 } // namespace kc::net

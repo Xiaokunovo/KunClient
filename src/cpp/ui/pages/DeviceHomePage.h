@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  DeviceHomePage — 设备主页（设备总览）
 //
-//  移植自 tests/src/KunClient.App/Pages/DeviceHomePage.{xaml,xaml.cs}（2026-10-11
+//  移植自 v1.x C# 客户端 DeviceHomePage.{xaml,xaml.cs}（2026-10-11
 //  补齐 P2 缺口：21 项设备读数 + 快捷操作区）。
 //   · 模式检测（ADB / Fastboot / EDL9008 / 未连接）并显示；
 //   · 设备信息 21 项读数（ADB：型号/Android/版本/品牌/产品/代号/平台/内核/补丁/

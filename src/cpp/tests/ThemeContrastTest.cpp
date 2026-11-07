@@ -172,6 +172,42 @@ int main(int argc, char* argv[])
               "the OLD placeholder grey would fail AA");
     }
 
+    // ── ⑦ 内容层可读性（2026-11-01 全页审计）────────────────────────────
+    // 这一轮修的是「内容层不该透」：卡片基色 alpha 必须是 255，
+    // 否则「卡片不透明度」滑条语义失效（拉到 100% 也只有基色那一档），
+    // 且卡片压在暗壁纸上会变成灰块，正文对比度随壁纸漂移。
+    {
+        using kc::ui::ThemeManager;
+        ThemeManager& tm = ThemeManager::instance();
+
+        tm.setDark(false);
+        const QColor lightCard = tm.color(kc::ui::ColorToken::CardBg);
+        check(lightCard.alpha() == 255,
+              "light CardBg base alpha is opaque (opacity slider semantics)");
+        // TextFaint 必须自身就达标：原来 #939EAB 在纯白底上也只有 2.72:1。
+        const QColor lightFaint = tm.color(kc::ui::ColorToken::TextFaint);
+        check(contrast(lightFaint, QColor(Qt::white)) >= 4.5,
+              "light TextFaint meets AA on pure white");
+
+        tm.setDark(true);
+        const QColor darkCard = tm.color(kc::ui::ColorToken::CardBg);
+        check(darkCard.alpha() == 255,
+              "dark CardBg base alpha is opaque (opacity slider semantics)");
+
+        tm.setDark(false);
+    }
+
+    // ── ⑧ 卡片 / 页底 必须分得开（2026-11-01）────────────────────────────
+    // 「分层」而不是「靠 1px 描边找边界」：页面底要比卡片暗一档。
+    // 取实测合成色（pageA=205、cardOpacity=0.86、壁纸暗部 #161E2E）。
+    {
+        const QColor pageOnDarkWall(0xB8, 0xBF, 0xCC);   // 页底合成
+        const QColor cardOnDarkWall(0xDE, 0xDF, 0xE2);   // 卡片合成
+        const double sep = contrast(cardOnDarkWall, pageOnDarkWall);
+        check(sep >= 1.3, "content card separates from the page plane (>=1.3:1)");
+        if (sep < 1.3) std::cerr << "  (card/plane = " << sep << ":1)\n";
+    }
+
     if (failures == 0)
         std::cout << "ThemeContrastTest: all checks passed\n";
     else

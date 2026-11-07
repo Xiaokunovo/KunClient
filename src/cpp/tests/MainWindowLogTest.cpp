@@ -12,13 +12,109 @@
 #include <QTextEdit>
 #include <QTableWidget>
 #include <QThread>
+#include <QTimer>
+#include "ui/dialogs/ThemedMessageBox.h"
+#include "ui/theme/Motion.h"
 
 #include <iostream>
+
+namespace {
+/// 按动态属性 `edlRole` 找 EDL 页的动作按钮（2026-10-31）。
+///
+/// 为什么不用 objectName / 文案：
+///   · 文案会为小屏适配调整（「读取分区表」→「读分区表」）；
+///   · 写入按钮的 objectName 必须是 primaryButton（QSS 选择器在用），
+///     拿它当 id 会被覆盖。
+/// 动态属性两者都不影响，是这类「测试钩子」的正确载体。
+QPushButton* findEdlButton(QWidget* root, const QString& role)
+{
+    for (QPushButton* button : root->findChildren<QPushButton*>()) {
+        if (button->property("edlRole").toString() == role) return button;
+    }
+    return nullptr;
+}
+} // namespace
 
 int main(int argc, char* argv[])
 {
     QApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
+
+    // ── ThemedMessageBox::custom 返回值契约（2026-10-31）──────────────────
+    //
+    // 为什么要专门测这个：它的返回值是「按钮下标 + 1」、关闭返回 0 ——
+    // 非直觉，而且头文件注释以前写错了（写成「返回下标，关窗 -1」）。
+    // 结果是两处调用各写错一次：
+    //   · 刷机预检 / 预演对话框：点「继续」返回 1 被当成取消 →
+    //     用户点继续却什么也没发生（用户报的就是这个）；
+    //   · 禁用 vbmeta 校验：关窗返回 0 被当成「选项一」→ 关窗反而执行。
+    //
+    // 🔴 必须用 KC_NO_ANIM 环境变量关动画，而不是 Motion::setAnimationsEnabled()：
+    //    后者写 QSettings，会被别处的外观设置覆盖回去（实测无效）；
+    //    KC_NO_ANIM 在 Motion::animationsEnabled() 里每次现读，才是可靠开关。
+    //    不关动画时 exec() 要等退场动画结束才返回，定时器会和它互相踩。
+    {
+        const bool hadNoAnim = qEnvironmentVariableIsSet("KC_NO_ANIM");
+        const QByteArray savedNoAnim = qgetenv("KC_NO_ANIM");
+        qputenv("KC_NO_ANIM", "1");
+
+        // 在 exec() 的事件循环里点第 index 个按钮；index < 0 表示直接关窗。
+        const auto clickLater = [](int index, int delayMs) {
+            QTimer::singleShot(delayMs, [index] {
+                for (QWidget* top : QApplication::topLevelWidgets()) {
+                    auto* dlg = qobject_cast<kc::ui::ThemedMessageBox*>(top);
+                    if (!dlg || !dlg->isVisible()) continue;
+                    if (index < 0) { dlg->reject(); return; }
+                    QList<QPushButton*> buttons;
+                    for (QPushButton* b : dlg->findChildren<QPushButton*>())
+                        if (b->objectName() == QStringLiteral("msgButton")) buttons << b;
+                    if (index < buttons.size()) buttons.at(index)->click();
+                    return;
+                }
+            });
+            // 保险：万一找不到对话框，别让 exec() 永远阻塞把 ctest 卡死。
+            QTimer::singleShot(delayMs + 1500, [] {
+                for (QWidget* top : QApplication::topLevelWidgets())
+                    if (auto* dlg = qobject_cast<kc::ui::ThemedMessageBox*>(top);
+                        dlg && dlg->isVisible()) {
+                        dlg->reject();
+                    }
+            });
+        };
+
+        const QStringList twoButtons = {QStringLiteral("继续"), QStringLiteral("取消")};
+
+        clickLater(0, 50);
+        const int firstButton = kc::ui::ThemedMessageBox::custom(
+            nullptr, QStringLiteral("契约测试"), QStringLiteral("点第一个按钮"),
+            twoButtons, 0, kc::ui::ThemedMessageBox::Severity::Info);
+        if (firstButton != 1) {
+            std::cerr << "custom(): 第一个按钮应返回 1，实际 " << firstButton << '\n';
+            return 35;
+        }
+
+        clickLater(1, 50);
+        const int secondButton = kc::ui::ThemedMessageBox::custom(
+            nullptr, QStringLiteral("契约测试"), QStringLiteral("点第二个按钮"),
+            twoButtons, 0, kc::ui::ThemedMessageBox::Severity::Info);
+        if (secondButton != 2) {
+            std::cerr << "custom(): 第二个按钮应返回 2，实际 " << secondButton << '\n';
+            return 36;
+        }
+
+        clickLater(-1, 50);
+        const int closed = kc::ui::ThemedMessageBox::custom(
+            nullptr, QStringLiteral("契约测试"), QStringLiteral("直接关窗"),
+            twoButtons, 0, kc::ui::ThemedMessageBox::Severity::Info);
+        if (closed != 0) {
+            std::cerr << "custom(): 关闭窗口应返回 0，实际 " << closed << '\n';
+            return 37;
+        }
+
+        if (hadNoAnim) qputenv("KC_NO_ANIM", savedNoAnim);
+        else qunsetenv("KC_NO_ANIM");
+    }
+
 
     swt::edl::MainWindow window;
     // 日志控件 2026-10-13 起是外壳统一的 kc::ui::LogView（级别筛选 + 80ms 批量
@@ -32,9 +128,12 @@ int main(int argc, char* argv[])
     }
     // 只验证预检按钮的 UI 状态，不点击按钮，不打开 QFileDialog 或发设备信号。
     auto* preflightButton = window.findChild<QPushButton*>(QStringLiteral("edlPreflightButton"));
-    if (!preflightButton || preflightButton->text() != QStringLiteral("预检刷写计划") ||
+    // 断言「有按钮 + 文案提到预检 + 未连接可用」。
+    // 🔴 不要写死整串文案：2026-10-31 为小屏适配把「预检刷写计划」缩成
+    //    「预检计划」，这条测试就变红了 —— 它守的是行为，不是标签措辞。
+    if (!preflightButton || !preflightButton->text().contains(QStringLiteral("预检")) ||
         !preflightButton->isEnabled()) {
-        std::cerr << "未连接时预检按钮应可用\n";
+        std::cerr << "未连接时预检按钮应可用（文案含「预检」）\n";
         return 27;
     }
     // 隔离所有设备收件人，再由真实按钮进入 busy；不调不可反射的私有 helper。
@@ -44,9 +143,10 @@ int main(int argc, char* argv[])
                                   Q_ARG(QString, QString())) ||
         !QMetaObject::invokeMethod(&window, "operationFinished", Qt::DirectConnection,
                                   Q_ARG(bool, false), Q_ARG(QString, QStringLiteral("测试停止")))) return 28;
-    QPushButton* readTableButton = nullptr;
-    for (auto* button : window.findChildren<QPushButton*>())
-        if (button->text() == QStringLiteral("读取分区表")) readTableButton = button;
+    // 🔴 按 objectName 找，不按显示文案 —— 2026-10-31 为小屏适配把
+    //    「读取分区表」缩成「读分区表」，按文案找的测试就红了。
+    //    按钮的身份应该由 objectName 决定，文案是可以随时调整的展示细节。
+    auto* readTableButton = findEdlButton(&window, QStringLiteral("readGpt"));
     if (!readTableButton) return 28;
     readTableButton->click();
     if (preflightButton->isEnabled()) {
@@ -285,13 +385,9 @@ int main(int argc, char* argv[])
             Q_ARG(QString, QStringLiteral("未读取到有效 GPT 分区表")))) {
         return 25;
     }
-    QPushButton* writePartitionButton = nullptr;
-    for (QPushButton* button : window.findChildren<QPushButton*>()) {
-        if (button->text() == QStringLiteral("写入分区")) {
-            writePartitionButton = button;
-            break;
-        }
-    }
+    // 按 objectName 找（2026-10-31：按钮文案为小屏适配缩成「写入」，
+    // 按文案找的断言会误判成「按钮不存在」）。
+    QPushButton* writePartitionButton = findEdlButton(&window, QStringLiteral("write"));
     if (!writePartitionButton || !writePartitionButton->isEnabled()) {
         std::cerr << "Write-partition button must stay enabled when the device has no GPT\n";
         return 26;
@@ -347,12 +443,10 @@ int main(int argc, char* argv[])
         return 21;
     }
 
-    bool versionButtonVisible = false;
+    // 按 objectName 找，理由同上一处（「读取版本」→「读版本」）。
+    const bool versionButtonVisible =
+        findEdlButton(&window, QStringLiteral("readVersion")) != nullptr;
     bool protectionEnabled = false;
-    for (QPushButton* button : window.findChildren<QPushButton*>()) {
-        versionButtonVisible = versionButtonVisible ||
-            button->text() == QStringLiteral("读取版本");
-    }
     for (QCheckBox* checkBox : window.findChildren<QCheckBox*>()) {
         protectionEnabled = protectionEnabled ||
             (checkBox->text() == QStringLiteral("保护分区") && checkBox->isChecked());

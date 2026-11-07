@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  XiaomiEdlPage — FDL 通道（原「小米EDL」，去掉平台前缀；照「FDL 计算端」流程）
 //
-//  移植自 tests/src/KunClient.App/Pages/XiaomiEdlPage.{xaml,xaml.cs}。
+//  移植自 v1.x C# 客户端 XiaomiEdlPage.{xaml,xaml.cs}。
 //  C# 原页核心流程：
 //   · fastboot getvar unlocked —— yes 直接 oem edl（签名流程全省）；
 //   · no → getvar token 取 blob（命令可由 AppSettings::xiaomiEdlReadCommand 配置）

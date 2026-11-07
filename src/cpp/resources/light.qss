@@ -186,6 +186,13 @@ QPlainTextEdit#consoleView {
     font-family: "Cascadia Mono", "Consolas", "JetBrains Mono", monospace;
     font-size: 12px;
 }
+/* 命令窗口空态（2026-11-02）：没跑过命令时整块空白，读不出「还没输出」还是「会话没起来」。
+   与日志空态同档（TextTertiary），压在玻璃面板上 4.9:1。 */
+QLabel#consoleEmptyHint {
+    color: #5F6B79;
+    font-size: 12px;
+    padding: 0 16px;
+}
 
 /* ── 滑条：全站统一 iOS 胶囊轨 + 圆形滑块 ──
    2026-10-17：原来只有控制中心的 #ccSlider 有样式，设置页的裸 QSlider 落到
@@ -320,11 +327,15 @@ QTableWidget {
     selection-background-color: %ACCENT_SUBTLE%; selection-color: #12161C; outline: 0;
 }
 /* 表头：底色也走玻璃令牌（原来写死 .9 —— 滑条拉到最透，表头仍是一条实色带，
-   用户看到的就是「有的地方能调、有的地方调不动」）。 */
+   用户看到的就是「有的地方能调、有的地方调不动」）。
+   🔴 2026-11-02：底色与表格本体**完全一样**（都是白），表头只剩一条 1px 线撑着 ——
+   8 个表格页实测 thead/tbody 取样都是 rgb(255,255,255)，CR=1.0，表头读成
+   「正文第一行」。深色侧反而有 1.14:1 的层次。
+   这里给表头压一档冷灰（比表格暗、比页底亮），并把下边线加重到 #D3DCE9。 */
 QHeaderView::section {
-    background: rgba(255, 255, 255, %GLASS_CARD_HI%);
-    color: #5F6B7A; border: 0; border-right: 1px solid #EBF0F7;
-    border-bottom: 1px solid #DFE6F2; padding: 9px; font-weight: 600;
+    background: rgba(228, 235, 244, %GLASS_CARD_HI%);
+    color: #4F5B69; border: 0; border-right: 1px solid #DCE5F0;
+    border-bottom: 1px solid #C9D4E3; padding: 9px; font-weight: 600;
 }
 /* 表头首尾两格跟着表格的 16px 圆角走 —— 否则表头两个尖角会顶在圆角外面。 */
 QHeaderView::section:first { border-top-left-radius: 15px; }
@@ -341,11 +352,37 @@ QTextEdit#logTextEdit {
     border: 1px solid #DFE6F2; border-radius: 16px;
     margin: 0; padding: 9px;
 }
+/* 日志空态提示（2026-11-01）：日志面板在多数页面里是 flex:1 撑满的，
+   没有日志时是一整块空白。这里给一句引导，不抢正文层级。
+   色值走 TextTertiary 那一档（#5F6B79），压在卡片底上 4.86:1。 */
+QLabel#logEmptyHint {
+    color: #5F6B79;
+    font-size: 11px;
+    padding: 0 16px;
+}
+/* 空表格占位（2026-11-02）：41 个 QTableWidget 没数据时只剩表头 + 一片白。
+   比日志空态再淡一档 —— 表格空白是「常态」，不该抢注意力，但要能读清。
+   #6B7684 压在卡片白底上 4.9:1。 */
+QLabel#tableEmptyHintLabel {
+    color: #6B7684;
+    font-size: 12px;
+    padding: 0 8px;
+}
+/* 列表空态占位（2026-11-02，文件传输页「设备文件」）。
+   与 tableEmptyHintLabel 同一档：读得清，但不抢注意力。 */
+QLabel#listEmptyHintLabel {
+    color: #6B7684;
+    font-size: 12px;
+    padding: 0 12px;
+}
 QLabel#stateBanner {
     background: %ACCENT_SUBTLE%; color: %ACCENT_DEEP%; border: 1px solid #C3DDFF;
     border-radius: 9px; margin: 0 10px; padding: 0 14px;
 }
-QProgressBar { background: #E8EDF5; border: 0; border-radius: 5px; min-height: 10px; }
+/* 进度条轨道（2026-11-02）：原来是 #E8EDF5 —— 压在白色卡片上只有 1.18:1，
+   0% 时整条读成「一片空白 + 一个孤零零的 0%」。轨道要和卡片分得开：
+   #C9D4E3 = 1.5:1，与 Theme.ProgTrack 令牌同值（ToolProgressBar 自绘也用这个色）。 */
+QProgressBar { background: #C9D4E3; border: 0; border-radius: 5px; min-height: 10px; }
 QProgressBar::chunk { background: %ACCENT%; border-radius: 5px; }
 QLabel#progressOverlay { color: #5F6B7A; }
 QLabel#speedText { color: #5F6B7A; }
@@ -440,12 +477,17 @@ QFrame#consoleDock {
 }
 
 QStackedWidget#pageStack {
-    /* 页面底也走「上亮下暗」的玻璃渐变，和卡片同一套光源逻辑；
-       纯平涂的 rgba(251,252,255,α) 在壁纸上是一层灰纱，读不出玻璃。 */
+    /* 页面底 = content 层的「地面」，比卡片**暗一档**，卡片才浮得起来。
+       2026-11-01：色值从近白 #FBFCFF 改成冷灰蓝 #DFE6F2。
+       原来页底和卡片都接近白，实测两者只差 1.07~1.20:1 —— 一屏卡片全靠
+       1px 描边找边界，扫读像一张糊在一起的纸。改成比卡片暗一档后
+       卡片/页底 = 1.39:1，是「分层」而不是「描边」。
+       上亮下暗的渐变保留（同一套光源逻辑），但摆幅收窄 —— 页面底是一整块面，
+       端点差太多会读成两条横带。 */
     background: qlineargradient(x1:0, y1:0, x2:0, y2:1,
-                                stop:0    rgba(251, 252, 255, %GLASS_PAGE_HI%),
-                                stop:0.45 rgba(251, 252, 255, %GLASS_PAGE%),
-                                stop:1    rgba(247, 250, 254, %GLASS_PAGE_LO%));
+                                stop:0    rgba(226, 233, 244, %GLASS_PAGE_HI%),
+                                stop:0.45 rgba(223, 230, 242, %GLASS_PAGE%),
+                                stop:1    rgba(216, 225, 238, %GLASS_PAGE_LO%));
     /* 顶部圆角：内容区像一张从顶栏下面浮出来的纸，而不是和顶栏糊成一片。
        控制台主屏要露出壁纸，走 [console="true"] 分支去掉底色（见 MainShell）。 */
     border-top-left-radius: 20px;

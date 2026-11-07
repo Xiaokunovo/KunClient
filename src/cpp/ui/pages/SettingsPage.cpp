@@ -9,6 +9,9 @@
 
 #include "kc/config/AppSettings.h"
 #include "kc/config/ClientConfig.h"
+#include "kc/auth/AuthSession.h"   // 账号卡片（2026-11-02 恢复）
+#include "ui/dialogs/LogUploadDialog.h"   // 上传日志（2026-11-02 恢复）
+#include "ui/dialogs/FeedbackDialog.h"    // Bug 反馈（2026-11-02 恢复）
 #include "kc/media/VideoBackground.h"   // 背景文件对话框的扩展名清单（图片 + 视频）
 #include "ui/theme/GlassSettings.h"
 #include "ui/theme/ThemeManager.h"
@@ -812,10 +815,43 @@ void SettingsPage::buildUi()
     connect(m_focusFlashMode, &IosSwitch::toggled, this, scheduleIos);
     connect(m_standbyIdle, &QSpinBox::valueChanged, this, scheduleIos);
 
-    // ── 账号 ──────────────────────────────────────────────────────────────
+    // ── 账号（2026-11-02 恢复）─────────────────────────────────────────────
     // 2026-10-20：会员状态 / 模块分级 / 卡密兑换随付费体系整体下线，
     // 这张卡只剩「当前登录的是谁」——它跟刷机功能无关，但用户需要能确认身份。
-    // 账号卡片已随登录体系移除（停更离线版 2.0.6）。
+    // 2.0.6 离线化时整张卡删掉；现在登录回来了，这张卡也回来。
+    auto* accountCard = makeCard(QStringLiteral("账号"));
+    auto* accountForm = new QFormLayout;
+    accountForm->setLabelAlignment(Qt::AlignRight);
+    accountForm->setHorizontalSpacing(10);
+    accountForm->setVerticalSpacing(6);
+
+    m_accountName = new QLabel(host);
+    m_accountName->setObjectName(QStringLiteral("settingsHint"));
+    accountForm->addRow(QStringLiteral("当前账号:"), m_accountName);
+
+    auto* accountRow = new QHBoxLayout;
+    accountRow->setSpacing(6);
+    auto* logoutButton = new QPushButton(QStringLiteral("退出登录"), host);
+    logoutButton->setCursor(Qt::PointingHandCursor);
+    accountRow->addWidget(logoutButton);
+    accountRow->addStretch(1);
+    accountForm->addRow(QString(), accountRow);
+
+    // 退出登录只清本地态并提示「下次启动需要重新登录」——
+    // 不在这里直接重启程序：用户可能正停在某个页面上，突然重启会打断操作。
+    connect(logoutButton, &QPushButton::clicked, this, [this] {
+        if (QMessageBox::question(this, QStringLiteral("退出登录"),
+                                  QStringLiteral("退出后需要重新登录才能使用云端功能。\n\n确定退出吗？"))
+            != QMessageBox::Yes) {
+            return;
+        }
+        kc::auth::AuthSession::instance().logout();
+        refreshAccountRow();
+        QMessageBox::information(this, QStringLiteral("退出登录"),
+                                 QStringLiteral("已退出登录。重启程序后可重新登录。"));
+    });
+
+    static_cast<QVBoxLayout*>(accountCard->layout())->addLayout(accountForm);
 
     // ── 法务 ─────────────────────────────────────────────────────────────
     auto* legalCard = makeCard(QStringLiteral("法务"));
@@ -874,9 +910,41 @@ void SettingsPage::buildUi()
     diagRow->addWidget(openLogDirButton);
     diagRow->addWidget(bundleButton);
     diagRow->addStretch();
-    diagForm->addRow(QStringLiteral("问题反馈:"), diagRow);
+    diagForm->addRow(QStringLiteral("日志与诊断:"), diagRow);
+
+    // ── 云端反馈（2026-11-02 恢复）──────────────────────────────────────────
+    // 2.0.6 离线化时「上传日志」整条路被删（服务器关停），只剩本地导出 zip。
+    // 现在服务器在线，恢复成两条路并存：
+    //   · 上传日志 → 直接传服务器，开发者能立刻看到（需登录，每小时 5 份）
+    //   · Bug 反馈 → 带标题/分类的文字反馈，走 feedback 表进控制台
+    // 本地导出 zip 仍然保留 —— 没网 / 不想登录 / 想自己留档时还是要它。
+    auto* cloudRow = new QHBoxLayout;
+    cloudRow->setSpacing(6);
+    auto* uploadLogButton = new QPushButton(QStringLiteral("上传日志"), host);
+    uploadLogButton->setCursor(Qt::PointingHandCursor);
+    uploadLogButton->setToolTip(QStringLiteral(
+        "把最近几天的日志直接传到服务器（需登录，每小时最多 5 份）。\n"
+        "开发者能在控制台立刻看到，比导出 zip 再发文件快。"));
+    auto* feedbackButton = new QPushButton(QStringLiteral("问题反馈"), host);
+    feedbackButton->setCursor(Qt::PointingHandCursor);
+    feedbackButton->setToolTip(QStringLiteral(
+        "提交 Bug / 建议 / 账号问题。标题 + 描述即可，可选留联系方式。"));
+    cloudRow->addWidget(uploadLogButton);
+    cloudRow->addWidget(feedbackButton);
+    cloudRow->addStretch();
+    diagForm->addRow(QStringLiteral("云端反馈:"), cloudRow);
 
     static_cast<QVBoxLayout*>(diagCard->layout())->addLayout(diagForm);
+
+    connect(uploadLogButton, &QPushButton::clicked, this, [this] {
+        kc::ui::LogUploadDialog dlg(this);
+        dlg.exec();
+    });
+    connect(feedbackButton, &QPushButton::clicked, this, [this] {
+        kc::ui::FeedbackDialog dlg(this);
+        dlg.exec();
+    });
+
     connect(openLogDirButton, &QPushButton::clicked, this, [] {
         QDesktopServices::openUrl(QUrl::fromLocalFile(kc::diag::SessionLog::logDir()));
     });
@@ -970,7 +1038,9 @@ void SettingsPage::buildUi()
         updateStatus->setText(QStringLiteral("正在检查…"));
 
         auto* svc = new kc::update::UpdateService(this);
-        svc->setBaseUrl(QStringLiteral("https://kunawa.cn"));
+        // 统一走 ClientConfig（环境变量 / 用户配置 / 内嵌默认值），不再硬编码域名 ——
+        // 否则「检查更新」与「平台工具下载」会各用一套地址，改一处漏一处。
+        svc->setBaseUrl(kc::ClientConfig::ServerUrl());
         svc->check([this, svc, checkUpdateButton, updateStatus](
                        const kc::update::UpdateCheckResult& r) {
             checkUpdateButton->setEnabled(true);
@@ -1090,11 +1160,17 @@ QFrame* SettingsPage::makeCard(const QString& title)
     auto* card = new QFrame(this);
     card->setObjectName(QStringLiteral("settingsCard"));
     card->setFrameShape(QFrame::StyledPanel);
+    // 普通 QWidget/QFrame 子类必须显式声明 WA_StyledBackground，
+    // 否则 QSS 的 background 不生效、卡片是透明的（项目红线，见 MEMORY.md）。
+    card->setAttribute(Qt::WA_StyledBackground, true);
     auto* layout = new QVBoxLayout(card);
     layout->setContentsMargins(14, 12, 14, 12);
     layout->setSpacing(8);
 
     auto* label = new QLabel(title, card);
+    // 卡片抬头走 #groupHeader（浅色 #12161C / 深色 #8EC8FF），
+    // 不给 objectName 就落回全局 13px 正文色，和其他页的卡头不一致。
+    label->setObjectName(QStringLiteral("groupHeader"));
     QFont font = label->font();
     font.setBold(true);
     label->setFont(font);
@@ -1434,7 +1510,22 @@ void SettingsPage::applyAndSave()
 void SettingsPage::onActivated()
 {
     loadFromSettings();
-    // 账号名显示已随登录体系移除（停更离线版 2.0.6，服务器关停）。
+    refreshAccountRow();
+}
+
+void SettingsPage::refreshAccountRow()
+{
+    if (!m_accountName) return;
+    // 每次切到设置页都重读一遍：登录可能发生在主窗口之外（启动闸门），
+    // 缓存一份反而会出现「登录了但设置页显示未登录」。
+    auto& session = kc::auth::AuthSession::instance();
+    if (!session.isLoggedIn()) {
+        m_accountName->setText(QStringLiteral("未登录"));
+        return;
+    }
+    const QString name = session.username();
+    const QString role = session.roleLabel();
+    m_accountName->setText(role.isEmpty() ? name : QStringLiteral("%1（%2）").arg(name, role));
 }
 
 } // namespace kc::ui

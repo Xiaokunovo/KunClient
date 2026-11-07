@@ -1,0 +1,444 @@
+/* ============================================================================
+   components.css —— 控件库
+   ----------------------------------------------------------------------------
+   原则：控件用边框和底色分层，不用阴影和模糊。高度分三档：
+     24（紧凑，表格行内） / 28（默认） / 32（主操作、输入框）
+   所有控件在深/浅两色下都只靠令牌取值，不写死颜色。
+
+   精修记录（2026-11-01）
+   --------------------
+   · 键值对（.kv）标签列改成固定 --kv-k，读数从同一 x 起排。之前是 auto，
+     每行按自己标签的宽度推，一列读数左边界能差出 56px（EDL 设备信息卡最明显）。
+   · 进度条 / 滑条 / 分段的"凹槽"改用 --track，不再用 --surface-3：
+     浅色主题下 surface-3 是纯白，轨道直接消失；深色主题下又和面板同色。
+   · 开关关闭态同样换成 --track 底 + 白滑块，浅色下才看得见那是个开关。
+   ========================================================================== */
+
+/* ── 按钮 ───────────────────────────────────────────────────────────────── */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 28px; padding: 0 11px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-sm); font-weight: 550;
+  letter-spacing: .01em;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  transition: background var(--t-fast) var(--ease),
+              border-color var(--t-fast) var(--ease),
+              color var(--t-fast) var(--ease);
+  user-select: none;
+  outline: none;
+}
+/* 统一焦点环：键盘 Tab 时看得见，鼠标点击时不出现（:focus-visible） */
+.btn:focus-visible,
+.input:focus-visible,
+.select:focus-visible,
+.navitem:focus-visible,
+.tab:focus-visible,
+.segmented__item:focus-visible,
+.switch:focus-visible,
+.quick:focus-visible,
+.preset:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-line);
+}
+.btn svg { width: 13px; height: 13px; flex: none; }
+.btn:active { transform: translateY(.5px); }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: .38; pointer-events: none; }
+
+.btn--primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.btn--primary:hover { background: var(--accent-hi); }
+.btn--primary:active { background: var(--accent-dim); }
+
+.btn--default {
+  background: var(--surface-2);
+  border-color: var(--line-2);
+  color: var(--text);
+}
+.btn--default:hover { background: var(--surface-3); border-color: var(--line-3); }
+
+.btn--ghost {
+  background: transparent;
+  border-color: var(--line-2);
+  color: var(--text-2);
+}
+.btn--ghost:hover { background: var(--surface-2); color: var(--text); border-color: var(--line-3); }
+
+.btn--text {
+  background: transparent;
+  color: var(--text-2);
+  padding: 0 7px;
+}
+.btn--text:hover { background: var(--surface-2); color: var(--text); }
+
+.btn--danger {
+  background: transparent;
+  border-color: color-mix(in oklab, var(--danger) 34%, transparent);
+  color: var(--danger);
+}
+.btn--danger:hover { background: var(--danger-soft); border-color: var(--danger); }
+
+.btn--sm { height: 24px; padding: 0 8px; font-size: var(--fs-xs); border-radius: var(--r-xs); }
+.btn--sm svg { width: 11px; height: 11px; }
+.btn--lg { height: 32px; padding: 0 15px; font-size: var(--fs-md); }
+.btn--lg svg { width: 14px; height: 14px; }
+.btn--block { width: 100%; }
+.btn--icon { width: 28px; padding: 0; }
+.btn--icon.btn--sm { width: 24px; }
+
+/* ── 输入 / 下拉 ─────────────────────────────────────────────────────────── */
+.input, .select {
+  height: 28px; padding: 0 9px;
+  background: var(--control);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  min-width: 0;
+  transition: border-color var(--t-fast), box-shadow var(--t-fast);
+}
+.input::placeholder { color: var(--text-4); }
+.input:hover, .select:hover { border-color: var(--line-3); }
+.input:focus, .select:focus {
+  outline: none;
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.input--mono { font-family: var(--mono); font-size: var(--fs-xs); }
+.input--sm, .select--sm { height: 24px; font-size: var(--fs-xs); border-radius: var(--r-xs); }
+
+.select {
+  appearance: none;
+  padding-right: 24px;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2366707E' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  cursor: pointer;
+}
+
+/* ── 复选框 ─────────────────────────────────────────────────────────────── */
+.check {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--fs-sm); color: var(--text-2);
+  cursor: pointer; white-space: nowrap;
+  transition: color var(--t-fast);
+  user-select: none;
+}
+.check:hover { color: var(--text); }
+.check__box {
+  width: 14px; height: 14px; border-radius: 3.5px;
+  border: 1.5px solid var(--line-3);
+  display: grid; place-items: center; flex: none;
+  transition: background var(--t-fast), border-color var(--t-fast);
+}
+.check__box svg { width: 9px; height: 9px; opacity: 0; color: var(--on-accent); }
+.check.is-on .check__box { background: var(--accent); border-color: var(--accent); }
+.check.is-on .check__box svg { opacity: 1; }
+.check.is-on { color: var(--text); }
+
+/* ── 开关 ───────────────────────────────────────────────────────────────── */
+/* 关闭态：--track 凹槽 + 白滑块 + 1px 描边。之前是 surface-3 底 + text-3 滑块，
+   浅色主题下底色是纯白、滑块是浅灰，整个开关糊成一团（浅色设置页实测）。 */
+.switch {
+  position: relative; width: 34px; height: 20px; flex: none;
+  border-radius: 10px;
+  background: var(--track);
+  border: 1px solid var(--line-2);
+  cursor: pointer;
+  transition: background var(--t-base) var(--ease), border-color var(--t-base);
+}
+.switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  transition: transform var(--t-base) var(--ease), background var(--t-base);
+}
+html[data-theme="dark"] .switch::after { background: var(--text-3); }
+.switch:hover { border-color: var(--line-3); }
+.switch.is-on { background: var(--accent); border-color: var(--accent); }
+.switch.is-on::after { transform: translateX(14px); background: #fff; }
+
+/* ── 分段控件 ───────────────────────────────────────────────────────────── */
+.segmented {
+  display: inline-flex; padding: 2px; gap: 2px;
+  background: var(--track);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-sm);
+}
+.segmented__item {
+  height: 22px; padding: 0 10px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-xs); font-weight: 550;
+  color: var(--text-3);
+  display: grid; place-items: center;
+  white-space: nowrap;
+  transition: background var(--t-fast), color var(--t-fast);
+}
+.segmented__item:hover { color: var(--text); }
+.segmented__item.is-on {
+  background: var(--raised);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--line-2), var(--shadow-sm);
+}
+/* 深色主题下 raised(#333B47) 与凹槽(#262C36) 只差 1.24:1，
+   光靠底色分不出选中 —— 再叠一圈 1px 亮描边，靠边缘定形。 */
+html[data-theme="dark"] .segmented__item.is-on {
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), var(--shadow-sm);
+}
+
+/* ── 徽标 / 状态点 ───────────────────────────────────────────────────────── */
+.badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 18px; padding: 0 6px;
+  border-radius: 4px;
+  font-size: var(--fs-2xs); font-weight: 600;
+  letter-spacing: .02em; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.badge--ok     { background: var(--ok-soft);     color: var(--ok); }
+.badge--warn   { background: var(--warn-soft);   color: var(--warn); }
+.badge--danger { background: var(--danger-soft); color: var(--danger); }
+.badge--accent { background: var(--accent-soft); color: var(--accent); }
+.badge--mute   { background: var(--surface-2);   color: var(--text-3); box-shadow: inset 0 0 0 1px var(--line); }
+
+/* 状态点：只有"活着"的状态才发光 */
+.dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--text-4); }
+.dot--ok     { background: var(--ok);     box-shadow: 0 0 0 2.5px var(--ok-soft); }
+.dot--warn   { background: var(--warn);   box-shadow: 0 0 0 2.5px var(--warn-soft); }
+.dot--danger { background: var(--danger); box-shadow: 0 0 0 2.5px var(--danger-soft); }
+.dot--accent { background: var(--accent); box-shadow: 0 0 0 2.5px var(--accent-soft); }
+.dot--idle   { background: var(--text-4); }
+
+/* ── 进度条 ─────────────────────────────────────────────────────────────── */
+/* 轨道必须有描边 + 独立的 --track 底：浅色主题下轨道若跟面板同色，
+   进度条会退化成一截孤立的蓝色（实测）。 */
+.progress {
+  position: relative; height: 4px; border-radius: 2px;
+  background: var(--track);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  overflow: hidden;
+}
+.progress__fill {
+  height: 100%; border-radius: 2px;
+  background: var(--accent);
+  transition: width var(--t-base) var(--ease-out);
+}
+.progress--ok .progress__fill { background: var(--ok); }
+.progress--lg { height: 6px; border-radius: 3px; }
+.progress--indet .progress__fill { width: 30% !important; animation: indet 1.4s var(--ease) infinite; }
+@keyframes indet { 0% { transform: translateX(-100%); } 100% { transform: translateX(340%); } }
+
+/* ── 表格 ───────────────────────────────────────────────────────────────── */
+/* 中文在 26px 行高里默认会偏低 1px（基线对齐 + 行盒），
+   用 vertical-align: middle 拉正，整列读数才在同一水平线上。 */
+.table { font-size: var(--fs-sm); }
+.table thead th {
+  position: sticky; top: 0; z-index: 2;
+  height: 28px; padding: 0 9px;
+  text-align: left; font-weight: 600;
+  font-size: var(--fs-2xs);
+  letter-spacing: .07em; text-transform: uppercase;
+  color: var(--text-3);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line-2);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.table tbody td {
+  height: 26px; padding: 0 9px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-2);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+}
+.table tbody tr:last-child td { border-bottom: 0; }
+.table tbody tr:hover td { background: var(--surface-2); }
+.table td.strong { color: var(--text); font-weight: 500; }
+.table td.mono { font-family: var(--mono); font-size: var(--fs-xs); }
+.table td.right, .table th.right { text-align: right; }
+
+/* ── 卡片 / 面板 ─────────────────────────────────────────────────────────── */
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line-panel);
+  border-radius: var(--r-md);
+  display: flex; flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.panel__head {
+  display: flex; align-items: center; gap: var(--s2);
+  height: 38px; padding: 0 var(--s3);
+  flex: none;
+  border-bottom: 1px solid var(--line);
+}
+.panel__title {
+  font-size: var(--fs-sm); font-weight: 600;
+  letter-spacing: .01em; color: var(--text);
+  white-space: nowrap;
+}
+.panel__sub { font-size: var(--fs-2xs); color: var(--text-4); }
+/* 面板是 flex 列：内容区必须能吃掉剩余高度，否则被 flex:1 撑高的面板里
+   内容贴在顶上、下面留一块没有解释的空白（关于页 / 运行环境 / 执行 三处实测）。 */
+.panel__body { padding: var(--s3); min-height: 0; flex: 1 1 auto; }
+.panel__body--flush { padding: 0; }
+.panel__spacer { flex: 1; }
+
+/* 面板底部状态行：给"日志已到底 / 共 N 条"这类收尾信息一个位置，
+   否则被 flex:1 撑高的日志面板底部就是一块没解释的空白。 */
+.panel__foot {
+  display: flex; align-items: center; gap: var(--s2);
+  flex: none;
+  height: 26px; padding: 0 var(--s3);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-2xs);
+  font-family: var(--mono);
+  color: var(--text-4);
+}
+
+/* ── 键值读数 ───────────────────────────────────────────────────────────── */
+/* 单个 .kv 里用 auto 列宽就够（同一网格内各行自然对齐，且标签紧贴不浪费）；
+   🔴 但「并排两列各是一个 .kv」的情况（EDL 设备信息 infoGrid）必须固定列宽，
+   否则左右两列按各自最宽标签推，同列读数左边界能差 22px（实测）。 */
+.kv {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 7px var(--s3);
+  align-items: baseline;
+}
+.infoGrid .kv {
+  /* 52px 够放「存储型号」4 个中文字（44px）+ 8px 呼吸；
+     再宽会让 2 字标签（芯片/品牌）后面空出一大截，同一张卡里标签-值间距 29~64px 乱跳。 */
+  grid-template-columns: 52px minmax(0, 1fr);
+}
+.kv__k { font-size: var(--fs-xs); color: var(--text-3); white-space: nowrap; }
+.kv__v {
+  font-size: var(--fs-sm); color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.kv__v--dim { color: var(--text-3); }
+
+/* ── 日志行 ─────────────────────────────────────────────────────────────── */
+.log {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  line-height: 1.7;
+  font-variant-numeric: tabular-nums;
+  overflow: auto;
+}
+.log__line {
+  display: grid;
+  grid-template-columns: 62px 44px minmax(0, 1fr);
+  gap: var(--s2);
+  padding: 0 2px;
+  border-radius: 3px;
+}
+.log__line:hover { background: var(--surface-2); }
+.log__t { color: var(--text-4); }
+.log__lv { font-weight: 600; letter-spacing: .04em; }
+.log__lv--info { color: var(--text-3); }
+.log__lv--ok   { color: var(--ok); }
+.log__lv--warn { color: var(--warn); }
+.log__lv--err  { color: var(--danger); }
+.log__m { color: var(--text-2); overflow-wrap: anywhere; }
+.log__line--ok .log__m { color: var(--text); }
+.log__line--err .log__m { color: var(--danger); }
+/* 日志区永远在底部对齐：行少时贴着面板底部排，不在顶上留一块空白再往下掉。
+   🔴 不能给 .log 自己写 min-height:100% —— 父级是 auto 高度，100% 解析成 auto，
+   等于没写。必须让外层 body 变成 flex 列 + justify-content:flex-end。 */
+.logwrap {
+  display: flex; flex-direction: column; justify-content: flex-end;
+  padding: 8px 10px;
+  flex: 1; min-height: 0; overflow: auto;
+}
+
+/* 命令行输出区：日志顶对齐（终端语义），剩下的高度交给空态引导 ——
+   不再用 "等待输入" 分隔线，那会变成两条重复的"在等你输入"。 */
+.consolebody {
+  display: flex; flex-direction: column;
+  flex: 1; min-height: 0; overflow: auto;
+  padding: 10px 12px;
+}
+.consolebody > .log { flex: none; }
+
+/* 日志结尾：一条极淡的分隔 + 结束标记，把"没内容了"和"卡住了"区分开 */
+.log__end {
+  display: flex; align-items: center; gap: var(--s2);
+  margin: 6px 0 2px;
+  font-size: var(--fs-2xs); color: var(--text-4);
+}
+.log__end::before, .log__end::after {
+  content: ""; flex: 1; height: 1px; background: var(--line);
+}
+
+/* ── 分隔 ───────────────────────────────────────────────────────────────── */
+.hr { height: 1px; background: var(--line); border: 0; }
+.vr { width: 1px; align-self: stretch; background: var(--line); flex: none; }
+
+kbd {
+  font-family: var(--mono); font-size: var(--fs-2xs);
+  padding: 1px 4px; border-radius: 3px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-2);
+  color: var(--text-2);
+}
+
+/* ── 常用命令 chip ──────────────────────────────────────────────────────── */
+/* 命令行页输入框上方的一排快捷命令：点击即填入，省掉手打 adb/fastboot 前缀。
+   用等宽小字 + 淡描边，不做成按钮 —— 它是"补全提示"，不是主操作。 */
+.cmdquick {
+  display: flex; align-items: center; gap: 6px;
+  flex: none;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  overflow: hidden;
+}
+.cmdquick__lbl {
+  font-size: var(--fs-2xs); font-weight: 600;
+  letter-spacing: .07em; text-transform: uppercase;
+  color: var(--text-4);
+  flex: none;
+  margin-right: 2px;
+}
+.chip {
+  font-family: var(--mono); font-size: var(--fs-2xs);
+  color: var(--text-2);
+  padding: 3px 7px; border-radius: 4px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--t-fast), border-color var(--t-fast), color var(--t-fast);
+}
+.chip:hover { background: var(--surface-3); border-color: var(--line-2); color: var(--text); }
+
+/* ── 命令行空态 ─────────────────────────────────────────────────────────── */
+/* 输出只有 5 行时，面板底下会剩一大片空白。与其空着，不如放一个"下一步做什么"
+   的空态（图标 + 一句引导），把空白变成引导位。 */
+.cmdempty {
+  flex: 1;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 6px;
+  padding: 24px 20px;
+  text-align: center;
+  min-height: 120px;
+}
+.cmdempty__icon {
+  width: 34px; height: 34px; border-radius: var(--r-sm);
+  display: grid; place-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--line-2);
+  color: var(--text-4);
+  margin-bottom: 2px;
+}
+.cmdempty__icon svg { width: 16px; height: 16px; }
+.cmdempty__title { font-size: var(--fs-sm); font-weight: 550; color: var(--text-2); }
+.cmdempty__desc { font-size: var(--fs-2xs); color: var(--text-4); line-height: 1.6; max-width: 340px; }

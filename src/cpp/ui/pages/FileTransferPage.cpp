@@ -12,6 +12,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QFileDialog>
+#include <QFile>
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -24,6 +25,7 @@
 #include <QRegularExpression>
 #include <QRunnable>
 #include <QThreadPool>
+#include <QTimer>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -64,8 +66,11 @@ FileTransferPage::FileTransferPage(QWidget* parent)
 void FileTransferPage::buildUi()
 {
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(10);
+    layout->setContentsMargins(16, 12, 16, 12);
+    // 🔴 2026-11-02：间距 10 + 卡片边距 12 时，整页最小高度超过 820px 窗口的
+    //    可用高度 —— 布局把「设备文件」列表压成 38px 一条缝（setMinimumHeight
+    //    也救不回来，因为总需求本身就超了）。收到 8 / 10 让页面放得下。
+    layout->setSpacing(8);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
@@ -81,7 +86,7 @@ void FileTransferPage::buildUi()
         card->setObjectName(QStringLiteral("card"));
         card->setFrameShape(QFrame::StyledPanel);
         auto* cardLayout = new QVBoxLayout(card);
-        cardLayout->setContentsMargins(14, 12, 14, 12);
+        cardLayout->setContentsMargins(14, 10, 14, 10);
         cardLayout->setSpacing(8);
 
         auto* header = new QLabel(title, card);
@@ -223,7 +228,7 @@ void FileTransferPage::buildUi()
     filesCard->setObjectName(QStringLiteral("card"));
     filesCard->setFrameShape(QFrame::StyledPanel);
     auto* filesLayout = new QVBoxLayout(filesCard);
-    filesLayout->setContentsMargins(14, 12, 14, 12);
+    filesLayout->setContentsMargins(14, 10, 14, 10);
     filesLayout->setSpacing(8);
     auto* filesHeader = new QLabel(QStringLiteral("设备文件"), filesCard);
     filesHeader->setObjectName(QStringLiteral("groupHeader"));
@@ -253,15 +258,55 @@ void FileTransferPage::buildUi()
     m_deviceFiles->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_deviceFiles->setUniformItemSizes(true);
     m_deviceFiles->setWordWrap(false);
+    // 🔴 2026-11-02：空 QListWidget 的 sizeHint 只有二十来像素 —— 整张「设备文件」
+    //    卡塌成一条缝，用户看到的是「标题 + 一个输入框 + 一条空白」，像是控件坏了。
+    //    给个高度下限，空态再垫一句引导。
+    m_deviceFiles->setMinimumHeight(88);
     filesLayout->addWidget(m_deviceFiles, 1);
-    layout->addWidget(filesCard, 2);
+
+    m_deviceFilesEmpty = new QLabel(QStringLiteral("还没有列出文件 · 点「刷新」读取当前目录"),
+                                    m_deviceFiles);
+    m_deviceFilesEmpty->setObjectName(QStringLiteral("listEmptyHintLabel"));
+    m_deviceFilesEmpty->setAlignment(Qt::AlignCenter);
+    m_deviceFilesEmpty->setWordWrap(true);
+    m_deviceFilesEmpty->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+
+    // 空态提示跟着列表一起显隐（模型信号是列表内容变化的唯一可靠入口）。
+    const auto syncFilesEmpty = [this] {
+        if (!m_deviceFilesEmpty || !m_deviceFiles) return;
+        const bool empty = m_deviceFiles->count() == 0;
+        m_deviceFilesEmpty->setVisible(empty);
+        if (empty) {
+            const QRect vp = m_deviceFiles->viewport()->rect();
+            const int w = qMax(120, vp.width() - 32);
+            m_deviceFilesEmpty->setFixedWidth(w);
+            int h = m_deviceFilesEmpty->heightForWidth(w);
+            if (h <= 0) h = m_deviceFilesEmpty->sizeHint().height();
+            // 🔴 2026-11-02：窗口矮的时候列表会被布局压到比文案还矮 ——
+            //    居中摆就会把文字裁掉一半（截图实测：提示只露出上半个字）。
+            //    高度不够时改成贴顶，宁可偏上也不截字。
+            const int y = (vp.height() >= h + 8) ? vp.top() + (vp.height() - h) / 2 : vp.top() + 2;
+            m_deviceFilesEmpty->setGeometry(vp.left(), y, vp.width(), h);
+            m_deviceFilesEmpty->raise();
+        }
+    };
+    // 列表自己的尺寸变化也要重摆（窗口拉伸时几何会变）。
+    m_deviceFiles->installEventFilter(this);
+    connect(m_deviceFiles->model(), &QAbstractItemModel::rowsInserted, this,
+            [syncFilesEmpty](const QModelIndex&, int, int) { syncFilesEmpty(); });
+    connect(m_deviceFiles->model(), &QAbstractItemModel::rowsRemoved, this,
+            [syncFilesEmpty](const QModelIndex&, int, int) { syncFilesEmpty(); });
+    connect(m_deviceFiles->model(), &QAbstractItemModel::modelReset, this, syncFilesEmpty);
+    QTimer::singleShot(0, this, syncFilesEmpty);
+
+    layout->addWidget(filesCard, 3);
 
     // ── 拖放传输（补了虚线框，见 QSS #dropZone：此前没有任何规则，
     //    只有一个居中文字浮在白底上，看不出是个放置区）────────────────
     m_dropZone = new QLabel(QStringLiteral("拖放文件到此处推送"), this);
     m_dropZone->setObjectName(QStringLiteral("dropZone"));
     m_dropZone->setAlignment(Qt::AlignCenter);
-    m_dropZone->setMinimumHeight(64);
+    m_dropZone->setMinimumHeight(52);
     m_dropZone->setAcceptDrops(true);
     m_dropZone->installEventFilter(this);
     layout->addWidget(m_dropZone);
@@ -269,7 +314,7 @@ void FileTransferPage::buildUi()
     // ── 日志 ────────────────────────────────────────────────────────────
     auto* log = new LogView(this);
     registerLogView(log);
-    layout->addWidget(log, 2);
+    layout->addWidget(log, 1);
 }
 
 void FileTransferPage::onActivated()
@@ -283,6 +328,18 @@ void FileTransferPage::onActivated()
 
 bool FileTransferPage::eventFilter(QObject* watched, QEvent* event)
 {
+    // 设备文件列表尺寸变化 → 重摆空态提示（窗口拉伸 / 布局压缩时都要跟）。
+    if (watched == m_deviceFiles && event->type() == QEvent::Resize && m_deviceFilesEmpty
+        && m_deviceFiles->count() == 0) {
+        const QRect vp = m_deviceFiles->viewport()->rect();
+        const int w = qMax(120, vp.width() - 32);
+        m_deviceFilesEmpty->setFixedWidth(w);
+        int h = m_deviceFilesEmpty->heightForWidth(w);
+        if (h <= 0) h = m_deviceFilesEmpty->sizeHint().height();
+        const int y = (vp.height() >= h + 8) ? vp.top() + (vp.height() - h) / 2 : vp.top() + 2;
+        m_deviceFilesEmpty->setGeometry(vp.left(), y, vp.width(), h);
+        m_deviceFilesEmpty->raise();
+    }
     if (watched == m_dropZone) {
         if (event->type() == QEvent::DragEnter) {
             auto* drag = static_cast<QDragEnterEvent*>(event);

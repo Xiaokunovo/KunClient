@@ -1,0 +1,687 @@
+/* ============================================================================
+   pages.css —— 页面级布局
+   ========================================================================== */
+
+/* ── 工作台（首页） ─────────────────────────────────────────────────────── */
+/* 🔴 两栏必须等高：右栏内容本来就少（就绪检查/链路/日志），
+   用 align-items:start 会让右栏在 690px 就结束、左栏到 890px，
+   屏幕右侧留一大块死白 —— 这是最容易出的排版问题。
+   改成 stretch + 最后一格 flex:1，两栏底边对齐。 */
+.workbench {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 344px;
+  gap: var(--s3);
+  align-items: stretch;
+  /* 🔴 这里必须是 min-height:0 而不是 100%：
+     .fill 已经从 .pagebody 拿到 flex:1，再叠一个 min-height:100% 会把
+     "内容自然高度"抬成下限 —— 右栏加了两块读数后整页就多出 15px 竖向滚动条。 */
+  min-height: 0;
+}
+.workbench__left, .workbench__right { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
+/* 🔴 撑高的是「链路」而不是「日志」：日志是流式的，被拉高只会得到一大块空白；
+   链路是常驻读数面板，多出来的高度可以放吞吐走势和握手信息，不会空。
+   用显式 .panel--grow 表达，别再靠 :last-child 猜。 */
+.workbench__right > .panel--grow { flex: 1; min-height: 0; }
+.workbench__left > .panel:last-child { flex: 1; min-height: 0; }
+
+.devhero { display: flex; align-items: center; gap: var(--s4); }
+.devhero__icon {
+  width: 52px; height: 52px; border-radius: var(--r-md); flex: none;
+  display: grid; place-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--line-2);
+  color: var(--text-3);
+}
+.devhero__icon svg { width: 24px; height: 24px; }
+.devhero__main { flex: 1; min-width: 0; }
+.devhero__name {
+  font-size: var(--fs-xl); font-weight: 650;
+  letter-spacing: -.012em; color: var(--text);
+  line-height: 1.2;
+}
+.devhero__sub {
+  font-size: var(--fs-xs); color: var(--text-3);
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.devhero__stats {
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  gap: 0; margin-top: var(--s3);
+  border-top: 1px solid var(--line);
+  padding-top: 11px;
+}
+.dstat { min-width: 0; padding-right: var(--s3); }
+.dstat + .dstat { padding-left: var(--s3); border-left: 1px solid var(--line); }
+.dstat__k {
+  font-size: var(--fs-2xs); font-weight: 600;
+  letter-spacing: .07em; text-transform: uppercase;
+  color: var(--text-4);
+}
+.dstat__v {
+  font-family: var(--mono); font-size: var(--fs-md);
+  color: var(--text); margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dstat__v--dim { color: var(--text-3); }
+
+/* 快速操作 */
+.quickgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s2); }
+.quick {
+  display: flex; flex-direction: column; align-items: flex-start;
+  gap: 9px;
+  padding: 11px 12px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition: background var(--t-fast), border-color var(--t-fast);
+  min-width: 0;
+}
+.quick:hover { background: var(--surface-3); border-color: var(--line-2); }
+.quick:active { background: var(--surface-2); }
+.quick__icon {
+  width: 26px; height: 26px; border-radius: 6px;
+  display: grid; place-items: center;
+  background: var(--surface);
+  border: 1px solid var(--line-2);
+  color: var(--accent);
+  flex: none;
+}
+.quick__icon svg { width: 14px; height: 14px; }
+.quick__text { min-width: 0; }
+.quick__name { font-size: var(--fs-xs); font-weight: 550; color: var(--text); line-height: 1.35; }
+.quick__sub { font-size: var(--fs-2xs); color: var(--text-4); line-height: 1.35; margin-top: 1px; }
+
+/* 最近任务 */
+.tasklist { display: flex; flex-direction: column; }
+.taskrow {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto auto;
+  gap: var(--s3); align-items: center;
+  height: 34px; padding: 0 var(--s3);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+.taskrow:last-child { border-bottom: 0; }
+.taskrow:hover { background: var(--surface-2); }
+.taskrow__name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.taskrow__meta { font-family: var(--mono); font-size: var(--fs-2xs); color: var(--text-4); }
+.taskrow__dur { font-family: var(--mono); font-size: var(--fs-2xs); color: var(--text-3); min-width: 34px; text-align: right; }
+
+/* 就绪检查清单 */
+.checklist { display: flex; flex-direction: column; }
+.checkitem {
+  display: flex; align-items: center; gap: var(--s2);
+  padding: 8px var(--s3);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+.checkitem:last-child { border-bottom: 0; }
+.checkitem__icon { width: 14px; height: 14px; flex: none; }
+.checkitem__name { flex: 1; min-width: 0; color: var(--text-2); }
+.checkitem__val { font-family: var(--mono); font-size: var(--fs-2xs); color: var(--text-3); }
+
+/* 传输速率走势：纯柱状 sparkline，无坐标轴。空态时柱子压到最低，
+   有数据时按实际速率撑高 —— 它替代"面板被拉高后的大片空白"。 */
+.spark {
+  display: flex; align-items: flex-end; gap: 3px;
+  height: 34px;
+  padding-bottom: 1px;
+  border-bottom: 1px solid var(--line);
+}
+.spark > i {
+  flex: 1; min-width: 0;
+  /* 非高亮柱用 --line-3：--line-2 在深色只有 1.37:1，22 根柱等于没画 */
+  background: var(--line-3);
+  border-radius: 1px;
+  transition: background var(--t-fast), height var(--t-base) var(--ease-out);
+}
+.spark > i:last-child { background: var(--accent); }
+/* 空态：只留一条基线 + 一句引导，不画假数据 */
+.spark-empty {
+  display: flex; align-items: center; justify-content: center;
+  height: 34px;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-2xs);
+  color: var(--text-4);
+  letter-spacing: .02em;
+}
+
+/* 状态概览条 */
+.statrow { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s2); }
+.statbox {
+  padding: 10px 11px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.statbox__k {
+  font-size: var(--fs-2xs); font-weight: 600;
+  letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-4);
+}
+.statbox__v {
+  font-family: var(--mono); font-size: var(--fs-lg);
+  color: var(--text); margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 环境读数 */
+.envgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--line-2); border-radius: var(--r-sm); overflow: hidden; }
+.envcell { background: var(--surface); padding: 10px 11px; min-width: 0; }
+.envcell__k { font-size: var(--fs-2xs); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-4); }
+.envcell__v {
+  font-size: var(--fs-xs); color: var(--text); margin-top: 3px;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* ── EDL 刷写页 ─────────────────────────────────────────────────────────── */
+/* 布局：连接条通栏 → 左「分区表（主角）」/ 右「进度 + 设备 + 日志」
+   为什么表格给最大宽度：真实表格有 4 列（分区名/文件名/大小/状态），
+   挤在 2/3 宽度里文件名会被截断到只剩 "boot.i…"，认不出分区。 */
+.edl { display: flex; flex-direction: column; gap: var(--s3); min-height: 0; flex: 1; }
+.edl__grid { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: var(--s3); min-height: 0; flex: 1; }
+.edl__main, .edl__side { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; min-height: 0; }
+
+/* 连接条：通栏一行，装下所有连接参数，绝不换行 */
+.portbar {
+  display: flex; align-items: center; gap: var(--s2);
+  height: 42px; padding: 0 var(--s3);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  flex: none;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.portbar__lbl {
+  font-size: var(--fs-2xs); font-weight: 600;
+  letter-spacing: .07em; text-transform: uppercase;
+  color: var(--text-4); white-space: nowrap; flex: none;
+}
+.portbar .vr { width: 1px; height: 16px; background: var(--line-2); flex: none; }
+.portbar__sep-grow { flex: 1; min-width: var(--s2); }
+
+/* 页签 */
+.tabbar {
+  display: flex; align-items: center; gap: 2px;
+  padding: 0 var(--s3);
+  height: 34px; flex: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.tab {
+  position: relative;
+  height: 34px; padding: 0 11px;
+  display: grid; place-items: center;
+  font-size: var(--fs-sm); font-weight: 550;
+  color: var(--text-3);
+  cursor: pointer;
+  transition: color var(--t-fast);
+}
+.tab:hover { color: var(--text); }
+.tab.is-on { color: var(--text); }
+.tab.is-on::after {
+  content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px;
+  height: 2px; border-radius: 1px 1px 0 0;
+  background: var(--accent);
+}
+
+/* 分区表工具行 */
+.tabletools {
+  display: flex; align-items: center; gap: var(--s3);
+  height: 32px; padding: 0 var(--s3);
+  flex: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.tabletools__count {
+  font-family: var(--mono); font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+.tabletools__count b { color: var(--text); font-weight: 600; }
+
+/* 分区表本体 */
+.parttable { flex: 1; min-height: 0; overflow: auto; position: relative; }
+
+/* 表尾汇总：分区表滚到底后，顶部的"已选 4 / 12 · 合计 2.14 GB"就看不见了。
+   放在滚动区外（表格面板的固定底行），任何滚动位置都在。 */
+.tablefoot {
+  display: flex; align-items: center; gap: var(--s2);
+  flex: none;
+  height: 26px; padding: 0 9px;
+  background: var(--surface-2);
+  border-top: 1px solid var(--line-2);
+  font-family: var(--mono); font-size: var(--fs-2xs);
+  color: var(--text-3);
+}
+
+.parttable .table { table-layout: fixed; }
+.parttable .col-chk  { width: 32px; }
+.parttable .col-name { width: 168px; }
+.parttable .col-file { width: auto; }
+.parttable .col-size { width: 84px; }
+.parttable .col-stat { width: 92px; }
+
+.parttable .table tbody td { height: 28px; }
+.parttable .table tbody tr.is-done td { color: var(--text-3); }
+.parttable .table tbody tr.is-done td .cellname { color: var(--text-2); }
+.parttable .table tbody tr.is-run td { background: var(--accent-soft); }
+.parttable .table tbody tr.is-run td:first-child { box-shadow: inset 2px 0 0 var(--accent); }
+
+/* 表内复选框：缩到 12px。
+   全局 .check__box 是 14px，在 28px 行高的表格里显得比文字还重，
+   整列读起来像一排按钮。 */
+.parttable .check { gap: 0; }
+.parttable .check__box {
+  width: 12px; height: 12px; border-radius: 3px;
+  border-width: 1.4px;
+}
+.parttable .check__box svg { width: 8px; height: 8px; }
+
+/* 行内微进度 */
+.rowprog {
+  position: relative; height: 2px; border-radius: 1px;
+  background: var(--track); overflow: hidden;
+  margin-top: 3px;
+}
+.rowprog > i { display: block; height: 100%; background: var(--accent); border-radius: 1px; }
+
+.cellfile {
+  font-family: var(--mono); font-size: var(--fs-xs);
+  color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cellname { font-family: var(--mono); font-size: var(--fs-xs); color: var(--text); }
+.cellsize { font-family: var(--mono); font-size: var(--fs-xs); color: var(--text-2); text-align: right; }
+
+/* 路径行 */
+.pathrow {
+  display: flex; align-items: center; gap: var(--s2);
+  padding: 7px var(--s3);
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+  flex: none;
+}
+.pathrow__lbl {
+  font-size: var(--fs-2xs); font-weight: 600;
+  letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-4); width: 52px; flex: none;
+}
+.pathrow .input { flex: 1; min-width: 0; }
+
+/* 主操作条 */
+.actionbar {
+  display: flex; align-items: center; gap: var(--s2);
+  padding: 9px var(--s3);
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+  flex: none;
+  flex-wrap: nowrap;
+}
+.actionbar__spacer { flex: 1; }
+.actionbar__group { display: flex; align-items: center; gap: 6px; }
+
+/* 复选条 */
+.optbar {
+  display: flex; align-items: center; gap: var(--s3);
+  padding: 8px var(--s3);
+  border-top: 1px solid var(--line);
+  background: var(--surface-2);
+  flex: none;
+  flex-wrap: wrap;
+}
+
+/* 空态 */
+.empty {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: var(--s2); padding: 56px var(--s5);
+  text-align: center;
+}
+.empty__icon {
+  width: 40px; height: 40px; border-radius: var(--r-sm);
+  display: grid; place-items: center;
+  background: var(--surface-2); border: 1px solid var(--line);
+  color: var(--text-4);
+  margin-bottom: var(--s1);
+}
+.empty__icon svg { width: 18px; height: 18px; }
+.empty__title { font-size: var(--fs-sm); font-weight: 550; color: var(--text-2); }
+.empty__desc { font-size: var(--fs-xs); color: var(--text-4); line-height: 1.6; max-width: 290px; }
+
+/* 操作行 */
+.oprow { display: flex; align-items: center; gap: var(--s2); }
+.oprow .input { flex: 1; min-width: 0; }
+.opstack { display: flex; flex-direction: column; gap: var(--s2); }
+
+/* 进度读数 */
+.progread { display: flex; flex-direction: column; gap: 10px; }
+.progrow { display: grid; grid-template-columns: 66px minmax(0, 1fr) 52px; gap: var(--s2); align-items: center; }
+.progrow__k { font-size: var(--fs-2xs); font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-4); }
+.progrow__v { font-family: var(--mono); font-size: var(--fs-xs); color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
+
+/* 设备信息 */
+.infoGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--s4); }
+.infoGrid .kv { padding: 5px 0; border-bottom: 1px solid var(--line); }
+.infoGrid .kv:nth-last-child(-n+2) { border-bottom: 0; }
+
+/* 状态横幅 */
+.statebanner {
+  display: flex; align-items: center; gap: var(--s2);
+  padding: 7px 10px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+/* ── Root 页 ────────────────────────────────────────────────────────────── */
+.root { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: var(--s3); align-items: stretch; }
+.root .edl__main, .root .edl__side { min-height: 0; }
+/* 🔴 撑高的是「运行日志」，不是「执行」：edl__main 的第 3 个子元素是「执行」卡，
+   之前写成 nth-child(3) 把 5 步清单撑到 440px 高，中间空出一大片，
+   真正的日志却只剩 70px。用 :last-child 表达意图，别再数序号。 */
+.root .edl__main > .panel:last-child { flex: 1; min-height: 0; }
+.root .edl__side > .panel:last-child { flex: 1; min-height: 0; }
+
+/* 风险条：左侧色条 + 淡底，不用整块警告色 */
+.notice {
+  display: flex; gap: var(--s3);
+  padding: 10px 12px 10px 14px;
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--warn);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  line-height: 1.65;
+}
+.notice svg { width: 14px; height: 14px; color: var(--warn); flex: none; margin-top: 1px; }
+.notice b { color: var(--text); font-weight: 600; }
+.notice--danger { border-left-color: var(--danger); }
+.notice--danger svg { color: var(--danger); }
+
+/* 参数网格 */
+.paramgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s3); }
+.field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.field__label {
+  font-size: var(--fs-2xs); font-weight: 600;
+  letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-4);
+}
+.field__hint { font-size: var(--fs-2xs); color: var(--text-4); line-height: 1.5; }
+
+/* 表单里的分段控件会被 .field 的 flex 列拉满宽：项要跟着等分，
+   否则选中胶囊只有文字那么宽，右边留一大截空槽（Root 页槽位实测）。 */
+.field .segmented { display: flex; }
+.field .segmented__item { flex: 1; }
+
+/* 执行步骤 */
+.steps { display: flex; flex-direction: column; }
+.step {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  gap: var(--s3); align-items: center;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+.step:last-child { border-bottom: 0; }
+.step__num {
+  width: 20px; height: 20px; border-radius: 50%;
+  display: grid; place-items: center;
+  font-family: var(--mono); font-size: var(--fs-2xs); font-weight: 600;
+  border: 1px solid var(--line-2);
+  color: var(--text-4);
+  flex: none;
+}
+.step__num svg { width: 10px; height: 10px; }
+.step__label { color: var(--text-3); }
+.step__meta { font-family: var(--mono); font-size: var(--fs-2xs); color: var(--text-4); }
+
+.step.is-done .step__num { background: var(--ok); border-color: var(--ok); color: #04140C; }
+.step.is-done .step__label { color: var(--text); }
+.step.is-run .step__num { border-color: var(--accent); color: var(--accent); }
+.step.is-run .step__num::after {
+  content: ""; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1.3s ease-in-out infinite;
+}
+.step.is-run .step__label { color: var(--text); font-weight: 550; }
+@keyframes pulse { 0%,100% { opacity: .3; transform: scale(.75); } 50% { opacity: 1; transform: scale(1); } }
+
+/* 步骤总进度：5 步清单下面那根细条，和上面的圆点序号对得上 */
+.stepbar {
+  height: 3px; border-radius: 2px;
+  margin-top: 12px;
+  background: var(--track);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  overflow: hidden;
+}
+.stepbar__fill {
+  height: 100%; border-radius: 2px;
+  background: var(--accent);
+  transition: width var(--t-base) var(--ease-out);
+}
+
+/* 资源清单 */
+.reslist { display: flex; flex-direction: column; }
+.resrow {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr) auto;
+  gap: var(--s2); align-items: center;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+.resrow:last-child { border-bottom: 0; }
+.resrow__name { color: var(--text-2); }
+.resrow__val { font-family: var(--mono); font-size: var(--fs-2xs); color: var(--text-4); }
+
+/* ── 设置页 ─────────────────────────────────────────────────────────────── */
+.settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s3); align-items: stretch; }
+.settings__col { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; min-height: 0; }
+.settings__col:last-child > .panel:last-child { flex: 1; min-height: 0; }
+/* 🔴 左栏是"内容定高"的：外观卡 + 玻璃材质卡。玻璃材质卡里 140px 预览 + 4 张预设 + 3 条滑条
+   加起来会顶破 766px 可视高（实测溢出 19px，整页出现滚动条、底部内边距被吃掉）。
+   把预览压到 124px（仍是 MEMORY-ui 要求的 3:2 区间）、三条滑条间距 6→4，正好让出 19px。 */
+.settings__col:first-child > .panel:last-child { overflow: hidden; }
+
+/* 设置行 */
+.srow {
+  display: grid; grid-template-columns: 104px minmax(0, 1fr);
+  gap: var(--s3); align-items: center;
+  min-height: 36px;
+  padding: 5px 0;
+}
+.srow + .srow { border-top: 1px solid var(--line); }
+.srow__label { font-size: var(--fs-sm); color: var(--text-2); white-space: nowrap; }
+.srow__ctrl { min-width: 0; display: flex; align-items: center; gap: var(--s2); }
+.srow__ctrl .input, .srow__ctrl .select { flex: 1; min-width: 0; }
+.srow__hint {
+  grid-column: 2; font-size: var(--fs-2xs); color: var(--text-4);
+  line-height: 1.55; margin-top: -3px;
+}
+
+/* 滑条：固定 2 列，轨道不通栏 */
+.slider { display: grid; grid-template-columns: minmax(0, 1fr) 56px; gap: var(--s3); align-items: center; flex: 1; }
+/* 🔴 滑块相对「轨道」定位（.slider__rail 是定位祖先），百分比才对得上：
+   轨道左右各内缩 6px（滑块半径），thumb 的 left 百分比 × 轨道宽度 + 6px 起点，
+   0% / 100% 时圆心正好落在轨道两端。之前滑块相对轨道槽定位，
+   100% 时整个滑出轨道右端 6px、0% 时压在数值上（浅色设置页实测）。 */
+.slider__track { position: relative; height: 18px; display: flex; align-items: center; }
+.slider__rail {
+  position: absolute; left: 6px; right: 6px; height: 3px;
+  border-radius: 2px; background: var(--track);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.slider__fill {
+  position: absolute; left: 0; top: 0; bottom: 0;
+  width: calc(var(--p, 0) * 1%);
+  background: var(--accent); border-radius: 2px;
+}
+.slider__thumb {
+  position: absolute; top: 50%;
+  left: calc(var(--p, 0) * 1%);
+  width: 12px; height: 12px; border-radius: 50%;
+  background: var(--surface);
+  border: 1.5px solid var(--accent);
+  transform: translate(-50%, -50%);
+  box-shadow: var(--shadow-sm);
+  transition: box-shadow var(--t-fast), border-color var(--t-fast);
+}
+/* 🔴 深色下滑块必须用 --surface-2（比 --raised 亮）：
+   用 --raised 时滑块压在蓝色填充上比填充还暗，看着像被挖了个洞而不是把手。 */
+html[data-theme="dark"] .slider__thumb { background: var(--surface-2); }
+.slider__thumb::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
+.slider:hover .slider__thumb { border-color: var(--accent-hi); box-shadow: 0 0 0 3px var(--accent-soft); }
+.slider__val {
+  font-family: var(--mono); font-size: var(--fs-xs);
+  color: var(--text); text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 玻璃预览：真 3:2，低饱和底图。高度 124 = 内容区能放下的最大值（见上方 settings__col 注释） */
+.gpreview {
+  height: 124px; border-radius: var(--r-sm);
+  position: relative; overflow: hidden;
+  background:
+    radial-gradient(circle at 22% 36%, rgba(190, 112, 104, .70) 0 44px, transparent 46px),
+    radial-gradient(circle at 52% 68%, rgba(100, 150, 112, .62) 0 40px, transparent 42px),
+    radial-gradient(circle at 78% 30%, rgba(88, 128, 190, .72) 0 48px, transparent 50px),
+    linear-gradient(140deg, #1E2531, #12171E 62%, #262E3A);
+  border: 1px solid var(--line);
+  display: grid; place-items: center;
+}
+.gpreview__chip {
+  width: 160px; height: 84px; border-radius: 14px;
+  background: rgba(255, 255, 255, .13);
+  backdrop-filter: blur(18px) saturate(1.7);
+  -webkit-backdrop-filter: blur(18px) saturate(1.7);
+  border: 1px solid rgba(255, 255, 255, .24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 8px 24px rgba(0, 0, 0, .38);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; color: rgba(255, 255, 255, .94);
+}
+.gpreview__chip strong { font-size: var(--fs-xs); font-weight: 600; }
+.gpreview__chip span { font-size: var(--fs-2xs); color: rgba(255, 255, 255, .66); }
+
+.presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.preset {
+  padding: 7px 5px; border-radius: var(--r-xs);
+  border: 1px solid var(--line); background: var(--surface-2);
+  text-align: center; cursor: pointer;
+  transition: border-color var(--t-fast), background var(--t-fast);
+}
+.preset:hover { border-color: var(--line-2); }
+.preset.is-on { border-color: var(--accent-line); background: var(--accent-soft); }
+.preset__name { font-size: var(--fs-2xs); font-weight: 600; color: var(--text); }
+/* 🔴 9px 在 100% 缩放下会掉到亚像素渲染、灰阶发虚；统一到 10px 这一档，
+   靠字色分主次而不是靠字号再往下压（10px 是这套字阶的下限）。 */
+.preset__desc { font-size: var(--fs-2xs); color: var(--text-4); margin-top: 1px; }
+/* 选中卡的副标题要跟着提一档：未选卡的 desc 是 text-4，
+   选中卡若不抬色，会出现"选中的那张反而更看不清"的反直觉现象。 */
+.preset.is-on .preset__desc { color: var(--text-3); }
+
+/* 开关列表 */
+.togglerow {
+  display: flex; align-items: center; gap: var(--s3);
+  min-height: 44px; padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+}
+.togglerow:last-child { border-bottom: 0; }
+.togglerow__text { flex: 1; min-width: 0; }
+.togglerow__title { font-size: var(--fs-sm); color: var(--text); }
+.togglerow__sub { font-size: var(--fs-2xs); color: var(--text-4); margin-top: 1px; line-height: 1.45; }
+
+/* ── 固件下载页 ─────────────────────────────────────────────────────────── */
+.dl { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: var(--s3); align-items: stretch; }
+.dl > .panel:first-child { min-height: 0; }
+.dl .edl__side > .panel:last-child { flex: 1; min-height: 0; }
+
+.fwrow {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 92px 96px 88px;
+  gap: var(--s3); align-items: center;
+  padding: 10px var(--s3);
+  border-bottom: 1px solid var(--line);
+  transition: background var(--t-fast);
+}
+.fwrow:last-child { border-bottom: 0; }
+.fwrow:hover { background: var(--surface-2); }
+.fwrow__icon {
+  width: 32px; height: 32px; border-radius: var(--r-xs);
+  display: grid; place-items: center;
+  background: var(--surface-2); border: 1px solid var(--line);
+  color: var(--text-3);
+}
+.fwrow__icon svg { width: 15px; height: 15px; }
+.fwrow__name { font-size: var(--fs-sm); font-weight: 550; color: var(--text); }
+.fwrow__meta { font-size: var(--fs-2xs); color: var(--text-4); margin-top: 1px; font-family: var(--mono); }
+.fwrow__size, .fwrow__date { font-family: var(--mono); font-size: var(--fs-2xs); color: var(--text-3); text-align: right; }
+/* 大小列右对齐、日期列右对齐：两列各自贴到自己的右边缘，
+   中间不再留「列宽 130 内容 34」那种 96px 死区（实测最刺眼的一处）。 */
+
+/* 列表内的分组小标题：把「可下载」和「本地已有」分成两段，
+   否则一行行排下来看不出哪些能点下载、哪些已经下完了。 */
+.fwsec {
+  display: flex; align-items: center; gap: var(--s2);
+  padding: 9px var(--s3) 7px;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--line);
+}
+.fwrow.is-local .fwrow__icon { color: var(--ok); }
+
+/* 列表尾部空态：把 flex:1 撑出来的空白变成一句"到此为止"的说明，
+   否则一个 5 行的列表被拉到 800px 高，底下 300px 没有任何解释。 */
+.fwempty {
+  flex: 1;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 5px; padding: 20px;
+  text-align: center;
+  min-height: 90px;
+}
+.fwempty__icon {
+  width: 30px; height: 30px; border-radius: var(--r-xs);
+  display: grid; place-items: center;
+  background: var(--surface-2); border: 1px solid var(--line);
+  color: var(--text-4);
+}
+.fwempty__icon svg { width: 14px; height: 14px; }
+.fwempty__title { font-size: var(--fs-xs); color: var(--text-3); }
+.fwempty__desc { font-size: var(--fs-2xs); color: var(--text-4); line-height: 1.6; max-width: 320px; }
+
+/* ── 关于页 ─────────────────────────────────────────────────────────────── */
+.about { display: flex; flex-direction: column; gap: var(--s3); min-height: 100%; }
+.about__grid {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--s3); align-items: stretch; flex: 1; min-height: 0;
+}
+.about__grid > .stack { min-height: 0; }
+.about__feat { display: flex; flex-direction: column; }
+
+/* 关于页头卡：56px 品牌块里的字形要跟着放大，
+   沿用 .brand__mark 的 13px 会在方块里缩成一个小点。 */
+.about__mark svg { width: 26px; height: 26px; }
+.about__name { font-size: 22px; font-weight: 650; letter-spacing: -.015em; line-height: 1.2; }
+.about__tag { font-size: var(--fs-sm); color: var(--text-3); margin-top: 3px; }
+.feat {
+  display: grid; grid-template-columns: 52px minmax(0, 1fr);
+  gap: var(--s3); align-items: baseline;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--fs-sm);
+}
+.feat:last-child { border-bottom: 0; }
+.feat__k {
+  font-size: var(--fs-2xs); font-weight: 600;
+  letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-4);
+}
+.feat__v { color: var(--text-2); line-height: 1.6; }
+
+/* ── 通用页面网格 ───────────────────────────────────────────────────────── */
+.cols2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s3); align-items: start; }
+.cols3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s3); align-items: start; }

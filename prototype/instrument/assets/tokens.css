@@ -1,0 +1,251 @@
+/* ============================================================================
+   KunClient · Instrument —— 设计令牌与基础层
+   ----------------------------------------------------------------------------
+   设计命题
+   ---------
+   前两版把手机桌面（壁纸 + 图标网格 + Dock + 灵动岛）搬到了桌面刷机工具上。
+   问题不是"不够花哨"，而是架构错位：刷机工具要的是高密度、强对比、
+   可扫读的读数；壁纸和毛玻璃在物理上就是在和正文抢对比度。
+
+   这一版回到工具本身：
+     · 没有壁纸，没有模糊，没有悬浮岛。表面就是表面。
+     · 结构由分层的中性色 + 1px 细线建立，不靠阴影和光效。
+     · 唯一强调色只做三件事：当前项、主操作、进度。其余全是中性灰。
+     · 所有技术读数用等宽 + tabular-nums，对齐成列，能一眼扫。
+
+   令牌分层（2026-11-01 精修后）
+   ---------------------------
+   --bg / --rail / --surface / --surface-2 / --surface-3   五级表面，靠色阶差分层
+   --control  输入框、下拉、开关的底（浅色下是纯白，深色下比面板亮一档）
+   --track    进度条 / 滑条 / 分段控件的"凹槽"底（浅色下必须比面板深，否则轨道看不见）
+   --raised   分段控件选中胶囊（深色下必须比凹槽亮，否则选中态像被按进去）
+   四条文字阶梯 text / text-2 / text-3 / text-4 的最暗一级也必须 ≥4:1，
+   因为 10px 大写小标签用的就是 text-4 —— 之前它只有 2:1，浅色下整行发虚。
+   ========================================================================== */
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+img, svg { display: block; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+input, select, textarea { font: inherit; color: inherit; }
+ul, ol { list-style: none; }
+table { border-collapse: collapse; width: 100%; }
+
+/* ── 1. 令牌 ────────────────────────────────────────────────────────────── */
+:root {
+  --r-xs: 5px; --r-sm: 7px; --r-md: 10px; --r-lg: 14px;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px;
+  --s6: 24px; --s7: 28px; --s8: 32px; --s10: 40px;
+
+  --fs-2xs: 10px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px;
+  --fs-lg: 15px;
+  --fs-xl: 19px;
+  --fs-2xl: 24px;
+
+  --sans: "Inter", "Segoe UI Variable Text", "Segoe UI",
+          "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Mono", "Cascadia Code", Consolas,
+          "SF Mono", "Courier New", monospace;
+
+  --ease: cubic-bezier(.32, .72, 0, 1);
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  --t-fast: 110ms;
+  --t-base: 180ms;
+
+  --titlebar-h: 46px;
+  --rail-w: 228px;
+  --status-h: 30px;
+
+  /* 键值对（.kv）的标签列宽：并排两列读数（.infoGrid）需要固定列宽才成列，
+     单列 .kv 仍走 auto，短标签不会留出无意义的空隙。 */
+  --kv-k: 52px;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg:        #0A0C10;
+  --rail:      #0C0E13;
+  --surface:   #111419;
+  --surface-2: #161A21;
+  --surface-3: #1C212A;
+  --raised:    #333B47;
+  --control:   #1A1F27;
+  --track:     #262C36;
+
+  --line:      rgba(255, 255, 255, .068);
+  --line-2:    rgba(255, 255, 255, .115);
+  --line-3:    rgba(255, 255, 255, .18);
+  --line-panel: rgba(255, 255, 255, .10);
+
+  /* 四级灰的对比度间距（在 --surface 上实测）：
+     text 15.7 / text-2 10.5 / text-3 7.1 / text-4 5.7
+     🔴 前两版把 text-4 一路抬到和 text-3 只差 1.08:1，三级灰塌成两级；
+     这里刻意把四级拉开到 1.4~1.5 倍一档，才看得出"正文 / 次要 / 注脚 / 极弱"。
+     最暗一级在 bg/rail/surface/surface-2/surface-3 五个承载面上都 ≥4.5:1。 */
+  --text:      #E9EDF3;
+  --text-2:    #BAC4D0;
+  --text-3:    #96A2B0;
+  --text-4:    #84909E;
+
+  --accent:      #5B9DFF;
+  --accent-hi:   #7AB0FF;
+  --accent-dim:  #3B7BE0;
+  --accent-soft: rgba(91, 157, 255, .13);
+  --accent-line: rgba(91, 157, 255, .38);
+  --on-accent:   #08111F;
+
+  --ok:        #45C68A;
+  --ok-soft:   rgba(69, 198, 138, .13);
+  --warn:      #E7A93B;
+  --warn-soft: rgba(231, 169, 59, .13);
+  --danger:    #F0616D;
+  --danger-soft: rgba(240, 97, 109, .13);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, .40);
+  --shadow-md: 0 8px 24px -8px rgba(0, 0, 0, .60);
+  --shadow-pop: 0 16px 48px -12px rgba(0, 0, 0, .72);
+  --scrim: rgba(4, 6, 9, .62);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+  --bg:        #F4F6F9;
+  --rail:      #EDF0F4;
+  --surface:   #FFFFFF;
+  --surface-2: #F5F8FB;
+  --surface-3: #EDF2F8;
+  --raised:    #FFFFFF;
+  --control:   #FFFFFF;
+  --track:     #E7ECF3;
+
+  --line:      rgba(15, 23, 36, .105);
+  --line-2:    rgba(15, 23, 36, .16);
+  --line-3:    rgba(15, 23, 36, .26);
+  /* 面板描边单独一档：这套设计"结构由 1px 细线建立"，
+     而卡片边界若和普通分隔线同色，浅色下只有 1.19:1，整页看着像没画框。 */
+  --line-panel: rgba(15, 23, 36, .15);
+
+  /* 四级灰：白底上 18.2 / 9.9 / 7.1 / 5.2，每级约 1.4 倍一档。
+     最暗一级在**所有会承载文字的表面**（bg / rail / surface / surface-2 / surface-3）
+     上都 ≥4.5:1 —— surface-3 是按钮与快捷卡的 hover 底色，也算承载面。 */
+  --text:      #0F1620;
+  --text-2:    #3A4450;
+  --text-3:    #4E5968;
+  --text-4:    #636E7C;
+
+  --accent:      #2563EB;
+  --accent-hi:   #1D4ED8;
+  --accent-dim:  #1E4FBF;
+  --accent-soft: rgba(37, 99, 235, .085);
+  --accent-line: rgba(37, 99, 235, .30);
+  --on-accent:   #FFFFFF;
+
+  --ok:        #127A4B;
+  --ok-soft:   rgba(18, 122, 75, .10);
+  --warn:      #9C5D08;
+  --warn-soft: rgba(156, 93, 8, .10);
+  --danger:    #C6323F;
+  --danger-soft: rgba(198, 50, 63, .09);
+
+  --shadow-sm: 0 1px 2px rgba(15, 23, 36, .07);
+  --shadow-md: 0 8px 24px -8px rgba(15, 23, 36, .16);
+  --shadow-pop: 0 16px 48px -12px rgba(15, 23, 36, .22);
+  --scrim: rgba(15, 23, 36, .30);
+}
+
+body {
+  font-family: var(--sans);
+  font-size: var(--fs-md);
+  line-height: 1.5;
+  color: var(--text);
+  background: #05070A;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
+}
+html[data-theme="light"] body { background: #DDE3EB; }
+
+.desk { position: fixed; inset: 0; display: grid; place-items: center; }
+
+.app {
+  position: relative;
+  width: 1440px; height: 900px;
+  display: grid;
+  grid-template-rows: var(--titlebar-h) minmax(0, 1fr) var(--status-h);
+  background: var(--bg);
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, .06),
+    0 40px 90px -30px rgba(0, 0, 0, .85);
+}
+html[data-theme="light"] .app {
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 36, .10),
+    0 40px 90px -30px rgba(15, 23, 36, .40);
+}
+
+/* ── 工具类 ─────────────────────────────────────────────────────────────── */
+.mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.num { font-variant-numeric: tabular-nums; }
+.t2 { color: var(--text-2); }
+.t3 { color: var(--text-3); }
+.t4 { color: var(--text-4); }
+.c-ok { color: var(--ok); }
+.c-warn { color: var(--warn); }
+.c-danger { color: var(--danger); }
+.c-accent { color: var(--accent); }
+.row { display: flex; align-items: center; }
+.grow { flex: 1; min-width: 0; }
+.nowrap { white-space: nowrap; }
+.ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.eyebrow {
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--text-4);
+  font-family: var(--sans);
+}
+
+/* 竖排容器：卡片列的标准容器。等高布局依赖它（flex 子项才能撑高）。 */
+.stack {
+  display: flex; flex-direction: column;
+  gap: var(--s3);
+  min-width: 0; min-height: 0;
+}
+
+/* ── 全局细节 ───────────────────────────────────────────────────────────── */
+
+/* 选中文字：默认的蓝色系统选区在这套中性灰里太跳，统一走强调色淡底 */
+::selection { background: var(--accent-soft); color: var(--text); }
+
+/* 滚动条：各滚动容器之前各写各的（8/10px 混用、log 区还是系统默认），
+   这里给一条统一基线；下面更具体的容器规则仍然覆盖它。 */
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background: var(--line-2); border-radius: 5px;
+  border: 3px solid transparent; background-clip: content-box;
+}
+*::-webkit-scrollbar-thumb:hover { background: var(--line-3); background-clip: content-box; }
+*::-webkit-scrollbar-corner { background: transparent; }
+
+/* 减少动态偏好：只留状态变化，不留位移动画 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: .01ms !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+body.is-static *, body.is-static *::before, body.is-static *::after {
+  transition: none !important;
+  animation: none !important;
+}

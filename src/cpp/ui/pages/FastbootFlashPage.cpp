@@ -271,11 +271,17 @@ void FastbootFlashPage::buildUi()
     m_filterEdit = new QLineEdit(this);
     m_filterEdit->setPlaceholderText(QStringLiteral("搜索分区"));
     m_filterEdit->setClearButtonEnabled(true);
-    m_filterEdit->setFixedWidth(180);
+    // 🔴 2026-11-01：原来写死 180px 且前面只有一个 addStretch()，
+    //    在 1280 宽窗口里「ADB 模式 + 搜索框」被推到最右，中间空出 ~600px，
+    //    读起来像两个控件迷路了。改成给搜索框一个**上限宽度**并让它吃掉
+    //    剩余空间的一半：`addStretch(2)` + 搜索框 stretch(3) + `addStretch(2)`，
+    //    空白被摊到两侧而不是全挤在中间。
+    m_filterEdit->setMinimumWidth(160);
+    m_filterEdit->setMaximumWidth(320);
     connect(m_filterEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
         applyFilter(text.trimmed());
     });
-    actionRow->addWidget(m_filterEdit);
+    actionRow->addWidget(m_filterEdit, 1);
     actionCard->addLayout(actionRow);
 
     // ── 分区管理表 ──────────────────────────────────────────────────────
@@ -286,6 +292,11 @@ void FastbootFlashPage::buildUi()
                                          QStringLiteral("类型"),
                                          QStringLiteral("大小"),
                                          QStringLiteral("镜像文件") });
+    // 🔴 2026-11-02：勾选列的表头「选」字走默认左对齐，而单元格里是一个居中的
+    //    复选框 —— 表头字比复选框图形左偏 17px，一列勾选框看着是歪的。
+    //    表头居中，与复选框对齐。
+    m_table->horizontalHeaderItem(kColCheck)
+        ->setTextAlignment(Qt::AlignCenter);
     m_table->verticalHeader()->setVisible(false);
     m_table->horizontalHeader()->setSectionResizeMode(kColCheck, QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSectionResizeMode(kColName, QHeaderView::ResizeToContents);
@@ -1100,10 +1111,14 @@ void FastbootFlashPage::disableVbmeta()
                        "镜像取自「固件目录」（根目录或 images/ 下的同名文件），"
                        "只刷存在的镜像，缺哪个跳过哪个。"),
         options, 0);
-    if (choice < 0 || choice > 2) return;
+    // 🔴 custom() 返回「按钮下标 + 1」，关闭返回 0（见 ThemedMessageBox 的 done(i+1)）。
+    //    这里以前按 0 起判断：点第一个选项返回 1 会被当成「第二个选项」，
+    //    而**关闭对话框返回 0** 反而通过了 `choice > 2` 的检查、被当成「选项一」——
+    //    等于「关掉窗口却执行了操作」。改成一幅一律认 1/2/3。
+    if (choice < 1 || choice > 3) return;
 
-    const QString flags = choice == 0 ? QStringLiteral("--disable-verity --disable-verification")
-                          : choice == 1 ? QStringLiteral("--disable-verity")
+    const QString flags = choice == 1 ? QStringLiteral("--disable-verity --disable-verification")
+                          : choice == 2 ? QStringLiteral("--disable-verity")
                                         : QStringLiteral("--disable-verification");
 
     const QString romDir = m_romDirEdit->text().trimmed();
