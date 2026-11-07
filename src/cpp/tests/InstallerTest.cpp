@@ -789,11 +789,12 @@ void testAppendAndLocatePayload()
           "a corrupted footer is rejected");
 
     // footer 里的 offset 被改（自相矛盾）。
-    //  用「取尾部第 16 个字节」而不是 `size() - kFooterSize + 8`：后者在编译器
-    //  眼里是先减后加，可能推出小于 0 的下标（-Wstringop-overflow 会警告）。
+    //  下标显式夹到一个非负值：GCC 对 `size() - 常量` 的符号推断会误报
+    //  -Wstringop-overflow（它认为可能下溢），夹具数据非空时这个值恒 > 0。
     broken = image;
-    const std::size_t footerOffsetField = broken.size() - 16;
-    broken[footerOffsetField] = 0x7F;
+    const std::size_t footerOffsetField =
+        broken.size() > 16 ? broken.size() - 16 : std::size_t{ 0 };
+    if (footerOffsetField < broken.size()) broken[footerOffsetField] = 0x7F;
     check(!kc::installer::locatePayload(broken.data(), broken.size(), &offset, &length, &error),
           "an inconsistent footer offset is rejected");
 
