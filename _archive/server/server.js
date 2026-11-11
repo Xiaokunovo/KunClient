@@ -1,4 +1,4 @@
-﻿const express = require('express');
+const express = require('express');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
@@ -10,6 +10,9 @@ const net = require('net');
 const https = require('https');
 const nodemailer = require('nodemailer');
 const cfg = require('./config');
+// 订阅系统内核（2026-11）：建表/裁决/用户端+管理端路由/支付页都在这里，server.js 只做接线。
+// 依赖用注入而不是 require('./server')，避免循环依赖；见文件底部 subModule()。
+const subscription = require('./subscription');
 
 const app = express();
 // ====== 软配置（config.json > 环境变量 > 默认值），不要在这里写死 ======
@@ -629,6 +632,17 @@ const SIG_REQUIRED_PATHS = [
   '/api/v2/usage/log',
   '/api/v2/feedback',
   '/api/v2/client/logs',
+  // 订阅用户端（2026-11）：除公开的 /subscription/plans 外，其余都要 v2 签名。
+  // 管理端 /api/v2/admin/subscription/* 不加 —— 控制台走 v1 重写（req.v1Rewritten 放行），
+  // 浏览器页面也没有签名握手能力。
+  '/api/v2/subscription/me',
+  '/api/v2/subscription/orders',
+  '/api/v2/subscription/redeem',
+  '/api/v2/subscription/trial',
+];
+// 带路径参数的受保护端点（SIG_REQUIRED_PATHS 是精确匹配，装不下 /orders/:id）。
+const SIG_REQUIRED_PREFIXES = [
+  '/api/v2/subscription/orders/',
 ];
 
 function sigGuard(req, res, next) {
@@ -640,7 +654,8 @@ function sigGuard(req, res, next) {
   req.v2LoggedIn = !!userPayloadOf(req);
   // 不在受保护表里的路径**不拦**，但仍尝试验一次签名：验过就打 req.v2Signed，
   // 让「更新接口」这类不能硬拦的端点能识别出可信客户端（渐进增强，见下方下载票据）。
-  const need = SIG_REQUIRED_PATHS.includes(req.path);
+  const need = SIG_REQUIRED_PATHS.includes(req.path)
+    || SIG_REQUIRED_PREFIXES.some((p) => req.path.startsWith(p));
   const sid = String(req.headers['x-sig-sid'] || '');
   const ts = String(req.headers['x-sig-ts'] || '');
   const nonce = String(req.headers['x-sig-nonce'] || '');
@@ -2977,48 +2992,42 @@ function isVipRequired() { return isPaidMode() && getSetting('vip_required', '0'
 
 /**
  * 计算授权信息。licensed = 是否允许使用工具功能。
- * - 非付费模式：所有人 licensed = true
- * - 付费模式 + vip_required：需要会员未过期，或账号下存在有效（active/未过期）卡密
- * - 付费模式 + 非 vip_required：登录即可用（仅作提示）
+ *
+ * 2026-11 订阅制：真正的裁决逻辑在 subscription.js 的 entitlementOf（订阅/试用/作者/
+ * 紧急回滚开关/tool_expire），这里只做委托 —— 登录响应、/profile、/subscription/me
+ * 共用同一份结果，避免三处各写一套判定导致口径漂移。
  */
-function entitlementOf(user) {
-  const vipExpireAt = user?.vip_expire_at || null;
-  const isVip = isVipActive(vipExpireAt);
-  const vipDaysLeft = daysLeftOf(vipExpireAt);
-  const paidMode = isPaidMode();
-  const vipRequired = isVipRequired();
+let subApi = null;
 
-  let licensed = true;
-  let reason = '';
-  if (vipRequired && user?.id) {
-    const row = rowToObj(db.exec(
-      // ⚠️ 必须写成 datetime(expires_at)：expires_at 存的是 ISO（带 'T'），
-      // 直接和 datetime('now') 做字符串比较时，第 11 个字符 'T'(0x54) > ' '(0x20)
-      // 会让「当天已过期」的卡密恒判定为未过期。datetime() 会把两种格式都归一化。
-      "SELECT * FROM license_keys WHERE user_id = ? AND status = 'active' " +
-      "AND (expires_at IS NULL OR datetime(expires_at) > datetime('now')) LIMIT 1", [user.id]));
-    const hasKey = !!row;
-    licensed = isVip || hasKey;
-    if (!licensed) reason = '需要开通会员或使用卡密激活后才能使用工具';
+/** 懒加载订阅内核：db / 各 helper 在 start() 后才就绪，所以不能在模块顶层立刻 create。 */
+function subModule() {
+  if (!subApi) {
+    subApi = subscription.create({
+      getDb: () => db,
+      saveDb,
+      cfg,
+      getSetting,
+      setSetting,
+      rowToObj,
+      rowsToArr,
+      clientIpOf,
+      makeLimiter,
+      rateLimited,
+      authMiddleware,
+      adminMiddleware,
+      isStaff,
+      isVipActive,
+      isVipForever,
+      daysLeftOf,
+      effectiveVipLevel,
+      VIP_LEVEL_LABEL,
+    });
   }
-  const toolExpire = getSetting('tool_expire', '');
-  // 2026-10-02：tool_expire 是「北京时间 yyyy-mm-dd」——原来拼 'T23:59:59' 后用 new Date()
-  // 解析，落到**服务器本地时区**（UTC 服务器上相当于北京早上 7:59 就到期了，用户少用 8 小时）。
-  // 显式带 +08:00 偏移，任何时区的服务器上都在北京时间当天最后一刻到期。
-  if (toolExpire && new Date(toolExpire + 'T23:59:59+08:00') < new Date()) {
-    licensed = false;
-    reason = '工具授权已到期，请联系管理员续期';
-  }
-  const vipLevel = effectiveVipLevel(user);
-  return {
-    paidMode, vipRequired, licensed, reason, toolExpire,
-    isVip: isVip || vipLevel !== 'normal', vipExpireAt, vipDaysLeft,
-    vipLevel, vipLevelLabel: VIP_LEVEL_LABEL[vipLevel],
-    vipPermanent: isVipForever(vipExpireAt),
-    role: normalizeRole(user?.role),
-    isStaff: isStaff(user?.role),
-    isAdmin: isStaff(user?.role)
-  };
+  return subApi;
+}
+
+function entitlementOf(user) {
+  return subModule().entitlementOf(user);
 }
 
 function getAdminEmail() {
@@ -3406,6 +3415,13 @@ async function start() {
   // 与 internal_stage 正交（那一级管「能不能下载」，这一级管「客户端要不要自更新」）。
   // 关闭后 /api/v2/app/version 不下发下载地址并回 updateEnabled=false。（2026-10-14）
   seedSetting('cloud_update_enabled', '1');
+  // ====== 订阅制（2026-11）======
+  // enforced='0' 是紧急回滚总闸：全站立即放行，客户端仍显示订阅状态。
+  // trial_days / trial_enabled 控制「领取试用」入口；三个键都进 ADMIN_SETTING_KEYS，
+  // 管理端保存时缺键会回空串，所以必须 seed（与 env_* 同一教训）。
+  seedSetting('subscription_enforced', cfg.subscription.enforced === false ? '0' : '1');
+  seedSetting('subscription_trial_days', String(cfg.subscription.trial_days ?? 7));
+  seedSetting('subscription_trial_enabled', cfg.subscription.trial_enabled === false ? '0' : '1');
 
   // Seed admin（软配置：config.json → admin 节；仅首次播种，admin.sync=true 时每次启动强制同步密码）
   const adminUser = String(cfg.admin.username || 'admin').trim() || 'admin';
@@ -3475,6 +3491,21 @@ async function start() {
     });
     if (fixed) console.log(`[迁移] 已把 ${fixed} 个老会员账号的 vip_level 回填为 vip`);
   } catch (e) { console.warn('[迁移] vip_level 回填跳过:', e.message); }
+
+  // ====== 订阅系统初始化（2026-11）：建表 → 套餐种子 → 旧 VIP 迁移 ======
+  // 放在这里（所有既有 ALTER/种子之后、saveDb 之前）：
+  //   · initSchema 需要 users 表已存在（trial_used_at 要 ALTER）；
+  //   · migrateLegacy 需要 isVipActive 可用，且只迁「仍有效、无订阅」的账号。
+  // 失败只告警不退出 —— 订阅坏掉不应连累登录/控制台/下载等既有功能。
+  try {
+    const sub = subModule();
+    sub.initSchema();
+    sub.seedPlans();
+    sub.migrateLegacy();
+    console.log('[订阅] 表结构、套餐种子与旧数据迁移就绪');
+  } catch (e) {
+    console.error('[订阅] 初始化失败（订阅相关接口将不可用）:', e.message);
+  }
 
   // 一次性合规清理（幂等，**已于历史版本执行完毕**）：更早的版本曾把客户端 IP 落库且所有管理员都能看，
   // 当时的处置是「整体移除采集 + 把已存在的值抹掉」。用 app_settings 标记保证只跑一次，
@@ -3738,10 +3769,21 @@ async function start() {
       });
     }
 
-    // 消费卡密：标记 used 留档（一次性），带天数时自动为账号叠加会员时长
+    // 消费卡密：标记 used 留档（一次性）；带天数时改为开通/叠加订阅（source=key）。
+    // 2026-11 订阅制：不再单独 addVipDays —— 两套算法并存会让卡密天数与订阅到期日对不上；
+    // activate() 会回填旧 vip_expire_at，旧调用点照旧可读。
     const grantDays = parseInt(keyRow.days) || 0;
     db.run("UPDATE license_keys SET status = 'used', user_id = ? WHERE id = ?", [user.id, keyRow.id]);
-    if (grantDays > 0) addVipDays(user.id, grantDays);
+    if (grantDays > 0) {
+      subModule().activate(user.id, {
+        days: grantDays,
+        planCode: 'key',
+        source: 'key',
+        sourceId: keyRow.id,
+        note: `卡密 ${keyRow.key_code} 激活 ${grantDays} 天`,
+        eventKind: 'key_activate',
+      });
+    }
     applyKeyEntitlement(user.id, keyRow, grantDays);
     db.run("UPDATE users SET last_login = datetime('now') WHERE id = ?", [user.id]);
     db.run("INSERT INTO login_logs (user_id, username, status, ip_address, login_app) VALUES (?, ?, 'success', ?, ?)",
@@ -4562,6 +4604,9 @@ async function start() {
       // 「刚登录显示永久，进主窗口后变成未开通」，还会把永久会员降级成免费用户限次。
       // 老版本客户端已经发出去了，所以这里补一个驼峰别名，让它们也能拿到正确值。
       user.vipExpireAt = user.vip_expire_at || null;
+      // 订阅制（2026-11）：/profile 每 30s 被客户端轮询，一并下发完整权益，
+      // 与登录响应 / /subscription/me 同源（都是 entitlementOf）。
+      user.entitlement = entitlementOf(user);
     }
     if (!user) return res.status(404).json({ success: false, message: '用户不存在' });
     res.json({ success: true, data: user });
@@ -4954,7 +4999,17 @@ async function start() {
         }
         grantDays = parseInt(keyRow.days) || 0;
         db.run("UPDATE license_keys SET status = 'used', user_id = ? WHERE id = ?", [user.id, keyRow.id]);
-        if (grantDays > 0) addVipDays(user.id, grantDays);
+        if (grantDays > 0) {
+          // 2FA 通过后才真正消费卡密 → 同样走订阅激活（见 key-login 里的说明）。
+          subModule().activate(user.id, {
+            days: grantDays,
+            planCode: 'key',
+            source: 'key',
+            sourceId: keyRow.id,
+            note: `卡密 ${keyRow.key_code} 激活 ${grantDays} 天（2FA 通过后消费）`,
+            eventKind: 'key_activate',
+          });
+        }
         applyKeyEntitlement(user.id, keyRow, grantDays);
       }
 
@@ -5147,6 +5202,8 @@ async function start() {
   // ====== Stats & Logs (Admin) ======
   app.get('/api/v2/stats', authMiddleware, adminMiddleware, (req, res) => {
     const count = (sql) => { const r = db.exec(sql); return r.length ? r[0].values[0][0] : 0; };
+    // 订阅制（2026-11）：控制台概览页直接读这几个字段，不必再单独请求订阅统计。
+    const subStats = subModule().statsSummary();
     res.json({ success: true, data: {
       totalUsers: count("SELECT COUNT(*) FROM users"),
       activeUsers: count("SELECT COUNT(*) FROM users WHERE status = 'active'"),
@@ -5154,7 +5211,13 @@ async function start() {
       activeKeys: count("SELECT COUNT(*) FROM license_keys WHERE status = 'active'"),
       loginsToday: count("SELECT COUNT(*) FROM login_logs WHERE status = 'success' AND login_time > datetime('now', '-24 hours')"),
       failedLogins: count("SELECT COUNT(*) FROM login_logs WHERE status = 'failed' AND login_time > datetime('now', '-24 hours')"),
-      totalUsage: count("SELECT COUNT(*) FROM usage_logs")
+      totalUsage: count("SELECT COUNT(*) FROM usage_logs"),
+      activeSubscriptions: subStats.activeSubscriptions,
+      trialSubscriptions: subStats.trialSubscriptions,
+      subscriptionsExpiring7d: subStats.subscriptionsExpiring7d,
+      subscriptionRevenue30dCents: subStats.subscriptionRevenue30dCents,
+      subscriptionRevenueTotalCents: subStats.subscriptionRevenueTotalCents,
+      pendingSubscriptionOrders: subStats.pendingSubscriptionOrders
     }});
   });
 
@@ -6107,7 +6170,7 @@ async function start() {
   // ⚠️ member_limits 已从名单移除（2026-09-28）：不再按等级限次，
   //    且 getMemberLimits() 已经完全不读它 —— 留在这里只会让控制台
   //    显示一个「看着能配、其实不起作用」的项。
-  const ADMIN_SETTING_KEYS = ['login_mail_notify', 'version', 'download_url', 'build_date', 'changelog', 'force_update', 'min_client_version', 'env_auto_ban_enabled', 'env_ban_high_days', 'env_ban_mid_days', 'env_mid_strike_threshold', 'env_multi_instance_threshold', 'env_breaker_accounts', 'env_ban_ip_hours', 'env_ban_mail_enabled', 'dev_alert_email', 'client_log_retention_days', 'console_bg_color', 'admin_email', 'feedback_notify', 'paid_mode', 'vip_required', 'vip_trial_days', 'vip_price_note', 'site_stage', 'site_download_enabled', 'internal_stage', 'cloud_update_enabled', 'announcement', 'tool_expire', 'member_modules'];
+  const ADMIN_SETTING_KEYS = ['login_mail_notify', 'version', 'download_url', 'build_date', 'changelog', 'force_update', 'min_client_version', 'env_auto_ban_enabled', 'env_ban_high_days', 'env_ban_mid_days', 'env_mid_strike_threshold', 'env_multi_instance_threshold', 'env_breaker_accounts', 'env_ban_ip_hours', 'env_ban_mail_enabled', 'dev_alert_email', 'client_log_retention_days', 'console_bg_color', 'admin_email', 'feedback_notify', 'paid_mode', 'vip_required', 'vip_trial_days', 'vip_price_note', 'subscription_enforced', 'subscription_trial_days', 'subscription_trial_enabled', 'site_stage', 'site_download_enabled', 'internal_stage', 'cloud_update_enabled', 'announcement', 'tool_expire', 'member_modules'];
 
   app.get('/api/v2/admin/settings', authMiddleware, adminMiddleware, (req, res) => {
     const data = {};
@@ -6356,6 +6419,11 @@ async function start() {
     }
     res.json({ success: true, data: items, count: items.length });
   });
+
+  // ====== 订阅系统路由（2026-11）：用户端 / 支付页 / 管理端 ======
+  // 必须在下面的「/api 统一 404」之前注册；支付页 /pay/:token 是页面路由（非 /api），
+  // 公开访问、token 即凭证，不加鉴权也不进签名守卫。
+  subModule().registerRoutes(app);
 
   // v2 未匹配路径统一 404（必须挂所有业务路由之后）。v1 路径已被顶部重写进 v2，同样落到这里。
   app.use('/api', (req, res) => {

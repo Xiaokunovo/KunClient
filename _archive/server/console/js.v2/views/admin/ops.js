@@ -52,9 +52,53 @@ async function loadSettings() {
     if ($('tgDlOpen')) $('tgDlOpen').classList.toggle('on', d.site_download_enabled !== '0');
     if ($('tgInternal')) $('tgInternal').classList.toggle('on', d.internal_stage === '1');
     if ($('tgCloudUpdate')) $('tgCloudUpdate').classList.toggle('on', d.cloud_update_enabled !== '0');
+    /* 订阅（5.8）：缺键同样按关闭处理，避免 undefined 被当成「开」。 */
+    if ($('tgSubEnforced')) $('tgSubEnforced').classList.toggle('on', d.subscription_enforced === '1');
+    if ($('subTrialDays') && document.activeElement !== $('subTrialDays')) {
+      $('subTrialDays').value = num(d.subscription_trial_days, '0');
+    }
   } catch (e) {
     toast(e.message, 'err');
   }
+}
+
+/* ── 订阅运营态（只读）：沙箱开关从订阅统计取，取不到再退回设置键 ─────── */
+async function loadSubOps() {
+  const box = $('subSandbox');
+  if (!box) return;
+  let sandbox = null;
+  let forced = null;
+  try {
+    const j = await api('/admin/subscription/stats');
+    const d = j.data || {};
+    const raw = num(d.sandbox ?? (d.payment && d.payment.sandbox) ?? d.paymentSandbox, null);
+    if (raw !== null) sandbox = raw === true || raw === 1 || raw === '1' || raw === 'true';
+    forced = num(d.subscriptionEnforced ?? d.enforced ?? d.subscription_enforced, null);
+  } catch (e) { /* 订阅统计还没上线时静默退回设置读取，不打扰运营页 */ }
+  if (sandbox === null) {
+    try {
+      const j = await api('/admin/settings');
+      const d = j.data || {};
+      const raw = num(d.payment_sandbox ?? d.subscription_sandbox, null);
+      if (raw !== null) sandbox = raw === true || raw === 1 || raw === '1' || raw === 'true';
+    } catch (e) { /* 忽略 */ }
+  }
+  if (forced !== null && $('tgSubEnforced')) {
+    const on = forced === true || forced === 1 || forced === '1' || forced === 'true';
+    $('tgSubEnforced').classList.toggle('on', on);
+    $('tgSubEnforced').setAttribute('aria-checked', on ? 'true' : 'false');
+  }
+  const sandboxText = sandbox === null ? '未知' : (sandbox ? '沙箱模式' : '生产支付');
+  const sandboxKind = sandbox === null ? '' : (sandbox ? 'warn' : 'ok');
+  const sandboxHint = sandbox === null
+    ? '订阅统计接口尚未提供该字段，暂时无法确认支付通道。'
+    : (sandbox
+      ? '当前支付走沙箱：下单不产生真实扣款，仅供联调。上线前必须在服务端 config 关闭 sandbox。'
+      : '当前支付为生产通道：下单会跳转真实支付地址，请谨慎操作。');
+  box.innerHTML = `<div class="set-row"><div style="flex:1;min-width:0">` +
+      `<div class="t">支付沙箱 <span class="badge ${sandboxKind}" style="margin-left:6px">${esc(sandboxText)}</span></div>` +
+      `<div class="d">${esc(sandboxHint)}</div></div>` +
+      `<span class="badge outline">只读</span></div>`;
 }
 
 
@@ -105,6 +149,18 @@ export default {
       `</div>` +
 
       `<div class="mt-16">${card({
+        title: '订阅开关',
+        desc: '订阅制全站闸门。紧急情况把「强制订阅」关掉即可立即全放行，无需发版。',
+        body:
+          switchRow('强制订阅', '开启后未订阅/已过期账号只能登录与浏览，设备与工具动作全部锁定；关闭 = 紧急回滚，全员放行。', false, 'ops.toggle', 'data-key="subscription_enforced" id="tgSubEnforced"') +
+          `<div class="field mt-12"><label for="subTrialDays">新用户试用天数</label>` +
+            `<div class="row nowrap"><input class="input narrow" id="subTrialDays" type="number" min="0" max="365" value="7">` +
+              `<button class="btn" data-act="ops.saveTrialDays">保存</button></div>` +
+            `<div class="hint">0 = 不自动赠送。试用改为用户自行在订阅页「领取」（每账号一次），这里只控制天数与资格口径。</div></div>` +
+          `<div class="hr"></div><div id="subSandbox"></div>`,
+      })}</div>` +
+
+      `<div class="mt-16">${card({
         title: '公告设置',
         desc: '发布后显示在所有用户控制台概览顶部；清空内容并保存即撤销公告。',
         body:
@@ -114,12 +170,13 @@ export default {
 
     loadStats();
     loadSettings();
+    loadSubOps();
   },
 };
 
 /* ── 动作 ─────────────────────────────────────────────────────────────── */
 registerActions({
-  'ops.reload': () => { loadStats(); loadSettings(); },
+  'ops.reload': () => { loadStats(); loadSettings(); loadSubOps(); },
 
   'ops.toggle': async (b) => {
     const key = b.dataset.key;
@@ -167,5 +224,16 @@ registerActions({
       await saveSetting({ announcement: $('annText').value }, '公告已更新');
     } catch (e) { toast(e.message, 'err'); }
     finally { busy(btn, false, '发布公告'); }
+  },
+
+  'ops.saveTrialDays': async (btn) => {
+    const raw = String($('subTrialDays') ? $('subTrialDays').value : '').trim();
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0 || n > 365) return toast('试用天数需为 0-365 的整数', 'err');
+    busy(btn, true, '保存中…');
+    try {
+      await saveSetting({ subscription_trial_days: String(n) }, n ? '试用天数已设为 ' + n + ' 天' : '已关闭新用户试用');
+    } catch (e) { toast(e.message, 'err'); }
+    finally { busy(btn, false, '保存'); }
   },
 });

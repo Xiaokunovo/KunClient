@@ -1,0 +1,721 @@
+/**
+ * 订阅系统服务端端到端测试（2026-11）
+ *
+ * 跑法：
+ *   cd _archive/server && node tools/test-subscription.js
+ *
+ * 设计：
+ *   · 临时 DB + 随机端口，child_process 启动**真实 server.js**（不是 mock）；
+ *   · 全部走 HTTP，用 fetch 断言接口行为；覆盖文档第 8 节必测项 1-10；
+ *   · 分三个阶段复用同一个 DB 文件，覆盖「重启后迁移 / 到期 / 沙箱关闭」：
+ *       阶段一：套餐 / 试用 / 下单→沙箱支付 / 叠加 / 兑换码 / 人工开通撤销 /
+ *               卡密登录 / 作者豁免 / 限流与签名 / 管理端设置与统计；
+ *       阶段二：停机直接改库 —— 插入旧 VIP 账号 + 把一个订阅改成已过期，重启验证迁移与到期；
+ *       阶段三：PAYMENT_SANDBOX=0 重启，验证支付关闭时下单被拒（PAYMENT_DISABLED）。
+ *   · 结束时清理临时库；任何 FAIL 都以退出码 1 结束。
+ *
+ * 注意：不要复用生产库；脚本只写 os.tmpdir() 下的临时文件。
+ */
+'use strict';
+
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const net = require('net');
+const crypto = require('crypto');
+const initSqlJs = require('sql.js');
+const bcrypt = require('bcryptjs');
+
+const SERVER_DIR = path.resolve(__dirname, '..');
+const DAY_MS = 24 * 60 * 60 * 1000;
+// 测试专用管理员：不要用 config.local.json 里的真实账号/开发者账号。
+// DEVELOPER_USER/PASS 显式传空串 = 关闭开发者播种（见 config.js 的 env 处理）。
+const ADMIN_USER = 'subtest_admin';
+const ADMIN_PASS = 'SubTest#' + crypto.randomBytes(3).toString('hex');
+const JWT_SECRET = crypto.randomBytes(32).toString('hex');
+const SUFFIX = Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let BASE = '';
+let passCount = 0;
+let failCount = 0;
+const failures = [];
+
+function section(title) {
+  console.log('\n\x1b[36m── ' + title + ' ──\x1b[0m');
+}
+function check(name, cond, detail) {
+  if (cond) {
+    passCount++;
+    console.log('  \x1b[32mPASS\x1b[0m ' + name);
+  } else {
+    failCount++;
+    failures.push(name + (detail ? ' :: ' + detail : ''));
+    console.log('  \x1b[31mFAIL\x1b[0m ' + name + (detail ? '  [' + detail + ']' : ''));
+  }
+}
+function eq(name, actual, expected) {
+  const ok = JSON.stringify(actual) === JSON.stringify(expected);
+  check(name, ok, ok ? '' : `expected=${JSON.stringify(expected)} actual=${JSON.stringify(actual)}`);
+}
+function inRange(name, actual, min, max) {
+  check(name, Number.isFinite(actual) && actual >= min && actual <= max, `actual=${actual} range=${min}..${max}`);
+}
+
+// ── HTTP 小工具 ─────────────────────────────────────────────────────────
+async function api(pathname, opts = {}) {
+  const init = { method: opts.method || 'GET', headers: {} };
+  if (opts.token) init.headers.Authorization = 'Bearer ' + opts.token;
+  if (opts.headers) Object.assign(init.headers, opts.headers);
+  if (opts.rawBody !== undefined) {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = opts.rawBody;
+  } else if (opts.body !== undefined) {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(opts.body);
+  }
+  const res = await fetch(BASE + pathname, init);
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* html / 空响应 */ }
+  return { status: res.status, json, text, headers: res.headers };
+}
+async function login(username, password) {
+  const r = await api('/api/login', { method: 'POST', body: { username, password } });
+  if (!r.json || !r.json.success) throw new Error(`登录失败 ${username}: ${r.status} ${r.text.slice(0, 200)}`);
+  return r.json.data.token;
+}
+async function me(token) {
+  const r = await api('/api/subscription/me', { token });
+  if (!r.json || !r.json.success) throw new Error(`/subscription/me 失败: ${r.status} ${r.text.slice(0, 200)}`);
+  return r.json.data;
+}
+async function profile(token) {
+  const r = await api('/api/profile', { token });
+  if (!r.json || !r.json.success) throw new Error(`/profile 失败: ${r.status} ${r.text.slice(0, 200)}`);
+  return r.json.data;
+}
+async function register(username) {
+  const r = await api('/api/register', { method: 'POST', body: { username, password: 'SubTest#12345', agree: true } });
+  if (!r.json || !r.json.success) throw new Error(`注册失败 ${username}: ${r.status} ${r.text.slice(0, 200)}`);
+  return r.json.data.token;
+}
+
+// ── v2 签名（与 server.js sigGuard 同算法）──────────────────────────────
+function sha256hex(s) { return crypto.createHash('sha256').update(s, 'utf8').digest('hex'); }
+async function signedHeaders(method, pathname, token, bodyString) {
+  const h = await api('/api/v2/client/handshake', { method: 'POST', body: {} });
+  if (!h.json || !h.json.success) throw new Error('握手失败: ' + h.status + ' ' + h.text.slice(0, 200));
+  const { sid, secret } = h.json.data;
+  const ts = String(Date.now());
+  const nonce = crypto.randomBytes(12).toString('hex');
+  const body = bodyString || '';
+  const sig = crypto.createHmac('sha256', secret)
+    .update(ts + '\n' + nonce + '\n' + method + '\n' + pathname + '\n' + sha256hex(body))
+    .digest('base64');
+  return {
+    'X-Sig-Sid': sid, 'X-Sig-Ts': ts, 'X-Sig-Nonce': nonce, 'X-Sig': sig,
+    Authorization: 'Bearer ' + token,
+  };
+}
+
+// ── 端口 / 子进程 ───────────────────────────────────────────────────────
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.on('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const p = srv.address().port;
+      srv.close(() => resolve(p));
+    });
+  });
+}
+
+class TestServer {
+  constructor(dbPath, extraEnv = {}) {
+    this.dbPath = dbPath;
+    this.extraEnv = extraEnv;
+    this.child = null;
+    this.lines = [];
+    this.exited = false;
+    this.exitInfo = null;
+  }
+  async start(port) {
+    this.port = port;
+    this.lines = [];
+    const env = Object.assign({}, process.env, {
+      DB_PATH: this.dbPath,
+      PORT: String(port),
+      JWT_SECRET,
+      MAIL_DISABLE: '1',
+      ADMIN_USER,
+      ADMIN_PASS,
+      ADMIN_EMAIL: 'subtest@example.com',
+      DEVELOPER_USER: '',
+      DEVELOPER_PASS: '',
+      PUBLIC_URL: `http://127.0.0.1:${port}`,
+      NODE_ENV: 'development',
+      // 测试隔离：config.local.json 可能配置了生产支付开关（sandbox=false / afdian=true），
+      // 必须用环境变量显式覆盖，否则各阶段开关会被本机私有配置污染。
+      PAYMENT_SANDBOX: '1',
+      PAYMENT_AFDIAN_ENABLED: '0',
+    }, this.extraEnv);
+    this.child = spawn(process.execPath, ['server.js'], {
+      cwd: SERVER_DIR, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+    });
+    const collect = (buf) => {
+      const s = buf.toString('utf8');
+      this.lines.push(s);
+      if (process.env.SUB_TEST_VERBOSE) process.stdout.write('[server] ' + s);
+    };
+    this.child.stdout.on('data', collect);
+    this.child.stderr.on('data', collect);
+    this.exitInfo = new Promise((resolve) => {
+      this.child.on('exit', (code, signal) => {
+        this.exited = true;
+        this.exitCode = code;
+        this.exitSignal = signal;
+        resolve({ code, signal });
+      });
+    });
+    await this.waitReady();
+  }
+  async waitReady() {
+    const deadline = Date.now() + 30000;
+    let lastErr = '';
+    while (Date.now() < deadline) {
+      if (this.exited) throw new Error('server 提前退出: ' + this.output());
+      try {
+        const r = await fetch(`http://127.0.0.1:${this.port}/api/v2/client/handshake`);
+        if (r.ok) return;
+        lastErr = 'HTTP ' + r.status;
+      } catch (e) { lastErr = e.message; }
+      await sleep(200);
+    }
+    throw new Error('server 启动超时: ' + lastErr + '\n' + this.output());
+  }
+  output() { return this.lines.join('').slice(-4000); }
+  async stop() {
+    if (!this.child || this.exited) return;
+    const pid = this.child.pid;
+    try { this.child.kill('SIGTERM'); } catch { /* 已退出 */ }
+    let done = await Promise.race([this.exitInfo.then(() => true), sleep(4000).then(() => false)]);
+    if (!done) {
+      // Windows 上 SIGTERM 不保证生效（且 exitCode 可能为 null、signalCode 有值，
+      // 所以判断必须用 exited 标志，不能只看 exitCode）。taskkill 整棵进程树兜底。
+      if (process.platform === 'win32') {
+        try { require('child_process').spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }); } catch { /* ignore */ }
+      } else {
+        try { process.kill(pid, 'SIGKILL'); } catch { /* ignore */ }
+      }
+      done = await Promise.race([this.exitInfo.then(() => true), sleep(4000).then(() => false)]);
+    }
+    if (!done) throw new Error('server 无法停止 pid=' + pid + '\n' + this.output());
+  }
+}
+
+// ── 直接改库（阶段二：模拟「历史数据 + 已到期订阅」）─────────────────────
+async function prebuildLegacy(dbPath, users) {
+  const SQL = await initSqlJs();
+  const db = new SQL.Database(fs.readFileSync(dbPath));
+  const now = Date.now();
+  const legacyName = 'legacy_' + SUFFIX;
+  const legacyPass = 'Legacy#12345';
+  const future = new Date(now + 45 * DAY_MS).toISOString();
+  db.run(
+    "INSERT INTO users (username, password, role, status, email, vip_expire_at, vip_level, created_at) VALUES (?, ?, 'user', 'active', '', ?, 'vip', datetime('now'))",
+    [legacyName, bcrypt.hashSync(legacyPass, 10), future]
+  );
+  // 把一个普通用户改成「订阅已过期」：status 仍 active、period_end 已过去。
+  const pastEnd = new Date(now - 2 * DAY_MS).toISOString();
+  const pastStart = new Date(now - 32 * DAY_MS).toISOString();
+  db.run(
+    "INSERT INTO subscriptions (user_id, plan_code, status, period_start, period_end, auto_renew, source, source_id, note, created_at, updated_at) VALUES (?, 'monthly', 'active', ?, ?, 0, 'order', NULL, '测试已到期', ?, ?)",
+    [users.expired.userId, pastStart, pastEnd, pastStart, pastEnd]
+  );
+  db.run("UPDATE users SET vip_expire_at = ? WHERE id = ?", [pastEnd, users.expired.userId]);
+  fs.writeFileSync(dbPath, Buffer.from(db.export()));
+  db.close();
+  return { legacyName, legacyPass, future };
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// 阶段一：完整业务流
+// ═══════════════════════════════════════════════════════════════════════
+async function phase1() {
+  const adminToken = await login(ADMIN_USER, ADMIN_PASS);
+  const userA = 'suba_' + SUFFIX;
+  const userB = 'subb_' + SUFFIX;
+  const userC = 'subc_' + SUFFIX;
+  const tokenA = await register(userA);
+  const tokenB = await register(userB);
+  const tokenC = await register(userC);
+  const idA = (await profile(tokenA)).id;
+  const idB = (await profile(tokenB)).id;
+  const idC = (await profile(tokenC)).id;
+  const ctx = { adminToken, userA, userB, userC, tokenA, tokenB, tokenC, idA, idB, idC };
+
+  // ① 套餐列表（公开）
+  section('1) 套餐列表（公开）');
+  let r = await api('/api/subscription/plans');
+  check('plans 无需登录即可访问', r.status === 200 && r.json && r.json.success === true, `status=${r.status}`);
+  const plans = (r.json && r.json.data) || [];
+  const monthly = plans.find((p) => p.code === 'monthly');
+  const yearly = plans.find((p) => p.code === 'yearly');
+  check('包含月度套餐', !!monthly);
+  eq('月度价格 2800 分', monthly && monthly.priceCents, 2800);
+  eq('月度时长 30 天', monthly && monthly.durationDays, 30);
+  check('包含年度套餐', !!yearly);
+  eq('年度价格 12800 分', yearly && yearly.priceCents, 12800);
+  eq('年度时长 365 天', yearly && yearly.durationDays, 365);
+
+  // ② 新用户 /me：未订阅 → 不可用；试用可领
+  section('2) 新用户权益 / 签名守卫');
+  const meA = await me(tokenA);
+  eq('/me 未订阅 licensed=false', meA.licensed, false);
+  check('/me 未订阅 subscription=null', meA.subscription === null, JSON.stringify(meA.subscription));
+  eq('/me 未订阅 trial.eligible=true', meA.trial.eligible, true);
+  eq('/me trial.days=7', meA.trial.days, 7);
+  eq('/me trial.used=false', meA.trial.used, false);
+  check('/me 带中文拒绝原因', typeof meA.reason === 'string' && meA.reason.length > 0, meA.reason);
+  check('/me serverTime 为 ISO', !isNaN(Date.parse(meA.serverTime)), meA.serverTime);
+
+  r = await api('/api/v2/subscription/me', { token: tokenA });
+  eq('v2 /me 无签名 → 401', r.status, 401);
+  eq('v2 /me 无签名错误码 SIG_REQUIRED', r.json && r.json.code, 'SIG_REQUIRED');
+  const sh = await signedHeaders('GET', '/api/v2/subscription/me', tokenA, '');
+  r = await api('/api/v2/subscription/me', { headers: sh });
+  check('v2 /me 带签名 → 200', r.status === 200 && r.json && r.json.success === true, `status=${r.status} body=${r.text.slice(0, 150)}`);
+  check('/profile 也下发 entitlement', (await profile(tokenA)).entitlement && (await profile(tokenA)).entitlement.licensed === false);
+
+  // ③ 作者豁免
+  section('3) 作者豁免');
+  const meAdmin = await me(adminToken);
+  eq('管理员 licensed=true', meAdmin.licensed, true);
+  eq('管理员 isStaff=true', meAdmin.isStaff, true);
+
+  // ④ 试用（每账号一次）
+  section('4) 试用（每账号一次）');
+  r = await api('/api/subscription/trial', { method: 'POST', token: tokenA, body: {} });
+  check('首次领取试用成功', r.status === 200 && r.json && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  eq('试用天数=7', r.json && r.json.data && r.json.data.days, 7);
+  let meTrial = await me(tokenA);
+  eq('试用后 licensed=true', meTrial.licensed, true);
+  eq('试用订阅 status=trialing', meTrial.subscription && meTrial.subscription.status, 'trialing');
+  eq('试用订阅 source=trial', meTrial.subscription && meTrial.subscription.source, 'trial');
+  eq('试用后 trial.used=true', meTrial.trial.used, true);
+  eq('试用后 trial.eligible=false', meTrial.trial.eligible, false);
+  r = await api('/api/subscription/trial', { method: 'POST', token: tokenA, body: {} });
+  eq('重复领取 → 409', r.status, 409);
+  eq('重复领取错误码 TRIAL_ALREADY_USED', r.json && r.json.code, 'TRIAL_ALREADY_USED');
+
+  // ⑤ 下单 → 支付页 → 沙箱支付 → 权益生效
+  section('5) 下单 → 沙箱支付 → 权益生效');
+  r = await api('/api/subscription/orders', { method: 'POST', token: tokenA, body: { planCode: 'monthly', amountCents: 1 } });
+  check('创建订单成功', r.status === 200 && r.json && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  const order1 = (r.json && r.json.data) || {};
+  eq('金额由服务端按套餐计算（忽略客户端金额）', order1.amountCents, 2800);
+  eq('订单状态 pending', order1.status, 'pending');
+  check('返回 payUrl', typeof order1.payUrl === 'string' && /\/pay\/[0-9a-f]{64}$/.test(order1.payUrl), order1.payUrl);
+  const payPath1 = new URL(order1.payUrl).pathname;
+  const payToken1 = payPath1.split('/').pop();
+
+  // 轮询订单（未支付）
+  r = await api('/api/subscription/orders/' + order1.id, { token: tokenA });
+  check('订单轮询（pending）', r.status === 200 && r.json.data.status === 'pending' && r.json.data.orderNo === order1.orderNo);
+  const listBefore = await api('/api/subscription/orders?limit=20', { token: tokenA });
+  check('我的订单列表包含该订单', listBefore.json && listBefore.json.data.some((o) => o.id === order1.id));
+
+  // 支付页（公开 HTML）
+  r = await api(payPath1);
+  check('支付页可公开访问', r.status === 200 && /text\/html/.test(r.headers.get('content-type') || ''), `status=${r.status}`);
+  check('支付页显示金额 ￥28.00', r.text.includes('￥28.00'), r.text.slice(0, 200));
+  check('支付页显示套餐名', r.text.includes('月度订阅'));
+  check('支付页有倒计时', r.text.includes('countdown'));
+
+  r = await api('/api/v2/pay/' + payToken1 + '/sandbox', { method: 'POST', body: {} });
+  check('沙箱支付成功', r.status === 200 && r.json && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  eq('沙箱订单状态 paid', r.json && r.json.data && r.json.data.order && r.json.data.order.status, 'paid');
+  let me1 = await me(tokenA);
+  eq('支付后 licensed=true', me1.licensed, true);
+  eq('订阅来源 source=order', me1.subscription && me1.subscription.source, 'order');
+  eq('订阅套餐 planCode=monthly', me1.subscription && me1.subscription.planCode, 'monthly');
+  inRange('试用 7 天 + 月度 30 天 ≈ 37 天', me1.subscription && me1.subscription.daysLeft, 36, 37);
+
+  // 支付幂等：重复确认不叠加
+  const endAfterPay = me1.subscription.periodEnd;
+  r = await api('/api/v2/pay/' + payToken1 + '/sandbox', { method: 'POST', body: {} });
+  eq('重复沙箱确认 → 409', r.status, 409);
+  eq('重复确认错误码 ORDER_ALREADY_PAID', r.json && r.json.code, 'ORDER_ALREADY_PAID');
+  eq('重复确认不重复叠加', (await me(tokenA)).subscription.periodEnd, endAfterPay);
+
+  // ⑥ 叠加续期
+  section('6) 叠加续期（从当前到期日续算）');
+  r = await api('/api/subscription/orders', { method: 'POST', token: tokenA, body: { planCode: 'monthly' } });
+  const order2 = r.json.data;
+  await api('/api/v2/pay/' + new URL(order2.payUrl).pathname.split('/').pop() + '/sandbox', { method: 'POST', body: {} });
+  const me2 = await me(tokenA);
+  const delta = Date.parse(me2.subscription.periodEnd) - Date.parse(endAfterPay);
+  inRange('到期日精确延长 30 天', Math.round(delta / DAY_MS), 30, 30);
+  inRange('累计剩余 ≈ 67 天', me2.subscription.daysLeft, 66, 67);
+
+  // ⑦ 兑换码（一次 / 无效 / 停用）
+  section('7) 兑换码');
+  r = await api('/api/admin/subscription/redeem-codes', { method: 'POST', token: adminToken, body: { count: 2, planCode: 'monthly', note: 'e2e' } });
+  check('管理员生成兑换码', r.status === 200 && r.json.success && r.json.data.codes.length === 2, `${r.status} ${r.text.slice(0, 200)}`);
+  const code1 = r.json.data.codes[0].code;
+  const code2 = r.json.data.codes[1].code;
+  check('兑换码格式 KS-XXXX-...', /^KS(-[A-Z0-9]{4}){4}$/.test(code1), code1);
+  const beforeRedeem = await me(tokenA);
+  r = await api('/api/subscription/redeem', { method: 'POST', token: tokenA, body: { code: code1.toLowerCase() } });
+  check('兑换成功（大小写不敏感）', r.status === 200 && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  eq('兑换增加 30 天', r.json.data.days, 30);
+  const afterRedeem = await me(tokenA);
+  inRange('兑换后剩余 ≈ 97 天', afterRedeem.subscription.daysLeft, 96, 97);
+  eq('兑换延长到期日 30 天', Math.round((Date.parse(afterRedeem.subscription.periodEnd) - Date.parse(beforeRedeem.subscription.periodEnd)) / DAY_MS), 30);
+  r = await api('/api/subscription/redeem', { method: 'POST', token: tokenA, body: { code: code1 } });
+  eq('重复兑换 → 409', r.status, 409);
+  eq('重复兑换错误码 CODE_USED', r.json && r.json.code, 'CODE_USED');
+  r = await api('/api/subscription/redeem', { method: 'POST', token: tokenA, body: { code: 'KS-AAAA-BBBB-CCCC-DDDD' } });
+  eq('无效兑换码 → 404', r.status, 404);
+  eq('无效兑换码错误码 CODE_INVALID', r.json && r.json.code, 'CODE_INVALID');
+  // 兑换码管理：列表 / 停用
+  r = await api('/api/admin/subscription/redeem-codes?limit=20', { token: adminToken });
+  check('兑换码列表', r.status === 200 && r.json.data.codes.length >= 2 && typeof r.json.data.total === 'number');
+  const codeRow = r.json.data.codes.find((c) => c.codePrefix === code2.slice(0, 11));
+  check('列表只回前缀不回明文', !!codeRow && !JSON.stringify(r.json.data).includes(code2), JSON.stringify(codeRow));
+  r = await api('/api/admin/subscription/redeem-codes/' + (codeRow ? codeRow.id : 0), { method: 'PUT', token: adminToken, body: { status: 'disabled' } });
+  check('停用兑换码', r.status === 200 && r.json.data.status === 'disabled', `${r.status} ${r.text.slice(0, 150)}`);
+  r = await api('/api/subscription/redeem', { method: 'POST', token: tokenB, body: { code: code2 } });
+  eq('停用的兑换码 → 403', r.status, 403);
+  eq('停用错误码 CODE_DISABLED', r.json && r.json.code, 'CODE_DISABLED');
+
+  // ⑧ 人工开通 / 撤销
+  section('8) 人工开通 / 撤销');
+  r = await api('/api/admin/subscription/grant', { method: 'POST', token: adminToken, body: { username: userB, planCode: 'yearly', note: 'e2e 线下收款' } });
+  check('人工开通年度订阅', r.status === 200 && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  eq('人工开通天数 365', r.json.data.days, 365);
+  const meB1 = await me(tokenB);
+  eq('人工开通后 licensed=true', meB1.licensed, true);
+  eq('人工开通套餐 yearly', meB1.subscription.planCode, 'yearly');
+  inRange('人工开通剩余 ≈ 365 天', meB1.subscription.daysLeft, 364, 365);
+  r = await api('/api/admin/subscription/revoke', { method: 'POST', token: adminToken, body: { userId: idB, reason: 'e2e 退款' } });
+  check('人工撤销成功', r.status === 200 && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  const meB2 = await me(tokenB);
+  eq('撤销后 licensed=false', meB2.licensed, false);
+  check('撤销后 subscription=null', meB2.subscription === null, JSON.stringify(meB2.subscription));
+  check('撤销后 reason 非空', typeof meB2.reason === 'string' && meB2.reason.length > 0, meB2.reason);
+
+  // ⑨ 后台设置：紧急回滚总闸立即生效
+  section('9) 后台设置（subscription_enforced 立即生效）');
+  r = await api('/api/admin/settings', { token: adminToken });
+  const settings = (r.json && r.json.data) || {};
+  check('ADMIN_SETTING_KEYS 含 subscription_enforced', Object.prototype.hasOwnProperty.call(settings, 'subscription_enforced'), Object.keys(settings).join(','));
+  eq('subscription_enforced 种子值 1', settings.subscription_enforced, '1');
+  check('ADMIN_SETTING_KEYS 含 subscription_trial_days', Object.prototype.hasOwnProperty.call(settings, 'subscription_trial_days'));
+  eq('subscription_trial_days 种子值 7', settings.subscription_trial_days, '7');
+  check('ADMIN_SETTING_KEYS 含 subscription_trial_enabled', Object.prototype.hasOwnProperty.call(settings, 'subscription_trial_enabled'));
+  r = await api('/api/admin/settings', { method: 'PUT', token: adminToken, body: { subscription_enforced: '0' } });
+  eq('写入 subscription_enforced=0', r.status, 200);
+  eq('收到回滚开关后 licensed 立即 true', (await me(tokenB)).licensed, true);
+  const meRollback = await me(tokenB);
+  check('回滚时 entitlement.enforced=false（客户端据此放行）', meRollback.enforced === false, JSON.stringify(meRollback.enforced));
+  r = await api('/api/admin/settings', { method: 'PUT', token: adminToken, body: { subscription_enforced: '1' } });
+  eq('恢复订阅强制后 licensed 立即 false', (await me(tokenB)).licensed, false);
+
+  // ⑩ 管理统计 / 订单 / 套餐改价
+  section('10) 管理统计 / 订单 / 套餐');
+  r = await api('/api/admin/subscription/stats', { token: adminToken });
+  const stats = (r.json && r.json.data) || {};
+  check('统计：activeSubscriptions ≥ 1', stats.activeSubscriptions >= 1, String(stats.activeSubscriptions));
+  inRange('统计：30 天收入 ≥ 5600 分', stats.subscriptionRevenue30dCents, 5600, 1000000);
+  eq('统计：sandbox=true', stats.sandbox, true);
+  r = await api('/api/admin/subscription/orders?status=paid&limit=50', { token: adminToken });
+  check('后台订单检索', r.status === 200 && r.json.data.total >= 2 && r.json.data.orders.every((o) => o.status === 'paid'), JSON.stringify(r.json && r.json.data && r.json.data.total));
+  check('后台订单带用户名', r.json.data.orders.some((o) => o.username === userA));
+  r = await api('/api/admin/subscription/orders?query=' + encodeURIComponent(userA), { token: adminToken });
+  check('后台订单按用户名查询', r.json.data.orders.length >= 1 && r.json.data.orders.every((o) => o.username === userA));
+  const adminStatsLegacy = await api('/api/stats', { token: adminToken });
+  check('/api/stats 汇总含 activeSubscriptions', adminStatsLegacy.json.data.activeSubscriptions >= 1);
+
+  r = await api('/api/admin/subscription/plans/monthly', { method: 'PUT', token: adminToken, body: { priceCents: 2900, badge: 'e2e' } });
+  check('改价成功', r.status === 200 && r.json.data.priceCents === 2900, `${r.status} ${r.text.slice(0, 200)}`);
+  r = await api('/api/subscription/orders', { method: 'POST', token: tokenA, body: { planCode: 'monthly' } });
+  eq('改价只影响新订单（新单 2900）', r.json.data.amountCents, 2900);
+  r = await api('/api/admin/subscription/plans/monthly', { method: 'PUT', token: adminToken, body: { priceCents: 2800, badge: '' } });
+  check('恢复价格', r.status === 200 && r.json.data.priceCents === 2800);
+
+  // ⑪ 卡密登录：带天数卡密转入订阅（source=key）
+  section('11) 卡密登录 → 订阅（source=key）');
+  r = await api('/api/keys', { method: 'POST', token: adminToken, body: { count: 1, days: 30, level: 'vip' } });
+  check('生成 30 天会员卡密', r.status === 200 && r.json.success && r.json.data.length === 1, `${r.status} ${r.text.slice(0, 200)}`);
+  const keyCode = r.json.data[0];
+  r = await api('/api/auth/key-login', { method: 'POST', body: { key: keyCode } });
+  check('卡密登录成功', r.status === 200 && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  const keyEnt = r.json.data.entitlement;
+  eq('卡密登录后 licensed=true', keyEnt.licensed, true);
+  eq('卡密开通 source=key', keyEnt.subscription && keyEnt.subscription.source, 'key');
+  inRange('卡密 30 天', keyEnt.subscription && keyEnt.subscription.daysLeft, 29, 30);
+  eq('卡密已标记 used', (await api('/api/keys', { token: adminToken })).json.data.find((k) => k.key_code === keyCode).status, 'used');
+
+  return ctx;
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// 阶段二：重启后旧 VIP 迁移 + 到期判定
+// ═══════════════════════════════════════════════════════════════════════
+async function phase2(ctx, legacy) {
+  section('12) 旧 VIP 迁移（重启后）');
+  const tokenLegacy = await login(legacy.legacyName, legacy.legacyPass);
+  const meLegacy = await me(tokenLegacy);
+  eq('迁移后 licensed=true', meLegacy.licensed, true);
+  eq('迁移来源 source=legacy', meLegacy.subscription && meLegacy.subscription.source, 'legacy');
+  eq('迁移套餐 planCode=legacy', meLegacy.subscription && meLegacy.subscription.planCode, 'legacy');
+  inRange('迁移保留原到期日 ≈ 45 天', meLegacy.subscription && meLegacy.subscription.daysLeft, 44, 45);
+  check('旧字段 legacy.vipExpireAt 仍回填', !!meLegacy.legacy && !!meLegacy.legacy.vipExpireAt);
+
+  section('13) 订阅到期判定');
+  const meExpired = await me(ctx.tokenC);
+  eq('已到期 licensed=false', meExpired.licensed, false);
+  eq('已到期 subscription.daysLeft=0', meExpired.subscription && meExpired.subscription.daysLeft, 0);
+  check('已到期 reason 提示续费', typeof meExpired.reason === 'string' && meExpired.reason.includes('到期'), meExpired.reason);
+  eq('已到期用户不能领试用（曾订阅过）', meExpired.trial.eligible, false);
+
+  // 迁移幂等：再次重启（阶段三）后仍只有一条 legacy 订阅 —— 阶段三结束用库文件断言。
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// 阶段三：沙箱关闭
+// ═══════════════════════════════════════════════════════════════════════
+async function phase3(ctx) {
+  section('14) 沙箱关闭（生产口径）');
+  let r = await api('/api/subscription/plans');
+  eq('plans.meta.sandbox=false', r.json.meta && r.json.meta.sandbox, false);
+  r = await api('/api/admin/subscription/stats', { token: ctx.adminToken });
+  eq('统计 sandbox=false', r.json.data.sandbox, false);
+  r = await api('/api/subscription/orders', { method: 'POST', token: ctx.tokenA, body: { planCode: 'monthly' } });
+  eq('沙箱关闭后下单 → 503', r.status, 503);
+  eq('沙箱关闭错误码 PAYMENT_DISABLED', r.json && r.json.code, 'PAYMENT_DISABLED');
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// 阶段四：爱发电（Afdian）真实支付通道
+// ═══════════════════════════════════════════════════════════════════════
+async function phase4(ctx, startPhase) {
+  section('16) 爱发电支付（真实渠道）');
+  // 沙箱关闭 + 爱发电众筹通道开启 → 默认/指定 provider=afdian 的订单可创建。
+  await startPhase({ PAYMENT_SANDBOX: '0', PAYMENT_AFDIAN_ENABLED: '1', PAYMENT_AFDIAN_CAMPAIGN_ID: 'ks_e2e_camp' });
+
+  let r = await api('/api/subscription/plans');
+  eq('plans.meta.sandbox=false', r.json.meta && r.json.meta.sandbox, false);
+  check('plans.meta.paymentMethods.afdian=true', !!(r.json.meta && r.json.meta.paymentMethods && r.json.meta.paymentMethods.afdian), JSON.stringify(r.json.meta && r.json.meta.paymentMethods));
+
+  r = await api('/api/admin/subscription/stats', { token: ctx.adminToken });
+  check('统计 paymentMethods.afdian=true', !!(r.json.data.paymentMethods && r.json.data.paymentMethods.afdian), JSON.stringify(r.json.data.paymentMethods));
+  check('统计 paymentEnabled=true（有真实通道可用）', r.json.data.paymentEnabled === true, String(r.json.data.paymentEnabled));
+
+  // userC 在阶段二已把订阅置为过期 → 处于不可订阅状态，适合作为下单目标。
+  r = await api('/api/subscription/orders', { method: 'POST', token: ctx.tokenC, body: { planCode: 'monthly', provider: 'afdian' } });
+  check('爱发电下单成功', r.status === 200 && r.json && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  const orderAfdian = (r.json && r.json.data) || {};
+  eq('订单 provider=afdian', orderAfdian.provider, 'afdian');
+  eq('订单金额由服务端按套餐计算', orderAfdian.amountCents, 2800);
+  check('返回 payUrl', typeof orderAfdian.payUrl === 'string' && /\/pay\/[0-9a-f]{64}$/.test(orderAfdian.payUrl), orderAfdian.payUrl);
+  const payPathAfdian = new URL(orderAfdian.payUrl).pathname;
+  const payTokenAfdian = payPathAfdian.split('/').pop();
+
+  // 支付页（公开 HTML）：指向爱发电项目 + 不出现沙箱按钮。
+  r = await api(payPathAfdian);
+  check('支付页可公开访问（爱发电）', r.status === 200 && /text\/html/.test(r.headers.get('content-type') || ''), `status=${r.status}`);
+  check('支付页展示爱发电项目与链接', r.text.includes('爱发电') && r.text.includes('ks_e2e_camp'), r.text.slice(0, 200));
+  check('支付页不展示沙箱按钮', !r.text.includes('完成沙箱支付'), r.text.slice(0, 200));
+
+  // 管理员确认爱发电订单支付成功 → 订阅开通。
+  r = await api('/api/v2/admin/subscription/orders/' + orderAfdian.id + '/pay', { method: 'POST', token: ctx.adminToken, body: { providerTxn: 'AFD-e2e1' } });
+  check('管理员确认爱发电支付成功', r.status === 200 && r.json && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  eq('确认后订单状态 paid', r.json && r.json.data && r.json.data.order && r.json.data.order.status, 'paid');
+  const meC = await me(ctx.tokenC);
+  eq('确认后 licensed=true', meC.licensed, true);
+  eq('确认后订阅来源 source=order', meC.subscription && meC.subscription.source, 'order');
+
+  // 幂等：已 paid 的订单不能重复确认。
+  r = await api('/api/v2/admin/subscription/orders/' + orderAfdian.id + '/pay', { method: 'POST', token: ctx.adminToken, body: { providerTxn: 'AFD-e2e2' } });
+  eq('重复确认 → 409', r.status, 409);
+  eq('重复确认错误码 ORDER_ALREADY_PAID', r.json && r.json.code, 'ORDER_ALREADY_PAID');
+
+  // ── 爱发电 Webhook：支付成功回调（status=2）→ 自动确认订单并开通订阅 ──
+  r = await api('/api/subscription/orders', { method: 'POST', token: ctx.tokenC, body: { planCode: 'monthly', provider: 'afdian' } });
+  check('（Webhook）再次下单成功', r.status === 200 && r.json && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  const orderHook = (r.json && r.json.data) || {};
+  check('（Webhook）订单 provider=afdian', orderHook.provider === 'afdian', JSON.stringify(orderHook.provider));
+  check('（Webhook）订单号可作为 custom_order_id', typeof orderHook.orderNo === 'string' && orderHook.orderNo.length > 0, String(orderHook.orderNo));
+
+  r = await api('/api/v2/afdian/webhook', {
+    method: 'POST',
+    body: {
+      ec: 200,
+      em: 'ok',
+      data: {
+        type: 'order',
+        order: {
+          out_trade_no: 'AFD-WEBHOOK-TXN-2',
+          custom_order_id: orderHook.orderNo,
+          user_id: 'afdian_user_2',
+          plan_id: 'afdian_plan_2',
+          month: 1,
+          total_amount: '28.00',
+          show_amount: '28.00',
+          status: 2,
+          remark: '',
+          redeem_id: '',
+          product_type: 0,
+          discount: '0.00',
+        },
+        sign: '',
+      },
+    },
+  });
+  check('（Webhook）回调返回 ec=200', r.status === 200 && r.json && r.json.ec === 200, `${r.status} ${r.text.slice(0, 200)}`);
+
+  r = await api('/api/v2/admin/subscription/orders?query=' + encodeURIComponent(orderHook.orderNo), { token: ctx.adminToken });
+  const hookOrders = (r.json && r.json.data && Array.isArray(r.json.data.orders)) ? r.json.data.orders : [];
+  const hookRow = hookOrders.find((x) => x && x.orderNo === orderHook.orderNo) || null;
+  check('（Webhook）订单已自动变为 paid', !!hookRow && hookRow.status === 'paid', JSON.stringify(hookRow && hookRow.status));
+
+  // 幂等：重复推送同一订单不报错（仍回 ec=200，不重复开通）。
+  r = await api('/api/v2/afdian/webhook', {
+    method: 'POST',
+    body: { ec: 200, em: 'ok', data: { type: 'order', order: { out_trade_no: 'AFD-WEBHOOK-TXN-2', custom_order_id: orderHook.orderNo, user_id: 'afdian_user_2', plan_id: 'afdian_plan_2', month: 1, total_amount: '28.00', status: 2 }, sign: '' } },
+  });
+  check('（Webhook）重复回调幂等 ec=200', r.status === 200 && r.json && r.json.ec === 200, `${r.status} ${r.text.slice(0, 200)}`);
+
+  // ── 爱发电 Webhook 验签（生产模式）：配置公钥后必须带有效 RSA-SHA256 签名 ──
+  section('17) 爱发电 Webhook 验签');
+  const keyPair = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const pubPem = keyPair.publicKey.export({ type: 'spki', format: 'pem' });
+  await startPhase({
+    PAYMENT_SANDBOX: '0', PAYMENT_AFDIAN_ENABLED: '1', PAYMENT_AFDIAN_CAMPAIGN_ID: 'ks_e2e_camp',
+    PAYMENT_AFDIAN_WEBHOOK_PUBLIC_KEY: pubPem,
+  });
+
+  r = await api('/api/subscription/orders', { method: 'POST', token: ctx.tokenC, body: { planCode: 'monthly', provider: 'afdian' } });
+  check('（验签）下单成功', r.status === 200 && r.json && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  const orderSig = (r.json && r.json.data) || {};
+  const sigOrder = {
+    out_trade_no: 'AFD-WEBHOOK-SIG-3',
+    custom_order_id: orderSig.orderNo,
+    user_id: 'afdian_user_3',
+    plan_id: 'afdian_plan_3',
+    month: 1,
+    total_amount: '28.00',
+    status: 2,
+  };
+  const signStr = [sigOrder.out_trade_no, sigOrder.user_id, sigOrder.plan_id, sigOrder.total_amount].join('');
+
+  // 错误签名：平台判定失败（ec != 200），订单保持 pending。
+  r = await api('/api/v2/afdian/webhook', {
+    method: 'POST',
+    body: { ec: 200, em: 'ok', data: { type: 'order', order: sigOrder, sign: 'AAAA' } },
+  });
+  eq('（验签）错误签名 → ec=400005', r.json && r.json.ec, 400005);
+  r = await api('/api/v2/admin/subscription/orders?query=' + encodeURIComponent(orderSig.orderNo), { token: ctx.adminToken });
+  const sigRowsBad = (r.json && r.json.data && r.json.data.orders) || [];
+  const sigRowBad = sigRowsBad.find((x) => x && x.orderNo === orderSig.orderNo);
+  eq('（验签）错误签名不确认订单', sigRowBad && sigRowBad.status, 'pending');
+
+  // 正确签名：ec=200 且订单自动变为 paid。
+  const goodSign = crypto.sign('sha256', Buffer.from(signStr, 'utf8'), keyPair.privateKey).toString('base64');
+  r = await api('/api/v2/afdian/webhook', {
+    method: 'POST',
+    body: { ec: 200, em: 'ok', data: { type: 'order', order: sigOrder, sign: goodSign } },
+  });
+  check('（验签）正确签名 → ec=200', r.status === 200 && r.json && r.json.ec === 200, `${r.status} ${r.text.slice(0, 200)}`);
+  r = await api('/api/v2/admin/subscription/orders?query=' + encodeURIComponent(orderSig.orderNo), { token: ctx.adminToken });
+  const sigRows = (r.json && r.json.data && r.json.data.orders) || [];
+  const sigRow = sigRows.find((x) => x && x.orderNo === orderSig.orderNo);
+  eq('（验签）正确签名自动确认订单', sigRow && sigRow.status, 'paid');
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// 主流程
+// ═══════════════════════════════════════════════════════════════════════
+(async () => {
+  const port = await freePort();
+  BASE = `http://127.0.0.1:${port}`;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kunsub-test-'));
+  const dbPath = path.join(tmpDir, 'test.sqlite');
+  let server = null;
+  let ctx = null;
+  let legacy = null;
+  console.log('订阅系统服务端 E2E：DB=' + dbPath + ' PORT=' + port);
+
+  const startPhase = async (extraEnv) => {
+    // 同一端口重启：必须先停旧进程，否则新进程 EADDRINUSE，请求仍打到旧配置。
+    if (server) {
+      try { await server.stop(); } catch { /* 忽略 */ }
+      server = null;
+    }
+    server = new TestServer(dbPath, extraEnv);
+    await server.start(port);
+  };
+  const stopPhase = async () => {
+    if (server) await server.stop();
+    server = null;
+  };
+
+  try {
+    // 阶段一
+    await startPhase({});
+    ctx = await phase1();
+    await stopPhase();
+
+    // 停机改库：插入旧 VIP 账号 + 把 userC 的订阅改成已过期
+    legacy = await prebuildLegacy(dbPath, { expired: { userId: ctx.idC } });
+
+    // 阶段二（正常支付开关；验证启动迁移 + 到期）
+    await startPhase({});
+    await phase2(ctx, legacy);
+    await stopPhase();
+
+    // 阶段三（沙箱关闭）
+    await startPhase({ PAYMENT_SANDBOX: '0' });
+    await phase3(ctx);
+    await stopPhase();
+
+    // 阶段四（爱发电真实支付通道：沙箱关闭 + afdian 开启）
+    await startPhase({ PAYMENT_SANDBOX: '0', PAYMENT_AFDIAN_ENABLED: '1', PAYMENT_AFDIAN_CAMPAIGN_ID: 'ks_e2e_camp' });
+    await phase4(ctx, startPhase);
+    await stopPhase();
+
+    // 迁移幂等：重启两次后 legacy 订阅仍只有一条
+    const SQL = await initSqlJs();
+    const dbCheck = new SQL.Database(fs.readFileSync(dbPath));
+    const res = dbCheck.exec("SELECT COUNT(*) FROM subscriptions WHERE source = 'legacy'");
+    dbCheck.close();
+    const legacyCount = res.length ? res[0].values[0][0] : -1;
+    section('15) 迁移幂等');
+    eq('重启后 legacy 订阅不重复插入', legacyCount, 1);
+  } catch (e) {
+    failCount++;
+    failures.push('测试中断: ' + e.message);
+    console.error('\n\x1b[31m测试中断\x1b[0m: ' + (e.stack || e.message));
+    if (server) console.error('\n--- server 最近输出 ---\n' + server.output());
+  } finally {
+    try { await stopPhase(); } catch (e) { console.error('清理 server 失败: ' + e.message); }
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* 忽略 */ }
+  }
+
+  console.log('\n════════════════════════════════════════');
+  console.log(`结果：\x1b[32m${passCount} PASS\x1b[0m / ${failCount ? '\x1b[31m' : ''}${failCount} FAIL\x1b[0m`);
+  if (failCount) {
+    console.log('\n失败项：');
+    failures.forEach((f) => console.log('  · ' + f));
+  }
+  console.log('════════════════════════════════════════');
+  // 阶段四起的支付链路新增后，事件循环在 stdout flush 前可能残留 handle，强制以退出码退出，避免挂起。
+  process.exit(failCount ? 1 : 0);
+})().catch((e) => {
+  console.error('FATAL:', e && e.stack ? e.stack : e);
+  process.exitCode = 1;
+});

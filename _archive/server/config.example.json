@@ -22,7 +22,16 @@
     "MAIL_OAUTH_CLIENT_SECRET",
     "MAIL_OAUTH_REFRESH_TOKEN",
     "DEVELOPER_USER",
-    "DEVELOPER_PASS"
+    "DEVELOPER_PASS",
+    "SUBSCRIPTION_ENABLED",
+    "SUBSCRIPTION_ENFORCED",
+    "SUBSCRIPTION_TRIAL_DAYS",
+    "SUBSCRIPTION_TRIAL_ENABLED",
+    "PAYMENT_SANDBOX",
+    "PAYMENT_AFDIAN_ENABLED",
+    "PAYMENT_AFDIAN_CAMPAIGN_ID",
+    "PAYMENT_AFDIAN_CAMPAIGN_URL",
+    "PAYMENT_AFDIAN_WEBHOOK_PUBLIC_KEY"
   ],
   "port": 3000,
   "jwt_secret": "REPLACE_WITH_RANDOM_LONG_STRING（留空则自动生成到 server/.runtime/jwt.secret）",
@@ -64,6 +73,45 @@
       "authType": "oauth2",
       "user": "yourname@outlook.com",
       "from": "KunClient <yourname@outlook.com>"
+    }
+  },
+  "subscription": {
+    "_说明": "订阅系统（2026-11）。plans 只是首次启动的种子：管理员在控制台改过价格/上下架后不会被重启覆盖。price_cents 单位是「分」。",
+    "enabled": true,
+    "enforced": true,
+    "_enforced说明": "false 等价 subscription_enforced=0 —— 紧急回滚：所有账号立即放行，客户端仍显示订阅状态。",
+    "trial_days": 7,
+    "trial_enabled": true,
+    "plans": [
+      { "code": "monthly", "name": "月度订阅", "price_cents": 2800, "duration_days": 30, "badge": "", "sort": 10 },
+      { "code": "yearly", "name": "年度订阅", "price_cents": 12800, "duration_days": 365, "badge": "", "sort": 20 }
+    ]
+  },
+  "payment": {
+    "_说明": "支付通道。sandbox=true 只启用沙箱确认（NODE_ENV=production 时会被强制禁用）；真实商户号/证书只写 config.local.json（已 gitignore），不要提交本文件或仓库。",
+    "sandbox": true,
+    "currency": "CNY",
+    "order_ttl_minutes": 15,
+    "wechat": {
+      "_说明": "微信支付（本版未接入，保留配置位；enabled=true 前必须先实现回调验签与对账）。",
+      "enabled": false,
+      "appId": "",
+      "mchId": "",
+      "notifyUrl": ""
+    },
+    "alipay": {
+      "_说明": "支付宝（本版未接入，保留配置位）。",
+      "enabled": false,
+      "appId": "",
+      "notifyUrl": ""
+    },
+    "afdian": {
+      "_说明": "爱发电（Afdian）众筹支付。enabled=true 后用户可下单 provider=afdian；campaignId 填写爱发电众筹项目 ID（或 campaignUrl 填完整项目页链接，二选一）。付款成功后可走 Webhook 自动确认（POST /api/v2/afdian/webhook，需在爱发电开发者后台配置 notifyUrl），也可由管理员后台手动确认（POST /api/v2/admin/subscription/orders/:id/pay）。webhookPublicKey 填爱发电 Webhook 公钥（PEM，留空则跳过验签，仅建议本地测试）。",
+      "enabled": false,
+      "campaignId": "",
+      "campaignUrl": "",
+      "notifyUrl": "",
+      "webhookPublicKey": ""
     }
   },
   "deploy": {

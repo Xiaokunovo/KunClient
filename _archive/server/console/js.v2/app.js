@@ -10,6 +10,7 @@ const NAV = [
     group: '工作台',
     items: [
       { route: 'overview', label: '概览', icon: 'home' },
+      { route: 'subscription', label: '订阅', icon: 'crown' },
       { route: 'keys', label: '密钥', icon: 'key' },
       { route: 'feedback', label: '反馈', icon: 'message' },
     ],
@@ -26,6 +27,7 @@ const NAV = [
     group: '管理',
     items: [
       { route: 'admin/ops', label: '运营', icon: 'chart', rank: 2 },
+      { route: 'admin/subscriptions', label: '订阅管理', icon: 'crown', rank: 2 },
       { route: 'admin/users', label: '用户', icon: 'users', rank: 2 },   // 代理角色已删，用户管理只对管理员开放
       { route: 'admin/security', label: '安全', icon: 'shieldCheck', rank: 2 },
       // 封禁中心：账号处置 + 来源 IP，权限收在开发者（rank 3），侧栏对管理员不可见

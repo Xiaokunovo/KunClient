@@ -9,22 +9,26 @@ import {
 import { initAuth, resetAuth } from './auth.js';
 
 import overview from './views/overview.js';
+import subscription from './views/subscription.js';
 import keys from './views/keys.js';
 import feedback from './views/feedback.js';
 import { profileView, prefsView, securityView, initAccountFileInputs } from './views/account.js';
 import ops from './views/admin/ops.js';
+import adminSubscriptions from './views/admin/subscriptions.js';
 import adminUsers from './views/admin/users.js';
 import adminSecurity from './views/admin/security.js';
 import adminBans from './views/admin/bans.js';
 
 defineRoutes({
   overview,
+  subscription,
   keys,
   feedback,
   'account/profile': profileView,
   'account/prefs': prefsView,
   'account/security': securityView,
   'admin/ops': ops,
+  'admin/subscriptions': adminSubscriptions,
   'admin/users': adminUsers,
   'admin/security': adminSecurity,
   'admin/bans': adminBans,

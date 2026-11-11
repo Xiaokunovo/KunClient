@@ -7,7 +7,8 @@
  * - 临时覆盖/运维：使用环境变量（PORT、JWT_SECRET、PUBLIC_URL、DB_PATH、ADMIN_USER、
  *   ADMIN_PASS、ADMIN_EMAIL、MAIL_HOST、MAIL_PORT、MAIL_SECURE、MAIL_USER、MAIL_PASS、
  *   MAIL_FROM、MAIL_DISABLE、MAIL_AUTH_TYPE、MAIL_OAUTH_CLIENT_ID、MAIL_OAUTH_CLIENT_SECRET、
- *   MAIL_OAUTH_REFRESH_TOKEN、JWT_SECRET_FILE）。
+ *   MAIL_OAUTH_REFRESH_TOKEN、JWT_SECRET_FILE、SUBSCRIPTION_ENABLED、SUBSCRIPTION_ENFORCED、
+ *   SUBSCRIPTION_TRIAL_DAYS、SUBSCRIPTION_TRIAL_ENABLED、PAYMENT_SANDBOX）。
  * - 两个配置文件不存在或字段缺失时回退内置默认值，保证服务始终可启动。
  * - 敏感项不再硬编码在代码中：jwt_secret 为空时自动生成并持久化到 .runtime/jwt.secret；
  *   admin.password 为空时跳过管理员账号播种/同步。
@@ -45,6 +46,30 @@ const DEFAULTS = {
     mode: 'smtp',
     // authType='oauth2' 时使用。accessToken 可留空，nodemailer 会用 refreshToken 自动换取。
     oauth2: { clientId: '', clientSecret: '', refreshToken: '', accessToken: '' }
+  },
+  // ====== 订阅系统（2026-11）=======
+  // 口径见 docs/subscription-system.md。价格存「分」，月 2800 / 年 12800。
+  // 注意：plans 只是**首次种子**；管理员在控制台改过的套餐不会被重启覆盖。
+  subscription: {
+    enabled: true,
+    enforced: true,          // false 等价 subscription_enforced=0（紧急回滚：全放行）
+    trial_days: 7,
+    trial_enabled: true,
+    plans: [
+      { code: 'monthly', name: '月度订阅', price_cents: 2800, duration_days: 30, badge: '', sort: 10 },
+      { code: 'yearly', name: '年度订阅', price_cents: 12800, duration_days: 365, badge: '', sort: 20 }
+    ]
+  },
+  // ====== 支付（2026-11）=======
+  // sandbox=true 时只有沙箱确认按钮可用（NODE_ENV=production 会被强制禁用）。
+  // 真实商户号/证书只放 config.local.json（已 gitignore），本文件不写任何密钥。
+  payment: {
+    sandbox: true,
+    currency: 'CNY',
+    order_ttl_minutes: 15,
+    wechat: { enabled: false, appId: '', mchId: '', notifyUrl: '' },
+    alipay: { enabled: false, appId: '', notifyUrl: '' },
+    afdian: { enabled: false, campaignId: '', campaignUrl: '', notifyUrl: '', webhookPublicKey: '' }
   }
 };
 
@@ -93,6 +118,36 @@ function load() {
     ...((file.mail && file.mail.oauth2) || {}),
     ...((local.mail && local.mail.oauth2) || {})
   };
+  // 订阅 / 支付同样是嵌套配置：浅合并会把 local 整个 plans 数组覆盖掉（这没问题），
+  // 但 payment.wechat / alipay 需要单独深合并，否则只写一个字段就会把其余默认值清空。
+  c.subscription = {
+    ...DEFAULTS.subscription,
+    ...(file.subscription || {}),
+    ...(local.subscription || {})
+  };
+  if (!Array.isArray(c.subscription.plans) || !c.subscription.plans.length) {
+    c.subscription.plans = DEFAULTS.subscription.plans;
+  }
+  c.payment = {
+    ...DEFAULTS.payment,
+    ...(file.payment || {}),
+    ...(local.payment || {})
+  };
+  c.payment.wechat = {
+    ...DEFAULTS.payment.wechat,
+    ...((file.payment && file.payment.wechat) || {}),
+    ...((local.payment && local.payment.wechat) || {})
+  };
+  c.payment.alipay = {
+    ...DEFAULTS.payment.alipay,
+    ...((file.payment && file.payment.alipay) || {}),
+    ...((local.payment && local.payment.alipay) || {})
+  };
+  c.payment.afdian = {
+    ...DEFAULTS.payment.afdian,
+    ...((file.payment && file.payment.afdian) || {}),
+    ...((local.payment && local.payment.afdian) || {})
+  };
 
   if (env.PORT) c.port = Number(env.PORT) || c.port;
   if (env.JWT_SECRET) c.jwt_secret = env.JWT_SECRET;
@@ -100,8 +155,9 @@ function load() {
   if (env.DB_PATH) c.db_path = env.DB_PATH;
   if (env.ADMIN_USER) c.admin.username = env.ADMIN_USER;
   if (env.ADMIN_PASS) c.admin.password = env.ADMIN_PASS;
-  if (env.DEVELOPER_USER) c.developer.username = env.DEVELOPER_USER;
-  if (env.DEVELOPER_PASS) c.developer.password = env.DEVELOPER_PASS;
+  // 显式传空串 = 关闭开发者在启动时播种/校正（测试用；普通运行时不要传）。
+  if (env.DEVELOPER_USER !== undefined) c.developer.username = env.DEVELOPER_USER;
+  if (env.DEVELOPER_PASS !== undefined) c.developer.password = env.DEVELOPER_PASS;
   if (env.ADMIN_EMAIL) c.admin_email = env.ADMIN_EMAIL;
   if (env.MAIL_HOST) c.mail.host = env.MAIL_HOST;
   if (env.MAIL_PORT) c.mail.port = Number(env.MAIL_PORT) || c.mail.port;
@@ -114,6 +170,18 @@ function load() {
   if (env.MAIL_OAUTH_CLIENT_SECRET) c.mail.oauth2.clientSecret = env.MAIL_OAUTH_CLIENT_SECRET;
   if (env.MAIL_OAUTH_REFRESH_TOKEN) c.mail.oauth2.refreshToken = env.MAIL_OAUTH_REFRESH_TOKEN;
   if (env.MAIL_DISABLE === '1' || env.MAIL_DISABLE === 'true') c.mail.enabled = false;
+  // 订阅 / 支付的环境变量覆盖：给本地联调与端到端测试用（生产改 config.json / 控制台设置）。
+  if (env.SUBSCRIPTION_ENABLED) c.subscription.enabled = env.SUBSCRIPTION_ENABLED !== '0' && env.SUBSCRIPTION_ENABLED !== 'false';
+  if (env.SUBSCRIPTION_ENFORCED) c.subscription.enforced = env.SUBSCRIPTION_ENFORCED !== '0' && env.SUBSCRIPTION_ENFORCED !== 'false';
+  if (env.SUBSCRIPTION_TRIAL_DAYS) c.subscription.trial_days = Number(env.SUBSCRIPTION_TRIAL_DAYS) || 0;
+  if (env.SUBSCRIPTION_TRIAL_ENABLED) c.subscription.trial_enabled = env.SUBSCRIPTION_TRIAL_ENABLED !== '0' && env.SUBSCRIPTION_TRIAL_ENABLED !== 'false';
+  if (env.PAYMENT_SANDBOX) c.payment.sandbox = env.PAYMENT_SANDBOX !== '0' && env.PAYMENT_SANDBOX !== 'false';
+  // 爱发电（Afdian）众筹支付通道：enabled=true 后用户可下单 provider=afdian；
+  // campaignId / campaignUrl 用于生成「前往爱发电项目页」的支付链接。
+  if (env.PAYMENT_AFDIAN_ENABLED) c.payment.afdian.enabled = env.PAYMENT_AFDIAN_ENABLED !== '0' && env.PAYMENT_AFDIAN_ENABLED !== 'false';
+  if (env.PAYMENT_AFDIAN_CAMPAIGN_ID) c.payment.afdian.campaignId = String(env.PAYMENT_AFDIAN_CAMPAIGN_ID);
+  if (env.PAYMENT_AFDIAN_CAMPAIGN_URL) c.payment.afdian.campaignUrl = String(env.PAYMENT_AFDIAN_CAMPAIGN_URL);
+  if (env.PAYMENT_AFDIAN_WEBHOOK_PUBLIC_KEY) c.payment.afdian.webhookPublicKey = String(env.PAYMENT_AFDIAN_WEBHOOK_PUBLIC_KEY);
 
   c.port = Number(c.port) || DEFAULTS.port;
   c.jwt_secret = ensureJwtSecret(String(c.jwt_secret || '').trim());
