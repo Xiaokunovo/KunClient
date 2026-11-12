@@ -606,7 +606,7 @@ function sigIssueSession(ip) {
   if (sigSessions.size > 50000) sigSessionPrune();   // 粗粒度防内存膨胀
   const sid = crypto.randomBytes(16).toString('hex');
   const secret = crypto.randomBytes(32).toString('hex');
-  sigSessions.set(sid, { secret, expireAt: Date.now() + SIG_SESSION_TTL, usedNonces: new Map() });
+  sigSessions.set(sid, { sid, secret, expireAt: Date.now() + SIG_SESSION_TTL, usedNonces: new Map() });
   return { sid, secret, expiresIn: SIG_SESSION_TTL / 1000 };
 }
 function timingSafeEq(a, b) {
@@ -615,6 +615,166 @@ function timingSafeEq(a, b) {
   return crypto.timingSafeEqual(ba, bb);
 }
 const sha256hex = (s) => crypto.createHash('sha256').update(s, 'utf8').digest('hex');
+
+// ── API 报文体加密（AES-256-GCM，2026-11）────────────────────────────────
+// 与客户端 kc/net/ApiClient + kc/security/AesGcm 逐字对应：
+//   handshake → data.enc = { alg:'A256GCM', v:1, required:boolean }
+//   请求头：X-Enc: A256GCM（GET 也带，用于让服务端加密响应）
+//   请求体：{ enc:'A256GCM', v:1, iv:'base64(12B)', data:'base64(ct||16B tag)' }
+//   密钥：HKDF-SHA256(hex(secret), salt=sid,
+//                      info='kunclient-enc-v1/c2s' 或 '.../s2c')
+//   AAD：固定域分离串 'KunClient-ENC-v1'
+// 🔴 顺序很重要：sigGuard 先用**加密后的原始字节**验签，本中间件再解密。
+//    这样签名覆盖密文，抓包方无法在不知道 secret 的情况下替换/重放报文。
+const API_ENC_MODE = cfg.enc && cfg.enc.mode ? cfg.enc.mode : 'optional';
+const API_ENC_ALG = 'A256GCM';
+const API_ENC_VERSION = 1;
+const API_ENC_AAD = Buffer.from('KunClient-ENC-v1', 'utf8');
+// enforce 模式下这些公开端点仍允许明文：浏览器控制台/官网/支付页/第三方 Webhook
+// 没有握手会话，不能逼它们加密。optional 模式下它们也可以被客户端加密。
+const API_ENC_PUBLIC_PATHS = new Set([
+  '/api/v2/client/handshake',
+  '/api/v2/app/version',
+  '/api/v2/health',
+  '/api/v2/site/info',
+  '/api/v2/announcement',
+  '/api/v2/subscription/plans',
+  '/api/v2/afdian/webhook',
+]);
+const API_ENC_PUBLIC_PREFIXES = [
+  '/api/v2/app/download/',
+  '/api/v2/packages/',
+  '/api/v2/tools/',
+  '/api/v2/loaders/',
+  '/api/v2/pay/',
+];
+function apiEncExempt(pathname) {
+  return API_ENC_PUBLIC_PATHS.has(pathname)
+    || API_ENC_PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+function hkdf32(ikm, salt, info) {
+  return Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from(info, 'utf8'), 32));
+}
+function apiEncKeysOf(session) {
+  if (session.encKeys) return session.encKeys;
+  const ikm = Buffer.from(String(session.secret || ''), 'hex');
+  if (ikm.length !== 32) throw new Error('签名会话密钥格式异常');
+  const salt = Buffer.from(String(session.sid || ''), 'utf8');
+  session.encKeys = {
+    c2s: hkdf32(ikm, salt, 'kunclient-enc-v1/c2s'),
+    s2c: hkdf32(ikm, salt, 'kunclient-enc-v1/s2c'),
+  };
+  return session.encKeys;
+}
+function apiEncSeal(key, plaintext) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
+  cipher.setAAD(API_ENC_AAD);
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  return {
+    enc: API_ENC_ALG,
+    v: API_ENC_VERSION,
+    iv: iv.toString('base64'),
+    data: Buffer.concat([ciphertext, cipher.getAuthTag()]).toString('base64'),
+  };
+}
+function apiEncOpen(key, envelope) {
+  if (!envelope || envelope.enc !== API_ENC_ALG || envelope.v !== API_ENC_VERSION) {
+    throw new Error('unsupported envelope');
+  }
+  const iv = Buffer.from(String(envelope.iv || ''), 'base64');
+  const data = Buffer.from(String(envelope.data || ''), 'base64');
+  if (iv.length !== 12 || data.length < 16) throw new Error('bad envelope');
+  const tag = data.subarray(data.length - 16);
+  const ciphertext = data.subarray(0, data.length - 16);
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
+  decipher.setAAD(API_ENC_AAD);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
+/**
+ * 报文体加密中间件。挂在 sigGuard 之后：
+ *  · GET/HEAD：X-Enc 只表示「请加密响应」；
+ *  · POST/PUT/PATCH/DELETE：解密 req.body，并把 req.rawBody 换成明文（日志端点要用）；
+ *  · 解密失败返回 ENC_INVALID，不回显任何密钥/内部错误；
+ *  · 公开端点、v1 重写请求、控制台浏览器请求完全不受影响。
+ */
+function apiEncGuard(req, res, next) {
+  if (req.v1Rewritten) return next();
+  if (!req.path.startsWith('/api/v2/')) return next();
+  if (API_ENC_MODE === 'off') return next();
+  if (req.path === '/api/v2/client/handshake') return next();
+
+  const wantsEnc = String(req.headers['x-enc'] || '').toUpperCase() === API_ENC_ALG;
+  if (!wantsEnc) {
+    if (API_ENC_MODE === 'enforce' && !apiEncExempt(req.path)) {
+      return res.status(426).json({
+        success: false,
+        code: 'ENC_REQUIRED',
+        message: '客户端版本过旧，请升级到支持加密的最新版本',
+      });
+    }
+    return next();
+  }
+
+  // 带 X-Enc 的请求必须来自已验签会话（sigGuard 已因 x-enc 强制验签）。
+  const session = sigSessions.get(String(req.headers['x-sig-sid'] || ''));
+  if (!req.v2Signed || !session || session.expireAt <= Date.now()) {
+    return res.status(401).json({ success: false, code: 'ENC_SESSION', message: '加密会话无效，请重新握手' });
+  }
+  let keys;
+  try {
+    keys = apiEncKeysOf(session);
+  } catch (e) {
+    console.error('[加密] 会话密钥派生失败:', e.message);
+    return res.status(500).json({ success: false, code: 'ENC_SERVER', message: '服务器加密会话异常' });
+  }
+
+  req.encActive = true;
+  res.setHeader('X-Enc', API_ENC_ALG);
+
+  // 只包装本请求的 res.json。响应体统一进 GCM 信封，浏览器/旧客户端永远不会带
+  // X-Enc，因此拿到的仍是原始 JSON。
+  const origJson = res.json.bind(res);
+  res.json = (payload) => {
+    if (res.headersSent) return res;
+    if (!req.encActive) return origJson(payload);
+    try {
+      const json = Buffer.from(JSON.stringify(payload === undefined ? {} : payload), 'utf8');
+      return origJson(apiEncSeal(keys.s2c, json));
+    } catch (e) {
+      console.error('[加密] 响应加密失败:', e.message);
+      req.encActive = false;
+      res.removeHeader('X-Enc');
+      return origJson({ success: false, code: 'ENC_SERVER', message: '服务器加密响应失败' });
+    }
+  };
+
+  if (req.method === 'GET' || req.method === 'HEAD') return next();
+
+  let envelope;
+  try {
+    const raw = Buffer.isBuffer(req.rawBody) ? req.rawBody : Buffer.alloc(0);
+    if (!raw.length) throw new Error('empty body');
+    envelope = JSON.parse(raw.toString('utf8'));
+  } catch {
+    req.encActive = false;
+    res.removeHeader('X-Enc');
+    return res.status(400).json({ success: false, code: 'ENC_INVALID', message: '加密请求体格式无效' });
+  }
+  try {
+    const plain = apiEncOpen(keys.c2s, envelope);
+    req.body = plain.length ? JSON.parse(plain.toString('utf8')) : {};
+    // 日志上传等少数路由直接读 req.rawBody；签名已经用密文验过，这里换明文供业务用。
+    req.rawBody = plain;
+    return next();
+  } catch {
+    req.encActive = false;
+    res.removeHeader('X-Enc');
+    return res.status(400).json({ success: false, code: 'ENC_INVALID', message: '请求体解密失败，请重新握手后重试' });
+  }
+}
 
 /** 受保护路径（v2）：命中即强制签名。浏览器控制台/官网走的端点不在表里。 */
 const SIG_REQUIRED_PATHS = [
@@ -654,8 +814,10 @@ function sigGuard(req, res, next) {
   req.v2LoggedIn = !!userPayloadOf(req);
   // 不在受保护表里的路径**不拦**，但仍尝试验一次签名：验过就打 req.v2Signed，
   // 让「更新接口」这类不能硬拦的端点能识别出可信客户端（渐进增强，见下方下载票据）。
+  // 带 X-Enc 的请求必须验签（密钥由签名会话派生，没签名就无法解密）。
   const need = SIG_REQUIRED_PATHS.includes(req.path)
-    || SIG_REQUIRED_PREFIXES.some((p) => req.path.startsWith(p));
+    || SIG_REQUIRED_PREFIXES.some((p) => req.path.startsWith(p))
+    || !!String(req.headers['x-enc'] || '');
   const sid = String(req.headers['x-sig-sid'] || '');
   const ts = String(req.headers['x-sig-ts'] || '');
   const nonce = String(req.headers['x-sig-nonce'] || '');
@@ -3583,13 +3745,20 @@ async function start() {
   //    （'/login' 而非 '/api/v2/login'），SIG_REQUIRED_PATHS 全量失配 = 守卫形同虚设
   //    （本地实测踩过：/api/v2/login 无签名头照常进入业务处理器）。必须无前缀挂载。
   app.use(sigGuard);
+  // 报文体加密：必须在 sigGuard（验签）之后、业务路由之前。
+  app.use(apiEncGuard);
 
   // ====== v2 签名握手（公开端点，自身在 SIG_REQUIRED_PATHS 之外） ======
   // 限流：30 次/小时/IP（handshakeLimiter）。GET：返回服务器时间帮客户端对表（NTP 不可用时兜底）。
   app.post('/api/v2/client/handshake', (req, res) => {
     if (!handshakeLimiter(clientIpOf(req))) return rateLimited(res, 3600);
     const s = sigIssueSession(clientIpOf(req));
-    res.json({ success: true, data: { sid: s.sid, secret: s.secret, expiresIn: s.expires, serverTime: Date.now() } });
+    const data = { sid: s.sid, secret: s.secret, expiresIn: s.expires, serverTime: Date.now() };
+    // 只在启用时报文加密时宣告能力；旧服务端没有 enc 字段，新客户端会自动退回明文。
+    if (API_ENC_MODE !== 'off') {
+      data.enc = { alg: API_ENC_ALG, v: API_ENC_VERSION, required: API_ENC_MODE === 'enforce' };
+    }
+    res.json({ success: true, data });
   });
   app.get('/api/v2/client/handshake', (req, res) => {
     res.json({ success: true, data: { serverTime: Date.now() } });
@@ -6443,6 +6612,7 @@ async function start() {
   app.listen(PORT, '127.0.0.1', () => {
     console.log(`[启动] KunClient Server 运行于 127.0.0.1:${PORT}（仅回环，仅经 nginx 对外）`);
     console.log(`[启动] 管理后台: http://localhost:${PORT}/admin  用户控制台: http://localhost:${PORT}/console`);
+    console.log(`[启动] API 报文体加密: ${API_ENC_MODE}（AES-256-GCM；off/optional/enforce）`);
     console.log(`[启动] 邮件: ${cfg.mail.enabled ? cfg.mail.host + ':' + cfg.mail.port + '（' + (String(cfg.mail.authType || 'password').toLowerCase() === 'oauth2' ? 'OAuth2' : '基础认证') + '）' : '已禁用(mail.enabled=false)'}  反馈/通知邮箱: ${getAdminEmail()}`);
     // 发版即自动群发更新邮件。异步执行、不阻塞启动；函数内部已有 try/catch，
     // 这里再兜一层，确保任何异常都不会拖垮服务本身。

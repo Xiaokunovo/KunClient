@@ -31,7 +31,8 @@
     "PAYMENT_AFDIAN_ENABLED",
     "PAYMENT_AFDIAN_CAMPAIGN_ID",
     "PAYMENT_AFDIAN_CAMPAIGN_URL",
-    "PAYMENT_AFDIAN_WEBHOOK_PUBLIC_KEY"
+    "PAYMENT_AFDIAN_WEBHOOK_PUBLIC_KEY",
+    "API_ENC_MODE"
   ],
   "port": 3000,
   "jwt_secret": "REPLACE_WITH_RANDOM_LONG_STRING（留空则自动生成到 server/.runtime/jwt.secret）",
@@ -113,6 +114,10 @@
       "notifyUrl": "",
       "webhookPublicKey": ""
     }
+  },
+  "enc": {
+    "_说明": "v2 API 报文体加密（AES-256-GCM；密钥由签名会话 HKDF-SHA256 派生）。off=不启用；optional=灰度兼容（默认，带 X-Enc 才加解密，旧客户端明文仍可用）；enforce=强制（所有非公开 v2 业务接口必须加密，未带 X-Enc 返回 426 ENC_REQUIRED）。⚠️ 已发行客户端不加密，切 enforce 前必须先发布支持加密的新客户端。公开端点（握手/版本/套餐/下载/支付页/Webhook）即使在 enforce 下也保持明文。",
+    "mode": "optional"
   },
   "deploy": {
     "_说明": "部署脚本 tools/deploy-config.js 读取本节点；也可用环境变量 DEPLOY_HOST / DEPLOY_SSH_PORT / DEPLOY_USER / DEPLOY_PASSWORD / DEPLOY_REMOTE_BASE / DEPLOY_APP_PORT 覆盖。",

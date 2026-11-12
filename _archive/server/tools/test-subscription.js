@@ -120,6 +120,67 @@ async function signedHeaders(method, pathname, token, bodyString) {
   };
 }
 
+// ── v2 报文体加密（AES-256-GCM，与 server.js apiEncGuard 同算法）────────
+const ENC_AAD = Buffer.from('KunClient-ENC-v1', 'utf8');
+function hkdf32(ikm, salt, info) {
+  return Buffer.from(crypto.hkdfSync('sha256', ikm, salt, Buffer.from(info, 'utf8'), 32));
+}
+function encKeysOf(sid, secretHex) {
+  const ikm = Buffer.from(secretHex, 'hex');
+  const salt = Buffer.from(sid, 'utf8');
+  return {
+    c2s: hkdf32(ikm, salt, 'kunclient-enc-v1/c2s'),
+    s2c: hkdf32(ikm, salt, 'kunclient-enc-v1/s2c'),
+  };
+}
+function encSeal(key, plaintext) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
+  cipher.setAAD(ENC_AAD);
+  const ct = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  return {
+    enc: 'A256GCM', v: 1,
+    iv: iv.toString('base64'),
+    data: Buffer.concat([ct, cipher.getAuthTag()]).toString('base64'),
+  };
+}
+function encOpen(key, envelope) {
+  const iv = Buffer.from(String(envelope.iv || ''), 'base64');
+  const data = Buffer.from(String(envelope.data || ''), 'base64');
+  if (iv.length !== 12 || data.length < 16) throw new Error('bad envelope');
+  const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv, { authTagLength: 16 });
+  decipher.setAAD(ENC_AAD);
+  decipher.setAuthTag(data.subarray(data.length - 16));
+  return Buffer.concat([decipher.update(data.subarray(0, data.length - 16)), decipher.final()]);
+}
+function encSignedHeaders(method, pathname, token, sid, secret, wireBody) {
+  const upper = String(method).toUpperCase();
+  const ts = String(Date.now());
+  const nonce = crypto.randomBytes(12).toString('hex');
+  const sig = crypto.createHmac('sha256', secret)
+    .update(ts + '\n' + nonce + '\n' + upper + '\n' + pathname + '\n' + sha256hex(wireBody))
+    .digest('base64');
+  return {
+    'X-Sig-Sid': sid, 'X-Sig-Ts': ts, 'X-Sig-Nonce': nonce, 'X-Sig': sig,
+    'X-Enc': 'A256GCM', 'X-Enc-V': '1',
+    Authorization: 'Bearer ' + token,
+  };
+}
+async function encryptedRequest(method, pathname, token, bodyString) {
+  const h = await api('/api/v2/client/handshake', { method: 'POST', body: {} });
+  if (!h.json || !h.json.success || !h.json.data.enc) throw new Error('加密握手失败: ' + h.status + ' ' + h.text.slice(0, 200));
+  const { sid, secret } = h.json.data;
+  const keys = encKeysOf(sid, secret);
+  const upper = String(method).toUpperCase();
+  const wireBody = (upper === 'GET' || upper === 'HEAD')
+    ? ''
+    : JSON.stringify(encSeal(keys.c2s, Buffer.from(bodyString || '', 'utf8')));
+  return {
+    keys, sid, secret, wireBody,
+    headers: encSignedHeaders(upper, pathname, token, sid, secret, wireBody),
+  };
+}
+
 // ── 端口 / 子进程 ───────────────────────────────────────────────────────
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -160,6 +221,8 @@ class TestServer {
       // 必须用环境变量显式覆盖，否则各阶段开关会被本机私有配置污染。
       PAYMENT_SANDBOX: '1',
       PAYMENT_AFDIAN_ENABLED: '0',
+      // 测试隔离：本机 config.local.json 可能已切 enforce，测试默认按灰度 optional 跑。
+      API_ENC_MODE: 'optional',
     }, this.extraEnv);
     this.child = spawn(process.execPath, ['server.js'], {
       cwd: SERVER_DIR, env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
@@ -492,6 +555,51 @@ async function phase1() {
   inRange('卡密 30 天', keyEnt.subscription && keyEnt.subscription.daysLeft, 29, 30);
   eq('卡密已标记 used', (await api('/api/keys', { token: adminToken })).json.data.find((k) => k.key_code === keyCode).status, 'used');
 
+  // ⑱ 报文体加密（AES-256-GCM）：服务端 optional 灰度，旧客户端明文仍可用
+  section('18) API 报文体加密（AES-256-GCM）');
+  const hsEnc = await api('/api/v2/client/handshake', { method: 'POST', body: {} });
+  check('握手宣告 A256GCM', hsEnc.json && hsEnc.json.data && hsEnc.json.data.enc
+    && hsEnc.json.data.enc.alg === 'A256GCM', JSON.stringify(hsEnc.json && hsEnc.json.data));
+  eq('握手宣告 required=false（optional 灰度）', hsEnc.json && hsEnc.json.data.enc.required, false);
+
+  let er = await encryptedRequest('GET', '/api/v2/subscription/me', tokenA, '');
+  r = await api('/api/v2/subscription/me', { headers: er.headers });
+  check('加密 GET 返回 GCM 信封', r.status === 200 && r.json && r.json.enc === 'A256GCM'
+    && typeof r.json.iv === 'string' && typeof r.json.data === 'string', `status=${r.status} body=${r.text.slice(0, 160)}`);
+  let dec = null;
+  try { dec = JSON.parse(encOpen(er.keys.s2c, r.json).toString('utf8')); } catch { dec = null; }
+  check('加密响应可解密', !!dec, r.text.slice(0, 160));
+  check('解密后业务数据正确', dec && dec.success === true && dec.data && dec.data.licensed === true,
+    JSON.stringify(dec && dec.data && { success: dec.success, licensed: dec.data.licensed }));
+
+  er = await encryptedRequest('POST', '/api/v2/subscription/redeem', tokenA, JSON.stringify({ code: 'KS-AAAA-BBBB-CCCC-DDDD' }));
+  r = await api('/api/v2/subscription/redeem', { method: 'POST', headers: er.headers, rawBody: er.wireBody });
+  check('加密 POST 返回 GCM 信封', r.status === 404 && r.json && r.json.enc === 'A256GCM',
+    `status=${r.status} body=${r.text.slice(0, 160)}`);
+  dec = null;
+  try { dec = JSON.parse(encOpen(er.keys.s2c, r.json).toString('utf8')); } catch { dec = null; }
+  eq('加密请求体被正确解析（无效码 404）', dec && dec.code, 'CODE_INVALID');
+
+  // 篡改密文：签名对**篡改后的字节**重新计算（模拟持有合法签名但改包的中间人），
+  // 必须由 GCM 认证标签拒绝，而不是靠签名。
+  er = await encryptedRequest('POST', '/api/v2/subscription/redeem', tokenA, JSON.stringify({ code: 'KS-AAAA-BBBB-CCCC-DDDD' }));
+  const tampered = JSON.parse(er.wireBody);
+  const tamperedData = Buffer.from(tampered.data, 'base64');
+  tamperedData[0] ^= 0x01;
+  tampered.data = tamperedData.toString('base64');
+  const tamperedWire = JSON.stringify(tampered);
+  const tamperedHeaders = encSignedHeaders('POST', '/api/v2/subscription/redeem', tokenA, er.sid, er.secret, tamperedWire);
+  r = await api('/api/v2/subscription/redeem', { method: 'POST', headers: tamperedHeaders, rawBody: tamperedWire });
+  eq('篡改密文 → 400', r.status, 400);
+  eq('篡改密文错误码 ENC_INVALID', r.json && r.json.code, 'ENC_INVALID');
+
+  // 兼容性：optional 模式下明文 v2 / 公开接口都不能被影响。
+  const shPlain = await signedHeaders('GET', '/api/v2/subscription/me', tokenA, '');
+  r = await api('/api/v2/subscription/me', { headers: shPlain });
+  check('optional：明文 v2 仍可用（旧客户端兼容）', r.status === 200 && r.json && r.json.success === true && !r.json.enc);
+  r = await api('/api/subscription/plans');
+  check('optional：公开套餐接口保持明文', r.status === 200 && r.json && !r.json.enc && Array.isArray(r.json.data));
+
   return ctx;
 }
 
@@ -685,6 +793,31 @@ async function phase4(ctx, startPhase) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
+// 阶段五：强制加密模式（发布新版客户端后才可切）
+// ═══════════════════════════════════════════════════════════════════════
+async function phase5(ctx) {
+  section('19) 强制加密模式（enforce）');
+  let r = await api('/api/v2/subscription/me', { headers: await signedHeaders('GET', '/api/v2/subscription/me', ctx.tokenA, '') });
+  eq('enforce：明文 v2 → 426', r.status, 426);
+  eq('enforce：错误码 ENC_REQUIRED', r.json && r.json.code, 'ENC_REQUIRED');
+
+  const er = await encryptedRequest('GET', '/api/v2/subscription/me', ctx.tokenA, '');
+  r = await api('/api/v2/subscription/me', { headers: er.headers });
+  check('enforce：加密请求 → 200 信封', r.status === 200 && r.json && r.json.enc === 'A256GCM',
+    `status=${r.status} body=${r.text.slice(0, 160)}`);
+  let dec = null;
+  try { dec = JSON.parse(encOpen(er.keys.s2c, r.json).toString('utf8')); } catch { dec = null; }
+  eq('enforce：解密后 licensed=true', dec && dec.data && dec.data.licensed, true);
+
+  // 控制台/官网走 v1 重写，不在加密强制范围内（否则浏览器页面直接死掉）。
+  r = await api('/api/subscription/me', { token: ctx.tokenA });
+  check('enforce：v1 控制台路径仍明文可用', r.status === 200 && r.json && r.json.success === true && !r.json.enc);
+
+  r = await api('/api/subscription/plans');
+  check('enforce：公开套餐接口仍明文', r.status === 200 && r.json && !r.json.enc && Array.isArray(r.json.data));
+}
+
+// ═══════════════════════════════════════════════════════════════════════
 // 主流程
 // ═══════════════════════════════════════════════════════════════════════
 (async () => {
@@ -733,6 +866,16 @@ async function phase4(ctx, startPhase) {
     // 阶段四（爱发电真实支付通道：沙箱关闭 + afdian 开启）
     await startPhase({ PAYMENT_SANDBOX: '0', PAYMENT_AFDIAN_ENABLED: '1', PAYMENT_AFDIAN_CAMPAIGN_ID: 'ks_e2e_camp' });
     await phase4(ctx, startPhase);
+    await stopPhase();
+
+    // 阶段五（强制加密：验证灰度开关本身，不用于当前线上）
+    await startPhase({
+      PAYMENT_SANDBOX: '0',
+      PAYMENT_AFDIAN_ENABLED: '1',
+      PAYMENT_AFDIAN_CAMPAIGN_ID: 'ks_e2e_camp',
+      API_ENC_MODE: 'enforce',
+    });
+    await phase5(ctx);
     await stopPhase();
 
     // 迁移幂等：重启两次后 legacy 订阅仍只有一条

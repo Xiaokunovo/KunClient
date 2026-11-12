@@ -70,6 +70,15 @@ const DEFAULTS = {
     wechat: { enabled: false, appId: '', mchId: '', notifyUrl: '' },
     alipay: { enabled: false, appId: '', notifyUrl: '' },
     afdian: { enabled: false, campaignId: '', campaignUrl: '', notifyUrl: '', webhookPublicKey: '' }
+  },
+  // ====== API 报文体加密（2026-11）=======
+  // mode:
+  //   off      不启用（握手不宣告能力，客户端保持明文）
+  //   optional 兼容灰度（默认）：带 X-Enc 头才加解密，旧客户端仍可明文访问
+  //   enforce  强制：所有非公开 v2 业务接口必须加密，旧客户端会被 426 拦截
+  // 🔴 新客户端发布前不要切 enforce —— 已发行的 2.4.x 客户端不会加密。
+  enc: {
+    mode: 'optional'
   }
 };
 
@@ -148,6 +157,13 @@ function load() {
     ...((file.payment && file.payment.afdian) || {}),
     ...((local.payment && local.payment.afdian) || {})
   };
+  c.enc = {
+    ...DEFAULTS.enc,
+    ...(file.enc || {}),
+    ...(local.enc || {})
+  };
+  c.enc.mode = String(c.enc.mode || 'optional').toLowerCase();
+  if (!['off', 'optional', 'enforce'].includes(c.enc.mode)) c.enc.mode = 'optional';
 
   if (env.PORT) c.port = Number(env.PORT) || c.port;
   if (env.JWT_SECRET) c.jwt_secret = env.JWT_SECRET;
@@ -182,6 +198,9 @@ function load() {
   if (env.PAYMENT_AFDIAN_CAMPAIGN_ID) c.payment.afdian.campaignId = String(env.PAYMENT_AFDIAN_CAMPAIGN_ID);
   if (env.PAYMENT_AFDIAN_CAMPAIGN_URL) c.payment.afdian.campaignUrl = String(env.PAYMENT_AFDIAN_CAMPAIGN_URL);
   if (env.PAYMENT_AFDIAN_WEBHOOK_PUBLIC_KEY) c.payment.afdian.webhookPublicKey = String(env.PAYMENT_AFDIAN_WEBHOOK_PUBLIC_KEY);
+  // API 报文体加密模式（off / optional / enforce）；测试与灰度切换用。
+  if (env.API_ENC_MODE) c.enc.mode = String(env.API_ENC_MODE).toLowerCase();
+  if (!['off', 'optional', 'enforce'].includes(c.enc.mode)) c.enc.mode = 'optional';
 
   c.port = Number(c.port) || DEFAULTS.port;
   c.jwt_secret = ensureJwtSecret(String(c.jwt_secret || '').trim());
