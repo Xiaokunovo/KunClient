@@ -624,6 +624,20 @@ async function phase4(ctx, startPhase) {
   const sigRowBad = sigRowsBad.find((x) => x && x.orderNo === orderSig.orderNo);
   eq('（验签）错误签名不确认订单', sigRowBad && sigRowBad.status, 'pending');
 
+  // 签名有效但实付低于订单金额：不自动开通（防止改选低价档位套取订阅）。
+  const underOrder = Object.assign({}, sigOrder, { total_amount: '0.01' });
+  const underSignStr = [underOrder.out_trade_no, underOrder.user_id, underOrder.plan_id, underOrder.total_amount].join('');
+  const underSign = crypto.sign('sha256', Buffer.from(underSignStr, 'utf8'), keyPair.privateKey).toString('base64');
+  r = await api('/api/v2/afdian/webhook', {
+    method: 'POST',
+    body: { ec: 200, em: 'ok', data: { type: 'order', order: underOrder, sign: underSign } },
+  });
+  check('（验签）金额不足 → ec=200（不重试）', r.status === 200 && r.json && r.json.ec === 200, `${r.status} ${r.text.slice(0, 200)}`);
+  r = await api('/api/v2/admin/subscription/orders?query=' + encodeURIComponent(orderSig.orderNo), { token: ctx.adminToken });
+  const sigRowsUnder = (r.json && r.json.data && r.json.data.orders) || [];
+  const sigRowUnder = sigRowsUnder.find((x) => x && x.orderNo === orderSig.orderNo);
+  eq('（验签）金额不足不确认订单', sigRowUnder && sigRowUnder.status, 'pending');
+
   // 正确签名：ec=200 且订单自动变为 paid。
   const goodSign = crypto.sign('sha256', Buffer.from(signStr, 'utf8'), keyPair.privateKey).toString('base64');
   r = await api('/api/v2/afdian/webhook', {

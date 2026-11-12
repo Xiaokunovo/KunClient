@@ -209,10 +209,10 @@ ninja -C build-t1
 UI 冒烟导航与状态栏订阅读数。
 ## 9. 本次验收记录（2026-11-10 / 11）
 
-- 服务端：`node tools/test-subscription.js` → **141 PASS / 0 FAIL**（含沙箱关闭、爱发电真实
+- 服务端：`node tools/test-subscription.js` → **143 PASS / 0 FAIL**（含沙箱关闭、爱发电真实
   支付通道（下单 provider=afdian → 支付页跳转爱发电 → 管理员确认支付 → 订阅开通；Webhook 回调
-  `status=2` 自动命中 `custom_order_id` 并开通，重复回调幂等；错误签名拒绝 / 正确签名放行）、
-  迁移幂等、`subscription_enforced` 回滚且 `entitlement.enforced=false`）。
+  `status=2` 自动命中 `custom_order_id` 并开通，重复回调幂等；错误签名拒绝 / 正确签名放行 /
+  实付低于订单金额不开通）、迁移幂等、`subscription_enforced` 回滚且 `entitlement.enforced=false`）。
 - 客户端：`ninja -C build-t1` 全量构建通过；`ctest --timeout 180` → **42/42 通过**
   （其中 `subscription-tests` 21 个用例：解析/到期/宽限/回拨/缓存/闸门/回滚/MembershipService）。
 - 客户端 GUI（本地 server + 真实登录态）：`--subscription-dialog --dump-ui shell` 输出
@@ -280,6 +280,7 @@ Webhook 漏推、用户没从本站链接进入、或订单对不上时，管理
 
 **自动**：爱发电 Webhook 命中订单后立即置为 `paid` 并开通/续期，控制台订单列表
 可见 `provider=afdian`、`providerTxn=爱发电订单号`；重复推送幂等，不会重复加天数。
+自动开通前会校验实付金额不低于订单金额；不足则**保持待支付**并写 pm2 日志，等人工核对。
 
 **手动兜底**：Webhook 漏推或用户未携带 `custom_order_id` 时，
 

@@ -175,6 +175,14 @@ function create(deps) {
     }
   }
 
+  /** 爱发电金额字符串（"28.00"）→ 分；格式非法返回 null。 */
+  function yuanToCents(v) {
+    const s = String(v == null ? '' : v).trim();
+    if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+    const [yuan, frac = ''] = s.split('.');
+    return Number(yuan) * 100 + Number((frac + '00').slice(0, 2));
+  }
+
   function afdianFindPendingOrder(txn, customOrderId) {
     const t = String(txn || '').trim();
     const c = String(customOrderId || '').trim();
@@ -219,6 +227,14 @@ function create(deps) {
     const row = afdianFindPendingOrder(txn, order.custom_order_id);
     let activated = false;
     if (row) {
+      // 金额校验：爱发电签名不覆盖 custom_order_id，且项目页允许自选金额。
+      // 实付低于订单应付（欠费/选错档位）不自动开通，留给管理员对账后手动确认。
+      const expectedCents = Math.max(0, toInt(row.amount_cents, 0));
+      const paidCents = yuanToCents(order.total_amount);
+      if (paidCents === null || paidCents < expectedCents) {
+        console.warn(`[爱发电] Webhook 金额不足，未自动开通：orderNo=${row.order_no} expected=${expectedCents} paid=${String(order.total_amount)} txn=${txn}`);
+        return { httpCode: 200, ec: 200, em: 'amount mismatch', activated: false };
+      }
       markOrderPaid(row, 'afdian', txn || ('AFD-' + String(row.order_no || '')), null);
       activated = true;
     }
