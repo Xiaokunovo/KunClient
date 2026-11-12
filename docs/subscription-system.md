@@ -209,11 +209,12 @@ ninja -C build-t1
 UI 冒烟导航与状态栏订阅读数。
 ## 9. 本次验收记录（2026-11-10 / 11）
 
-- 服务端：`node tools/test-subscription.js` → **156 PASS / 0 FAIL**（含沙箱关闭、爱发电真实
+- 服务端：`node tools/test-subscription.js` → **173 PASS / 0 FAIL**（含沙箱关闭、爱发电真实
   支付通道（下单 provider=afdian → 支付页跳转爱发电 → 管理员确认支付 → 订阅开通；Webhook 回调
   `status=2` 自动命中 `custom_order_id` 并开通，重复回调幂等；错误签名拒绝 / 正确签名放行 /
   实付低于订单金额不开通）、后台清理（删订单 / 删已使用兑换码 / 永久订阅人工发放与撤销）、
-  迁移幂等、`subscription_enforced` 回滚且 `entitlement.enforced=false`）。
+  API 报文体 AES-256-GCM 加密（加密 GET/POST、GCM 篡改拒绝、optional 兼容、enforce 开关）、
+  迁移幂等、`subscription_enforced` 回滚且 `entitlement.enforced=false`）。**v2 报文加密协议与上线记录见 [api-encryption.md](api-encryption.md)**。
 - 客户端：`ninja -C build-t1` 全量构建通过；`ctest --timeout 180` → **42/42 通过**
   （其中 `subscription-tests` 21 个用例：解析/到期/宽限/回拨/缓存/闸门/回滚/MembershipService）。
 - 客户端 GUI（本地 server + 真实登录态）：`--subscription-dialog --dump-ui shell` 输出
