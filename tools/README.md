@@ -6,6 +6,13 @@
 >
 > 历史的一次性 debug 脚本已移入仓库根目录 `_trash_20260917/`（本仓库没有 git，删除不可恢复）。
 
+## 客户端发版（2026-11 起的新流程）
+
+版本号规范、发布检查清单、回滚步骤见 **[../docs/release-process.md](../docs/release-process.md)**；
+版本号落点统一用 `node src/cpp/tools/set-version.js <major.minor.patch> [--dry] [--no-website]` 更新，
+发版前跑 `node tools/release-check.js`。发布纪要在 `docs/releases/<ver>.md`，
+客户端更新弹窗文案在 `docs/releases/<ver>.update.txt`。
+
 ## 分发包依赖校验（发版前必跑）
 
 | 脚本 | 作用 |
