@@ -407,6 +407,39 @@ async function phase1() {
   check('撤销后 subscription=null', meB2.subscription === null, JSON.stringify(meB2.subscription));
   check('撤销后 reason 非空', typeof meB2.reason === 'string' && meB2.reason.length > 0, meB2.reason);
 
+  // ⑧-2 后台清理：删订单 / 删兑换码 / 永久开通
+  r = await api('/api/subscription/orders', { method: 'POST', token: tokenB, body: { planCode: 'monthly' } });
+  check('（后台清理）创建待支付订单', r.status === 200 && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  const orderDel = r.json.data;
+  r = await api('/api/admin/subscription/orders/' + orderDel.id, { method: 'DELETE', token: adminToken });
+  check('删除订单成功', r.status === 200 && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  r = await api('/api/admin/subscription/orders?query=' + encodeURIComponent(orderDel.orderNo), { token: adminToken });
+  const rowsAfterOrderDel = (r.json && r.json.data && r.json.data.orders) || [];
+  eq('删除后订单检索为空', rowsAfterOrderDel.length, 0);
+
+  // code1 已被 tokenA 使用：后台可检索并删除「已使用」兑换码。
+  r = await api('/api/admin/subscription/redeem-codes?limit=100', { token: adminToken });
+  const usedCodeRow = ((r.json && r.json.data && r.json.data.codes) || []).find((c) => c.codePrefix === code1.slice(0, 11));
+  check('可检索到已使用兑换码', !!usedCodeRow && usedCodeRow.status === 'used', JSON.stringify(usedCodeRow));
+  r = await api('/api/admin/subscription/redeem-codes/' + (usedCodeRow ? usedCodeRow.id : 0), { method: 'DELETE', token: adminToken });
+  check('删除已使用兑换码成功', r.status === 200 && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  r = await api('/api/admin/subscription/redeem-codes?limit=100', { token: adminToken });
+  const codesAfterDel = (r.json && r.json.data && r.json.data.codes) || [];
+  check('删除后兑换码列表不含该码', !codesAfterDel.some((c) => usedCodeRow && c.id === usedCodeRow.id));
+
+  // 永久订阅：仅管理员人工发放（不上架、不发售）。
+  r = await api('/api/admin/subscription/grant', { method: 'POST', token: adminToken, body: { username: userB, permanent: true, note: 'e2e 永久' } });
+  check('人工开通永久订阅', r.status === 200 && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  eq('永久订阅天数 36500', r.json.data.days, 36500);
+  const meB3 = await me(tokenB);
+  eq('永久订阅 licensed=true', meB3.licensed, true);
+  eq('永久订阅 planCode=forever', meB3.subscription && meB3.subscription.planCode, 'forever');
+  eq('永久订阅 permanent=true', meB3.subscription && meB3.subscription.permanent, true);
+  eq('永久订阅到期日 9999-12-31', meB3.subscription && meB3.subscription.periodEnd.slice(0, 10), '9999-12-31');
+  // 清理：撤销永久，避免影响后续阶段。
+  r = await api('/api/admin/subscription/revoke', { method: 'POST', token: adminToken, body: { userId: idB, reason: 'e2e 清理永久' } });
+  check('清理永久订阅', r.status === 200 && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+
   // ⑨ 后台设置：紧急回滚总闸立即生效
   section('9) 后台设置（subscription_enforced 立即生效）');
   r = await api('/api/admin/settings', { token: adminToken });
