@@ -1,5 +1,7 @@
 #include "core/Types.h"
+#include "app/EdlWorker.h"
 #include "protocol/Firehose.h"
+#include "protocol/Sahara.h"
 #include "transport/SerialTransport.h"
 
 #include <QBuffer>
@@ -479,6 +481,138 @@ void testPayloadNegotiation()
     }
 }
 
+// ── Sahara READ_DATA 请求流保护（M-16）───────────────────────────────────────
+// 异常 BootROM 反复请求同一 offset（尤其 offset=0）会让主机无限写串口；保护器
+// 只允许少量重传/回退，超过阈值判死；总超时按镜像大小自适应（大 programmer 不误杀）。
+void testSaharaTransferGuard()
+{
+    using Guard = swt::edl::SaharaTransferGuard;
+    {
+        Guard guard;
+        check(guard.accept(0, 1024), "Sahara: first request accepted");
+        check(guard.accept(1024, 1024), "Sahara: contiguous next block accepted");
+        check(guard.accept(2048, 1024), "Sahara: contiguous third block accepted");
+        check(guard.accept(4096, 1024), "Sahara: skipped-ahead progress accepted");
+        // 关键回归：连续块（offset == 上一段末尾）不能被当成「倒退」。
+        bool allAccepted = true;
+        for (quint64 offset = 5120; offset < 5120 + 10 * 1024; offset += 1024)
+            allAccepted = allAccepted && guard.accept(offset, 1024);
+        check(allAccepted, "Sahara: contiguous stream never triggers the anomaly guard");
+    }
+    {
+        Guard guard;
+        check(guard.accept(0, 1024), "Sahara repeat: first accepted");
+        bool tolerated = true;
+        for (int i = 0; i < Guard::kAnomalyLimit; ++i)
+            tolerated = tolerated && guard.accept(0, 1024);
+        check(tolerated, "Sahara repeat: a few retransmissions tolerated");
+        check(!guard.accept(0, 1024), "Sahara repeat: endless offset=0 rejected");
+    }
+    {
+        Guard guard;
+        check(guard.accept(8192, 1024), "Sahara backward: first accepted");
+        bool tolerated = true;
+        for (int i = 0; i < Guard::kAnomalyLimit; ++i)
+            tolerated = tolerated && guard.accept(1024 + quint64(i) * 512, 1024);
+        check(tolerated, "Sahara backward: limited rewinds tolerated");
+        check(!guard.accept(512, 1024), "Sahara backward: too many rewinds rejected");
+    }
+    {
+        Guard guard;
+        check(guard.accept(0, 1024), "Sahara reset: first accepted");
+        check(guard.accept(0, 1024), "Sahara reset: one retransmit tolerated");
+        check(guard.accept(2048, 1024), "Sahara reset: forward progress accepted");
+        check(guard.accept(0, 1024), "Sahara reset: anomaly counter cleared after progress");
+    }
+    check(Guard::totalTimeoutMs(0) == 120000,
+          "Sahara timeout: small programmer keeps the 120s baseline");
+    check(Guard::totalTimeoutMs(200ull * 1024 * 1024) > 120000,
+          "Sahara timeout: large programmer gets extra budget");
+    check(Guard::totalTimeoutMs(1024ull * 1024 * 1024) == 600000,
+          "Sahara timeout: budget is capped at 10 minutes");
+}
+
+// ── Firehose 日志帧累计上限（H-8）────────────────────────────────────────────
+// 「只吐日志、永不回 ACK」的设备可以连续发 1024 × 2 MiB 帧，把内存吃满；累计
+// 上限必须先于帧数上限触发。
+class FakeChattyFirehose final : public swt::edl::SerialTransport
+{
+public:
+    explicit FakeChattyFirehose(std::atomic_bool& flag) : cancelFlag(flag) {}
+    bool isOpen() const override { return true; }
+    bool writeAll(QByteArrayView, int, QString*) override { return true; }
+    bool readUntil(QByteArrayView, QByteArray* output, qsizetype, int, QString*) override
+    {
+        const QByteArray payload(1024 * 1024, 'x');
+        *output = QByteArrayLiteral("<data><log value=\"") + payload + QByteArrayLiteral("\"/></data>");
+        return true;
+    }
+    bool readExactly(qsizetype size, QByteArray* output, int, QString*) override
+    {
+        *output = QByteArray(size, '\0');
+        return true;
+    }
+
+private:
+    std::atomic_bool& cancelFlag;
+};
+
+void testFirehoseFrameAccumulationCap()
+{
+    std::atomic_bool cancelled{false};
+    FakeChattyFirehose transport(cancelled);
+    swt::edl::FirehoseClient client(transport, cancelled, {}, {});
+    QString error;
+    const bool ok = client.ping(&error, 8000);
+    check(!ok, "Firehose: endless log frames must not spin forever");
+    check(error.contains(QStringLiteral("累计超限")),
+          "Firehose: accumulation cap must be the reported reason");
+}
+
+// ── 刷后内容校验的采样点规划（纯函数）────────────────────────────────────────
+// 回归点：段尾必须被采到（越界写错最常出现在末尾补齐区）；点数不得超过 perSegment
+// 太多；单点读取不得越过段尾；空/非法入参返回空而不是崩。
+void testSegmentProbePlan()
+{
+    using Worker = swt::edl::EdlWorker;
+    {
+        const auto probes = Worker::planSegmentProbes(0, 3, 128);
+        check(probes.isEmpty(), "probe plan: zero-length segment yields no probes");
+    }
+    {
+        const auto probes = Worker::planSegmentProbes(1000, 0, 128);
+        check(probes.isEmpty(), "probe plan: perSegment=0 yields no probes");
+    }
+    {
+        const auto probes = Worker::planSegmentProbes(1000, 3, 0);
+        check(probes.isEmpty(), "probe plan: zero probe width yields no probes");
+    }
+    {
+        // 一个大段（1 GiB / 512B = 2M 扇区）：3 个点 + 段尾点，且末点覆盖段尾。
+        const quint64 sectors = 2ull * 1024 * 1024;
+        const auto probes = Worker::planSegmentProbes(sectors, 3, 128);
+        check(!probes.isEmpty() && probes.size() <= 4,
+              "probe plan: large segment stays within perSegment (+tail)");
+        bool lo = probes.first().first == 0;
+        for (const auto& probe : probes) {
+            if (probe.first >= sectors) lo = false;
+            if (probe.second == 0 || probe.first + probe.second > sectors) lo = false;
+        }
+        check(lo, "probe plan: every probe stays inside the segment");
+        const auto& last = probes.last();
+        check(last.first + last.second == sectors,
+              "probe plan: last probe reaches the segment tail");
+    }
+    {
+        // 小段（不足一次读取）：单点即覆盖整段，不越界、不重复。
+        const auto probes = Worker::planSegmentProbes(4, 3, 128);
+        check(probes.size() >= 1, "probe plan: tiny segment still gets a probe");
+        for (const auto& probe : probes) {
+            check(probe.first + probe.second <= 4, "probe plan: tiny segment probe in range");
+        }
+    }
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
@@ -489,6 +623,9 @@ int main(int argc, char** argv)
     testReadToleratesStaleAck();
     testTransportBuffering();
     testPayloadNegotiation();
+    testSaharaTransferGuard();
+    testFirehoseFrameAccumulationCap();
+    testSegmentProbePlan();
     if (failures) return 1;
     std::cout << "EDL protocol fake-device regressions passed\n";
     return 0;

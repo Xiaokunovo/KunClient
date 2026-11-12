@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   icons: { icon: "/favicon.ico" },
   openGraph: {
     title: "KunClient - 高通 / 联发科刷机工具",
-    description: "支持 ADB / Fastboot / EDL / MTK BROM 多模式刷写，全部功能免费，无需会员或卡密。",
+    description: "支持 ADB / Fastboot / EDL / MTK BROM 多模式刷写，订阅制：月度 / 年度任选，订阅后即开放全部功能。",
     type: "website",
   },
 };

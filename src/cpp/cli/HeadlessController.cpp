@@ -2,6 +2,8 @@
 
 #include "app/EdlWorker.h"
 
+#include "kc/auth/MembershipService.h"
+
 #include <QCoreApplication>
 #include <QFile>
 #include <QJsonDocument>
@@ -10,6 +12,7 @@
 #include <QTextStream>
 
 #include <algorithm>
+#include <cstdio>
 
 namespace swt::edl {
 namespace {
@@ -101,6 +104,34 @@ void HeadlessController::errorEvent(const QString& message)
     o.insert(QStringLiteral("event"), QStringLiteral("error"));
     o.insert(QStringLiteral("message"), message);
     emitJson(o);
+}
+
+bool HeadlessController::ensureLicensed(const QString& action)
+{
+    // CI / 排障放行开关（与 UI 测试注入的是同一个变量，见
+    // docs/subscription-system.md 5.3）：KC_SKIP_LICENSE=1 时完全跳过闸门。
+    const QByteArray skip = qgetenv("KC_SKIP_LICENSE").trimmed();
+    if (skip == QByteArray("1") || skip.compare("true", Qt::CaseInsensitive) == 0)
+        return true;
+
+    if (kc::MembershipService::ensureAllowed(QStringLiteral("命令行"), action)) return true;
+    licenseRequired();
+    return false;
+}
+
+void HeadlessController::licenseRequired()
+{
+    // 固定形状：外部读方按 code 判「需要订阅」，不看 event 名。
+    QJsonObject o;
+    o.insert(QStringLiteral("ok"), false);
+    o.insert(QStringLiteral("code"), QStringLiteral("LICENSE_REQUIRED"));
+    o.insert(QStringLiteral("message"), QStringLiteral("需要订阅"));
+    emitJson(o);
+
+    // 非 0 退出码交给 app.exec()（HeadlessMain 用 std::_Exit(rc) 落地）；
+    // 先 stop() 让 worker 断开设备（幂等，此时还没派发任何设备动作）。
+    stop();
+    QCoreApplication::exit(kLicenseExitCode);
 }
 
 bool HeadlessController::start()
@@ -220,7 +251,13 @@ void HeadlessController::stop()
     // 直接进线程销毁，等于把正在刷写的设备晾在那儿。
     QMetaObject::invokeMethod(m_worker, "disconnectDevice", Qt::BlockingQueuedConnection);
     m_workerThread.quit();
-    m_workerThread.wait(5000);
+    // 超时也**必须**等到线程真正结束 —— QThread 在线程还在跑时析构
+    // 是未定义行为（Qt 直接 qFatal / 进程崩溃）。
+    // 不调 terminate()：worker 可能正写设备，硬砍会把设备晾在半刷状态。
+    if (!m_workerThread.wait(5000)) {
+        std::fprintf(stderr, "[cli] 工作线程 5 秒内未退出，继续等待其结束…\n");
+        m_workerThread.wait();
+    }
     m_worker = nullptr;
     m_started = false;
 }
@@ -286,6 +323,16 @@ void HeadlessController::handleLine(const QString& line)
         QMetaObject::invokeMethod(m_worker, "requestStop", Qt::QueuedConnection);
         emitJson(QJsonObject{{QStringLiteral("event"), QStringLiteral("cancelRequested")}});
         return;
+    }
+
+    // ── 业务指令的权益闸门 ─────────────────────────────────────────────
+    // ping / quit / cancel / disconnect 不在此列：它们不碰设备功能，而且订阅
+    // 过期时用户仍必须能把正在跑的任务停掉、把设备安全断开。
+    if (name == QStringLiteral("connect") || name == QStringLiteral("readPartitions")
+        || name == QStringLiteral("readVersionInfo") || name == QStringLiteral("reboot")
+        || name == QStringLiteral("flashXml") || name == QStringLiteral("flash")
+        || name == QStringLiteral("erase") || name == QStringLiteral("backup")) {
+        if (!ensureLicensed(name)) return;
     }
 
     if (name == QStringLiteral("connect")) {

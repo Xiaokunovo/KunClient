@@ -107,9 +107,14 @@ cmake -S "$SRC_DIR" -B "$BUILD_DIR" -G Ninja \
     -DBUILD_TESTING=ON \
     || fail "CMake 配置失败"
 
-# kc-y700-resources：把 resources/y700root（Root 引导/efisp/ABL/管理器 APK/NDM/7-Zip，
-# 约 62 MiB）复制到 build-release/y700root；它依赖 KunClient，构建顺序由 CMake 保证。
-cmake --build "$BUILD_DIR" --target KunClient kc-y700-resources -j \
+# kc-y700-resources / kc-platform-tools-resources / kc-scrcpy-resources：
+# 把 resources/y700root（Root 引导/efisp/ABL/管理器 APK/NDM/7-Zip，约 62 MiB）、
+# resources/platform-tools（adb/fastboot，约 7 MiB）、resources/scrcpy（投屏，约 17 MiB）
+# 复制到构建目录；后三个都依赖 KunClient，构建顺序由 CMake 保证。
+# 为什么要随包：用户要求「安装包都已经是安装包了，直接把 adb 等必要文件一起打包」，
+# 首启不再从云端下载，离线机器也能直接用 ADB / 投屏。
+cmake --build "$BUILD_DIR" --target KunClient kc-y700-resources \
+    kc-platform-tools-resources kc-scrcpy-resources -j \
     || fail "构建失败"
 
 SRC_EXE="$BUILD_DIR/KunClient.exe"
@@ -131,6 +136,29 @@ RES_COUNT=$(find "$DIST_DIR/y700root" -type f | wc -l)
 [ "$RES_COUNT" -ge 60 ] \
     || fail "随包资源文件数异常：$RES_COUNT（预期 >=60，资源可能被截断）"
 log "随包资源：$RES_COUNT 个文件 → dist/y700root"
+
+# Android 平台工具（adb/fastboot）随包分发：PlatformToolsManager 会优先从
+# <exe目录>/platform-tools 复制，首启不再走云端下载（用户反馈的「下载太慢」来源）。
+PT_DIR="$BUILD_DIR/platform-tools"
+[ -d "$PT_DIR" ] || fail "找不到随包平台工具目录：$PT_DIR（kc-platform-tools-resources 未构建？）"
+cp -a "$PT_DIR" "$DIST_DIR/platform-tools"
+PT_COUNT=$(find "$DIST_DIR/platform-tools" -type f | wc -l)
+[ "$PT_COUNT" -ge 4 ] \
+    || fail "platform-tools 文件数异常：$PT_COUNT（预期 4：adb.exe/fastboot.exe/两个 DLL）"
+[ -f "$DIST_DIR/platform-tools/adb.exe" ] && [ -f "$DIST_DIR/platform-tools/fastboot.exe" ] \
+    || fail "platform-tools 缺少 adb.exe 或 fastboot.exe"
+log "平台工具：$PT_COUNT 个文件 → dist/platform-tools"
+
+# scrcpy 投屏包随包分发：ScreenMirrorPage 会优先用 <exe目录>/scrcpy，
+# 用户点「下载 scrcpy」时不再等 17 MB 的云端下载。
+SCRCPY_DIR="$BUILD_DIR/scrcpy"
+[ -d "$SCRCPY_DIR" ] || fail "找不到随包 scrcpy 目录：$SCRCPY_DIR（kc-scrcpy-resources 未构建？）"
+cp -a "$SCRCPY_DIR" "$DIST_DIR/scrcpy"
+SCRCPY_COUNT=$(find "$DIST_DIR/scrcpy" -type f | wc -l)
+[ "$SCRCPY_COUNT" -ge 10 ] \
+    || fail "scrcpy 文件数异常：$SCRCPY_COUNT（预期 >=10）"
+[ -s "$DIST_DIR/scrcpy/scrcpy.exe" ] || fail "scrcpy 缺少 scrcpy.exe 或文件为空"
+log "投屏包：$SCRCPY_COUNT 个文件 → dist/scrcpy"
 
 declare -A seen
 queue=("$DIST_DIR/KunClient.exe")

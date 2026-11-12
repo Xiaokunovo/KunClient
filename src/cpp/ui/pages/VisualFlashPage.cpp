@@ -6,15 +6,18 @@
 #include "kc/tools/FastbootSizeFallback.h"
 #include "kc/tools/PlatformToolsManager.h"
 #include "ui/widgets/AppIcons.h"
-#include "ui/widgets/GlassMenu.h"
+#include "ui/widgets/TableEmptyHint.h"
+#include "ui/widgets/ToolMenu.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
 #include "ui/widgets/ToolProgressBar.h"
+#include "ui/widgets/UiKit.h"
 #include "ui/theme/ThemeManager.h"
 
 #include <QApplication>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -25,6 +28,7 @@
 #include <QPointer>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScrollArea>
 #include <QTableWidget>
 #include <QThreadPool>
 #include <QVBoxLayout>
@@ -83,65 +87,77 @@ VisualFlashPage::VisualFlashPage(QWidget* parent)
 
 void VisualFlashPage::buildUi()
 {
-    // 2026-10-17：本页是「裸行布局」（没有 #card），控件直接浮在壁纸上 ——
-    // 铺一张与卡片同材质的整页玻璃板，用户口径「这页没实现液态玻璃」即指此处。
-    setGlassSheet(true);
+    // 2026-11 产品风重排：
+    //   旧版是「裸行工具条 → 裸表格 → 手写卡（镜像行 / GPT 行 / 进度）→ 裸日志」，
+    //   表格与日志都直接浮在页底上，没有容器边界。现在：
+    //   · 分区表 = 主内容 Card，工具栏（读取 / 刷新）放标题右侧；
+    //   · 写入与 GPT 工具合成第二张 Card；
+    //   · 日志粘底（长内容时只滚「表格 + 工具」这一段）。
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(10);
+    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
     layout->addWidget(m_notify);
 
-    // ── 分区表工具行 ─────────────────────────────────────────────────────
-    auto* toolRow = new QHBoxLayout;
-    toolRow->setSpacing(8);
-    m_readButton = new QPushButton(QStringLiteral("读取分区表"), this);
-    m_readButton->setObjectName(QStringLiteral("primaryButton"));
-    m_readButton->setCursor(Qt::PointingHandCursor);
+    auto* scroll = new QScrollArea(this);
+    scroll->setObjectName(QStringLiteral("visualFlashScroll"));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    auto* content = new QWidget(scroll);
+    auto* contentLayout = new QVBoxLayout(content);
+    contentLayout->setContentsMargins(0, 0, 4, 0);
+    contentLayout->setSpacing(16);
+
+    // ── 卡 1：分区表（主内容）──────────────────────────────────────────
+    auto* tableCard = new Card(QStringLiteral("分区表"), content);
+    tableCard->setSubtitle(QStringLiteral("右键分区可读取 / 写入 / 擦除"));
+    auto* tableActions = tableCard->actionLayout();
+    m_readButton = new QPushButton(QStringLiteral("读取分区表"), tableCard);
+    setButtonRole(m_readButton, ButtonRole::Secondary);
     m_readButton->setToolTip(QStringLiteral("优先 dd 磁盘头解析真 GPT（分区名 / 大小 / 起始扇区 / 类型 GUID，需 root）；\n"
                                             "读不到时退回 fastboot getvar all（只有名字 + 大小）"));
     connect(m_readButton, &QPushButton::clicked, this, [this] { readPartTable(); });
-    m_refreshButton = new QPushButton(QStringLiteral("刷新"), this);
-    m_refreshButton->setCursor(Qt::PointingHandCursor);
+    m_refreshButton = new QPushButton(QStringLiteral("刷新"), tableCard);
+    setButtonRole(m_refreshButton, ButtonRole::Ghost, true);
     connect(m_refreshButton, &QPushButton::clicked, this, [this] { readPartTable(); });
-    toolRow->addWidget(m_readButton);
-    toolRow->addWidget(m_refreshButton);
-    toolRow->addStretch();
-    layout->addLayout(toolRow);
+    tableActions->addWidget(m_readButton);
+    tableActions->addWidget(m_refreshButton);
 
-    // ── 分区表（选择 / 分区名 / 大小 / 起始扇区 / 类型；右键菜单三操作）──
-    m_table = new QTableWidget(0, 5, this);
+    auto* tableBody = tableCard->bodyLayout();
+    m_table = new QTableWidget(0, 5, tableCard);
     m_table->setHorizontalHeaderLabels({QStringLiteral("选择"), QStringLiteral("分区名"),
                                         QStringLiteral("大小"), QStringLiteral("起始扇区"),
                                         QStringLiteral("类型")});
-    // 只让「分区名」列拉伸：stretchLastSection 会把剩余宽度全塞给「类型」，分区名反而窄。
+    // 只让「分区名」列拉伸；其余列按内容 / 固定宽收紧，1152 下不出横向条。
     m_table->horizontalHeader()->setStretchLastSection(false);
+    m_table->horizontalHeader()->setMinimumSectionSize(48);
     m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    // 选择/大小/起始扇区/类型 用固定宽度：默认均分会让勾选列占掉小半屏。
     m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
     m_table->setColumnWidth(0, 56);
     m_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Fixed);
-    m_table->setColumnWidth(2, 104);
+    m_table->setColumnWidth(2, 96);
     m_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Fixed);
-    m_table->setColumnWidth(3, 104);
+    m_table->setColumnWidth(3, 96);
     m_table->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Fixed);
-    m_table->setColumnWidth(4, 110);
+    m_table->setColumnWidth(4, 100);
     m_table->verticalHeader()->setVisible(false);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setContextMenuPolicy(Qt::CustomContextMenu);
+    m_table->setMinimumHeight(180);
     connect(m_table, &QTableWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         const int row = m_table->rowAt(pos.y());
         if (row < 0 || row >= m_partitions.size()) return;
         const QString name = m_partitions.at(row).name;
 
-        // iOS 26 悬浮毛玻璃菜单（取代原生 QMenu：方角、不透明、不跟壁纸）。
-        const bool dark = ThemeManager::instance().isDark();
-        const QColor iconColor = dark ? QColor(255, 255, 255, 205) : QColor(20, 24, 30, 205);
-        GlassMenu menu(this);
+        // 取色走主题令牌：菜单图标在深浅两套主题下都要有足够对比度。
+        const QColor iconColor = ThemeManager::instance().color(ColorToken::TextMuted);
+        ToolMenu menu(this);
         menu.addItem(QIcon(appIconPixmap(AppIcon::Package, iconColor, 16)),
                      QStringLiteral("读取分区"), [this, name] { readPartition(name); });
         menu.addItem(QIcon(appIconPixmap(AppIcon::Folder, iconColor, 16)),
@@ -151,58 +167,85 @@ void VisualFlashPage::buildUi()
                      QStringLiteral("擦除分区"), [this, name] { erasePartition(name); });
         menu.execAt(QRect(m_table->viewport()->mapToGlobal(pos), QSize(0, 0)));
     });
-    layout->addWidget(m_table, 3);
+    tableBody->addWidget(m_table, 1);
+    TableEmptyHint::attach(m_table,
+        QStringLiteral("还没有分区表 · 连上设备后点「读取分区表」"));
+    contentLayout->addWidget(tableCard, 1);
 
-    // ── 刷写镜像行 ───────────────────────────────────────────────────────
+    // ── 卡 2：写入与 GPT 工具 ──────────────────────────────────────────
+    auto* opsCard = new Card(QStringLiteral("写入与 GPT 工具"), content);
+    opsCard->setSubtitle(QStringLiteral("镜像按分区名写入；GPT 备份可原样写回"));
+    auto* opsBody = opsCard->bodyLayout();
+
     auto* flashRow = new QHBoxLayout;
     flashRow->setSpacing(8);
-    m_imageEdit = new QLineEdit(this);
+    m_imageEdit = new QLineEdit(opsCard);
     m_imageEdit->setPlaceholderText(QStringLiteral("镜像文件（.img / .bin / .mbn）"));
-    auto* browseButton = new QPushButton(QStringLiteral("浏览…"), this);
-    browseButton->setCursor(Qt::PointingHandCursor);
+    auto* imageHost = new QWidget(opsCard);
+    auto* imageRow = new QHBoxLayout(imageHost);
+    imageRow->setContentsMargins(0, 0, 0, 0);
+    imageRow->setSpacing(8);
+    imageRow->addWidget(m_imageEdit, 1);
+    auto* browseButton = new QPushButton(QStringLiteral("浏览…"), imageHost);
+    setButtonRole(browseButton, ButtonRole::Secondary);
+    imageRow->addWidget(browseButton);
     connect(browseButton, &QPushButton::clicked, this, [this] { browseImage(); });
-    m_targetEdit = new QLineEdit(this);
-    m_targetEdit->setPlaceholderText(QStringLiteral("目标分区名"));
-    m_targetEdit->setFixedWidth(160);
-    m_writeButton = new QPushButton(QStringLiteral("写入"), this);
-    m_writeButton->setObjectName(QStringLiteral("primaryButton"));
-    m_writeButton->setCursor(Qt::PointingHandCursor);
-    connect(m_writeButton, &QPushButton::clicked, this, [this] { writeSelected(); });
-    flashRow->addWidget(m_imageEdit, 3);
-    flashRow->addWidget(browseButton);
-    flashRow->addWidget(m_targetEdit);
-    flashRow->addWidget(m_writeButton);
-    layout->addLayout(flashRow);
+    flashRow->addWidget(new FieldRow(QStringLiteral("镜像"), imageHost, opsCard), 3);
 
-    // ── GPT 操作行 ───────────────────────────────────────────────────────
+    m_targetEdit = new QLineEdit(opsCard);
+    m_targetEdit->setPlaceholderText(QStringLiteral("目标分区名"));
+    m_targetEdit->setMinimumWidth(130);
+    m_targetEdit->setMaximumWidth(200);
+    flashRow->addWidget(m_targetEdit, 1);
+
+    // 主操作「写入」不在这里 —— 第二轮版式把它提到页面头右侧
+    //（contributeHeaderActions），忙碌态由 setBusy 统一同步。
+    opsBody->addLayout(flashRow);
+
     auto* gptRow = new QHBoxLayout;
     gptRow->setSpacing(8);
-    m_backupGptButton = new QPushButton(QStringLiteral("备份 GPT"), this);
-    m_restoreGptButton = new QPushButton(QStringLiteral("恢复 GPT"), this);
-    m_rawprogramButton = new QPushButton(QStringLiteral("生成 rawprogram"), this);
+    m_backupGptButton = new QPushButton(QStringLiteral("备份 GPT"), opsCard);
+    m_restoreGptButton = new QPushButton(QStringLiteral("恢复 GPT"), opsCard);
+    m_rawprogramButton = new QPushButton(QStringLiteral("生成 rawprogram"), opsCard);
+    setButtonRole(m_backupGptButton, ButtonRole::Secondary);
+    setButtonRole(m_restoreGptButton, ButtonRole::Secondary);
+    setButtonRole(m_rawprogramButton, ButtonRole::Secondary);
     m_backupGptButton->setToolTip(QStringLiteral("把磁盘头原始扇区（真 GPT，24576 字节）导出到文件，可原样写回（需 root）"));
     m_restoreGptButton->setToolTip(QStringLiteral("把 GPT 备份写回磁盘头（先校验 EFI PART 签名，需 root）"));
     m_rawprogramButton->setToolTip(QStringLiteral("按真 GPT 生成 rawprogram.xml（起始扇区 / 扇区数 / LUN 取自分区表）"));
-    for (QPushButton* b : { m_backupGptButton, m_restoreGptButton, m_rawprogramButton }) {
-        b->setCursor(Qt::PointingHandCursor);
-        gptRow->addWidget(b);
-    }
     connect(m_backupGptButton, &QPushButton::clicked, this, [this] { backupGpt(); });
     connect(m_restoreGptButton, &QPushButton::clicked, this, [this] { restoreGpt(); });
     connect(m_rawprogramButton, &QPushButton::clicked, this, [this] { generateRawprogram(); });
-    gptRow->addStretch();
-    layout->addLayout(gptRow);
+    gptRow->addWidget(m_backupGptButton);
+    gptRow->addWidget(m_restoreGptButton);
+    gptRow->addWidget(m_rawprogramButton);
+    gptRow->addStretch(1);
+    opsBody->addLayout(gptRow);
 
-    // ── 进度 + 日志 ──────────────────────────────────────────────────────
-    m_progress = new ToolProgressBar(this);
-    m_progressLabel = new QLabel(this);
-    m_progressLabel->setObjectName(QStringLiteral("deviceHintLabel"));
-    layout->addWidget(m_progress);
-    layout->addWidget(m_progressLabel);
+    contentLayout->addWidget(opsCard);
+    scroll->setWidget(content);
+    layout->addWidget(scroll, 1);
 
-    auto* log = new LogView(this);
+    // ── 卡 3：进度与日志（粘底）────────────────────────────────────────
+    auto* logCard = new Card(QStringLiteral("进度与日志"), this);
+    auto* logBody = logCard->bodyLayout();
+    m_progress = new ToolProgressBar(logCard);
+    logBody->addWidget(m_progress);
+    m_progressLabel = new QLabel(QStringLiteral("就绪"), logCard);
+    m_progressLabel->setObjectName(QStringLiteral("statusValue"));
+    {
+        QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        mono.setPointSizeF(m_progressLabel->font().pointSizeF());
+        m_progressLabel->setFont(mono);
+    }
+    logBody->addWidget(m_progressLabel);
+    auto* log = new LogView(logCard);
+    log->setMinimumHeight(88);
+    logBody->addWidget(log, 1);
     registerLogView(log);
-    layout->addWidget(log, 2);
+    // 第二轮版式：折的是日志那块 —— 进度条必须一直露着，它是刷机时的心跳。
+    logCard->setCollapsible(log);
+    layout->addWidget(logCard);
 }
 
 void VisualFlashPage::onActivated()
@@ -210,12 +253,28 @@ void VisualFlashPage::onActivated()
     setShellStatus(QStringLiteral("-"), QStringLiteral("Fastboot"), QStringLiteral("可视刷写"));
 }
 
+void VisualFlashPage::contributeHeaderActions(QHBoxLayout* actions)
+{
+    if (!actions) return;
+    // 主操作提到页面头右侧（2026-11 第二轮版式）。外壳切页会 deleteLater
+    // 旧按钮 → 每次新建；状态当场恢复忙碌态（setBusy 之后也会继续同步它）。
+    auto* btn = new QPushButton(QStringLiteral("写入"), this);
+    m_writeButton = QPointer<QPushButton>(btn);
+    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
+    btn->setToolTip(QStringLiteral("把选中的镜像写进目标分区（切回本页会恢复忙碌态）"));
+    btn->setEnabled(m_busy.loadAcquire() == 0);
+    connect(btn, &QPushButton::clicked, this, [this] { writeSelected(); });
+    actions->addWidget(btn);
+}
+
 void VisualFlashPage::setBusy(bool busy)
 {
     m_busy.storeRelease(busy ? 1 : 0);
-    for (QPushButton* b : { m_readButton, m_refreshButton, m_writeButton,
+    for (QPushButton* b : { m_readButton, m_refreshButton,
                             m_backupGptButton, m_restoreGptButton, m_rawprogramButton })
         b->setEnabled(!busy);
+    // 页头主操作（写入）：可能已被外壳回收（QPointer 置空）→ 先判空。
+    if (m_writeButton) m_writeButton->setEnabled(!busy);
 }
 
 // ── 读取分区表 ───────────────────────────────────────────────────────────────

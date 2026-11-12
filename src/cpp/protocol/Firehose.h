@@ -77,6 +77,9 @@ public:
     bool reboot(bool toEdl, QString* error, bool* acknowledged = nullptr);
 
     void setProgressCallback(ProgressCallback progress) { m_progress = std::move(progress); }
+    /// 刷写期间降级逐帧 XML 日志：首条打印，后续仅计数，调用方结束时读 summary。
+    void setQuietXmlLog(bool on) { m_quietXmlLog = on; if (on) m_quietXmlCount = 0; else m_quietXmlFirst.clear(); }
+    quint64 quietXmlCount() const { return m_quietXmlCount; }
     void enrichDeviceInfo(DeviceInfo* info) const;
 
     /// 最近一次 getstorageinfo 观察到的存储类型（UFS/eMMC）与产品型号。
@@ -132,6 +135,9 @@ private:
     QString m_detectedStorageProduct;
     QString m_detectedStorageVendor;
     quint64 m_detectedStorageBytes = 0;
+    bool m_quietXmlLog = false;
+    quint64 m_quietXmlCount = 0;
+    QString m_quietXmlFirst;
 };
 
 } // namespace swt::edl

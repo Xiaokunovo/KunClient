@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 
 // 站点根目录与端口支持外部配置：环境变量 SERVE_ROOT / SERVE_PORT > 默认（仓库内 server/website）
-const ROOT = path.resolve(process.env.SERVE_ROOT || path.join(__dirname, '..', 'server', 'website'));
+const ROOT = path.resolve(process.env.SERVE_ROOT || path.join(__dirname, '..', '_archive', 'website', 'out'));
 const PORT = Number(process.env.SERVE_PORT) || 4173;
 
 const MIME = {
@@ -20,8 +20,11 @@ const MIME = {
 
 const server = http.createServer((req, res) => {
   let rel = decodeURIComponent(req.url.split('?')[0]);
+  // 模拟 express.static + trailingSlash 导出：目录型路由指向 <dir>/index.html
   if (rel.endsWith('/')) rel += 'index.html';
-  const file = path.resolve(ROOT, '.' + (rel.startsWith('/') ? rel : '/' + rel));
+  let file = path.resolve(ROOT, '.' + (rel.startsWith('/') ? rel : '/' + rel));
+  if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+  else if (!fs.existsSync(file) && !path.extname(file)) file = file + '/index.html';
   if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     res.end('404');

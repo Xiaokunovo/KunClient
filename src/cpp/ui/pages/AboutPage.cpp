@@ -2,6 +2,7 @@
 
 #include "kc/version.h"
 #include "ui/theme/ThemeManager.h"
+#include "ui/widgets/UiKit.h"
 #include "ui/widgets/NotificationBar.h"
 
 #include <QColor>
@@ -89,8 +90,8 @@ AboutPage::AboutPage(QWidget* parent)
 void AboutPage::buildUi()
 {
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(10);
+    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
@@ -105,34 +106,58 @@ void AboutPage::buildUi()
 
     auto* host = new QWidget;
     auto* hostLayout = new QVBoxLayout(host);
-    hostLayout->setContentsMargins(0, 0, 0, 0);
-    hostLayout->setSpacing(10);
+    hostLayout->setContentsMargins(0, 0, 4, 0);
+    hostLayout->setSpacing(16);
 
-    // ── 品牌区：logo + 名称 ──────────────────────────────────────────────
-    auto* brandArea = new QVBoxLayout;
-    brandArea->setSpacing(6);
-    brandArea->setAlignment(Qt::AlignHCenter);
+    // 2026-11 产品风重排：单列拉太长（6 张卡），改成两列 ——
+    // 左列「关于这个工具」（品牌 / 版本 / 免责），右列「关于这些人」（联系 / 鸣谢 / 反馈）。
+    auto* columns = new QHBoxLayout;
+    columns->setContentsMargins(0, 0, 0, 0);
+    columns->setSpacing(16);
+    auto* leftCol = new QVBoxLayout;
+    leftCol->setSpacing(16);
+    auto* rightCol = new QVBoxLayout;
+    rightCol->setSpacing(16);
+    columns->addLayout(leftCol, 1);
+    columns->addLayout(rightCol, 1);
+    hostLayout->addLayout(columns);
 
-    if (QFile::exists(QStringLiteral(":/icons/logo.png"))) {
-        auto* logo = new QLabel(host);
-        logo->setPixmap(QPixmap(QStringLiteral(":/icons/logo.png"))
-                            .scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-        logo->setAlignment(Qt::AlignCenter);
-        brandArea->addWidget(logo);
+    // ── 品牌区：logo + 名称 + 一句定位（放进英雄卡，不再是一条居中的裸文字）──
+    {
+        auto* hero = new Card(QString(), host);
+        auto* heroRow = new QHBoxLayout;
+        heroRow->setContentsMargins(0, 0, 0, 0);
+        heroRow->setSpacing(16);
+
+        if (QFile::exists(QStringLiteral(":/icons/logo.png"))) {
+            auto* logo = new QLabel(hero);
+            logo->setPixmap(QPixmap(QStringLiteral(":/icons/logo.png"))
+                                .scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            logo->setAlignment(Qt::AlignCenter);
+            logo->setFixedSize(64, 64);
+            heroRow->addWidget(logo, 0, Qt::AlignVCenter);
+        }
+
+        auto* textCol = new QVBoxLayout;
+        textCol->setContentsMargins(0, 0, 0, 0);
+        textCol->setSpacing(4);
+
+        auto* name = new QLabel(QStringLiteral("KunClient"), hero);
+        name->setObjectName(QStringLiteral("brandVendor"));
+        textCol->addWidget(name);
+
+        auto* subtitle = new QLabel(QStringLiteral("高通 EDL 线刷工具 · 完全离线可用"), hero);
+        subtitle->setObjectName(QStringLiteral("subtitle"));
+        textCol->addWidget(subtitle);
+
+        auto* verPill = new StatusPill(
+            QStringLiteral("v%1").arg(QString::fromLatin1(kc::kVersionString)), Tone::Accent, hero);
+        textCol->addWidget(verPill, 0, Qt::AlignLeft);
+
+        heroRow->addLayout(textCol, 1);
+        hero->bodyLayout()->addLayout(heroRow);
+        leftCol->addWidget(hero);
     }
-
-    auto* name = new QLabel(QStringLiteral("KunClient"), host);
-    name->setAlignment(Qt::AlignCenter);
-    QFont nameFont = name->font();
-    nameFont.setBold(true);
-    nameFont.setPointSize(16);
-    name->setFont(nameFont);
-    brandArea->addWidget(name);
-
-    auto* subtitle = new QLabel(QStringLiteral("高通 EDL 线刷工具"), host);
-    subtitle->setAlignment(Qt::AlignCenter);
-    brandArea->addWidget(subtitle);
-    hostLayout->addLayout(brandArea);
 
     // ── 版本信息 ─────────────────────────────────────────────────────────
     auto* versionCard = makeCard(QStringLiteral("版本信息"));
@@ -241,12 +266,16 @@ void AboutPage::buildUi()
     copyright->setEnabled(false);
 
     hostLayout->addWidget(versionCard);
-    // 顺序：联系方式 → 鸣谢 → 反馈人员 → 免责声明
-    // （先「怎么找到我们」「谁帮了忙」，最后「责任边界」）。
-    hostLayout->addWidget(contactCard);
-    hostLayout->addWidget(creditCard);
-    hostLayout->addWidget(feedbackCard);
-    hostLayout->addWidget(legalCard);
+    // 顺序：左列「关于工具」= 版本 → 免责；右列「关于人」= 联系方式 → 鸣谢 → 反馈人员。
+    // 先「这是什么东西」「责任边界」，再看「怎么找到我们」「谁帮了忙」。
+    leftCol->addWidget(versionCard);
+    leftCol->addWidget(legalCard);
+    leftCol->addStretch(1);
+    rightCol->addWidget(contactCard);
+    rightCol->addWidget(creditCard);
+    rightCol->addWidget(feedbackCard);
+    rightCol->addStretch(1);
+
     hostLayout->addWidget(copyright);
     hostLayout->addStretch();
     scroll->setWidget(host);
@@ -318,14 +347,11 @@ QFrame* AboutPage::makeCard(const QString& title)
     card->setObjectName(QStringLiteral("card"));
     card->setAttribute(Qt::WA_StyledBackground, true);
     auto* layout = new QVBoxLayout(card);
-    layout->setContentsMargins(14, 12, 14, 12);
-    layout->setSpacing(8);
+    layout->setContentsMargins(16, 14, 16, 14);
+    layout->setSpacing(10);
 
     auto* label = new QLabel(title, card);
     label->setObjectName(QStringLiteral("groupHeader"));
-    QFont font = label->font();
-    font.setBold(true);
-    label->setFont(font);
     layout->addWidget(label);
     return card;
 }

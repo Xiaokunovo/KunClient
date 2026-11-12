@@ -1,11 +1,13 @@
 #include "ui/pages/CloudDriverPage.h"
 
+#include "kc/auth/MembershipService.h"
 #include "kc/config/AppStatePaths.h"
 #include "kc/config/ClientConfig.h"
 #include "kc/net/ApiClient.h"
 #include "kc/tools/ZipReader.h"
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/UiKit.h"
 
 #include <QDateTime>
 #include <QDesktopServices>
@@ -21,8 +23,10 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QPointer>
+#include <QGridLayout>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QRunnable>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -126,128 +130,97 @@ CloudDriverPage::~CloudDriverPage() = default;
 void CloudDriverPage::buildUi()
 {
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(16, 14, 16, 14);
-    root->setSpacing(10);
+    root->setContentsMargins(16, 12, 16, 10);
+    root->setSpacing(16);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
     root->addWidget(m_notify);
 
-    // 本页有 #card，**不能**开 setGlassSheet（玻璃叠玻璃，见 BasePage 的注释）。
-    auto addCard = [this, root](const QString& title) -> QVBoxLayout* {
-        auto* card = new QFrame(this);
-        card->setObjectName(QStringLiteral("card"));
-        card->setFrameShape(QFrame::StyledPanel);
-        auto* cardLayout = new QVBoxLayout(card);
-        cardLayout->setContentsMargins(14, 12, 14, 12);
-        cardLayout->setSpacing(8);
+    // ─────────────────────────────────────────────────────────────────────
+    //  2026-11 产品风重排：表格 → 驱动卡网格（每张卡带状态徽标 + 下载按钮），
+    //  下载进度单独一张卡钉在底部。空态 / 加载中 / 失败统一用 EmptyState。
+    // ─────────────────────────────────────────────────────────────────────
+    auto* listCard = new Card(QStringLiteral("云端驱动列表"), this);
+    listCard->setSubtitle(QStringLiteral("驱动包由服务器统一提供 · zip 下载后自动解压"));
+    m_refreshButton = new QPushButton(QStringLiteral("刷新列表"), listCard);
+    setButtonRole(m_refreshButton, ButtonRole::Ghost, /*small=*/true);
+    connect(m_refreshButton, &QPushButton::clicked, this, [this] { loadList(); });
+    listCard->actionLayout()->addWidget(m_refreshButton);
+    auto* listBody = listCard->bodyLayout();
 
-        auto* header = new QLabel(title, card);
-        header->setObjectName(QStringLiteral("groupHeader"));
-        cardLayout->addWidget(header);
+    // 空态 / 加载中 / 失败：与网格**互斥显隐**（C# 的 SetEmpty 同语义）。
+    m_empty = new EmptyState(QStringLiteral("暂无云端驱动"),
+                             QStringLiteral("服务器上还没有可下载的驱动包。"), listCard->body());
 
-        auto* body = new QVBoxLayout;
-        body->setSpacing(8);
-        cardLayout->addLayout(body);
-        root->addWidget(card);
-        return body;
-    };
+    m_listScroll = new QScrollArea(listCard->body());
+    m_listScroll->setWidgetResizable(true);
+    m_listScroll->setFrameShape(QFrame::NoFrame);
+    m_listScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_gridHost = new QWidget;
+    m_gridHost->setObjectName(QStringLiteral("driverGridHost"));
+    m_gridLayout = new QGridLayout(m_gridHost);
+    m_gridLayout->setContentsMargins(0, 0, 4, 0);
+    m_gridLayout->setHorizontalSpacing(12);
+    m_gridLayout->setVerticalSpacing(12);
+    m_listScroll->setWidget(m_gridHost);
+    m_listScroll->setVisible(false);
 
-    // ── 卡 1：云端驱动列表 ────────────────────────────────────────────────
-    QVBoxLayout* listBody = addCard(QStringLiteral("云端驱动列表"));
-
-    {
-        auto* toolRow = new QHBoxLayout;
-        toolRow->setSpacing(8);
-        toolRow->addStretch(1);
-        m_refreshButton = new QPushButton(QStringLiteral("刷新列表"), this);
-        m_refreshButton->setCursor(Qt::PointingHandCursor);
-        connect(m_refreshButton, &QPushButton::clicked, this, [this] { loadList(); });
-        toolRow->addWidget(m_refreshButton);
-        listBody->addLayout(toolRow);
-    }
-
-    // 空态 / 加载中 / 失败提示：与表格**互斥显隐**（C# 的 SetEmpty 同语义）。
-    // 🔴 本页私有实现，不依赖 BasePage 的任何新能力 —— 公共基类不因一个页面而改。
-    m_empty = new QLabel(this);
-    m_empty->setObjectName(QStringLiteral("emptyState"));
-    m_empty->setAlignment(Qt::AlignCenter);
-    m_empty->setWordWrap(true);
-    m_empty->hide();
     listBody->addWidget(m_empty, 1);
+    listBody->addWidget(m_listScroll, 1);
+    root->addWidget(listCard, 1);
 
-    m_table = new QTableWidget(this);
-    m_table->setColumnCount(4);
-    m_table->setHorizontalHeaderLabels({ QStringLiteral("名称"), QStringLiteral("大小"),
-                                         QStringLiteral("更新时间"), QStringLiteral("操作") });
-    m_table->verticalHeader()->setVisible(false);
-    m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_table->setSelectionMode(QAbstractItemView::SingleSelection);
-    m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_table->setWordWrap(false);
-    m_table->setAlternatingRowColors(true);
-    m_table->setShowGrid(false);
-    m_table->horizontalHeader()->setSectionResizeMode(kColName, QHeaderView::Stretch);
-    m_table->horizontalHeader()->setSectionResizeMode(kColSize, QHeaderView::Fixed);
-    m_table->horizontalHeader()->setSectionResizeMode(kColUpdated, QHeaderView::Fixed);
-    m_table->horizontalHeader()->setSectionResizeMode(kColAction, QHeaderView::Fixed);
-    m_table->setColumnWidth(kColSize, 96);
-    m_table->setColumnWidth(kColUpdated, 140);
-    m_table->setColumnWidth(kColAction, 96);
-    m_table->setItemDelegate(new FixedRowDelegate(34, m_table));
-    m_table->verticalHeader()->setDefaultSectionSize(34);
-    listBody->addWidget(m_table, 1);
+    // ── 下载卡：保存目录 + 进度 + 提示 ────────────────────────────────────
+    auto* downloadCard = new Card(QStringLiteral("下载"), this);
+    auto* downloadBody = downloadCard->bodyLayout();
 
-    // ── 卡 2：下载 ────────────────────────────────────────────────────────
-    QVBoxLayout* downloadBody = addCard(QStringLiteral("下载"));
+    auto* dirRow = new QHBoxLayout;
+    dirRow->setSpacing(8);
+    auto* dirKey = new QLabel(QStringLiteral("保存到"), downloadCard->body());
+    dirKey->setObjectName(QStringLiteral("fieldLabel"));
+    dirRow->addWidget(dirKey);
 
-    {
-        // 下载目录：一行「键 + 路径 + 更改… + 打开文件夹」。
-        auto* dirRow = new QHBoxLayout;
-        dirRow->setSpacing(8);
-        auto* dirKey = new QLabel(QStringLiteral("保存到:"), this);
-        dirKey->setObjectName(QStringLiteral("statusLabel"));
-        dirRow->addWidget(dirKey);
+    m_dirLabel = new QLabel(downloadCard->body());
+    m_dirLabel->setObjectName(QStringLiteral("statusValue"));
+    m_dirLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // 路径可能很长：让它吃掉剩余宽度，超长时由布局压缩而不是撑破卡片。
+    m_dirLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    dirRow->addWidget(m_dirLabel, 1);
 
-        m_dirLabel = new QLabel(this);
-        m_dirLabel->setObjectName(QStringLiteral("statusValue"));
-        m_dirLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        // 路径可能很长：让它吃掉剩余宽度，超长时由布局压缩而不是撑破卡片。
-        m_dirLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        dirRow->addWidget(m_dirLabel, 1);
+    auto* change = new QPushButton(QStringLiteral("更改…"), downloadCard->body());
+    setButtonRole(change, ButtonRole::Ghost, /*small=*/true);
+    connect(change, &QPushButton::clicked, this, [this] { chooseDownloadDir(); });
+    dirRow->addWidget(change);
 
-        auto* change = new QPushButton(QStringLiteral("更改…"), this);
-        change->setCursor(Qt::PointingHandCursor);
-        connect(change, &QPushButton::clicked, this, [this] { chooseDownloadDir(); });
-        dirRow->addWidget(change);
+    auto* open = new QPushButton(QStringLiteral("打开文件夹"), downloadCard->body());
+    setButtonRole(open, ButtonRole::Ghost, /*small=*/true);
+    connect(open, &QPushButton::clicked, this, [this] { openDownloadDir(); });
+    dirRow->addWidget(open);
+    downloadBody->addLayout(dirRow);
 
-        auto* open = new QPushButton(QStringLiteral("打开文件夹"), this);
-        open->setCursor(Qt::PointingHandCursor);
-        connect(open, &QPushButton::clicked, this, [this] { openDownloadDir(); });
-        dirRow->addWidget(open);
-
-        downloadBody->addLayout(dirRow);
-    }
-
-    m_progress = new QProgressBar(this);
+    m_progress = new QProgressBar(downloadCard->body());
     m_progress->setRange(0, 100);
     m_progress->setValue(0);
     m_progress->setTextVisible(false);
+    m_progress->setMaximumHeight(6);
     downloadBody->addWidget(m_progress);
 
-    m_progressText = new QLabel(QStringLiteral("等待下载"), this);
+    auto* progressRow = new QHBoxLayout;
+    progressRow->setSpacing(10);
+    m_progressText = new QLabel(QStringLiteral("等待下载"), downloadCard->body());
     m_progressText->setObjectName(QStringLiteral("statusValue"));
     m_progressText->setWordWrap(true);
-    downloadBody->addWidget(m_progressText);
-
+    progressRow->addWidget(m_progressText, 1);
     auto* hint = new QLabel(
-        QStringLiteral("驱动包由服务器统一提供，zip 会自动解压到同名文件夹。"
-                       "安装驱动会改动系统驱动库，本工具不代为执行 —— 请确认来源后再装。"),
-        this);
-    hint->setObjectName(QStringLiteral("settingsHint"));
+        QStringLiteral("驱动包 zip 自动解压到同名文件夹；安装驱动会改动系统驱动库，"
+                       "本工具不代为执行 —— 请确认来源后再装。"),
+        downloadCard->body());
+    hint->setObjectName(QStringLiteral("cardHint"));
     hint->setWordWrap(true);
-    downloadBody->addWidget(hint);
+    progressRow->addWidget(hint, 2);
+    downloadBody->addLayout(progressRow);
+    root->addWidget(downloadCard, 0);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -304,10 +277,17 @@ void CloudDriverPage::requestList(int generation)
             if (result.errorCode == QLatin1String("SIG_SESSION_EXPIRED")
                 || result.errorCode == QLatin1String("SIG_REQUIRED")
                 || result.errorCode == QLatin1String("SIG_INVALID")) {
-                guard->m_api->handshake([guard, generation](bool, const QString&) {
-                    if (guard.isNull() || generation != guard->m_generation) return;
-                    guard->requestList(generation);
-                });
+                // 🔴 必须 force=true：ApiClient::handshake() 默认会复用「本地记的
+                //    到期时间还没到」的会话（防握手限流 30 次/小时/IP）。但这里正是
+                //    「服务端已经判我的会话失效」的场景 —— 本地那个 24h 到期时间救
+                //    不了它（服务端进程重启会清空全部 sigSessions）。不强制重握就会
+                //    拿到同一个死会话，重试永远失败，用户看到的是「获取驱动列表失败」。
+                guard->m_api->handshake(
+                    [guard, generation](bool, const QString&) {
+                        if (guard.isNull() || generation != guard->m_generation) return;
+                        guard->requestList(generation);
+                    },
+                    /*force=*/true);
                 return;
             }
             const QString why = result.error.isEmpty()
@@ -361,46 +341,69 @@ void CloudDriverPage::applyItems(const QVector<DriverItem>& items)
 {
     m_items = items;
 
-    // 灌表期间挡住选中信号（清表会触发 itemSelectionChanged）。
-    const QSignalBlocker blocker(m_table);
-    m_table->clearContents();
-    m_table->setRowCount(m_items.size());
-
-    const QColor textColor = ThemeManager::instance().color(ColorToken::Text);
-    const QColor mutedColor = ThemeManager::instance().color(ColorToken::TextMuted);
-
-    for (int row = 0; row < m_items.size(); ++row) {
-        const DriverItem& item = m_items.at(row);
-
-        auto* nameItem = new QTableWidgetItem(item.name);
-        nameItem->setToolTip(item.name);
-        nameItem->setForeground(textColor);
-        m_table->setItem(row, kColName, nameItem);
-
-        auto* sizeItem = new QTableWidgetItem(formatSize(item.size));
-        sizeItem->setForeground(mutedColor);
-        sizeItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        m_table->setItem(row, kColSize, sizeItem);
-
-        auto* updatedItem = new QTableWidgetItem(formatUpdated(item.updatedAt));
-        updatedItem->setForeground(mutedColor);
-        m_table->setItem(row, kColUpdated, updatedItem);
-
-        auto* download = new QPushButton(QStringLiteral("下载"), m_table);
-        download->setObjectName(QStringLiteral("primaryButton"));
-        download->setCursor(Qt::PointingHandCursor);
-        // 行号在回调里**现查**没用：刷新会整表重建，闭包里的 row 会指向新表的同一行。
-        // 但按钮本身就是那一行的，用 indexOf 反查最稳（表行数不大，O(n) 可接受）。
-        connect(download, &QPushButton::clicked, this, [this, download] {
-            for (int r = 0; r < m_table->rowCount(); ++r) {
-                if (m_table->cellWidget(r, kColAction) == download) {
-                    startDownload(r);
-                    return;
-                }
-            }
-        });
-        m_table->setCellWidget(row, kColAction, download);
+    // 重建卡片网格：先清空旧卡（deleteLater，避免在信号回调里删自己）。
+    m_itemPills.clear();
+    m_rowButtons.clear();
+    while (QLayoutItem* layoutItem = m_gridLayout->takeAt(0)) {
+        if (QWidget* widget = layoutItem->widget()) widget->deleteLater();
+        delete layoutItem;
     }
+
+    constexpr int kColumns = 3;
+    const QColor mutedColor = ThemeManager::instance().color(ColorToken::TextMuted);
+    for (int i = 0; i < m_items.size(); ++i) {
+        const DriverItem& item = m_items.at(i);
+
+        auto* card = new QFrame(m_gridHost);
+        card->setObjectName(QStringLiteral("card"));
+        card->setAttribute(Qt::WA_StyledBackground, true);
+        card->setFrameShape(QFrame::StyledPanel);
+        auto* cardLayout = new QVBoxLayout(card);
+        cardLayout->setContentsMargins(16, 14, 16, 12);
+        cardLayout->setSpacing(6);
+
+        auto* name = new QLabel(item.name, card);
+        name->setObjectName(QStringLiteral("cardTitle"));
+        name->setWordWrap(true);
+        name->setToolTip(item.name);
+        cardLayout->addWidget(name);
+
+        auto* meta = new QLabel(
+            QStringLiteral("%1 · %2").arg(formatSize(item.size), formatUpdated(item.updatedAt)),
+            card);
+        meta->setObjectName(QStringLiteral("cardHint"));
+        meta->setForegroundRole(QPalette::WindowText);
+        {
+            QPalette pal = meta->palette();
+            pal.setColor(QPalette::WindowText, mutedColor);
+            meta->setPalette(pal);
+        }
+        cardLayout->addWidget(meta);
+        cardLayout->addStretch(1);
+
+        auto* bottomRow = new QHBoxLayout;
+        bottomRow->setSpacing(8);
+        const bool downloaded =
+            QFileInfo::exists(QDir(m_downloadDir).filePath(safeFileName(item.name)));
+        auto* pill = new StatusPill(downloaded ? QStringLiteral("已下载")
+                                               : QStringLiteral("可用"),
+                                    downloaded ? Tone::Ok : Tone::Idle, card);
+        m_itemPills.insert(item.name, pill);
+        bottomRow->addWidget(pill);
+        bottomRow->addStretch(1);
+
+        auto* download = new QPushButton(QStringLiteral("下载"), card);
+        setButtonRole(download, ButtonRole::Secondary, /*small=*/true);
+        m_rowButtons.append(download);
+        // 网格重建后 index 与 m_items 一一对应，闭包里的 i 不会指向新表。
+        connect(download, &QPushButton::clicked, this, [this, i] { startDownload(i); });
+        bottomRow->addWidget(download);
+        cardLayout->addLayout(bottomRow);
+
+        m_gridLayout->addWidget(card, i / kColumns, i % kColumns);
+    }
+    for (int c = 0; c < kColumns; ++c) m_gridLayout->setColumnStretch(c, 1);
+    m_gridLayout->setRowStretch((m_items.size() + kColumns - 1) / kColumns, 1);
 
     showEmptyState(m_items.isEmpty()
                        ? QStringLiteral("暂无云端驱动 —— 服务器上还没有可下载的驱动包。")
@@ -410,9 +413,14 @@ void CloudDriverPage::applyItems(const QVector<DriverItem>& items)
 void CloudDriverPage::showEmptyState(const QString& message)
 {
     const bool empty = !message.isEmpty();
-    if (empty) m_empty->setText(message);
+    if (empty) {
+        const bool loading = message.contains(QStringLiteral("正在"));
+        m_empty->setTitle(loading ? QStringLiteral("正在加载驱动列表")
+                                  : QStringLiteral("暂无云端驱动"));
+        m_empty->setText(message);
+    }
     m_empty->setVisible(empty);
-    m_table->setVisible(!empty);
+    if (m_listScroll) m_listScroll->setVisible(!empty);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -421,6 +429,8 @@ void CloudDriverPage::showEmptyState(const QString& message)
 
 void CloudDriverPage::startDownload(int row)
 {
+    if (!kc::MembershipService::ensureAllowed(QStringLiteral("云端驱动"), QStringLiteral("driver.download")))
+        return;
     if (m_busy) return;
     if (row < 0 || row >= m_items.size()) return;
 
@@ -443,6 +453,10 @@ void CloudDriverPage::startDownload(int row)
                                                           : QLatin1Char('.') + info.suffix()));
     }
 
+    if (auto* pill = m_itemPills.value(item.name)) {
+        pill->setTone(Tone::Accent);
+        pill->updateText(QStringLiteral("下载中"));
+    }
     m_progress->setValue(0);
     m_progressText->setText(QStringLiteral("连接中…"));
     m_progressClock.start();
@@ -502,6 +516,10 @@ void CloudDriverPage::applyDownloadProgress(qint64 received, qint64 total)
 void CloudDriverPage::finishDownload(const DriverItem& item, const QString& localPath,
                                      bool ok, const QString& failure)
 {
+    if (auto* pill = m_itemPills.value(item.name)) {
+        pill->setTone(ok ? Tone::Ok : Tone::Danger);
+        pill->updateText(ok ? QStringLiteral("已完成") : QStringLiteral("失败"));
+    }
     setBusy(false);
     if (ok) {
         m_progress->setValue(100);
@@ -518,6 +536,9 @@ void CloudDriverPage::finishDownload(const DriverItem& item, const QString& loca
 
 void CloudDriverPage::extractZipAsync(const QString& zipPath, const DriverItem& item)
 {
+    // 下载完成后的解压也是一次动作入口（权益可能在下载期间过期）。
+    if (!kc::MembershipService::ensureAllowed(QStringLiteral("云端驱动"), QStringLiteral("driver.extract")))
+        return;
     m_progressText->setText(QStringLiteral("下载完成，正在解压…"));
 
     // 🔴 解压是阻塞活（整包读进内存 + 逐条目展开），必须离开 UI 线程。
@@ -552,6 +573,10 @@ void CloudDriverPage::extractZipAsync(const QString& zipPath, const DriverItem& 
                 guard->m_progress->setValue(100);
                 guard->m_progressText->setText(
                     QStringLiteral("完成：已解压 %1 个文件").arg(files));
+                if (auto* pill = guard->m_itemPills.value(item.name)) {
+                    pill->setTone(Tone::Ok);
+                    pill->updateText(QStringLiteral("已完成"));
+                }
                 guard->success(QStringLiteral("已下载并解压：%1").arg(item.name));
                 guard->setBusy(false);
                 return;
@@ -599,10 +624,8 @@ void CloudDriverPage::setBusy(bool busy)
 
 void CloudDriverPage::setRowButtonsEnabled(bool enabled)
 {
-    if (!m_table) return;
-    for (int row = 0; row < m_table->rowCount(); ++row) {
-        if (auto* button = qobject_cast<QPushButton*>(m_table->cellWidget(row, kColAction)))
-            button->setEnabled(enabled);
+    for (QPushButton* button : m_rowButtons) {
+        if (button) button->setEnabled(enabled);
     }
 }
 

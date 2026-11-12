@@ -28,18 +28,21 @@ class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
+class QStackedWidget;
 class QTableWidget;
 class QTimer;
 
 namespace kc::ui {
 
 class NotificationBar;
+class EmptyState;
 
 class AppManagerPage : public BasePage {
     Q_OBJECT
 
 public:
     explicit AppManagerPage(QWidget* parent = nullptr);
+    ~AppManagerPage() override;
 
     void onActivated() override;
 
@@ -63,6 +66,8 @@ private:
     QLineEdit* m_searchEdit = nullptr;
     QCheckBox* m_showSystem = nullptr;
     QTableWidget* m_table = nullptr;
+    QStackedWidget* m_tableStack = nullptr;
+    EmptyState* m_emptyState = nullptr;
     QLabel* m_pkgValue = nullptr;
     QLabel* m_versionValue = nullptr;
     QPushButton* m_refreshButton = nullptr;
@@ -70,6 +75,11 @@ private:
     QVector<QPushButton*> m_busyButtons;  // 忙碌时统一禁用的动作按钮
     QTimer* m_searchDebounce = nullptr;   // 搜索防抖（300ms，单次）
     QAtomicInt m_busy{0};
+
+    /// 「行数变化 → 空态/表格互斥」回调。存成员是为了在析构第一步置空：
+    /// QTableWidget 析构时内部 model 会发最后一次 modelReset，
+    /// 若回调仍连着就会摸到半销毁的 QStackedWidget（退出必崩）。
+    std::function<void()> m_syncEmpty;
     QString m_selectedPackage;
 };
 

@@ -5,6 +5,7 @@
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/UiKit.h"
 
 #include <QComboBox>
 #include <QDateTime>
@@ -19,9 +20,11 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QPointer>
 #include <QMimeData>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QStackedWidget>
 #include <QRegularExpression>
 #include <QRunnable>
 #include <QThreadPool>
@@ -66,255 +69,269 @@ FileTransferPage::FileTransferPage(QWidget* parent)
 void FileTransferPage::buildUi()
 {
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 12, 16, 12);
-    // 🔴 2026-11-02：间距 10 + 卡片边距 12 时，整页最小高度超过 820px 窗口的
-    //    可用高度 —— 布局把「设备文件」列表压成 38px 一条缝（setMinimumHeight
-    //    也救不回来，因为总需求本身就超了）。收到 8 / 10 让页面放得下。
-    layout->setSpacing(8);
+    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
     layout->addWidget(m_notify);
 
-    // 2026-10-12：本页此前是「进度条 → 推送两行 → 拉取一行 → 安装一行 →
-    // 浏览一行 → 文件列表 → 拖放区 → 日志」一整条平铺流 —— 推/拉/装/浏览
-    // 四件事之间没有边界，进度条还贴在页面最上沿，拖放区连边框都没有。
-    // 现在按功能收进卡片，拖放区补虚线框（QSS #dropZone）。
-    auto addCard = [&](const QString& title) -> QVBoxLayout* {
-        auto* card = new QFrame(this);
-        card->setObjectName(QStringLiteral("card"));
-        card->setFrameShape(QFrame::StyledPanel);
-        auto* cardLayout = new QVBoxLayout(card);
-        cardLayout->setContentsMargins(14, 10, 14, 10);
-        cardLayout->setSpacing(8);
-
-        auto* header = new QLabel(title, card);
-        header->setObjectName(QStringLiteral("groupHeader"));
-        cardLayout->addWidget(header);
-
-        auto* body = new QVBoxLayout;
-        body->setSpacing(8);
-        cardLayout->addLayout(body);
-        layout->addWidget(card);
-        return body;
+    // ─────────────────────────────────────────────────────────────────────
+    //  2026-11 产品风重排：上「设备与刷新」条 → 大文件列表 → 粘底操作行。
+    //  空列表用 EmptyState 引导，不再是一块白；所有原有入口（推送 / 拉取 /
+    //  批量安装 / 选择文件 / 选择目录 / 上级目录 / 刷新 / 拖放）一个不删。
+    // ─────────────────────────────────────────────────────────────────────
+    auto makeKeyLabel = [this](const QString& text, QWidget* parent) {
+        auto* label = new QLabel(text, parent);
+        label->setObjectName(QStringLiteral("fieldLabel"));
+        return label;
     };
 
-    // ── 卡 1：传输进度 + 存储余量行 ─────────────────────────────────────
-    QVBoxLayout* progressCard = addCard(QStringLiteral("传输进度"));
+    // ── 顶部：设备与刷新（路径 + 存储余量 + 传输进度）─────────────────────
+    auto* topCard = new Card(QStringLiteral("设备与刷新"), this);
+    topCard->setSubtitle(QStringLiteral("/sdcard 文件浏览 · 存储余量与推送进度"));
+    auto* topBody = topCard->bodyLayout();
+
+    auto* pathRow = new QHBoxLayout;
+    pathRow->setSpacing(8);
+    pathRow->addWidget(makeKeyLabel(QStringLiteral("设备路径"), topCard->body()));
+    m_devicePath = new QLineEdit(topCard->body());
+    m_devicePath->setText(QStringLiteral("/sdcard/"));
+    pathRow->addWidget(m_devicePath, 1);
+
+    auto* refresh = new QPushButton(QStringLiteral("刷新"), topCard->body());
+    setButtonRole(refresh, ButtonRole::Secondary, /*small=*/true);
+    m_busyButtons.append(refresh);
+    connect(refresh, &QPushButton::clicked, this, [this] { browseDevice(); });
+    pathRow->addWidget(refresh);
+
+    auto* parent = new QPushButton(QStringLiteral("上级目录"), topCard->body());
+    setButtonRole(parent, ButtonRole::Ghost, /*small=*/true);
+    m_busyButtons.append(parent);
+    connect(parent, &QPushButton::clicked, this, [this] {
+        m_devicePath->setText(deviceParentDir(m_devicePath->text()));
+        browseDevice();
+    });
+    pathRow->addWidget(parent);
+
+    pathRow->addSpacing(12);
+    pathRow->addWidget(makeKeyLabel(QStringLiteral("存储剩余"), topCard->body()));
+    m_storageValue = new QLabel(QStringLiteral("-"), topCard->body());
+    m_storageValue->setObjectName(QStringLiteral("statusValue"));
+    pathRow->addWidget(m_storageValue);
+    topBody->addLayout(pathRow);
+
     auto* progressRow = new QHBoxLayout;
     progressRow->setSpacing(10);
-    m_progressBar = new QProgressBar(this);
+    m_progressBar = new QProgressBar(topCard->body());
     m_progressBar->setRange(0, 100);
     m_progressBar->setValue(0);
     m_progressBar->setTextVisible(false);
     m_progressBar->setMaximumHeight(6);
     progressRow->addWidget(m_progressBar, 1);
-
-    m_progressText = new QLabel(QStringLiteral("等待中"), this);
+    m_progressText = new QLabel(QStringLiteral("等待中"), topCard->body());
     m_progressText->setObjectName(QStringLiteral("statusValue"));
     progressRow->addWidget(m_progressText);
+    topBody->addLayout(progressRow);
+    layout->addWidget(topCard, 0);
 
-    auto* storageKey = new QLabel(QStringLiteral("存储剩余:"), this);
-    storageKey->setObjectName(QStringLiteral("statusLabel"));
-    progressRow->addWidget(storageKey);
-    m_storageValue = new QLabel(QStringLiteral("-"), this);
-    m_storageValue->setObjectName(QStringLiteral("statusValue"));
-    progressRow->addWidget(m_storageValue);
-    progressCard->addLayout(progressRow);
+    // ── 中部：设备文件（大列表 + 空态）───────────────────────────────────
+    auto* filesCard = new Card(QStringLiteral("设备文件"), this);
+    auto* filesBody = filesCard->bodyLayout();
 
-    // ── 卡 2：推送文件到设备 ───────────────────────────────────────────
-    QVBoxLayout* pushLayout = addCard(QStringLiteral("推送到设备"));
-    {
-        auto* row = new QHBoxLayout;
-        row->setSpacing(6);
-        m_pushLocal = new QLineEdit(this);
-        m_pushLocal->setPlaceholderText(QStringLiteral("本地文件路径"));
-        row->addWidget(m_pushLocal, 1);
-        auto* browse = new QPushButton(QStringLiteral("选择文件"), this);
-        browse->setCursor(Qt::PointingHandCursor);
-        m_busyButtons.append(browse);
-        connect(browse, &QPushButton::clicked, this, [this] {
-            const QString path = QFileDialog::getOpenFileName(
-                this, QStringLiteral("选择要推送的文件"), QString());
-            if (!path.isEmpty()) m_pushLocal->setText(path);
-        });
-        row->addWidget(browse);
-        pushLayout->addLayout(row);
-    }
-    {
-        auto* row = new QHBoxLayout;
-        row->setSpacing(6);
-        m_pushRemote = new QComboBox(this);
-        m_pushRemote->setEditable(true);
-        m_pushRemote->setInsertPolicy(QComboBox::NoInsert);
-        m_pushRemote->setCurrentText(QStringLiteral("/sdcard/"));
-        m_pushRemote->setMinimumContentsLength(24);
-        row->addWidget(m_pushRemote, 1);
-        auto* push = new QPushButton(QStringLiteral("推送"), this);
-        push->setObjectName(QStringLiteral("primaryButton"));
-        push->setCursor(Qt::PointingHandCursor);
-        m_busyButtons.append(push);
-        connect(push, &QPushButton::clicked, this, [this] {
-            const QString local = m_pushLocal->text().trimmed();
-            const QString remote = m_pushRemote->currentText().trimmed();
-            if (local.isEmpty() || remote.isEmpty()) {
-                error(QStringLiteral("请选择文件和目标路径"));
-                return;
-            }
-            if (!QFileInfo::exists(local)) {
-                error(QStringLiteral("本地文件不存在"));
-                return;
-            }
-            pushFiles({ local });
-        });
-        row->addWidget(push);
-        pushLayout->addLayout(row);
-    }
-
-    // ── 卡 3：从设备拉取 ───────────────────────────────────────────────
-    QVBoxLayout* pullCard = addCard(QStringLiteral("从设备拉取"));
-    {
-        auto* row = new QHBoxLayout;
-        row->setSpacing(6);
-        auto* key = new QLabel(QStringLiteral("设备路径:"), this);
-        key->setObjectName(QStringLiteral("statusLabel"));
-        row->addWidget(key);
-        m_pullRemote = new QComboBox(this);
-        m_pullRemote->setEditable(true);
-        m_pullRemote->setInsertPolicy(QComboBox::NoInsert);
-        m_pullRemote->setCurrentText(QStringLiteral("/sdcard/"));
-        m_pullRemote->setMinimumContentsLength(24);
-        row->addWidget(m_pullRemote, 1);
-        auto* pull = new QPushButton(QStringLiteral("拉取"), this);
-        pull->setObjectName(QStringLiteral("primaryButton"));
-        pull->setCursor(Qt::PointingHandCursor);
-        m_busyButtons.append(pull);
-        connect(pull, &QPushButton::clicked, this, [this] { pullFile(); });
-        row->addWidget(pull);
-        pullCard->addLayout(row);
-    }
-
-    // ── 卡 4：批量安装 APK ─────────────────────────────────────────────
-    QVBoxLayout* apkCard = addCard(QStringLiteral("批量安装 APK"));
-    {
-        auto* row = new QHBoxLayout;
-        row->setSpacing(6);
-        m_batchDir = new QLineEdit(this);
-        m_batchDir->setPlaceholderText(QStringLiteral("包含 *.apk 的本地目录"));
-        row->addWidget(m_batchDir, 1);
-        auto* browse = new QPushButton(QStringLiteral("选择目录"), this);
-        browse->setCursor(Qt::PointingHandCursor);
-        m_busyButtons.append(browse);
-        connect(browse, &QPushButton::clicked, this, [this] {
-            const QString dir = QFileDialog::getExistingDirectory(
-                this, QStringLiteral("选择 APK 目录"));
-            if (!dir.isEmpty()) m_batchDir->setText(dir);
-        });
-        row->addWidget(browse);
-        auto* install = new QPushButton(QStringLiteral("批量安装"), this);
-        install->setObjectName(QStringLiteral("primaryButton"));
-        install->setCursor(Qt::PointingHandCursor);
-        m_busyButtons.append(install);
-        connect(install, &QPushButton::clicked, this, [this] { batchInstall(); });
-        row->addWidget(install);
-        apkCard->addLayout(row);
-    }
-
-    // ── 卡 5：设备文件浏览（目录 + 列表）───────────────────────────────
-    // 列表要吃掉剩余高度，所以这里手写一张带 stretch 的卡（addCard 的 body
-    // 不带 stretch 参数）。
-    auto* filesCard = new QFrame(this);
-    filesCard->setObjectName(QStringLiteral("card"));
-    filesCard->setFrameShape(QFrame::StyledPanel);
-    auto* filesLayout = new QVBoxLayout(filesCard);
-    filesLayout->setContentsMargins(14, 10, 14, 10);
-    filesLayout->setSpacing(8);
-    auto* filesHeader = new QLabel(QStringLiteral("设备文件"), filesCard);
-    filesHeader->setObjectName(QStringLiteral("groupHeader"));
-    filesLayout->addWidget(filesHeader);
-    {
-        auto* row = new QHBoxLayout;
-        row->setSpacing(6);
-        m_devicePath = new QLineEdit(this);
-        m_devicePath->setText(QStringLiteral("/sdcard/"));
-        row->addWidget(m_devicePath, 1);
-        auto* refresh = new QPushButton(QStringLiteral("刷新"), this);
-        refresh->setCursor(Qt::PointingHandCursor);
-        m_busyButtons.append(refresh);
-        connect(refresh, &QPushButton::clicked, this, [this] { browseDevice(); });
-        row->addWidget(refresh);
-        auto* parent = new QPushButton(QStringLiteral("上级目录"), this);
-        parent->setCursor(Qt::PointingHandCursor);
-        m_busyButtons.append(parent);
-        connect(parent, &QPushButton::clicked, this, [this] {
-            m_devicePath->setText(deviceParentDir(m_devicePath->text()));
-            browseDevice();
-        });
-        row->addWidget(parent);
-        filesLayout->addLayout(row);
-    }
-    m_deviceFiles = new QListWidget(filesCard);
+    m_filesStack = new QStackedWidget(filesCard->body());
+    m_deviceFiles = new QListWidget(m_filesStack);
+    m_deviceFiles->setObjectName(QStringLiteral("deviceFileList"));
     m_deviceFiles->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_deviceFiles->setUniformItemSizes(true);
     m_deviceFiles->setWordWrap(false);
-    // 🔴 2026-11-02：空 QListWidget 的 sizeHint 只有二十来像素 —— 整张「设备文件」
-    //    卡塌成一条缝，用户看到的是「标题 + 一个输入框 + 一条空白」，像是控件坏了。
-    //    给个高度下限，空态再垫一句引导。
     m_deviceFiles->setMinimumHeight(88);
-    filesLayout->addWidget(m_deviceFiles, 1);
 
-    m_deviceFilesEmpty = new QLabel(QStringLiteral("还没有列出文件 · 点「刷新」读取当前目录"),
-                                    m_deviceFiles);
-    m_deviceFilesEmpty->setObjectName(QStringLiteral("listEmptyHintLabel"));
-    m_deviceFilesEmpty->setAlignment(Qt::AlignCenter);
-    m_deviceFilesEmpty->setWordWrap(true);
-    m_deviceFilesEmpty->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    m_filesEmpty = new EmptyState(
+        QStringLiteral("还没有列出文件"),
+        QStringLiteral("确认设备已连接并允许 USB 调试，点「刷新」读取当前目录；"
+                       "也可以直接改上方路径后回车刷新。"), m_filesStack);
+    auto* emptyRefresh = new QPushButton(QStringLiteral("刷新"), m_filesEmpty);
+    setButtonRole(emptyRefresh, ButtonRole::Secondary, /*small=*/true);
+    connect(emptyRefresh, &QPushButton::clicked, this, [this] { browseDevice(); });
+    m_filesEmpty->setAction(emptyRefresh);
 
-    // 空态提示跟着列表一起显隐（模型信号是列表内容变化的唯一可靠入口）。
-    const auto syncFilesEmpty = [this] {
-        if (!m_deviceFilesEmpty || !m_deviceFiles) return;
+    m_filesStack->addWidget(m_deviceFiles);
+    m_filesStack->addWidget(m_filesEmpty);
+    m_filesStack->setCurrentWidget(m_filesEmpty);
+    filesBody->addWidget(m_filesStack, 1);
+
+    // 列表内容变化 → 空态 / 列表互斥显隐。
+    //
+    // 🔴 2026-11 修复（退出必崩 0xC0000005，gdb 定位到
+    //    QStackedLayout::currentWidget ← modelReset ← QListModel::~QListModel）：
+    //
+    //    QListWidget 析构时，它的内部 model 会发一次 modelReset。原来的实现直接
+    //    把 syncFilesEmpty 连到 modelReset 上，于是**页面销毁过程中**回调又会去
+    //    调 m_filesStack->setCurrentWidget(...) —— 此时 QStackedWidget 及其
+    //    QStackedLayout 已经进入析构，再摸 currentWidget() 就是 use-after-free。
+    //    表现为「关闭窗口必崩」，崩溃偏移每次不同。
+    //
+    //    QPointer 在这里救不了：QStackedWidget 的子对象还没删到它自己，
+    //    QPointer 仍然非空，但它的 layout 已经处于半销毁状态。
+    //    唯一可靠的做法是**在页面析构时先断开这些连接**（见 ~FileTransferPage）。
+    //    这里把连接存进成员，供析构统一断开。
+    m_syncFilesEmpty = [this] {
+        if (!m_deviceFiles || !m_filesStack || !m_filesEmpty) return;
         const bool empty = m_deviceFiles->count() == 0;
-        m_deviceFilesEmpty->setVisible(empty);
-        if (empty) {
-            const QRect vp = m_deviceFiles->viewport()->rect();
-            const int w = qMax(120, vp.width() - 32);
-            m_deviceFilesEmpty->setFixedWidth(w);
-            int h = m_deviceFilesEmpty->heightForWidth(w);
-            if (h <= 0) h = m_deviceFilesEmpty->sizeHint().height();
-            // 🔴 2026-11-02：窗口矮的时候列表会被布局压到比文案还矮 ——
-            //    居中摆就会把文字裁掉一半（截图实测：提示只露出上半个字）。
-            //    高度不够时改成贴顶，宁可偏上也不截字。
-            const int y = (vp.height() >= h + 8) ? vp.top() + (vp.height() - h) / 2 : vp.top() + 2;
-            m_deviceFilesEmpty->setGeometry(vp.left(), y, vp.width(), h);
-            m_deviceFilesEmpty->raise();
-        }
+        QWidget* target = empty ? static_cast<QWidget*>(m_filesEmpty)
+                                : static_cast<QWidget*>(m_deviceFiles);
+        if (!target) return;
+        if (m_filesStack->currentWidget() == target) return;
+        m_filesStack->setCurrentWidget(target);
     };
-    // 列表自己的尺寸变化也要重摆（窗口拉伸时几何会变）。
-    m_deviceFiles->installEventFilter(this);
     connect(m_deviceFiles->model(), &QAbstractItemModel::rowsInserted, this,
-            [syncFilesEmpty](const QModelIndex&, int, int) { syncFilesEmpty(); });
+            [this](const QModelIndex&, int, int) { if (m_syncFilesEmpty) m_syncFilesEmpty(); });
     connect(m_deviceFiles->model(), &QAbstractItemModel::rowsRemoved, this,
-            [syncFilesEmpty](const QModelIndex&, int, int) { syncFilesEmpty(); });
-    connect(m_deviceFiles->model(), &QAbstractItemModel::modelReset, this, syncFilesEmpty);
-    QTimer::singleShot(0, this, syncFilesEmpty);
+            [this](const QModelIndex&, int, int) { if (m_syncFilesEmpty) m_syncFilesEmpty(); });
+    connect(m_deviceFiles->model(), &QAbstractItemModel::modelReset, this,
+            [this] { if (m_syncFilesEmpty) m_syncFilesEmpty(); });
+    layout->addWidget(filesCard, 1);
 
-    layout->addWidget(filesCard, 3);
+    // ── 日志：矮条（保留原有运行日志，不抢列表高度）──────────────────────
+    auto* logCard = new Card(QStringLiteral("运行日志"), this);
+    logCard->setMaximumHeight(124);
+    auto* log = new LogView(logCard->body());
+    log->setMinimumHeight(36);
+    registerLogView(log);
+    logCard->bodyLayout()->addWidget(log, 1);
+    // 第二轮版式：矮日志条也可收起，把高度还给文件列表。
+    logCard->setCollapsible();
+    layout->addWidget(logCard, 0);
 
-    // ── 拖放传输（补了虚线框，见 QSS #dropZone：此前没有任何规则，
-    //    只有一个居中文字浮在白底上，看不出是个放置区）────────────────
-    m_dropZone = new QLabel(QStringLiteral("拖放文件到此处推送"), this);
+    // ── 粘底：传输操作行 ──────────────────────────────────────────────────
+    auto* actionCard = new Card(QStringLiteral("传输操作"), this);
+    auto* actionBody = actionCard->bodyLayout();
+    auto* grid = new QGridLayout;
+    grid->setHorizontalSpacing(16);
+    grid->setVerticalSpacing(8);
+
+    // 左列：推送到设备（本地文件 + 目标路径）
+    auto* pushLocalRow = new QHBoxLayout;
+    pushLocalRow->setSpacing(6);
+    m_pushLocal = new QLineEdit(actionCard->body());
+    m_pushLocal->setPlaceholderText(QStringLiteral("本地文件路径"));
+    pushLocalRow->addWidget(m_pushLocal, 1);
+    auto* browse = new QPushButton(QStringLiteral("选择文件"), actionCard->body());
+    setButtonRole(browse, ButtonRole::Ghost, /*small=*/true);
+    m_busyButtons.append(browse);
+    connect(browse, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getOpenFileName(
+            this, QStringLiteral("选择要推送的文件"), QString());
+        if (!path.isEmpty()) m_pushLocal->setText(path);
+    });
+    pushLocalRow->addWidget(browse);
+
+    auto* pushRemoteRow = new QHBoxLayout;
+    pushRemoteRow->setSpacing(6);
+    m_pushRemote = new QComboBox(actionCard->body());
+    m_pushRemote->setEditable(true);
+    m_pushRemote->setInsertPolicy(QComboBox::NoInsert);
+    m_pushRemote->setCurrentText(QStringLiteral("/sdcard/"));
+    m_pushRemote->setMinimumContentsLength(18);
+    pushRemoteRow->addWidget(m_pushRemote, 1);
+    auto* push = new QPushButton(QStringLiteral("推送"), actionCard->body());
+    setButtonRole(push, ButtonRole::Primary, /*small=*/true);
+    m_busyButtons.append(push);
+    connect(push, &QPushButton::clicked, this, [this] {
+        const QString local = m_pushLocal->text().trimmed();
+        const QString remote = m_pushRemote->currentText().trimmed();
+        if (local.isEmpty() || remote.isEmpty()) {
+            error(QStringLiteral("请选择文件和目标路径"));
+            return;
+        }
+        if (!QFileInfo::exists(local)) {
+            error(QStringLiteral("本地文件不存在"));
+            return;
+        }
+        pushFiles({ local });
+    });
+    pushRemoteRow->addWidget(push);
+
+    auto* pushCol = new QVBoxLayout;
+    pushCol->setSpacing(6);
+    auto* pushCaption = new QLabel(QStringLiteral("推送到设备"), actionCard->body());
+    pushCaption->setObjectName(QStringLiteral("sectionEyebrow"));
+    pushCol->addWidget(pushCaption);
+    pushCol->addLayout(pushLocalRow);
+    pushCol->addLayout(pushRemoteRow);
+    grid->addLayout(pushCol, 0, 0);
+
+    // 右列：从设备拉取 / 批量安装 APK
+    auto* pullCol = new QVBoxLayout;
+    pullCol->setSpacing(6);
+    auto* pullCaption = new QLabel(QStringLiteral("从设备拉取"), actionCard->body());
+    pullCaption->setObjectName(QStringLiteral("sectionEyebrow"));
+    pullCol->addWidget(pullCaption);
+
+    auto* pullRow = new QHBoxLayout;
+    pullRow->setSpacing(6);
+    m_pullRemote = new QComboBox(actionCard->body());
+    m_pullRemote->setEditable(true);
+    m_pullRemote->setInsertPolicy(QComboBox::NoInsert);
+    m_pullRemote->setCurrentText(QStringLiteral("/sdcard/"));
+    m_pullRemote->setMinimumContentsLength(18);
+    pullRow->addWidget(m_pullRemote, 1);
+    auto* pull = new QPushButton(QStringLiteral("拉取"), actionCard->body());
+    setButtonRole(pull, ButtonRole::Secondary, /*small=*/true);
+    m_busyButtons.append(pull);
+    connect(pull, &QPushButton::clicked, this, [this] { pullFile(); });
+    pullRow->addWidget(pull);
+    pullCol->addLayout(pullRow);
+
+    auto* batchRow = new QHBoxLayout;
+    batchRow->setSpacing(6);
+    m_batchDir = new QLineEdit(actionCard->body());
+    m_batchDir->setPlaceholderText(QStringLiteral("包含 *.apk 的本地目录"));
+    batchRow->addWidget(m_batchDir, 1);
+    auto* batchBrowse = new QPushButton(QStringLiteral("选择目录"), actionCard->body());
+    setButtonRole(batchBrowse, ButtonRole::Ghost, /*small=*/true);
+    m_busyButtons.append(batchBrowse);
+    connect(batchBrowse, &QPushButton::clicked, this, [this] {
+        const QString dir = QFileDialog::getExistingDirectory(
+            this, QStringLiteral("选择 APK 目录"));
+        if (!dir.isEmpty()) m_batchDir->setText(dir);
+    });
+    batchRow->addWidget(batchBrowse);
+    auto* install = new QPushButton(QStringLiteral("批量安装"), actionCard->body());
+    setButtonRole(install, ButtonRole::Primary, /*small=*/true);
+    m_busyButtons.append(install);
+    connect(install, &QPushButton::clicked, this, [this] { batchInstall(); });
+    batchRow->addWidget(install);
+    pullCol->addLayout(batchRow);
+    grid->addLayout(pullCol, 0, 1);
+    grid->setColumnStretch(0, 1);
+    grid->setColumnStretch(1, 1);
+    actionBody->addLayout(grid);
+
+    // 拖放区：占满一行，保留批量 push 入口。
+    m_dropZone = new QLabel(QStringLiteral("拖放文件到此处推送"), actionCard->body());
     m_dropZone->setObjectName(QStringLiteral("dropZone"));
     m_dropZone->setAlignment(Qt::AlignCenter);
-    m_dropZone->setMinimumHeight(52);
+    m_dropZone->setMinimumHeight(44);
     m_dropZone->setAcceptDrops(true);
     m_dropZone->installEventFilter(this);
-    layout->addWidget(m_dropZone);
+    actionBody->addWidget(m_dropZone);
+    layout->addWidget(actionCard, 0);
+}
 
-    // ── 日志 ────────────────────────────────────────────────────────────
-    auto* log = new LogView(this);
-    registerLogView(log);
-    layout->addWidget(log, 1);
+FileTransferPage::~FileTransferPage()
+{
+    // 🔴 2026-11 修复（退出必崩）：必须在成员析构之前把这个回调置空。
+    //
+    //    QListWidget 在 QStackedWidget 之后（或其间）析构时，内部 QListModel
+    //    会发一次 modelReset。如果回调还活着，它会去摸已经进入析构的
+    //    QStackedWidget / QStackedLayout（currentWidget()），即 use-after-free。
+    //    gdb 回溯正是：QStackedLayout::currentWidget ← modelReset ← ~QListModel
+    //                   ← deleteChildren ← ~QStackedWidget ← ~FileTransferPage。
+    //    置空后回调变成 no-op，析构顺序不再重要。
+    m_syncFilesEmpty = nullptr;
 }
 
 void FileTransferPage::onActivated()
@@ -328,18 +345,6 @@ void FileTransferPage::onActivated()
 
 bool FileTransferPage::eventFilter(QObject* watched, QEvent* event)
 {
-    // 设备文件列表尺寸变化 → 重摆空态提示（窗口拉伸 / 布局压缩时都要跟）。
-    if (watched == m_deviceFiles && event->type() == QEvent::Resize && m_deviceFilesEmpty
-        && m_deviceFiles->count() == 0) {
-        const QRect vp = m_deviceFiles->viewport()->rect();
-        const int w = qMax(120, vp.width() - 32);
-        m_deviceFilesEmpty->setFixedWidth(w);
-        int h = m_deviceFilesEmpty->heightForWidth(w);
-        if (h <= 0) h = m_deviceFilesEmpty->sizeHint().height();
-        const int y = (vp.height() >= h + 8) ? vp.top() + (vp.height() - h) / 2 : vp.top() + 2;
-        m_deviceFilesEmpty->setGeometry(vp.left(), y, vp.width(), h);
-        m_deviceFilesEmpty->raise();
-    }
     if (watched == m_dropZone) {
         if (event->type() == QEvent::DragEnter) {
             auto* drag = static_cast<QDragEnterEvent*>(event);

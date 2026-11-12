@@ -5,6 +5,7 @@
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/UiKit.h"
 
 #include <QCheckBox>
 #include <QDateTime>
@@ -17,6 +18,7 @@
 #include <QMessageBox>
 #include "ui/dialogs/ThemedMessageBox.h"
 #include <QPushButton>
+#include <QStackedWidget>
 #include <QRunnable>
 #include <QTableWidget>
 #include <QThreadPool>
@@ -51,27 +53,26 @@ AppManagerPage::AppManagerPage(QWidget* parent)
 
 void AppManagerPage::buildUi()
 {
-    // 2026-10-17：本页是「裸行布局」（没有 #card），控件直接浮在壁纸上 ——
-    // 铺一张与卡片同材质的整页玻璃板，用户口径「这页没实现液态玻璃」即指此处。
-    setGlassSheet(true);
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(10);
+    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
     layout->addWidget(m_notify);
 
-    // ── 搜索行：输入框 + 搜索按钮 + 显示系统应用 ────────────────────────
+    // ─────────────────────────────────────────────────────────────────────
+    //  2026-11 产品风重排：上「设备与刷新」条 → 大表格 → 粘底操作行。
+    //  表格空时显示 EmptyState（不再只剩一块白），动作按钮全部保留在底栏。
+    // ─────────────────────────────────────────────────────────────────────
+    // ── 顶部：设备与刷新 ──────────────────────────────────────────────────
+    auto* topCard = new Card(QStringLiteral("设备与刷新"), this);
+    topCard->setSubtitle(QStringLiteral("连接设备后按包名过滤已安装应用"));
     auto* searchRow = new QHBoxLayout;
-    searchRow->setSpacing(8);
+    searchRow->setSpacing(12);
 
-    auto* searchLabel = new QLabel(QStringLiteral("搜索应用"), this);
-    searchLabel->setObjectName(QStringLiteral("statusLabel"));
-    searchRow->addWidget(searchLabel);
-
-    m_searchEdit = new QLineEdit(this);
+    m_searchEdit = new QLineEdit(topCard->body());
     m_searchEdit->setPlaceholderText(QStringLiteral("输入包名关键字过滤"));
     m_searchEdit->setClearButtonEnabled(true);
     // C# 的 300ms 防抖：计时器只建一次、Tick 只挂一次，停止输入后才真正查询。
@@ -82,9 +83,8 @@ void AppManagerPage::buildUi()
     connect(m_searchEdit, &QLineEdit::textChanged, this, [this] { m_searchDebounce->start(); });
     searchRow->addWidget(m_searchEdit, 1);
 
-    m_refreshButton = new QPushButton(QStringLiteral("搜索"), this);
-    m_refreshButton->setObjectName(QStringLiteral("primaryButton"));
-    m_refreshButton->setCursor(Qt::PointingHandCursor);
+    m_refreshButton = new QPushButton(QStringLiteral("搜索"), topCard->body());
+    setButtonRole(m_refreshButton, ButtonRole::Primary, /*small=*/true);
     m_busyButtons.append(m_refreshButton);
     connect(m_refreshButton, &QPushButton::clicked, this, [this] {
         m_searchDebounce->stop();
@@ -92,14 +92,19 @@ void AppManagerPage::buildUi()
     });
     searchRow->addWidget(m_refreshButton);
 
-    m_showSystem = new QCheckBox(QStringLiteral("显示系统应用"), this);
+    m_showSystem = new QCheckBox(QStringLiteral("显示系统应用"), topCard->body());
     connect(m_showSystem, &QCheckBox::toggled, this, [this] { loadApps(); });
     searchRow->addWidget(m_showSystem);
-    layout->addLayout(searchRow);
+    topCard->bodyLayout()->addLayout(searchRow);
+    layout->addWidget(topCard, 0);
 
-    // ── 应用列表（包名一列）────────────────────────────────────────────
-    m_table = new QTableWidget(this);
-    m_table->setColumnCount(1);
+    // ── 中部：应用列表（大表格 + 空态）────────────────────────────────────
+    auto* tableCard = new Card(QStringLiteral("应用列表"), this);
+    auto* tableBody = tableCard->bodyLayout();
+
+    m_tableStack = new QStackedWidget(tableCard->body());
+    m_table = new QTableWidget(0, 1, m_tableStack);
+    m_table->setObjectName(QStringLiteral("appTable"));
     m_table->setHorizontalHeaderLabels({ QStringLiteral("包名") });
     m_table->verticalHeader()->setVisible(false);
     m_table->horizontalHeader()->setSectionResizeMode(kColPkg, QHeaderView::Stretch);
@@ -107,31 +112,74 @@ void AppManagerPage::buildUi()
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setWordWrap(false);
-    m_table->verticalHeader()->setDefaultSectionSize(26);
+    m_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_table->verticalHeader()->setDefaultSectionSize(28);
     connect(m_table, &QTableWidget::itemSelectionChanged, this, [this] {
         const int row = m_table->currentRow();
         if (row < 0) return;
         if (auto* item = m_table->item(row, kColPkg))
             onPackageSelected(item->text());
     });
-    layout->addWidget(m_table, 3);
 
-    // ── 应用信息读数行 ─────────────────────────────────────────────────
+    m_emptyState = new EmptyState(
+        QStringLiteral("还没有应用列表"),
+        QStringLiteral("连接设备并允许 USB 调试后点「搜索」；也可以先勾选「显示系统应用」。"),
+        m_tableStack);
+    auto* emptyAction = new QPushButton(QStringLiteral("刷新列表"), m_emptyState);
+    setButtonRole(emptyAction, ButtonRole::Secondary, /*small=*/true);
+    connect(emptyAction, &QPushButton::clicked, this, [this] {
+        m_searchDebounce->stop();
+        loadApps();
+    });
+    m_emptyState->setAction(emptyAction);
+
+    m_tableStack->addWidget(m_table);
+    m_tableStack->addWidget(m_emptyState);
+    m_tableStack->setCurrentWidget(m_emptyState);
+    tableBody->addWidget(m_tableStack, 1);
+
+    // 表格行数变化 → 切换空态（有数据看表，没数据显示引导）。
+    //
+    // 🔴 2026-11 修复（关闭窗口必崩 0xC0000005）：
+    //    QTableWidget 析构时内部 QTableModel 会最后再发一次 modelReset。
+    //    若此刻 m_tableStack 已在析构（Qt 按子对象顺序删），
+    //    setCurrentWidget 就是 use-after-free。
+    //    存成成员并在 ~AppManagerPage 里先置空 —— 见该析构的注释。
+    m_syncEmpty = [this] {
+        if (!m_table || !m_tableStack || !m_emptyState) return;
+        const bool empty = m_table->rowCount() == 0;
+        QWidget* target = empty ? static_cast<QWidget*>(m_emptyState)
+                                : static_cast<QWidget*>(m_table);
+        if (!target) return;
+        if (m_tableStack->currentWidget() == target) return;
+        m_tableStack->setCurrentWidget(target);
+    };
+    connect(m_table->model(), &QAbstractItemModel::rowsInserted, this,
+            [this](const QModelIndex&, int, int) { if (m_syncEmpty) m_syncEmpty(); });
+    connect(m_table->model(), &QAbstractItemModel::rowsRemoved, this,
+            [this](const QModelIndex&, int, int) { if (m_syncEmpty) m_syncEmpty(); });
+    connect(m_table->model(), &QAbstractItemModel::modelReset, this,
+            [this] { if (m_syncEmpty) m_syncEmpty(); });
+    layout->addWidget(tableCard, 1);
+
+    // ── 粘底：选中应用读数 + 操作按钮行 ───────────────────────────────────
+    auto* bottomCard = new Card(QStringLiteral("选中应用与操作"), this);
+    auto* bottomLayout = bottomCard->bodyLayout();
+
     auto* infoRow = new QHBoxLayout;
     infoRow->setSpacing(8);
-    auto makeReading = [infoRow](const QString& label, QLabel** value) {
-        auto* key = new QLabel(label, infoRow->parentWidget());
-        key->setObjectName(QStringLiteral("statusLabel"));
-        *value = new QLabel(QStringLiteral("-"), infoRow->parentWidget());
+    auto makeReading = [this, infoRow](const QString& label, QLabel** value) {
+        auto* key = new QLabel(label, this);
+        key->setObjectName(QStringLiteral("fieldLabel"));
+        *value = new QLabel(QStringLiteral("-"), this);
         (*value)->setObjectName(QStringLiteral("statusValue"));
         infoRow->addWidget(key);
         infoRow->addWidget(*value, 1);
     };
-    makeReading(QStringLiteral("包名:"), &m_pkgValue);
-    makeReading(QStringLiteral("版本:"), &m_versionValue);
-    layout->addLayout(infoRow);
+    makeReading(QStringLiteral("包名"), &m_pkgValue);
+    makeReading(QStringLiteral("版本"), &m_versionValue);
+    bottomLayout->addLayout(infoRow);
 
-    // ── 操作按钮行（与 C# 相同 6 个 + 安装APK）──────────────────────────
     auto* actionRow = new QHBoxLayout;
     actionRow->setSpacing(8);
 
@@ -188,8 +236,10 @@ void AppManagerPage::buildUi()
         { QStringLiteral("安装APK"), false, [this] { installApk(); } },
     };
     for (const Action& a : actions) {
-        auto* b = new QPushButton(a.label, this);
-        b->setCursor(Qt::PointingHandCursor);
+        auto* b = new QPushButton(a.label, bottomCard->body());
+        setButtonRole(b, a.label == QStringLiteral("安装APK") ? ButtonRole::Primary
+                                                                : ButtonRole::Secondary,
+                      /*small=*/true);
         m_busyButtons.append(b);
         connect(b, &QPushButton::clicked, this, [this, needsSelection = a.needsSelection,
                                                  handler = a.handler] {
@@ -203,12 +253,35 @@ void AppManagerPage::buildUi()
         actionRow->addWidget(b);
     }
     actionRow->addStretch();
-    layout->addLayout(actionRow);
+    bottomLayout->addLayout(actionRow);
+    layout->addWidget(bottomCard, 0);
 
-    // ── 日志 ────────────────────────────────────────────────────────────
-    auto* log = new LogView(this);
+    // ── 日志：矮条（保留原有运行日志，不抢表格高度）──────────────────────
+    auto* logCard = new Card(QStringLiteral("运行日志"), this);
+    logCard->setMaximumHeight(124);
+    auto* log = new LogView(logCard->body());
+    log->setMinimumHeight(40);
     registerLogView(log);
-    layout->addWidget(log, 2);
+    logCard->bodyLayout()->addWidget(log, 1);
+    // 第二轮版式：矮日志条也可收起，把高度还给表格。
+    logCard->setCollapsible();
+    layout->addWidget(logCard, 0);
+}
+
+AppManagerPage::~AppManagerPage()
+{
+    // 🔴 2026-11 修复（关闭窗口必崩 0xC0000005）：
+    //    QTableWidget 在析构时会通过内部 QTableModel 再发一次 modelReset。
+    //    本页把这个信号连到了「切空态/表格」的回调上，而此刻 m_tableStack
+    //    及其 QStackedLayout 已经进入析构 —— 回调里 setCurrentWidget 即野指针访问。
+    //    在派生类析构的第一步把回调置空，并只断开该 model → 本页这一条链
+    //    （不用无参 disconnect()：那会连 destroyed 信号一起断，Qt 会告警）。
+    m_syncEmpty = nullptr;
+    if (m_table) {
+        if (QAbstractItemModel* model = m_table->model()) {
+            disconnect(model, nullptr, this, nullptr);
+        }
+    }
 }
 
 void AppManagerPage::onActivated()

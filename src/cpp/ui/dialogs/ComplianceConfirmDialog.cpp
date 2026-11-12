@@ -60,7 +60,7 @@ ComplianceConfirmDialog::ComplianceConfirmDialog(const QString& actionName,
 
     auto* cancel = new QPushButton(QStringLiteral("取消"), this);
     m_ok = new QPushButton(QStringLiteral("确认执行"), this);
-    m_ok->setObjectName(QStringLiteral("primaryButton"));
+    m_ok->setObjectName(QStringLiteral("btnPrimary"));
     m_ok->setCursor(Qt::PointingHandCursor);
     m_ok->setEnabled(false);   // 未勾选确认时保持禁用，拒绝执行不留口子
 

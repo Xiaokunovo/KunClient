@@ -1,11 +1,14 @@
 #include "ui/pages/ShortcutsPage.h"
 
+#include "kc/auth/MembershipService.h"
 #include "kc/security/Digest.h"
 #include "kc/tools/FirmwareChecksum.h"
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/UiKit.h"
 
+#include <QBoxLayout>
 #include <QComboBox>
 #include <QFile>
 #include <QFileInfo>
@@ -18,6 +21,7 @@
 #include <QListWidgetItem>
 #include <QPointer>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QRunnable>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -186,135 +190,96 @@ void ShortcutsPage::saveToSettings()
 void ShortcutsPage::buildUi()
 {
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(16, 14, 16, 14);
-    root->setSpacing(10);
+    root->setContentsMargins(16, 12, 16, 10);
+    root->setSpacing(16);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
     root->addWidget(m_notify);
 
-    // ── 标题 + 一行说明 ─────────────────────────────────────────────────
-    // 页面顶栏已经显示页名，这里仍要标题：控制台图标网格进来时顶栏只有「‹ 控制台」，
-    // 一块干净的标题让这一页有「自己的头」。
-    auto* titleRow = new QHBoxLayout;
-    titleRow->setSpacing(10);
-    auto* title = new QLabel(QStringLiteral("快捷指令"), this);
-    title->setObjectName(QStringLiteral("sectionTitle"));
-    titleRow->addWidget(title);
-    auto* subtitle = new QLabel(
-        QStringLiteral("把常做的几步串成一键：连设备 → 读 GPT → 备份"), this);
-    subtitle->setObjectName(QStringLiteral("settingsHint"));
-    titleRow->addWidget(subtitle);
-    titleRow->addStretch();
-    root->addLayout(titleRow);
-
-    // ── 主体：左列表 / 右编辑器 ─────────────────────────────────────────
+    // ─────────────────────────────────────────────────────────────────────
+    //  2026-11 产品风重排：左「指令列表」/ 右「步骤编辑」（步骤表单独一张 Card）。
+    //  1152 宽下左右改上下，列表收成矮条，不让任何控件被压扁。
+    // ─────────────────────────────────────────────────────────────────────
     auto* body = new QHBoxLayout;
-    body->setSpacing(12);
+    body->setSpacing(16);
+    m_bodyLayout = body;
 
-    // ① 左卡：指令列表 + 三个按钮
-    auto* listCard = new QFrame(this);
-    listCard->setObjectName(QStringLiteral("card"));
-    listCard->setFrameShape(QFrame::StyledPanel);
+    // ── 左卡：指令列表 + 三个按钮 ─────────────────────────────────────────
+    auto* listCard = new Card(QStringLiteral("我的指令"), this);
     listCard->setFixedWidth(kListWidth);
-    auto* listLayout = new QVBoxLayout(listCard);
-    listLayout->setContentsMargins(14, 12, 14, 12);
-    listLayout->setSpacing(8);
+    m_listCard = listCard;
+    auto* listBody = listCard->bodyLayout();
 
-    auto* listHeader = new QLabel(QStringLiteral("我的指令"), listCard);
-    listHeader->setObjectName(QStringLiteral("groupHeader"));
-    listLayout->addWidget(listHeader);
-
-    m_list = new QListWidget(listCard);
+    m_list = new QListWidget(listCard->body());
     m_list->setObjectName(QStringLiteral("shortcutList"));
     m_list->setSelectionMode(QAbstractItemView::SingleSelection);
     m_list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    listLayout->addWidget(m_list, 1);
+    listBody->addWidget(m_list, 1);
 
     auto* listButtons = new QHBoxLayout;
     listButtons->setSpacing(6);
-    auto* addButton = new QPushButton(QStringLiteral("新建"), listCard);
-    addButton->setCursor(Qt::PointingHandCursor);
-    auto* delButton = new QPushButton(QStringLiteral("删除"), listCard);
-    delButton->setCursor(Qt::PointingHandCursor);
-    m_runButton = new QPushButton(QStringLiteral("运行"), listCard);
-    m_runButton->setObjectName(QStringLiteral("primaryButton"));
-    m_runButton->setCursor(Qt::PointingHandCursor);
+    auto* addButton = new QPushButton(QStringLiteral("新建"), listCard->body());
+    setButtonRole(addButton, ButtonRole::Ghost, /*small=*/true);
+    auto* delButton = new QPushButton(QStringLiteral("删除"), listCard->body());
+    setButtonRole(delButton, ButtonRole::Ghost, /*small=*/true);
+    m_runButton = new QPushButton(QStringLiteral("运行"), listCard->body());
+    setButtonRole(m_runButton, ButtonRole::Primary, /*small=*/true);
     m_runButton->setToolTip(QStringLiteral("按顺序执行这条指令（后台线程，日志在下方）"));
     listButtons->addWidget(addButton);
     listButtons->addWidget(delButton);
     listButtons->addWidget(m_runButton, 1);
-    listLayout->addLayout(listButtons);
+    listBody->addLayout(listButtons);
     body->addWidget(listCard);
 
-    // ② 右卡：编辑器
-    auto* editorCard = new QFrame(this);
-    editorCard->setObjectName(QStringLiteral("card"));
-    editorCard->setFrameShape(QFrame::StyledPanel);
-    auto* editorOuter = new QVBoxLayout(editorCard);
-    editorOuter->setContentsMargins(14, 12, 14, 12);
-    editorOuter->setSpacing(8);
+    // ── 右：编辑器（信息卡 + 步骤卡）──────────────────────────────────────
+    m_editorPane = new QWidget(this);
+    auto* editorColumn = new QVBoxLayout(m_editorPane);
+    editorColumn->setContentsMargins(0, 0, 0, 0);
+    editorColumn->setSpacing(16);
 
-    auto* editorHeader = new QLabel(QStringLiteral("指令内容"), editorCard);
-    editorHeader->setObjectName(QStringLiteral("groupHeader"));
-    editorOuter->addWidget(editorHeader);
-
-    m_editorPane = new QWidget(editorCard);
-    auto* editorLayout = new QVBoxLayout(m_editorPane);
-    editorLayout->setContentsMargins(0, 0, 0, 0);
-    editorLayout->setSpacing(8);
-
-    // 名称 / 标签两行输入。标签用逗号分隔（与存储格式一致，用户手改也对得上）。
+    auto* editorCard = new Card(QStringLiteral("指令信息"), m_editorPane);
+    auto* editorLayout = editorCard->bodyLayout();
     auto* nameRow = new QHBoxLayout;
-    nameRow->setSpacing(8);
-    auto* nameKey = new QLabel(QStringLiteral("名称"), m_editorPane);
-    nameKey->setObjectName(QStringLiteral("statusLabel"));
+    nameRow->setSpacing(12);
+    auto* nameKey = new QLabel(QStringLiteral("名称"), editorCard->body());
+    nameKey->setObjectName(QStringLiteral("fieldLabel"));
     nameKey->setFixedWidth(40);
-    m_nameEdit = new QLineEdit(m_editorPane);
+    m_nameEdit = new QLineEdit(editorCard->body());
     m_nameEdit->setObjectName(QStringLiteral("shortcutName"));
     m_nameEdit->setPlaceholderText(QStringLiteral("例如：标准备份流程"));
     nameRow->addWidget(nameKey);
     nameRow->addWidget(m_nameEdit, 1);
 
-    auto* tagsKey = new QLabel(QStringLiteral("标签"), m_editorPane);
-    tagsKey->setObjectName(QStringLiteral("statusLabel"));
+    auto* tagsKey = new QLabel(QStringLiteral("标签"), editorCard->body());
+    tagsKey->setObjectName(QStringLiteral("fieldLabel"));
     tagsKey->setFixedWidth(40);
-    m_tagsEdit = new QLineEdit(m_editorPane);
+    m_tagsEdit = new QLineEdit(editorCard->body());
     m_tagsEdit->setObjectName(QStringLiteral("shortcutTags"));
     m_tagsEdit->setPlaceholderText(QStringLiteral("逗号分隔，如：常用,备份"));
     nameRow->addWidget(tagsKey);
     nameRow->addWidget(m_tagsEdit, 1);
     editorLayout->addLayout(nameRow);
 
-    // 步骤表 + 四个小按钮。按钮放在标题行右侧：表格会随窗口长高，
-    // 按钮跟着表格跑的话窗口一拉长就要跨半个屏幕去点「上移」。
-    auto* stepHeaderRow = new QHBoxLayout;
-    stepHeaderRow->setSpacing(6);
-    auto* stepHeader = new QLabel(QStringLiteral("步骤"), m_editorPane);
-    stepHeader->setObjectName(QStringLiteral("groupHeader"));
-    stepHeaderRow->addWidget(stepHeader);
-    stepHeaderRow->addStretch();
+    // 步骤卡：工具条在卡头右侧，表格在卡内（对应「步骤列表用 Card 内嵌」）。
+    auto* stepsCard = new Card(QStringLiteral("步骤列表"), m_editorPane);
+    stepsCard->setSubtitle(QStringLiteral("按顺序执行；动作列可直接点选"));
 
-    auto* addStepButton = new QPushButton(QStringLiteral("添加步骤"), m_editorPane);
-    addStepButton->setObjectName(QStringLiteral("fdlMiniButton"));   // 小号按钮皮肤（复用）
-    addStepButton->setCursor(Qt::PointingHandCursor);
-    auto* delStepButton = new QPushButton(QStringLiteral("删除步骤"), m_editorPane);
-    delStepButton->setObjectName(QStringLiteral("fdlMiniButton"));
-    delStepButton->setCursor(Qt::PointingHandCursor);
-    auto* upStepButton = new QPushButton(QStringLiteral("上移"), m_editorPane);
-    upStepButton->setObjectName(QStringLiteral("fdlMiniButton"));
-    upStepButton->setCursor(Qt::PointingHandCursor);
-    auto* downStepButton = new QPushButton(QStringLiteral("下移"), m_editorPane);
-    downStepButton->setObjectName(QStringLiteral("fdlMiniButton"));
-    downStepButton->setCursor(Qt::PointingHandCursor);
-    stepHeaderRow->addWidget(addStepButton);
-    stepHeaderRow->addWidget(delStepButton);
-    stepHeaderRow->addWidget(upStepButton);
-    stepHeaderRow->addWidget(downStepButton);
-    editorLayout->addLayout(stepHeaderRow);
+    auto* addStepButton = new QPushButton(QStringLiteral("添加步骤"), stepsCard);
+    setButtonRole(addStepButton, ButtonRole::Ghost, /*small=*/true);
+    auto* delStepButton = new QPushButton(QStringLiteral("删除步骤"), stepsCard);
+    setButtonRole(delStepButton, ButtonRole::Ghost, /*small=*/true);
+    auto* upStepButton = new QPushButton(QStringLiteral("上移"), stepsCard);
+    setButtonRole(upStepButton, ButtonRole::Ghost, /*small=*/true);
+    auto* downStepButton = new QPushButton(QStringLiteral("下移"), stepsCard);
+    setButtonRole(downStepButton, ButtonRole::Ghost, /*small=*/true);
+    stepsCard->actionLayout()->addWidget(addStepButton);
+    stepsCard->actionLayout()->addWidget(delStepButton);
+    stepsCard->actionLayout()->addWidget(upStepButton);
+    stepsCard->actionLayout()->addWidget(downStepButton);
 
-    m_steps = new QTableWidget(0, 3, m_editorPane);
+    m_steps = new QTableWidget(0, 3, stepsCard->body());
     m_steps->setObjectName(QStringLiteral("shortcutSteps"));
     m_steps->setHorizontalHeaderLabels(
         { QStringLiteral("动作"), QStringLiteral("参数"), QStringLiteral("说明") });
@@ -331,26 +296,25 @@ void ShortcutsPage::buildUi()
                              | QAbstractItemView::AnyKeyPressed);
     m_steps->verticalHeader()->setDefaultSectionSize(34);   // 放得下 cellWidget 的下拉框
     m_steps->setWordWrap(false);
-    editorLayout->addWidget(m_steps, 1);
+    m_steps->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_steps->setMinimumHeight(140);
+    stepsCard->bodyLayout()->addWidget(m_steps, 1);
 
-    editorOuter->addWidget(m_editorPane, 1);
-    body->addWidget(editorCard, 1);
+    editorColumn->addWidget(editorCard, 0);
+    editorColumn->addWidget(stepsCard, 1);
+    body->addWidget(m_editorPane, 1);
     root->addLayout(body, 5);
 
     // ── 底部：执行日志 ──────────────────────────────────────────────────
-    auto* logCard = new QFrame(this);
-    logCard->setObjectName(QStringLiteral("card"));
-    logCard->setFrameShape(QFrame::StyledPanel);
-    auto* logLayout = new QVBoxLayout(logCard);
-    logLayout->setContentsMargins(14, 10, 14, 10);
-    logLayout->setSpacing(6);
-    auto* logHeader = new QLabel(QStringLiteral("执行日志"), logCard);
-    logHeader->setObjectName(QStringLiteral("groupHeader"));
-    logLayout->addWidget(logHeader);
-    m_log = new LogView(logCard);
-    m_log->setObjectName(QStringLiteral("shortcutLog"));
-    registerLogView(m_log);
-    logLayout->addWidget(m_log, 1);
+    auto* logCard = new Card(QStringLiteral("执行日志"), this);
+    auto* log = new LogView(logCard->body());
+    log->setObjectName(QStringLiteral("shortcutLog"));
+    log->setMinimumHeight(72);
+    registerLogView(log);
+    m_log = log;
+    logCard->bodyLayout()->addWidget(log, 1);
+    // 第二轮版式：编辑区是主角，执行日志可收起只留标题行。
+    logCard->setCollapsible();
     root->addWidget(logCard, 2);
 
     // ── 接线 ────────────────────────────────────────────────────────────
@@ -441,6 +405,31 @@ void ShortcutsPage::buildUi()
     });
 
     updateEditorEnabled();
+}
+
+void ShortcutsPage::resizeEvent(QResizeEvent* event)
+{
+    BasePage::resizeEvent(event);
+    if (!m_bodyLayout || !m_listCard) return;
+
+    // 页面可用宽度 < 1000（窗口约 1152）时左右改上下：列表收成矮条。
+    const bool narrow = width() < 1000;
+    const bool stacked = m_bodyLayout->direction() == QBoxLayout::TopToBottom;
+    if (narrow == stacked) return;
+
+    if (narrow) {
+        m_bodyLayout->setDirection(QBoxLayout::TopToBottom);
+        m_listCard->setMinimumWidth(0);
+        m_listCard->setMaximumWidth(QWIDGETSIZE_MAX);
+        m_listCard->setMinimumHeight(0);
+        m_listCard->setMaximumHeight(240);
+    } else {
+        m_bodyLayout->setDirection(QBoxLayout::LeftToRight);
+        m_listCard->setFixedWidth(kListWidth);
+        m_listCard->setMinimumHeight(0);
+        m_listCard->setMaximumHeight(QWIDGETSIZE_MAX);
+    }
+    m_bodyLayout->invalidate();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -663,6 +652,7 @@ void ShortcutsPage::moveStepRow(int delta)
 
 void ShortcutsPage::runCurrent()
 {
+    if (!kc::MembershipService::ensureAllowed(QStringLiteral("快捷指令"), QStringLiteral("shortcuts.run"))) return;
     if (m_running) {
         appendLog(QStringLiteral("已有指令正在执行，等它结束再试。"));
         return;
@@ -871,6 +861,9 @@ void ShortcutsPage::finishRun(const kc::tools::Shortcut& shortcut,
 
 bool ShortcutsPage::runShortcutByName(const QString& name)
 {
+    // 按名字直接跑的入口同样要过闸（随后它会走 runCurrent，再判一次是幂等的）。
+    if (!kc::MembershipService::ensureAllowed(QStringLiteral("快捷指令"), QStringLiteral("shortcuts.run_named")))
+        return false;
     const QString key = name.trimmed();
     if (key.isEmpty()) return false;
     if (m_running) {

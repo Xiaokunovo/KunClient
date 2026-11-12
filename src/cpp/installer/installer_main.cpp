@@ -139,12 +139,39 @@ std::wstring joinPath(const std::wstring& left, const std::wstring& right)
     return result;
 }
 
-std::wstring trimTrailingSeparators(std::wstring path)
+/// 归一化用户给的目录：**统一成 Windows 原生分隔符**并去掉尾部分隔符。
+///
+/// 🔴 正斜杠必须转成反斜杠，这不是洁癖：
+///   · `%LOCALAPPDATA%` 之类的路径我们从 Win32 拿到的是 `\`，而用户从别处
+///     复制来的（Git Bash / 资源管理器地址栏 / 脚本）常常是 `E:/foo`。
+///   · 混合分隔符会让注册表里的 `InstallLocation` 变成 `E:/foo`，而
+///     `UninstallString` 因为是拼出来的就是 `E:/foo\uninstall.exe` —— 同一条
+///     记录里两种分隔符并存，人看着困惑，脚本按前缀匹配时更容易出错。
+///     （这个坑与 kc/update/UpdateService.cpp 里「cmd 不认正斜杠路径」是同一类，
+///      那边栽过一次真实事故。）
+///   · 顺带把 `\\` 折叠、`.` 段交给系统解析（fullPathW 那步）。
+std::wstring normalizeDirPath(std::wstring path)
 {
-    while (path.size() > 3 && (path.back() == L'\\' || path.back() == L'/')) path.pop_back();
+    for (wchar_t& ch : path) {
+        if (ch == L'/') ch = L'\\';
+    }
+    // 折叠连续分隔符（`E:\\foo` / `E:\\\\foo`）。注意保留开头的 `\\`（UNC）。
+    const bool unc = path.size() >= 2 && path[0] == L'\\' && path[1] == L'\\';
+    std::wstring collapsed;
+    collapsed.reserve(path.size());
+    for (wchar_t ch : path) {
+        if (ch == L'\\' && !collapsed.empty() && collapsed.back() == L'\\') continue;
+        collapsed.push_back(ch);
+    }
+    if (unc && collapsed.size() >= 2 && collapsed[1] == L'\\') {
+        // 上面折叠把 UNC 的开头 `\\` 也折成了一个 `\`，补回来。
+        collapsed.insert(collapsed.begin(), L'\\');
+    }
+
+    while (collapsed.size() > 3 && collapsed.back() == L'\\') collapsed.pop_back();
     // 保留 "C:\" 这种根路径的尾分隔符。
-    if (path.size() == 2 && path[1] == L':') path.push_back(L'\\');
-    return path;
+    if (collapsed.size() == 2 && collapsed[1] == L':') collapsed.push_back(L'\\');
+    return collapsed;
 }
 
 bool fileExists(const std::wstring& path)
@@ -177,7 +204,7 @@ std::wstring knownFolder(REFKNOWNFOLDERID id)
     }
     std::wstring result(raw);
     CoTaskMemFree(raw);
-    return trimTrailingSeparators(result);
+    return normalizeDirPath(result);
 }
 
 std::wstring localAppDataDir()
@@ -220,7 +247,7 @@ std::wstring tempDir()
     wchar_t buffer[MAX_PATH + 1] = {};
     const DWORD written = GetTempPathW(MAX_PATH, buffer);
     if (written == 0 || written > MAX_PATH) return L".";
-    return trimTrailingSeparators(std::wstring(buffer, written));
+    return normalizeDirPath(std::wstring(buffer, written));
 }
 
 /// 追加日志到 %TEMP%\KunClient-Setup.log。
@@ -431,7 +458,7 @@ std::wstring readInstallLocation()
                                          reinterpret_cast<BYTE*>(buffer), &bytes);
     RegCloseKey(key);
     if (result != ERROR_SUCCESS || type != REG_SZ) return {};
-    return trimTrailingSeparators(std::wstring(buffer));
+    return normalizeDirPath(std::wstring(buffer));
 }
 
 void removeUninstallEntries()
@@ -709,7 +736,7 @@ bool writeUninstallerCopy(const std::wstring& installDir)
 bool performInstall(const InstallRequest& request, ProgressFn progress, void* progressUser,
                     std::wstring* error)
 {
-    const std::wstring dir = trimTrailingSeparators(request.installDir);
+    const std::wstring dir = normalizeDirPath(request.installDir);
     if (dir.empty()) {
         if (error) *error = L"安装目录为空";
         return false;
@@ -794,14 +821,22 @@ bool performInstall(const InstallRequest& request, ProgressFn progress, void* pr
         return false;
     }
 
-    // ⑥ 快捷方式与注册表。快捷方式失败不算致命（见 createShortcuts 注释），
-    //    但注册表写不进去要报错 —— 没有卸载项的安装包用户没法在设置里卸掉。
+    // ⑥ 快捷方式与注册表。
+    //    🔴 这两步**都不能让安装失败**。理由是实测出来的：
+    //       某些受限环境（沙箱 / 策略锁定的机器 / 安全软件拦截）里
+    //       RegCreateKeyExW 会返回 ERROR_ACCESS_DENIED，而**文件已经全部解压到位**。
+    //       此时若 return false，用户看到的是「安装失败」，但磁盘上留下一个
+    //       能用的、却没有卸载项的半装目录 —— 比明确告警更糟。
+    //       正确的取舍：装完就报告成功，把「注册表/快捷方式没写成」作为警告写进日志，
+    //       并且让主程序靠**文件标记**识别安装版（见 UpdateService::detectInstallation），
+    //       这样即使没有注册表，云端更新也能正常工作。
     createShortcuts(dir, request.desktopShortcut, request.startMenuShortcut);
 
     std::wstring registryError;
     if (!writeUninstallEntries(dir, estimated, &registryError)) {
-        if (error) *error = registryError;
-        return false;
+        logLine(L"警告: " + (registryError.empty() ? L"写入卸载项失败" : registryError)
+                + L" —— 安装已完成，但「设置 › 应用」里可能看不到本程序；"
+                  L"可直接运行安装目录下的 uninstall.exe 卸载。");
     }
     logLine(L"安装完成");
     return true;
@@ -826,7 +861,7 @@ bool looksLikeInstallDir(const std::wstring& dir)
 /// **不动**用户数据目录（%LOCALAPPDATA%\KunClientState / %APPDATA%\KunClient）。
 bool performUninstall(const std::wstring& installDirIn, bool silent, std::wstring* error)
 {
-    const std::wstring dir = trimTrailingSeparators(installDirIn);
+    const std::wstring dir = normalizeDirPath(installDirIn);
     if (!looksLikeInstallDir(dir)) {
         if (error) {
             *error = L"这个目录不像是 KunClient 的安装目录，为安全起见不做删除：\n" + dir;
@@ -904,8 +939,8 @@ bool isRunningFromInstallDir(const std::wstring& installDir)
     const std::wstring self = exePath();
     if (self.empty()) return false;
     const std::wstring selfDir = directoryOf(self);
-    return _wcsicmp(trimTrailingSeparators(selfDir).c_str(),
-                    trimTrailingSeparators(installDir).c_str())
+    return _wcsicmp(normalizeDirPath(selfDir).c_str(),
+                    normalizeDirPath(installDir).c_str())
            == 0;
 }
 
@@ -925,8 +960,16 @@ bool relocateSelfToTemp(const std::wstring& installDir, bool silent)
         return false;
     }
 
-    std::wstring cmd = L"\"" + copy + L"\" /UNINSTALL /FROMTEMP /D=\"" + installDir + L"\"";
+    // 🔴 参数顺序有硬性要求：`/D=` **必须最后**（它把后面的全部内容当路径）。
+    //    把 /S 写在 /D= 后面，`/S` 会被吞进目录名里 —— 实测得到
+    //    `E:\...\rec1 \S` 这种路径，随后 uninstall 因为「这不像安装目录」拒绝
+    //    删除，用户点了卸载却什么都没发生。所以 /S 一律前置到 /D= 之前。
+    //
+    //    另外这里**不用 /D=**：临时副本明确知道自己在卸载哪个目录，直接放在
+    //    前面当第一个参数传更好 —— 少一次「吞参数」的机会。
+    std::wstring cmd = L"\"" + copy + L"\" /UNINSTALL /FROMTEMP";
     if (silent) cmd += L" /S";
+    cmd += L" /D=\"" + installDir + L"\"";
 
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
@@ -976,6 +1019,8 @@ struct Wizard {
     HWND statusLabel = nullptr;
     HWND installButton = nullptr;
     HWND cancelButton = nullptr;
+    HWND tipLabel = nullptr;      ///< 底部提示（"只写当前用户"之类）
+    HICON hIcon = nullptr;        ///< 头部左侧的品牌图标
 
     std::wstring installDir;
     bool installing = false;
@@ -987,9 +1032,25 @@ struct Wizard {
     int scale(int value) const { return MulDiv(value, static_cast<int>(dpi), 96); }
 };
 
+// ── 视觉常量 ────────────────────────────────────────────────────────────────
+//  安装器是用户见到的第一屏，观感直接影响「这东西靠不靠谱」的判断。
+//  目标：不像 2005 年的 Win32 对话框，而像现代安装程序 —— 品牌头 + 干净留白
+//  + 系统主题按钮（主题按钮靠 manifest 里的 comctl32 v6 依赖开启，见 installer.rc.in）。
+constexpr COLORREF kBrandColor = RGB(0x25, 0x63, 0xEB);   ///< 品牌蓝（头部底色）
+constexpr COLORREF kBrandDeep = RGB(0x1D, 0x4E, 0xD8);    ///< 头部右侧渐深色
+constexpr COLORREF kPageColor = RGB(0xFF, 0xFF, 0xFF);
+constexpr COLORREF kSubtleText = RGB(0x6B, 0x72, 0x80);
+constexpr int kHeaderHeightDip = 76;   ///< 头部高度（96 dpi 基准）
+constexpr int kWindowWidthDip = 520;   ///< 窗口客户区宽
+constexpr int kWindowHeightDip = 408;  ///< 窗口客户区高
+
+
 Wizard* g_wizard = nullptr;
 
 HFONT g_font = nullptr;
+HFONT g_fontTitle = nullptr;      ///< 头部大标题（16pt 半粗）
+HFONT g_fontSubtitle = nullptr;   ///< 头部副标题（9pt）
+HBRUSH g_pageBrush = nullptr;     ///< 内容区白底画刷
 
 void createUiFont()
 {
@@ -1001,6 +1062,25 @@ void createUiFont()
     if (g_font == nullptr) {
         g_font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
     }
+
+    // 头部标题/副标题单独造：正文字体太小，撑不起品牌头。
+    // ⚠️ 不写死 "Segoe UI"：中文系统的界面字体是"微软雅黑"，
+    //    拿消息字体的字面名复制一份再放大，中英文都不会变成方框。
+    LOGFONTW titleFont = {};
+    if (GetObjectW(g_font, sizeof(titleFont), &titleFont) != 0) {
+        titleFont.lfHeight = -MulDiv(16, 96, 72);   // 16pt
+        titleFont.lfWeight = FW_SEMIBOLD;
+        titleFont.lfQuality = CLEARTYPE_QUALITY;
+        g_fontTitle = CreateFontIndirectW(&titleFont);
+
+        titleFont.lfHeight = -MulDiv(9, 96, 72);    // 9pt
+        titleFont.lfWeight = FW_NORMAL;
+        g_fontSubtitle = CreateFontIndirectW(&titleFont);
+    }
+    if (g_fontTitle == nullptr) g_fontTitle = g_font;
+    if (g_fontSubtitle == nullptr) g_fontSubtitle = g_font;
+
+    if (g_pageBrush == nullptr) g_pageBrush = CreateSolidBrush(kPageColor);
 }
 
 void applyFont(HWND control)
@@ -1094,46 +1174,53 @@ LRESULT CALLBACK wizardProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     switch (message) {
     case WM_CREATE: {
         createUiFont();
+        // 头部品牌图标：大尺寸取 48（缩到 36 画，边缘更干净），
+        // LR_SHARED 让它跟随 exe 资源生命周期，不用手动 DestroyIcon。
+        wizard->hIcon = static_cast<HICON>(
+            LoadImageW(wizard->instance, MAKEINTRESOURCEW(101), IMAGE_ICON, 48, 48,
+                       LR_SHARED));
         const int pad = wizard->scale(16);
         const int labelHeight = wizard->scale(18);
-        const int rowHeight = wizard->scale(24);
-        const int buttonWidth = wizard->scale(88);
+        const int rowHeight = wizard->scale(26);
+        const int buttonWidth = wizard->scale(92);
+        const int contentWidth = wizard->scale(488);
 
-        int y = pad;
+        // 让内容整体下移，给自绘的品牌头让位。
+        int y = wizard->scale(kHeaderHeightDip) + wizard->scale(18);
 
         // 说明文字。
         HWND intro = CreateWindowExW(0, L"STATIC",
                                      L"将把 KunClient 安装到下面的目录。\n"
                                      L"只写入当前用户，不会请求管理员权限。",
                                      WS_CHILD | WS_VISIBLE | SS_LEFT, pad, y,
-                                     wizard->scale(460), labelHeight * 2, window, nullptr,
+                                     contentWidth, labelHeight * 2, window, nullptr,
                                      wizard->instance, nullptr);
         applyFont(intro);
-        y += labelHeight * 2 + wizard->scale(10);
+        y += labelHeight * 2 + wizard->scale(14);
 
         HWND dirLabel = CreateWindowExW(0, L"STATIC", L"安装目录(&D):",
                                         WS_CHILD | WS_VISIBLE | SS_LEFT, pad, y,
                                         wizard->scale(120), labelHeight, window, nullptr,
                                         wizard->instance, nullptr);
         applyFont(dirLabel);
-        y += labelHeight + wizard->scale(4);
+        y += labelHeight + wizard->scale(5);
 
-        wizard->dirEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT",
+        wizard->dirEdit = CreateWindowExW(0, L"EDIT",
                                           wizard->installDir.c_str(),
                                           WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL | WS_TABSTOP,
-                                          pad, y, wizard->scale(360), rowHeight, window,
+                                          pad, y, wizard->scale(378), rowHeight, window,
                                           reinterpret_cast<HMENU>(IDC_DIR_EDIT),
                                           wizard->instance, nullptr);
         applyFont(wizard->dirEdit);
 
         wizard->browseButton = CreateWindowExW(0, L"BUTTON", L"浏览(&B)...",
                                                WS_CHILD | WS_VISIBLE | WS_TABSTOP, 
-                                               pad + wizard->scale(370), y, buttonWidth,
+                                               pad + wizard->scale(386), y, buttonWidth,
                                                rowHeight, window,
                                                reinterpret_cast<HMENU>(IDC_BROWSE),
                                                wizard->instance, nullptr);
         applyFont(wizard->browseButton);
-        y += rowHeight + wizard->scale(14);
+        y += rowHeight + wizard->scale(16);
 
         wizard->desktopCheck = CreateWindowExW(0, L"BUTTON", L"创建桌面快捷方式(&K)",
                                                WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX
@@ -1152,36 +1239,47 @@ LRESULT CALLBACK wizardProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                             reinterpret_cast<HMENU>(IDC_STARTMENU), wizard->instance, nullptr);
         applyFont(wizard->startMenuCheck);
         SendMessageW(wizard->startMenuCheck, BM_SETCHECK, BST_CHECKED, 0);
-        y += rowHeight + wizard->scale(12);
+
+        // 进度条与状态行贴在**底栏之上**：中间留白让上面的表单自己呼吸，
+        // 而不是把控件一路堆到顶、底下空一大块。
+        const int footerTopDip = kWindowHeightDip - 56;
+        const int statusY = wizard->scale(footerTopDip - 30);
+        const int progressY = wizard->scale(footerTopDip - 44);
 
         wizard->progressBar = CreateWindowExW(0, PROGRESS_CLASSW, nullptr,
-                                              WS_CHILD | WS_VISIBLE, pad, y,
-                                              wizard->scale(460), wizard->scale(12), window,
+                                              WS_CHILD | WS_VISIBLE, pad, progressY,
+                                              contentWidth, wizard->scale(10), window,
                                               reinterpret_cast<HMENU>(IDC_PROGRESS),
                                               wizard->instance, nullptr);
         SendMessageW(wizard->progressBar, PBM_SETRANGE32, 0, 100);
-        y += wizard->scale(16);
+        SendMessageW(wizard->progressBar, PBM_SETSTATE, PBST_NORMAL, 0);
+        // 进度条也走品牌蓝，比默认的纯绿更协调（PBM_SETBARCOLOR 只在
+        // 未开视觉样式时生效，开了主题则由系统按强调色绘制，两者都不难看）。
+        SendMessageW(wizard->progressBar, PBM_SETBARCOLOR, 0,
+                     static_cast<LPARAM>(kBrandColor));
 
         wizard->statusLabel = CreateWindowExW(0, L"STATIC", L"准备就绪。",
-                                              WS_CHILD | WS_VISIBLE | SS_LEFT, pad, y,
-                                              wizard->scale(460), labelHeight, window,
+                                              WS_CHILD | WS_VISIBLE | SS_LEFT, pad, statusY,
+                                              contentWidth, labelHeight, window,
                                               nullptr, wizard->instance, nullptr);
         applyFont(wizard->statusLabel);
 
-        // 底部按钮（右下角对齐）。
-        const int buttonY = wizard->scale(250);
+        // 底部按钮（右下角对齐）。窗口底部留 72dip 给按钮区。
+        const int buttonHeight = wizard->scale(30);
+        const int footerTop = wizard->scale(kWindowHeightDip) - wizard->scale(56);
+        const int buttonY = footerTop + wizard->scale(13);
         wizard->installButton = CreateWindowExW(
             0, L"BUTTON", L"安装(&I)",
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON | WS_GROUP,
-            wizard->scale(460) + pad - buttonWidth * 2 - wizard->scale(8), buttonY,
-            buttonWidth, wizard->scale(26), window,
+            pad + contentWidth - buttonWidth * 2 - wizard->scale(10), buttonY,
+            buttonWidth, buttonHeight, window,
             reinterpret_cast<HMENU>(IDC_INSTALL), wizard->instance, nullptr);
         applyFont(wizard->installButton);
 
         wizard->cancelButton =
             CreateWindowExW(0, L"BUTTON", L"取消", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-                            wizard->scale(460) + pad - buttonWidth, buttonY, buttonWidth,
-                            wizard->scale(26), window,
+                            pad + contentWidth - buttonWidth, buttonY, buttonWidth,
+                            buttonHeight, window,
                             reinterpret_cast<HMENU>(IDC_CANCEL), wizard->instance, nullptr);
         applyFont(wizard->cancelButton);
 
@@ -1205,7 +1303,7 @@ LRESULT CALLBACK wizardProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
             std::wstring dir(static_cast<std::size_t>(length) + 1, L'\0');
             const int copied = GetWindowTextW(wizard->dirEdit, dir.data(), length + 1);
             dir.resize(static_cast<std::size_t>(std::max(copied, 0)));
-            dir = trimTrailingSeparators(dir);
+            dir = normalizeDirPath(dir);
             while (!dir.empty() && (dir.back() == L' ' || dir.back() == L'\t')) dir.pop_back();
             if (dir.empty()) {
                 MessageBoxW(window, L"请先选择安装目录。", L"KunClient 安装程序",
@@ -1294,9 +1392,75 @@ LRESULT CALLBACK wizardProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     }
 
     case WM_CTLCOLORSTATIC: {
-        // 静态控件用窗口背景色，否则会画出浅灰方块。
-        SetBkMode(reinterpret_cast<HDC>(wParam), TRANSPARENT);
-        return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_BTNFACE));
+        // 静态控件用页面底色，否则会画出浅灰方块。
+        HDC dc = reinterpret_cast<HDC>(wParam);
+        SetBkMode(dc, TRANSPARENT);
+        // 状态行用次要色，和正文拉开层次（现代安装器的常见处理）。
+        const bool isStatus = wizard->statusLabel != nullptr
+                              && reinterpret_cast<HWND>(lParam) == wizard->statusLabel;
+        SetTextColor(dc, isStatus ? kSubtleText : RGB(0x1F, 0x23, 0x28));
+        return reinterpret_cast<LRESULT>(g_pageBrush);
+    }
+
+    case WM_ERASEBKGND:
+        return 1;   // 背景全部在 WM_PAINT 里画，避免闪烁
+
+    case WM_PAINT: {
+        PAINTSTRUCT ps{};
+        HDC dc = BeginPaint(window, &ps);
+        RECT client{};
+        GetClientRect(window, &client);
+
+        // ① 内容区白底
+        FillRect(dc, &client, g_pageBrush);
+
+        // ② 顶部品牌头（品牌蓝 → 深蓝的水平渐变）
+        const int headerBottom = wizard->scale(kHeaderHeightDip);
+        RECT header{ 0, 0, client.right, headerBottom };
+        TRIVERTEX vertex[2] = {
+            { header.left, header.top, static_cast<COLOR16>(GetRValue(kBrandColor) << 8),
+              static_cast<COLOR16>(GetGValue(kBrandColor) << 8),
+              static_cast<COLOR16>(GetBValue(kBrandColor) << 8), 0xFF00 },
+            { header.right, header.bottom, static_cast<COLOR16>(GetRValue(kBrandDeep) << 8),
+              static_cast<COLOR16>(GetGValue(kBrandDeep) << 8),
+              static_cast<COLOR16>(GetBValue(kBrandDeep) << 8), 0xFF00 },
+        };
+        GRADIENT_RECT grad{ 0, 1 };
+        GradientFill(dc, vertex, 2, &grad, 1, GRADIENT_FILL_RECT_H);
+
+        // ③ 头部里的图标与标题
+        const int pad = wizard->scale(20);
+        const int iconSize = wizard->scale(36);
+        if (wizard->hIcon) {
+            DrawIconEx(dc, pad, (headerBottom - iconSize) / 2, wizard->hIcon, iconSize,
+                       iconSize, 0, nullptr, DI_NORMAL);
+        }
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(0xFF, 0xFF, 0xFF));
+        HFONT old = static_cast<HFONT>(SelectObject(dc, g_fontTitle));
+        RECT titleRect{ pad + iconSize + wizard->scale(12), wizard->scale(16), client.right - pad,
+                        wizard->scale(48) };
+        DrawTextW(dc, L"KunClient", -1, &titleRect,
+                  DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        SelectObject(dc, g_fontSubtitle);
+        SetTextColor(dc, RGB(0xD8, 0xE3, 0xFF));
+        RECT subRect{ pad + iconSize + wizard->scale(12), wizard->scale(46), client.right - pad,
+                      wizard->scale(66) };
+        DrawTextW(dc, L"高通 EDL 线刷工具  ·  " KC_SETUP_VERSION, -1, &subRect,
+                  DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        SelectObject(dc, old);
+
+        // ④ 底栏分隔线（按钮区之上）
+        const int footerTop = wizard->scale(kWindowHeightDip) - wizard->scale(56);
+        HPEN pen = CreatePen(PS_SOLID, 1, RGB(0xE5, 0xE7, 0xEB));
+        HPEN oldPen = static_cast<HPEN>(SelectObject(dc, pen));
+        MoveToEx(dc, 0, footerTop, nullptr);
+        LineTo(dc, client.right, footerTop);
+        SelectObject(dc, oldPen);
+        DeleteObject(pen);
+
+        EndPaint(window, &ps);
+        return 0;
     }
 
     case WM_CLOSE:
@@ -1363,7 +1527,7 @@ int runWizard(Options options)
     windowClass.hIconSm = windowClass.hIcon;
     RegisterClassExW(&windowClass);
 
-    RECT bounds{ 0, 0, 460 + 32, 250 + 26 + 32 };
+    RECT bounds{ 0, 0, kWindowWidthDip, kWindowHeightDip };
     AdjustWindowRectEx(&bounds, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, FALSE,
                        WS_EX_APPWINDOW);
     const int width = MulDiv(bounds.right - bounds.left, static_cast<int>(wizard.dpi), 96);
@@ -1372,10 +1536,12 @@ int runWizard(Options options)
     const int screenWidth = GetSystemMetrics(SM_CXSCREEN);
     const int screenHeight = GetSystemMetrics(SM_CYSCREEN);
 
+    // WS_CLIPCHILDREN：自绘的头部/底栏不会被控件重绘擦花（否则拖动窗口时闪烁）。
     wizard.window = CreateWindowExW(
         WS_EX_APPWINDOW, className, L"KunClient " KC_SETUP_VERSION L" 安装程序",
-        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, (screenWidth - width) / 2,
-        (screenHeight - height) / 2, width, height, nullptr, nullptr, wizard.instance, nullptr);
+        WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
+        (screenWidth - width) / 2, (screenHeight - height) / 2, width, height, nullptr,
+        nullptr, wizard.instance, nullptr);
     if (wizard.window == nullptr) {
         MessageBoxW(nullptr, L"无法创建安装窗口。", L"KunClient 安装程序",
                     MB_ICONERROR | MB_OK);
@@ -1467,7 +1633,7 @@ int uninstallFromInstaller(const Options& options, bool silent)
 {
     std::wstring dir = options.installDir.empty() ? readInstallLocation()
                                                   : toUtf16(options.installDir);
-    dir = trimTrailingSeparators(dir);
+    dir = normalizeDirPath(dir);
     if (dir.empty()) {
         reportError(L"找不到 KunClient 的安装位置（注册表里没有记录）。\n"
                     L"请用 /D=<安装目录> 显式指定。",
@@ -1485,7 +1651,11 @@ int uninstallFromInstaller(const Options& options, bool silent)
 
     // ② 其它情况（下载目录里的安装包带 /UNINSTALL，或已经在 %TEMP%）→ 直接删。
     std::wstring error;
-    if (!performUninstall(dir, silent, &error)) {
+    const bool removed = performUninstall(dir, silent, &error);
+    if (!removed) {
+        // 失败也要自删：临时副本留在 %TEMP% 里既占地方，又让人以为「还有个
+        // 卸载器没收尾」。错误已经写进日志、也弹过框了。
+        if (options.fromTemp) scheduleSelfDelete();
         reportError(error, silent);
         return 1;
     }

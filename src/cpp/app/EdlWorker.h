@@ -5,6 +5,8 @@
 
 #include <QObject>
 #include <QHash>
+#include <QPair>
+#include <QSet>
 #include <QStringList>
 
 #include <atomic>
@@ -28,6 +30,13 @@ class EdlWorker final : public QObject {
 public:
     explicit EdlWorker(QObject* parent = nullptr);
     ~EdlWorker() override;
+
+    /// 单段采样点规划（纯函数，单测覆盖）：在一个 `segmentSectors` 长的写入段里
+    /// 均匀挑最多 perSegment 个起点，每点最多读 maxProbeSectors 扇区且不越过段尾。
+    /// 返回 (起始扇区偏移, 扇区数) 列表；segmentSectors==0 或 perSegment<=0 返回空。
+    static QVector<QPair<quint64, quint64>> planSegmentProbes(quint64 segmentSectors,
+                                                              int perSegment,
+                                                              quint64 maxProbeSectors);
 
 public slots:
     void connectDevice(const QString& portName, const QString& programmerPath,
@@ -99,6 +108,10 @@ signals:
     void overallProgressChanged(quint64 completed, quint64 total);
     void deviceInfoChanged(const swt::edl::DeviceInfo& info);
     void partitionsReady(const QVector<swt::edl::PartitionInfo>& partitions);
+    /// 扫描完成但设备上没有任何 GPT（空盘 / 分区表被清 / LUN 尚未分区）。
+    /// 这不是通信失败：Firehose 会话保持可用，UI 应提示「可直接按 rawprogram
+    /// XML 刷写」并允许一键流程继续。reason 是各 LUN 失败原因的汇总。
+    void partitionTableUnavailable(const QString& reason);
     void operationFinished(bool success, const QString& message);
 
 private:
@@ -115,7 +128,8 @@ private:
     /// 解析某 LUN 的总扇区数（NUM_DISK_SECTORS 的分母）。
     /// 优先用读分区表时从 GPT 备份头拿到的值；该 LUN 没有有效 GPT（空设备 /
     /// 分区表损坏 / 还没读过分区表）时向 loader 逐 LUN 问一次 getstorageinfo。
-    /// 两条路都拿不到返回 false —— 调用方必须 fail-closed，不允许把 0 当容量。
+    /// 两条路都拿不到返回 false：需要 NUM_DISK_SECTORS 的动态表达式必须中止；
+    /// 绝对起始扇区可由调用方跳过容量校验继续写入（不允许把 0 当容量）。
     bool resolveLunCapacity(quint32 lun, quint64* sectors);
     /// 读分区表期间给「GPT 读不出来的 LUN」补一次容量探测（只在还没有 GPT
     /// 容量时发问，成功才记日志，失败静默 —— 刷写时会给出明确错误）。
@@ -132,6 +146,30 @@ private:
     /// 回读循环本体（进度 + 逐分区落盘 + 可选 XML 生成）。
     void runBackupPartitions(const QVector<PartitionInfo>& partitions,
                              const QString& outputDirectory, bool generateXml);
+    /// flashXml 写完后的内部自动校验（off/sample/full）。只读不改状态机，
+    /// 结果以文本返回并由调用方写入日志/完成消息（计入历史）。
+    /// 刷写过程中记录下来的「设备扇区 ← 源镜像偏移」映射。
+    struct WrittenSegment {
+        quint32 lun = 0;
+        quint64 startSector = 0;   ///< 设备绝对扇区
+        quint64 byteCount = 0;
+        quint32 sectorSize = 0;
+        /// 源镜像路径；空 = 该段没有可比对的内容（FILL图案 / 运行时生成），跳过比对。
+        QString sourcePath;
+        quint64 fileOffset = 0;
+        QString label;
+    };
+    void recordWrittenSegment(quint32 lun, quint64 startSector, quint64 byteCount,
+                              quint32 sectorSize, const QString& sourcePath,
+                              quint64 fileOffset, const QString& label);
+    /// 刷后自动校验入口：按 edlPostFlashVerify 决定强度；有源镜像映射时走内容
+    /// 比对，没有时才退化为「仅验证可读性」。返回给人看的结论文本。
+    QString runPostFlashVerify(bool full);
+    /// 内容比对实现（被 runPostFlashVerify 调用）：按记录的映射抽样回读，
+    /// 与源镜像同偏移字节逐字节比对；只读、不改状态机。
+    QString runPostFlashContentVerify(bool full);
+    /// 通信类错误判定（超时/失步）：出现即中止回读，不再继续错帧。
+    static bool isCommunicationError(const QString& text);
     /// 按区间分片回读单个分区，每片落盘后更新续传记录。
     /// 中断时半成品文件与 sidecar 都保留，下次调用从断点继续。
     bool readPartitionWithResume(QFile& output, BackupResumeState& resume,
@@ -160,7 +198,12 @@ private:
     std::unique_ptr<SerialTransport> m_transport;
     std::unique_ptr<FirehoseClient> m_firehose;
     QHash<quint32, quint64> m_lunSectorCounts;
+    /// 已经问过且拿不到容量的 LUN：避免空盘上每个 XML 条目都重发一次
+    /// getstorageinfo（每次失败要等两轮 20s 超时）。重新读分区表 / 重连 /
+    /// 显式读取存储信息时清空，给设备恢复的机会。
+    QSet<quint32> m_lunCapacityUnavailable;
     QVector<PartitionInfo> m_currentPartitions;
+    QVector<WrittenSegment> m_writtenSegments;
 };
 
 } // namespace swt::edl

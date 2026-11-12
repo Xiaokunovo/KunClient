@@ -24,6 +24,7 @@
 #include "ui/pages/BasePage.h"
 
 #include <QAtomicInt>
+#include <QPointer>
 #include <QVector>
 
 class QLabel;
@@ -49,6 +50,11 @@ public:
     explicit FastbootFlashPage(QWidget* parent = nullptr);
 
     void onActivated() override;
+
+    /// 第二轮版式（2026-11）：主操作「写入选中」提到页面头右侧。
+    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 自动置空，
+    /// 新按钮每次重新挂进 m_busyButtons，忙碌闸门照常作用到页头按钮。
+    void contributeHeaderActions(QHBoxLayout* actions) override;
 
 private:
     /// 表格里的一行（与 C# FastbootPartitionRow 对应；表格行号 = m_rows 下标）。
@@ -111,7 +117,10 @@ private:
     QCheckBox* m_adbMode = nullptr;        // ADB 模式（push + dd），需要 root / Fastbootd
 
     QVector<Row> m_rows;
-    QVector<QPushButton*> m_busyButtons;   // 忙碌时统一禁用的动作按钮
+    /// 写入选中（页头主操作）。QPointer：外壳切页回收按钮后自动置空。
+    QPointer<QPushButton> m_flashButton;
+    /// 忙碌时统一禁用的动作按钮
+    QVector<QPushButton*> m_busyButtons;
 
     QAtomicInt m_busy{0};
     bool m_updatingTable = false;          // 程序性写表格时屏蔽 itemChanged

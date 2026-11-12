@@ -1,18 +1,22 @@
 #pragma once
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  MembershipService —— 【停更离线版（2.0.6）已清空】
+//  MembershipService —— 全功能订阅闸门的「既有调用点兼容层」
 //
-//  原实现是「会员等级 + 每日额度」的服务端裁决层：每次动作前向
-//  POST /api/v2/app/check|consume 要一个结论，计数落在服务端 feature_usage 表。
+//  历史：这个类原先是「会员等级 + 每日额度」的服务端裁决层（每次动作前向
+//  POST /api/v2/app/check|consume）。2026-10 付费体系下线后变成一律放行的空壳；
+//  2026-11 订阅制上线，这里重新变成真正的闸门：
 //
-//  🔴 2026-10-20 付费体系整体下线；2026-10-24 服务器关停，本类彻底退化为
-//     **纯本地空壳**：所有闸门一律放行、不再有任何网络调用、不再有额度概念。
+//    ensureAllowed(module, action)   → SubscriptionGate::instance().ensure(...)
+//    guardAndConsume(module, key)    → 同上（不再有额度概念，key 作为动作名）
+//    consume(key)                    → 同上（兼容旧调用点；不再单独扣次）
 //
-//  为什么还留着这个类而不是连文件一起删：22 处 guardAndConsume / 11 处
-//  ensureAllowed / 9 处 consume 散布在 9 个功能页里，逐个删调用点纯属制造
-//  编译风险，而保留一个「永远放行」的空壳在语义上等价（功能已无限制）。
-//  日后若要彻底移除，把调用点删干净即可。
+//  🔴 线程：这些方法会在 worker 线程被调用（EDL / MTK / 批量 / 快捷指令…），
+//     所以只读 SubscriptionGate 的线程安全快照，**不发网络、不碰 UI、不弹窗**。
+//     订阅引导弹窗由 UI 外壳轮询 SubscriptionGate::takeBlockedNotice() 负责。
+//
+//  🔴 KC_SKIP_LICENSE=1：CI / UI 自动化 / 排障用的总开关，直接放行全部闸门。
+//     只认精确值 "1"（避免误把 "0"/"false" 当成开启）。
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <QString>
@@ -22,20 +26,23 @@ namespace kc {
 class MembershipService
 {
 public:
-    /// 会员名（服务器关停后恒为空 —— 不再有账号体系）。
-    static QString userName() { return QString(); }
+    /// 当前登录用户名。保留签名以兼容既有调用点；订阅体系下账号信息归 AuthSession，
+    /// 这里维持旧行为（空串）—— 避免在 worker 线程首次构造 AuthSession（它的
+    /// ApiClient 必须建在 UI 线程）。
+    static QString userName();
 
-    /// 登录后同步会员身份 —— 已无意义，保留为空实现以免调用点报错。
-    static void setUser(const QString&, const QString&, const QString& = QString()) {}
+    /// 登录后同步会员身份 —— 订阅体系下无需本地缓存身份，保留为空实现。
+    static void setUser(const QString& username, const QString& role,
+                        const QString& signature = QString());
 
-    /// 功能准入检查：**一律放行**（付费体系已下线，全部功能免费）。
-    static bool ensureAllowed(const QString&, const QString&) { return true; }
+    /// 功能准入检查：订阅有效返回 true；否则记录一条 UI 可轮询的拦截记录并返回 false。
+    static bool ensureAllowed(const QString& module, const QString& action);
 
-    /// 准入 + 扣费：**一律放行**（无额度概念）。
-    static bool guardAndConsume(const QString&, const QString&) { return true; }
+    /// 准入 + 扣费：订阅制下没有每日额度，等价于 ensureAllowed(module, key)。
+    static bool guardAndConsume(const QString& module, const QString& key);
 
-    /// 扣费：**一律放行**。
-    static bool consume(const QString&) { return true; }
+    /// 旧调用点的单独扣费入口：没有额度概念，等价于一次模块化准入检查。
+    static bool consume(const QString& key);
 };
 
 } // namespace kc

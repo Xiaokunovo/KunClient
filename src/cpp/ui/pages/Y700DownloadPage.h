@@ -27,6 +27,7 @@
 #include "ui/pages/BasePage.h"
 
 #include <QString>
+#include <QPointer>
 #include <QVector>
 
 #include <atomic>
@@ -38,6 +39,7 @@ class QLineEdit;
 class QProgressBar;
 class QPushButton;
 class QResizeEvent;
+class QStackedWidget;
 class QTableWidget;
 
 namespace kc::y700 {
@@ -47,6 +49,7 @@ struct DownloadProgress;   ///< 定义在 NdmEngine.h；头文件只取引用，
 namespace kc::ui {
 
 class NotificationBar;
+class EmptyState;
 
 class Y700DownloadPage : public BasePage {
     Q_OBJECT
@@ -57,6 +60,10 @@ public:
 
     void onActivated() override;
     void onDeactivated() override;
+
+    /// 第二轮版式（2026-11）：主操作「下载（NDM）」提到页面头右侧。
+    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 自动置空。
+    void contributeHeaderActions(QHBoxLayout* actions) override;
 
 protected:
     void resizeEvent(QResizeEvent* event) override;
@@ -74,6 +81,8 @@ private:
                             const QString& error, bool userInitiated);
     void refreshCategories();
     void refreshTable();
+    /// 「本地已下载」分段：扫描下载目录里的压缩包 / 镜像（按修改时间倒序）。
+    void refreshLocalFiles();
     void refreshDetail();
     /// 详情行按当前宽度做省略（长 URL 不撑破布局；完整内容在 tooltip）。
     void updateDetailElide();
@@ -131,9 +140,14 @@ private:
     // 控件：固件列表
     QComboBox* m_categoryCombo = nullptr;
     QTableWidget* m_table = nullptr;
+    QTableWidget* m_localTable = nullptr;
+    QStackedWidget* m_localStack = nullptr;
+    EmptyState* m_localEmpty = nullptr;
     QLabel* m_detailLabel = nullptr;
     QString m_detailText;   ///< 详情完整文本（显示用省略版，tooltip 用全文）
-    QPushButton* m_downloadButton = nullptr;
+    /// 下载（NDM）按钮（页头主操作）。QPointer：外壳切页回收按钮后自动置空，
+    /// 重建见 contributeHeaderActions()。
+    QPointer<QPushButton> m_downloadButton;
     QPushButton* m_openNdmButton = nullptr;
     QPushButton* m_cancelButton = nullptr;
 

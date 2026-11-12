@@ -1,6 +1,7 @@
 #include "kc/net/ApiClient.h"
 
 #include "kc/net/ChunkedDownloader.h"
+#include "kc/security/AesGcm.h"
 #include "kc/security/Sha256.h"
 #include "kc/version.h"
 
@@ -36,6 +37,56 @@ QString makeNonce()
 QString sha256Hex(const QByteArray& data)
 {
     return QString::fromLatin1(kc::crypto::sha256(data).toHex());
+}
+
+/// 把 Qt 的网络错误翻成中文（见 ApiClient.h 的 friendlyNetworkError 注释）。
+/// 只覆盖现实中真的会遇到的几类；其余一律走「网络异常」兜底，绝不把英文原串甩给用户。
+QString friendlyNetworkErrorText(QNetworkReply* reply)
+{
+    if (!reply) return QStringLiteral("网络异常，请稍后重试");
+
+    const QNetworkReply::NetworkError code = reply->error();
+    switch (code) {
+    case QNetworkReply::NoError:
+        return {};
+    // ── 连接被对端/中间设备关掉：Qt 对这三类都只给英文 "Connection closed" 之类 ──
+    case QNetworkReply::RemoteHostClosedError:
+        return QStringLiteral("连接被服务器或网络设备中断，请检查网络后重试");
+    case QNetworkReply::ConnectionRefusedError:
+        return QStringLiteral("服务器拒绝连接，请稍后重试");
+    case QNetworkReply::HostNotFoundError:
+        return QStringLiteral("找不到服务器，请检查网络连接");
+    // ── 超时 ────────────────────────────────────────────────────────────────
+    case QNetworkReply::TimeoutError:
+        return QStringLiteral("连接服务器超时，请检查网络后重试");
+    case QNetworkReply::TemporaryNetworkFailureError:
+    case QNetworkReply::NetworkSessionFailedError:
+        return QStringLiteral("网络暂时不可用，请检查网络后重试");
+    // ── TLS：静态包若漏了 TLS 后端插件，所有 HTTPS 都会走到这里 ──────────────
+    case QNetworkReply::SslHandshakeFailedError:
+        return QStringLiteral("安全连接（HTTPS）建立失败，请检查系统时间是否正确，或稍后重试");
+    // ── 代理 ────────────────────────────────────────────────────────────────
+    case QNetworkReply::ProxyConnectionClosedError:
+    case QNetworkReply::ProxyConnectionRefusedError:
+    case QNetworkReply::ProxyNotFoundError:
+    case QNetworkReply::ProxyTimeoutError:
+    case QNetworkReply::ProxyAuthenticationRequiredError:
+        return QStringLiteral("代理服务器不可用，请检查系统代理设置");
+    // ── HTTP 层（4xx/5xx 时 error() 也是非 NoError）──────────────────────────
+    case QNetworkReply::ProtocolInvalidOperationError:
+    case QNetworkReply::ProtocolUnknownError:
+    case QNetworkReply::ProtocolFailure:
+        return QStringLiteral("服务器返回了无法识别的响应，请稍后重试");
+    default:
+        break;
+    }
+
+    // 兜底：**不拼接 errorString() 的英文原文**。
+    // 用户看到 "Connection closed" / "Error transferring ..." 这类英文只会一脸茫然，
+    // 也无法据此做任何判断（这正是这次用户报障里最扎眼的部分）。
+    // 要保留可诊断性，就给出错误码数字 —— 同一条信息，但不需要读英文。
+    return QStringLiteral("网络异常（错误码 %1），请检查网络后重试")
+        .arg(static_cast<int>(code));
 }
 
 /// 把服务端返回的 JSON 错误体转成给人看的中文。
@@ -110,6 +161,7 @@ void ApiClient::handshake(std::function<void(bool, const QString&)> done)
     const qint64 localSentMs = QDateTime::currentMSecsSinceEpoch();
     QNetworkRequest req(QUrl(m_base + QStringLiteral("/api/v2/client/handshake")));
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+    applyCommonHeaders(req);
     // 握手是公开端点，**不需要**签名（服务端把它放在 SIG_REQUIRED_PATHS 之外）。
     QNetworkReply* reply = m_nam->post(req, QByteArray("{}"));
 
@@ -123,7 +175,7 @@ void ApiClient::handshake(std::function<void(bool, const QString&)> done)
             const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             const QString why = (status == 429)
                                     ? QStringLiteral("请求太频繁，请稍后再试")
-                                    : reply->errorString();
+                                    : friendlyNetworkErrorText(reply);
             done(false, why);
             return;
         }
@@ -142,6 +194,30 @@ void ApiClient::handshake(std::function<void(bool, const QString&)> done)
         const QJsonObject data = root.value(QStringLiteral("data")).toObject();
         m_sid = data.value(QStringLiteral("sid")).toString();
         m_secret = data.value(QStringLiteral("secret")).toString().toUtf8();
+
+        // ── 报文体加密能力协商 + 子密钥派生 ──────────────────────────────
+        // 服务端只有启用加密时才下发 enc 字段；没有它（旧服务端）就保持明文，
+        // 这样新客户端可以对旧/新服务端双兼容。派生口径必须与 server.js
+        // apiEncKeysOf 逐字一致：HKDF-SHA256(hex(secret), salt=sid, info=...)。
+        m_encAvailable = false;
+        m_encKeyC2S.clear();
+        m_encKeyS2C.clear();
+        const QJsonObject enc = data.value(QStringLiteral("enc")).toObject();
+        if (enc.value(QStringLiteral("alg")).toString() == QLatin1String("A256GCM")) {
+            const QByteArray ikm = QByteArray::fromHex(m_secret);
+            if (ikm.size() == 32) {
+                m_encKeyC2S = kc::crypto::hkdfSha256(
+                    ikm, m_sid.toUtf8(), QByteArrayLiteral("kunclient-enc-v1/c2s"), 32);
+                m_encKeyS2C = kc::crypto::hkdfSha256(
+                    ikm, m_sid.toUtf8(), QByteArrayLiteral("kunclient-enc-v1/s2c"), 32);
+                m_encAvailable = m_encKeyC2S.size() == 32 && m_encKeyS2C.size() == 32;
+            }
+            if (!m_encAvailable) {
+                done(false, QStringLiteral("服务器加密会话初始化失败"));
+                return;
+            }
+        }
+
         const qint64 expiresIn = static_cast<qint64>(
             data.value(QStringLiteral("expiresIn")).toDouble());
         const qint64 serverTime = static_cast<qint64>(
@@ -179,23 +255,143 @@ void ApiClient::applyAuthHeader(QNetworkRequest& req) const
         req.setRawHeader("Authorization", m_authHeader.toUtf8());
 }
 
+void ApiClient::applyCommonHeaders(QNetworkRequest& req) const
+{
+    // UA：服务端版本闸门 / download_guard / CF 机器人规则都看它（见头文件注释）。
+    // 用 kUserAgent 而不是现场拼串：set-version.js 只改 version.h 一处。
+    req.setRawHeader("User-Agent", QByteArray(kc::kUserAgent));
+
+    // 传输超时 30s：按「无任何传输」计，不会误杀正常的大文件下载。
+    // 已有调用点（如整包下载）如果确实需要更长，自己在构造请求后覆盖本属性。
+    req.setTransferTimeout(30 * 1000);
+}
+
+bool ApiClient::sealRequestBody(const QByteArray& plaintext, QByteArray* wireBody,
+                                QString* error) const
+{
+    if (!wireBody) {
+        if (error) *error = QStringLiteral("请求加密失败：输出参数为空");
+        return false;
+    }
+
+    // 12 字节随机 IV：每条报文独立生成，绝不复用（GCM 的硬性要求）。
+    QByteArray iv;
+    const quint64 hi = QRandomGenerator::system()->generate64();
+    const quint64 lo = QRandomGenerator::system()->generate64();
+    iv.append(reinterpret_cast<const char*>(&hi), sizeof(hi));
+    iv.append(reinterpret_cast<const char*>(&lo), 4);
+
+    QByteArray sealed;
+    if (!kc::crypto::aesGcmEncrypt(m_encKeyC2S, iv, plaintext,
+                                   QByteArrayLiteral("KunClient-ENC-v1"), &sealed, error)) {
+        return false;
+    }
+
+    QJsonObject envelope;
+    envelope.insert(QStringLiteral("enc"), QStringLiteral("A256GCM"));
+    envelope.insert(QStringLiteral("v"), 1);
+    envelope.insert(QStringLiteral("iv"), QString::fromLatin1(iv.toBase64()));
+    envelope.insert(QStringLiteral("data"), QString::fromLatin1(sealed.toBase64()));
+    *wireBody = QJsonDocument(envelope).toJson(QJsonDocument::Compact);
+    return true;
+}
+
+bool ApiClient::openResponseBody(const QByteArray& raw, QByteArray* plaintext,
+                                 QString* error) const
+{
+    if (!plaintext) return false;
+    *plaintext = raw;
+    if (!encryptionActive()) return true;
+
+    // 明文 JSON / HTML / 二进制响应不含 enc 字段，原样返回；只有服务端明确
+    // 回了 GCM 信封才解密。这样错误页、公开接口和旧服务端都不受影响。
+    QJsonParseError parseError{};
+    const QJsonDocument doc = QJsonDocument::fromJson(raw, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isObject()) return true;
+    const QJsonObject envelope = doc.object();
+    if (envelope.value(QStringLiteral("enc")).toString() != QLatin1String("A256GCM"))
+        return true;
+
+    const QByteArray iv = QByteArray::fromBase64(
+        envelope.value(QStringLiteral("iv")).toString().toLatin1());
+    const QByteArray data = QByteArray::fromBase64(
+        envelope.value(QStringLiteral("data")).toString().toLatin1());
+    if (iv.size() != 12 || data.size() < 16) {
+        if (error) *error = QStringLiteral("服务器响应格式异常，请重新连接后重试");
+        return false;
+    }
+
+    QByteArray decoded;
+    QString why;
+    if (!kc::crypto::aesGcmDecrypt(m_encKeyS2C, iv, data,
+                                   QByteArrayLiteral("KunClient-ENC-v1"), &decoded, &why)) {
+        // 不把 CNG 内部状态抛给用户；重新握手通常能解决（会话密钥/时钟问题）。
+        if (error) *error = QStringLiteral("响应解密失败，请重新连接后重试");
+        return false;
+    }
+    *plaintext = decoded;
+    return true;
+}
+
+QString ApiClient::friendlyNetworkError(QNetworkReply* reply)
+{
+    return friendlyNetworkErrorText(reply);
+}
+
+bool ApiClient::isTransientNetworkError(QNetworkReply* reply)
+{
+    if (!reply) return false;
+    switch (reply->error()) {
+    case QNetworkReply::RemoteHostClosedError:
+    case QNetworkReply::ConnectionRefusedError:
+    case QNetworkReply::TimeoutError:
+    case QNetworkReply::TemporaryNetworkFailureError:
+    case QNetworkReply::NetworkSessionFailedError:
+    case QNetworkReply::ProxyConnectionClosedError:
+    case QNetworkReply::ProxyConnectionRefusedError:
+    case QNetworkReply::ProxyTimeoutError:
+        return true;
+    case QNetworkReply::ProtocolInvalidOperationError:
+    case QNetworkReply::ProtocolUnknownError:
+    case QNetworkReply::ProtocolFailure:
+        // HTTP/2 连接被对端 RST / GOAWAY 时 Qt 会归到 ProtocolFailure，
+        // 这跟「服务端真的回了 4xx」是两回事，属于典型的重试可用场景。
+        return reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).isNull();
+    default:
+        return false;
+    }
+}
+
 void ApiClient::get(const QString& path, std::function<void(const ApiResult&)> done)
 {
     QNetworkRequest req(QUrl(m_base + path));
+    applyCommonHeaders(req);
+    // GET 没有请求体；X-Enc 只是告诉服务端「响应请用 GCM 信封」。
+    if (encryptionActive()) {
+        req.setRawHeader("X-Enc", "A256GCM");
+        req.setRawHeader("X-Enc-V", "1");
+    }
     signRequest(req, "GET", path, QByteArray());
     applyAuthHeader(req);
 
     QNetworkReply* reply = m_nam->get(req);
-    connect(reply, &QNetworkReply::finished, this, [reply, done] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, done] {
         reply->deleteLater();
         ApiResult r;
         r.httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        r.body = reply->readAll();
+        const QByteArray raw = reply->readAll();
+        QString decodeError;
+        if (!openResponseBody(raw, &r.body, &decodeError)) {
+            r.ok = false;
+            r.error = decodeError;
+            done(r);
+            return;
+        }
         r.ok = (reply->error() == QNetworkReply::NoError) && r.httpStatus >= 200
                && r.httpStatus < 300;
         if (!r.ok) {
             fillErrorFromBody(r);
-            if (r.error.isEmpty()) r.error = reply->errorString();
+            if (r.error.isEmpty()) r.error = friendlyNetworkErrorText(reply);
         }
         done(r);
     });
@@ -206,20 +402,45 @@ void ApiClient::post(const QString& path, const QByteArray& jsonBody,
 {
     QNetworkRequest req(QUrl(m_base + path));
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    signRequest(req, "POST", path, jsonBody);
+    applyCommonHeaders(req);
+
+    // 🔴 加密必须在签名之前：服务端 sigGuard 对**收到的原始报文**算 sha256，
+    //    所以签名覆盖的是密文信封，而不是明文 JSON。
+    QByteArray wireBody = jsonBody;
+    if (encryptionActive()) {
+        QString sealError;
+        if (!sealRequestBody(jsonBody, &wireBody, &sealError)) {
+            ApiResult r;
+            r.error = sealError.isEmpty()
+                          ? QStringLiteral("请求加密失败，请稍后重试")
+                          : sealError;
+            done(r);
+            return;
+        }
+        req.setRawHeader("X-Enc", "A256GCM");
+        req.setRawHeader("X-Enc-V", "1");
+    }
+    signRequest(req, "POST", path, wireBody);
     applyAuthHeader(req);
 
-    QNetworkReply* reply = m_nam->post(req, jsonBody);
-    connect(reply, &QNetworkReply::finished, this, [reply, done] {
+    QNetworkReply* reply = m_nam->post(req, wireBody);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, done] {
         reply->deleteLater();
         ApiResult r;
         r.httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        r.body = reply->readAll();
+        const QByteArray raw = reply->readAll();
+        QString decodeError;
+        if (!openResponseBody(raw, &r.body, &decodeError)) {
+            r.ok = false;
+            r.error = decodeError;
+            done(r);
+            return;
+        }
         r.ok = (reply->error() == QNetworkReply::NoError) && r.httpStatus >= 200
                && r.httpStatus < 300;
         if (!r.ok) {
             fillErrorFromBody(r);
-            if (r.error.isEmpty()) r.error = reply->errorString();
+            if (r.error.isEmpty()) r.error = friendlyNetworkErrorText(reply);
         }
         done(r);
     });
@@ -236,6 +457,11 @@ void ApiClient::download(const QString& url, const QString& localPath,
 
     QNetworkRequest req{QUrl(abs)};
     // 下载**不签名**（票据在 query 里，是另一套鉴权）。
+    // 但 UA 一定要带：服务端 download_guard 收紧到 strict 后，没有
+    // `KunClient/` UA 的请求会被 403，表现为「更新下载失败」。
+    applyCommonHeaders(req);
+    // 整包下载动辄几十 MB，30s 无传输超时偏紧（弱网首包慢），单独放宽到 120s。
+    req.setTransferTimeout(120 * 1000);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
                      QNetworkRequest::NoLessSafeRedirectPolicy);
 
@@ -272,7 +498,8 @@ void ApiClient::download(const QString& url, const QString& localPath,
         r.ok = (reply->error() == QNetworkReply::NoError) && r.httpStatus >= 200
                && r.httpStatus < 300 && ioOk;
         if (!r.ok) {
-            r.error = ioOk ? reply->errorString() : QStringLiteral("写入失败：%1").arg(ioError);
+            r.error = ioOk ? friendlyNetworkErrorText(reply)
+                           : QStringLiteral("写入失败：%1").arg(ioError);
         }
         done(r);
     });
@@ -294,7 +521,7 @@ void ApiClient::downloadChunked(const QString& url, const QString& localPath,
     std::thread worker([this, abs, localPath, progress, done] {
         const QByteArray ua = QByteArray("KunClient/") + kc::kVersionString;
         const auto r = kc::net::ChunkedDownloader::download(
-            abs, localPath, /*parallel=*/4, /*minChunkBytes=*/1 << 20, ua,
+            abs, localPath, /*parallel=*/8, /*minChunkBytes=*/1 << 20, ua,
             [this, progress](qint64 received, qint64 total) {
                 if (progress) {
                     QMetaObject::invokeMethod(this, [progress, received, total] {

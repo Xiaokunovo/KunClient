@@ -46,6 +46,35 @@ struct UpdateCheckResult {
     QString sha256;               ///< 服务器下发的包哈希（可能为空 → 无法校验）
     QString signatureBase64;      ///< 服务器下发的签名（可能为空）
     bool forceUpdate = false;
+
+    // ── 分发形态（决定下载哪个包、怎么安装）──────────────────────────────
+    /// 当前是安装包安装的版本吗？
+    ///   true  → 下载 Setup 安装包，用 /S 静默升级（能同时更新资源与卸载项）
+    ///   false → 便携版，下载单个 exe，替换后重启
+    /// 🔴 这个判断错了会把用户的安装弄坏：安装版只换 exe 会留下**不完整的安装**
+    ///    （y700root 资源不更新、卸载项里的版本与实际不符）。
+    bool isInstallerEdition = false;
+    /// 安装版专用：安装包下载地址（服务端 zipUrl 字段）。
+    /// 便携版为空；为空时安装版会退回走 exe 更新并提示用户。
+    QString setupUrl;
+
+    // ── 下载鉴权（2026-10-12「更新鉴权」，2026-11-07 接上消费端）───────────
+    /// 服务端确认本次 /api/v2/app/version 请求已通过「v2 签名 + 已登录」。
+    /// false 时服务端**不会**签发下载票据。
+    bool verified = false;
+    /// 站内下载票据（HMAC base64url，服务端为 /assets 直链与
+    /// /api/v2/app/download/<file> 两者核验）。空 = 本次没拿到（未签名 /
+    /// 未登录 / 云端更新通道关闭）。downloadAndVerify() 会把它拼成 `?t=` 附上。
+    QString downloadTicket;
+    /// 票据相对有效期（秒，服务端 DL_TICKET_TTL）。0 = 服务端没下发（不做过期判断）。
+    qint64 ticketExpiresInSec = 0;
+    /// 本结果生成的时刻（本机毫秒）。与 ticketExpiresInSec 一起判断票据是否过期。
+    qint64 checkedAtMs = 0;
+    /// 过期判定用的安全余量（占有效期的比例余量提前作废）。
+    /// 🔴 宁可不用票据也不能带一张必死的票走 strict 档 —— 服务端「票据过期 →
+    ///    403」与「没带票据 → 403」的结局一样，但带票失败更难排查。
+    static constexpr double kTicketFreshRatio = 0.9;
+
     QString error;                ///< ok=false 时的原因
 };
 
@@ -80,6 +109,29 @@ public:
     /// 🔴 只在 downloadAndVerify 成功之后调用。
     /// 返回 false = 无法创建脚本（error 说明原因），此时**不要**退出程序。
     static bool applyUpdate(const QString& verifiedPackagePath, QString* error);
+
+    // ── 安装版（安装包安装的）与便携版的区分 ──────────────────────────────
+    //
+    // 两种分发形态的**升级方式完全不同**，混用会把用户的安装弄坏：
+    //   · 便携版（单个 exe，用户自己放的）：替换 exe 即可 —— 走 applyUpdate()；
+    //   · 安装版（由 Setup 安装）：exe 只是安装目录里的一部分，还有 y700root
+    //     资源、卸载项、快捷方式。**只替换 exe 会让安装残缺**（资源不更新、
+    //     卸载信息与实际不符）。必须重新跑安装包做静默升级。
+    //
+    // 判定依据：安装器在 HKCU 的卸载项里写了 InstallLocation，且该目录里
+    // 确实有一个 exe 与我们同名 —— 两者都满足才算安装版，避免"注册表里
+    // 残留一个旧路径"就误判。
+    struct InstallInfo {
+        bool installed = false;     ///< 是否由安装包安装
+        QString installDir;         ///< 安装目录（原生分隔符）
+        QString registeredVersion;  ///< 注册表里记录的版本（可能为空）
+    };
+    static InstallInfo detectInstallation();
+
+    /// 用安装包做静默升级（安装版专用）。
+    /// 安装包会自己覆盖安装目录、更新资源与卸载项，然后拉起新版本。
+    /// 🔴 只在 downloadAndVerify 成功之后调用；返回 false 时**不要**退出程序。
+    static bool applyUpdateViaSetup(const QString& verifiedSetupPath, QString* error);
 
     /// 临时下载目录（%LOCALAPPDATA%\KunClientState\update）
     static QString updateTempDir();

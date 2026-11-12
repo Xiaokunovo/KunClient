@@ -10,7 +10,6 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QDateTime>
-#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -32,7 +31,6 @@
 #include <QSizePolicy>
 #include <QStyle>
 #include <QTimer>
-#include <QUrl>
 #include <QVBoxLayout>
 #include <QWindow>
 
@@ -66,7 +64,7 @@ constexpr int kFormMinHeight = 160;
 constexpr int kScreenMargin = 20;
 
 /// 页签文案（顺序与 Mode 枚举一一对应）。
-const char* const kTabLabels[] = { "密码登录", "密钥登录", "邮箱登录", "注册" };
+const char* const kTabLabels[] = { "密码登录", "密钥登录", "邮箱登录" };
 
 /// 每个页签的标题 / 副标题（对齐 C# SwitchMode）。
 struct ModeCopy {
@@ -77,7 +75,6 @@ const ModeCopy kModeCopy[] = {
     { "欢迎回来", "登录你的账户以继续使用" },
     { "密钥登录", "输入密钥即可自动登录" },
     { "邮箱登录", "使用邮箱验证码快速登录" },
-    { "创建账户", "注册新账户以使用完整功能" },
 };
 
 /// QSettings 键：登录框自己的 UI 偏好（**不是**登录态 —— 登录态归 AuthSession）。
@@ -92,49 +89,6 @@ constexpr const char* kKeyLastUser = "login/lastUsername";
 constexpr int kBusyWatchdogMs = 30000;
 /// 验证码倒计时秒数（C# StartCountdown 的 60）。
 constexpr int kCodeCountdownSeconds = 60;
-
-/// 用户名规则（与 C# KunFlashTool.Core.Services.UsernameRule 逐字对应）。
-/// 客户端这道只是**即时反馈**，真正的门槛永远在服务端。
-QString usernameError(const QString& raw)
-{
-    const QString s = raw.trimmed();
-    if (s.isEmpty()) return {};   // 空值属于「没填」，交给必填校验，不在这里报「纯数字」
-
-    const QString charsetMsg =
-        QStringLiteral("用户名需 2-24 位，支持中文、字母、数字、下划线、中划线、点和 @");
-
-    // ① 先判「纯数字」，再判字符集 —— 顺序与 server.js / 控制台 / C# 三处保持一致。
-    //    全角数字 １２３ 不在字符集白名单里，若字符集优先会报「用户名需 2-24 位…」，
-    //    用户看着莫名其妙（明明都是数字）。纯数字优先后，任何入口都得到同一句话。
-    bool allDigits = true;
-    for (const QChar ch : s) {
-        // QChar::isDigit() 只认 Nd（十进制数字），与 C# 的
-        // Rune.GetUnicodeCategory == DecimalDigitNumber 同口径。
-        // Nl / No（罗马数字 Ⅻ、上标 ²、分数 ½）过不了下面的字符集白名单，
-        // 最终仍会被拒 —— 只是文案走字符集那条，不会误放行。
-        if (!ch.isDigit()) {
-            allDigits = false;
-            break;
-        }
-    }
-    if (allDigits) {
-        return QStringLiteral("用户名不能是纯数字，请混入字母、中文或下划线（例如 kun123）");
-    }
-
-    // ② 字符集：中文 + 字母 + 数字 + _ . - @，2-24 位。
-    if (s.size() < 2 || s.size() > 24) return charsetMsg;
-    for (const QChar ch : s) {
-        const ushort u = ch.unicode();
-        const bool ok = (u >= 0x4E00 && u <= 0x9FFF)                       // 中文
-                        || (ch >= QLatin1Char('A') && ch <= QLatin1Char('Z'))
-                        || (ch >= QLatin1Char('a') && ch <= QLatin1Char('z'))
-                        || (ch >= QLatin1Char('0') && ch <= QLatin1Char('9'))
-                        || ch == QLatin1Char('_') || ch == QLatin1Char('-')
-                        || ch == QLatin1Char('.') || ch == QLatin1Char('@');
-        if (!ok) return charsetMsg;
-    }
-    return {};
-}
 
 /// 字段小标题（C# ThemedFieldLabel）。统一走 QSS 的 #loginFieldLabel 一条规则。
 QLabel* makeFieldLabel(const QString& text, QWidget* parent)
@@ -240,14 +194,16 @@ void LoginDialog::buildUi()
     // 品牌头：纯文字彩色品牌（客户端已全面弃用图形 logo）。
     // 两段不同色只能在富文本里内联；尺寸/字重也一起写在富文本里 ——
     // 全局 QSS 的 `* { font-size: 13px }` 会盖掉 setFont()，富文本的内联样式才是最终生效的那一层。
-    const bool dark = ThemeManager::instance().isDark();
+    // 🔴 2026-11：颜色改从令牌取，不再按 isDark() 三元写死四组 hex ——
+    //    写死的值在用户自定义强调色 / 调整过主题色后不会跟着变。
+    const auto& tm = ThemeManager::instance();
     auto* brand = new QLabel(body);
     brand->setTextFormat(Qt::RichText);
     brand->setAlignment(Qt::AlignHCenter);
     brand->setText(QStringLiteral("<span style='font-size:16px; font-weight:700; color:%1'>Kun</span>"
                                   "<span style='font-size:16px; font-weight:700; color:%2'>Client</span>")
-                       .arg(dark ? QStringLiteral("#F5F8FC") : QStringLiteral("#12161C"),
-                            dark ? QStringLiteral("#6FB4FF") : QStringLiteral("#0A6BD6")));
+                       .arg(tm.color(ColorToken::Text).name(QColor::HexRgb),
+                            tm.color(ColorToken::AccentText2).name(QColor::HexRgb)));
     bodyLayout->addWidget(brand);
 
     auto* brandSub = new QLabel(QStringLiteral("高通EDL线刷工具"), body);
@@ -280,7 +236,7 @@ void LoginDialog::buildUi()
 
     m_tabGroup = new QButtonGroup(this);
     m_tabGroup->setExclusive(true);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 3; ++i) {
         auto* tab = new QPushButton(QString::fromUtf8(kTabLabels[i]), tabBar);
         tab->setObjectName(QStringLiteral("loginTab"));
         tab->setCheckable(true);
@@ -318,11 +274,9 @@ void LoginDialog::buildUi()
     m_passwordPage = buildPasswordPage();
     m_keyPage = buildKeyPage();
     m_emailPage = buildEmailPage();
-    m_registerPage = buildRegisterPage();
     hostLayout->addWidget(m_passwordPage);
     hostLayout->addWidget(m_keyPage);
     hostLayout->addWidget(m_emailPage);
-    hostLayout->addWidget(m_registerPage);
     hostLayout->addStretch(1);
 
     m_formScroll->setWidget(m_formHost);
@@ -347,10 +301,7 @@ void LoginDialog::buildUi()
 
     // 页签切换：统一走 applyMode，别让每个按钮各改一份状态。
     connect(m_tabGroup, &QButtonGroup::idClicked, this, [this](int id) {
-        const bool wasRegister = (m_mode == Mode::Register);
         applyMode(static_cast<Mode>(id), /*animate=*/true);
-        // 「用户主动切到注册」才发信号；程序化 setMode() 不发，避免宿主被重复通知。
-        if (!wasRegister && m_mode == Mode::Register) emit registerRequested();
     });
 
     // 宽度钉死（460 是「两行能读完」的实测平衡点），高度交给内容。
@@ -516,127 +467,14 @@ QWidget* LoginDialog::buildEmailPage()
         // 点了就起倒计时：宿主拿到信号立刻发请求，失败再走 reportCodeSendFailed 撤掉。
         // 这样「成功」不需要回报，省一次无谓的往返。
         startSendCodeCountdown(m_sendCode, kCodeCountdownSeconds);
-        emit sendCodeRequested(mail, /*forRegister=*/false);
+        emit sendCodeRequested(mail);
     });
 
     return page;
 }
 
-QWidget* LoginDialog::buildRegisterPage()
-{
-    auto* page = new QWidget(m_formHost);
-    auto* col = new QVBoxLayout(page);
-    col->setContentsMargins(0, 0, 0, 0);
-    col->setSpacing(0);
-
-    col->addWidget(makeFieldLabel(QStringLiteral("邮箱"), page));
-    col->addSpacing(7);
-    m_regEmail = new QLineEdit(page);
-    m_regEmail->setObjectName(QStringLiteral("loginInput"));
-    m_regEmail->setPlaceholderText(QStringLiteral("name@example.com"));
-    m_regEmail->setClearButtonEnabled(true);
-    col->addWidget(m_regEmail);
-    col->addSpacing(14);
-
-    col->addWidget(makeFieldLabel(QStringLiteral("验证码"), page));
-    col->addSpacing(7);
-    auto* regCodeRow = new QHBoxLayout;
-    regCodeRow->setContentsMargins(0, 0, 0, 0);
-    regCodeRow->setSpacing(10);
-    m_regCode = new QLineEdit(page);
-    m_regCode->setObjectName(QStringLiteral("loginInput"));
-    m_regCode->setPlaceholderText(QStringLiteral("6 位数字"));
-    m_regCode->setMaxLength(8);
-    regCodeRow->addWidget(m_regCode, 1);
-    m_regSendCode = new QPushButton(QStringLiteral("发送验证码"), page);
-    m_regSendCode->setObjectName(QStringLiteral("loginSendCode"));
-    m_regSendCode->setCursor(Qt::PointingHandCursor);
-    m_regSendCode->setFocusPolicy(Qt::NoFocus);
-    regCodeRow->addWidget(m_regSendCode, 0);
-    col->addLayout(regCodeRow);
-    col->addSpacing(14);
-
-    col->addWidget(makeFieldLabel(QStringLiteral("用户名（不能是纯数字）"), page));
-    col->addSpacing(7);
-    m_regUsername = new QLineEdit(page);
-    m_regUsername->setObjectName(QStringLiteral("loginInput"));
-    m_regUsername->setPlaceholderText(QStringLiteral("2-24 位，支持中文 / 字母 / 数字 / _ . - @"));
-    m_regUsername->setClearButtonEnabled(true);
-    col->addWidget(m_regUsername);
-    col->addSpacing(14);
-
-    col->addWidget(makeFieldLabel(QStringLiteral("密码（至少 6 位）"), page));
-    col->addSpacing(7);
-    m_regPassword = new QLineEdit(page);
-    m_regPassword->setObjectName(QStringLiteral("loginInput"));
-    m_regPassword->setEchoMode(QLineEdit::Password);
-    m_regPassword->setPlaceholderText(QStringLiteral("至少 6 位"));
-    col->addWidget(m_regPassword);
-    col->addSpacing(14);
-
-    col->addWidget(makeFieldLabel(QStringLiteral("确认密码"), page));
-    col->addSpacing(7);
-    m_regConfirm = new QLineEdit(page);
-    m_regConfirm->setObjectName(QStringLiteral("loginInput"));
-    m_regConfirm->setEchoMode(QLineEdit::Password);
-    m_regConfirm->setPlaceholderText(QStringLiteral("再输一次"));
-    col->addWidget(m_regConfirm);
-    col->addSpacing(16);
-
-    // 法务合规：不勾选不允许注册（服务端 /api/v1/auth/code-register 还会独立再拦一次，
-    // 前端勾选不是唯一门槛）。
-    // 🔴 勾选框与条款文字**并列**，不是把文字当 Content —— 否则点条款链接会
-    //    顺带把勾选切换掉（C# 版专门写过这条注释）。
-    auto* agreeRow = new QHBoxLayout;
-    agreeRow->setContentsMargins(0, 0, 0, 0);
-    agreeRow->setSpacing(4);
-    m_regAgree = new QCheckBox(page);
-    m_regAgree->setCursor(Qt::PointingHandCursor);
-    agreeRow->addWidget(m_regAgree, 0, Qt::AlignTop);
-
-    auto* agreeText = new QLabel(page);
-    agreeText->setObjectName(QStringLiteral("loginHint"));
-    agreeText->setTextFormat(Qt::RichText);
-    agreeText->setWordWrap(true);
-    agreeText->setText(QStringLiteral("我已阅读并同意 "
-                                      "<a href='terms'>《用户协议》</a>"
-                                      "<a href='privacy'>《隐私政策》</a>"
-                                      "<a href='disclaimer'>《免责声明》</a>"));
-    // 链接用系统浏览器打开官网对应文档（与 C# OpenLegalDoc 同口径：
-    // serverUrl + /terms/ | /privacy/ | /disclaimer/）。
-    agreeText->setTextInteractionFlags(Qt::TextBrowserInteraction);
-    agreeText->setOpenExternalLinks(false);
-    connect(agreeText, &QLabel::linkActivated, this, [this](const QString& doc) {
-        const QString base = kc::ClientConfig::ServerUrl();
-        const QUrl url(base + QLatin1Char('/') + doc + QLatin1Char('/'));
-        if (!QDesktopServices::openUrl(url)) {
-            showError(QStringLiteral("无法打开条款页面：%1").arg(url.toString()));
-        }
-    });
-    agreeRow->addWidget(agreeText, 1);
-    col->addLayout(agreeRow);
-    col->addStretch(1);
-
-    connect(m_regConfirm, &QLineEdit::returnPressed, this, [this] { submit(); });
-    connect(m_regSendCode, &QPushButton::clicked, this, [this] {
-        const QString mail = m_regEmail ? m_regEmail->text().trimmed() : QString();
-        if (mail.isEmpty()) {
-            showError(QStringLiteral("请输入邮箱"));
-            if (m_regEmail) m_regEmail->setFocus();
-            return;
-        }
-        if (!mail.contains(QLatin1Char('@')) || mail.endsWith(QLatin1Char('@'))) {
-            showError(QStringLiteral("邮箱格式看起来不对，请检查"));
-            if (m_regEmail) m_regEmail->setFocus();
-            return;
-        }
-        clearStatus();
-        startSendCodeCountdown(m_regSendCode, kCodeCountdownSeconds);
-        emit sendCodeRequested(mail, /*forRegister=*/true);
-    });
-
-    return page;
-}
+// 注册页签已按用户要求移除（2026-11-08）：服务端注册通道关闭，
+// 保留一个点了只会报「暂未开放」的入口只会让用户白点一次。
 
 void LoginDialog::buildStatusBanner(QVBoxLayout* cardLayout)
 {
@@ -813,16 +651,10 @@ void LoginDialog::buildServerRow(QVBoxLayout* cardLayout)
 
 QString LoginDialog::actionText() const
 {
-    if (m_busy) {
-        switch (m_mode) {
-        case Mode::Register: return QStringLiteral("正在注册…");
-        default:             return QStringLiteral("正在登录…");
-        }
-    }
+    if (m_busy) return QStringLiteral("正在登录…");
     switch (m_mode) {
     case Mode::Key:      return QStringLiteral("密钥登录");
     case Mode::Email:    return QStringLiteral("邮箱登录");
-    case Mode::Register: return QStringLiteral("创建账户");
     case Mode::Password:
     default:             return QStringLiteral("登 录");
     }
@@ -840,8 +672,8 @@ void LoginDialog::applyMode(Mode mode, bool animate)
 
     // 只显示当前页；其余 hide()。隐藏页在布局里不占高度，
     // 所以 relayout() 取到的 sizeHint 天然就是「当前页」的。
-    QWidget* pages[] = { m_passwordPage, m_keyPage, m_emailPage, m_registerPage };
-    for (int i = 0; i < 4; ++i) {
+    QWidget* pages[] = { m_passwordPage, m_keyPage, m_emailPage };
+    for (int i = 0; i < 3; ++i) {
         if (pages[i]) pages[i]->setVisible(i == index);
     }
 
@@ -849,8 +681,8 @@ void LoginDialog::applyMode(Mode mode, bool animate)
     if (m_title) m_title->setText(QString::fromUtf8(kModeCopy[index].title));
     if (m_subtitle) m_subtitle->setText(QString::fromUtf8(kModeCopy[index].subtitle));
 
-    // 记住登录状态只在三页有意义；注册页藏起来（C# SwitchMode 同口径）。
-    if (m_rememberRow) m_rememberRow->setVisible(mode != Mode::Register);
+    // 三个页签都需要「记住登录状态」。
+    if (m_rememberRow) m_rememberRow->setVisible(true);
 
     updateActionButton();
     clearStatus();
@@ -882,14 +714,6 @@ void LoginDialog::updateActionButton()
 {
     if (!m_action) return;
     m_action->setText(actionText());
-    // 注册页用 QSS 里现成的 `#loginAction[variant="success"]` 绿色档
-    // （C# 的 RegisterButton 也是 success 配色），其余页清掉属性回主色。
-    const bool success = (m_mode == Mode::Register);
-    const QString variant = success ? QStringLiteral("success") : QString();
-    if (m_action->property("variant").toString() != variant) {
-        m_action->setProperty("variant", variant);
-        repolish(m_action);
-    }
     // 🔴 忙碌时禁用主按钮（防重复提交），但关闭钮不禁用（见 setBusy）。
     m_action->setEnabled(!m_busy);
 }
@@ -946,44 +770,6 @@ void LoginDialog::submit()
         emit emailLoginRequested(mail, code, rememberChecked());
         break;
     }
-    case Mode::Register: {
-        const QString mail = m_regEmail ? m_regEmail->text().trimmed() : QString();
-        const QString code = m_regCode ? m_regCode->text().trimmed() : QString();
-        const QString name = m_regUsername ? m_regUsername->text().trimmed() : QString();
-        const QString pass = m_regPassword ? m_regPassword->text() : QString();
-        const QString confirm = m_regConfirm ? m_regConfirm->text() : QString();
-
-        if (mail.isEmpty() || code.isEmpty() || name.isEmpty() || pass.isEmpty()) {
-            showError(QStringLiteral("请填写完整信息"));
-            focusFirstEmpty();
-            return;
-        }
-        // 用户名规则先拦一道：让用户在点按钮的那一刻就看到原因，不用等一次往返。
-        const QString nameErr = usernameError(name);
-        if (!nameErr.isEmpty()) {
-            showError(nameErr);
-            if (m_regUsername) m_regUsername->setFocus();
-            return;
-        }
-        if (pass.size() < 6) {
-            showError(QStringLiteral("密码至少 6 位"));
-            if (m_regPassword) m_regPassword->setFocus();
-            return;
-        }
-        if (pass != confirm) {
-            showError(QStringLiteral("两次密码不一致"));
-            if (m_regConfirm) m_regConfirm->setFocus();
-            return;
-        }
-        // 法务合规：必须先勾选同意条款（服务端还会独立再拦一次）。
-        if (!m_regAgree || !m_regAgree->isChecked()) {
-            showError(QStringLiteral("请先阅读并同意《用户协议》《隐私政策》《免责声明》"));
-            return;
-        }
-        setBusy(true);
-        emit registerSubmitted(mail, code, name, pass);
-        break;
-    }
     }
 }
 
@@ -999,13 +785,6 @@ QLineEdit* LoginDialog::firstEmptyField() const
     case Mode::Email:
         if (m_email && m_email->text().trimmed().isEmpty()) return m_email;
         if (m_code && m_code->text().trimmed().isEmpty()) return m_code;
-        return nullptr;
-    case Mode::Register:
-        if (m_regEmail && m_regEmail->text().trimmed().isEmpty()) return m_regEmail;
-        if (m_regCode && m_regCode->text().trimmed().isEmpty()) return m_regCode;
-        if (m_regUsername && m_regUsername->text().trimmed().isEmpty()) return m_regUsername;
-        if (m_regPassword && m_regPassword->text().isEmpty()) return m_regPassword;
-        if (m_regConfirm && m_regConfirm->text().isEmpty()) return m_regConfirm;
         return nullptr;
     }
     return nullptr;
@@ -1023,7 +802,6 @@ void LoginDialog::focusFirstEmpty()
     case Mode::Password: if (m_username) m_username->setFocus(); break;
     case Mode::Key:      if (m_key) m_key->setFocus(); break;
     case Mode::Email:    if (m_email) m_email->setFocus(); break;
-    case Mode::Register: if (m_regEmail) m_regEmail->setFocus(); break;
     }
 }
 
@@ -1036,20 +814,18 @@ void LoginDialog::setBusy(bool busy)
     // 输入框 / 页签 / 发送验证码 / 主按钮全部禁用；关闭钮不动（见头文件）。
     const QList<QLineEdit*> inputs = {
         m_username, m_password, m_key, m_email, m_code,
-        m_regEmail, m_regCode, m_regUsername, m_regPassword, m_regConfirm,
         m_serverEdit,
     };
     for (QLineEdit* edit : inputs) {
         if (edit) edit->setEnabled(!busy);
     }
-    const QList<QPushButton*> buttons = { m_forgot, m_sendCode, m_regSendCode,
+    const QList<QPushButton*> buttons = { m_forgot, m_sendCode,
                                           m_serverToggle, m_serverSave, m_serverReset };
     for (QPushButton* btn : buttons) {
         if (btn) btn->setEnabled(!busy);
     }
     if (m_remember) m_remember->setEnabled(!busy);
     if (m_autoLogin) m_autoLogin->setEnabled(!busy && m_remember && m_remember->isChecked());
-    if (m_regAgree) m_regAgree->setEnabled(!busy);
     if (m_tabGroup) {
         for (QAbstractButton* btn : m_tabGroup->buttons()) btn->setEnabled(!busy);
     }
@@ -1182,7 +958,6 @@ void LoginDialog::relayout()
     case Mode::Password: active = m_passwordPage; break;
     case Mode::Key:      active = m_keyPage; break;
     case Mode::Email:    active = m_emailPage; break;
-    case Mode::Register: active = m_registerPage; break;
     }
     if (!m_formScroll || !active) return;
 
@@ -1277,7 +1052,6 @@ void LoginDialog::loadUiState()
     // 用户名回填：只是「上次是谁」，不是凭据。
     const QString last = settings.value(QString::fromLatin1(kKeyLastUser)).toString();
     if (m_username && !last.isEmpty()) m_username->setText(last);
-    if (m_regUsername && !last.isEmpty()) m_regUsername->setText(last);
 
     // 🔴 密码**永不回填**。老版本 C# 曾把明文密码写进 login.dat，
     //    收紧存储后也刻意不回填 —— 否则「历史遗留的密码」会在界面上复活。
@@ -1435,9 +1209,6 @@ void LoginDialog::mousePressEvent(QMouseEvent* event)
 
 QString LoginDialog::username() const
 {
-    if (m_mode == Mode::Register) {
-        return m_regUsername ? m_regUsername->text().trimmed() : QString();
-    }
     return m_username ? m_username->text().trimmed() : QString();
 }
 

@@ -3,9 +3,9 @@
 // ─────────────────────────────────────────────────────────────────────────────
 //  AuthSession —— 登录态（token / 用户信息）的唯一持有者
 //
-//  为什么要有这一层：登录态在客户端至少有四个消费方 —— 启动闸门（main.cpp 决定
-//  要不要弹登录框）、设置页（显示当前账号）、云端功能（每个请求要 Bearer 头）、
-//  以及服务端 401 的回调（必须把死 token 丢掉，否则界面显示已登录、请求却全 401）。
+//  为什么要有这一层：登录态在客户端至少有四个消费方 —— 设置页（显示当前账号 /
+//  手动登录）、云端功能（每个请求要 Bearer 头）、以及服务端 401 的回调（必须把死
+//  token 丢掉，否则界面显示已登录、请求却全 401）。
 //  各存一份必然漂：有的地方能带出 token，有的地方带不出，症状是「一会儿能用一会儿
 //  提示请重新登录」。所以集中在这里，别人只读它、只通过它改。
 //
@@ -111,6 +111,9 @@ struct LoginResult {
 /// 登录回调。在 UI 线程执行；无论成败都**恰好调用一次**。
 using LoginCallback = std::function<void(const LoginResult&)>;
 
+/// 「发送验证码」回调。ok=false 时 message 是可直接展示的中文原因（60 秒频控 / 邮箱未注册等）。
+using CodeCallback = std::function<void(bool ok, const QString& message)>;
+
 class AuthSession
 {
 public:
@@ -127,6 +130,22 @@ public:
     void login(const QString& username, const QString& password, LoginCallback done);
     void login(const QString& username, const QString& password, bool remember,
                LoginCallback done);
+
+    // ── 其它登录方式（服务端接口 2026-11 起全部可用）────────────────────────
+    /// 密钥（卡密）登录：POST /api/v2/auth/key-login。
+    /// 服务端在密钥无效 / 已用 / 过期时统一回 401 KEY_INVALID（防枚举），
+    /// 成功则自动建号或绑到已有账号，并可能叠加会员天数。
+    void loginWithKey(const QString& key, bool remember, LoginCallback done);
+
+    /// 邮箱验证码登录：POST /api/v2/auth/code-login。
+    /// 验证码由 requestEmailCode(email, ...) 先行发送（type=login）。
+    void loginWithEmailCode(const QString& email, const QString& code, bool remember,
+                            LoginCallback done);
+
+    /// 发送邮箱验证码：POST /api/v2/auth/send-code（本客户端只发 type=login）。
+    /// 服务端有 60 秒 / 邮箱 + 10 条/小时/邮箱 + IP 级限流，失败原因直接回传展示。
+    /// 🔴 只发码、不碰登录态；成功时不改 m_loginInFlight（与登录尝试互不干扰）。
+    void requestEmailCode(const QString& email, CodeCallback done);
 
     /// 用户主动退出登录：清内存 + 删磁盘（新旧三个历史位置都删，见 .cpp）。
     /// 服务端没有登出接口（token 是自包含 JWT，无法吊销），所以是纯本地动作。
@@ -165,6 +184,12 @@ public:
     /// 保留整个对象而不是拆成若干字段：服务端加字段时这里不用跟着改。
     QJsonObject entitlement() const { return m_entitlement; }
 
+    /// 订阅服务刷新权益后回写（SubscriptionService::applyEntitlement 调用）。
+    /// persist=true 时顺带重写 login.dat —— 这样下次启动 restore() 拿到的
+    /// entitlement 就是最后一次 /subscription/me 的结论，而不是登录那一刻的旧快照。
+    /// 🔴 只改权益对象，不碰 token / 用户信息 / 到期时间，也不改登录代次与落盘格式。
+    void updateEntitlement(const QJsonObject& entitlement, bool persist);
+
     QString vipLevel() const;
     QString vipLevelLabel() const;
     QString vipExpireAt() const;
@@ -187,9 +212,23 @@ public:
 private:
     AuthSession();
 
-    /// 真正发 POST /api/v2/login。retried 用于「签名会话过期 → 重新握手重试一次」。
-    void sendLoginRequest(const QString& username, const QString& password, bool remember,
-                          LoginCallback done, bool retried);
+    /// 真正发一次「握手 + 签名 POST」的登录请求（密码 / 密钥 / 邮箱验证码共用）。
+    ///
+    /// @param path  登录端点（/api/v2/login、/api/v2/auth/key-login、/api/v2/auth/code-login）
+    /// @param body  完整请求体（已含凭据；重试时原样重发）
+    /// @param gen   本次登录的「代」号。回调回来时若 m_loginGeneration 已经变了
+    ///              （用户超时后重试、或已 logout/invalidate），说明这次的结果属于
+    ///              一次已被放弃的尝试：**必须整份丢弃**，不能写内存态、不能回调 UI。
+    ///              旧实现没有这个检查，慢请求晚到会覆盖新登录 —— 症状是「登录成功
+    ///              但进主界面显示的是上一个账号」，极难排查。
+    /// @param retried 已经重试过一次了吗。两处重试都只看它，保证最多只重试一轮：
+    ///              · SIG_SESSION_EXPIRED / SIG_REQUIRED / SIG_EXPIRED → 重新握手再发；
+    ///              · 传输层瞬时失败（对端关连接 / 超时，即用户看到的 "Connection closed"）
+    ///                → 原样再发一次。
+    ///              🔴 不能无限重：握手限流是 30 次/小时/IP，登录限流是 20 次/10 分钟/IP，
+    ///                循环重试会把正常用户自己挡在门外（429）。
+    void sendAuthRequest(const QString& path, const QJsonObject& body, bool remember,
+                         LoginCallback done, quint64 gen, bool retried = false);
 
     /// 把失败响应翻译成分类结果（401/403/429/5xx/网络/协议），并把 BANNED / 2FA 的
     /// 附加字段（until / permanent / appeal / ticket / maskedEmail）填进结果。
@@ -223,6 +262,10 @@ private:
 
     bool m_loginInFlight = false;   ///< 防重复提交（登录按钮 + 回车可能连点两下）
     qint64 m_loginStartedMs = 0;    ///< 本次登录的发起时刻，用于给 m_loginInFlight 兜底超时
+
+    /// 登录「代」号：每次真正发起登录 / 主动登出时 +1。
+    /// 慢请求的回调靠比对它判断自己是否已经过气（见 sendAuthRequest 的注释）。
+    quint64 m_loginGeneration = 0;
 
     static QString s_dirOverride;   ///< 仅测试用
 };

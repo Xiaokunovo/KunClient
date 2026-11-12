@@ -1,6 +1,9 @@
 #include "cli/HeadlessController.h"
 #include "cli/StdinReader.h"
 
+#include "kc/auth/AuthSession.h"
+#include "kc/billing/SubscriptionService.h"
+
 #include <QCoreApplication>
 #include <QThread>
 
@@ -25,6 +28,11 @@ int runHeadless(int argc, char** argv)
     qRegisterMetaType<QVector<PartitionInfo>>();
     qRegisterMetaType<DeviceInfo>();
     qRegisterMetaType<OplusVipPackage>();
+
+    // 订阅闸门预热：--cli 没有 QApplication/事件循环，只读本地缓存快照；
+    // 需要登录态才能通过（与 GUI 同一口径），KC_SKIP_LICENSE=1 供 CI/排障放行。
+    kc::auth::AuthSession::instance().restore();
+    kc::billing::SubscriptionService::primeGateFromCache();
 
     HeadlessController controller;
     if (!controller.start()) {

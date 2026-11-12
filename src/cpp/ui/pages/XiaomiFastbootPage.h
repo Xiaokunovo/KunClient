@@ -26,6 +26,7 @@
 #include "ui/pages/BasePage.h"
 
 #include <QAtomicInt>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -47,6 +48,11 @@ public:
     explicit XiaomiFastbootPage(QWidget* parent = nullptr);
 
     void onActivated() override;
+
+    /// 第二轮版式（2026-11）：主操作「开始刷写」提到页面头右侧。
+    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 成员自动置空，
+    /// 且按钮每次都重新挂进 m_busyButtons，忙碌闸门照常作用到页头按钮。
+    void contributeHeaderActions(QHBoxLayout* actions) override;
 
 private:
     /// 刷写方式 → 官方脚本映射（与 C# ScriptOptions 三档一致）。
@@ -81,12 +87,15 @@ private:
     QLabel* m_pctLabel = nullptr;
     QLabel* m_stageLabel = nullptr;
 
-    QPushButton* m_startButton = nullptr;
+    /// 开始刷写（页头主操作）。QPointer：外壳切页回收按钮后自动置空，
+    /// 重建由 contributeHeaderActions 负责。
+    QPointer<QPushButton> m_startButton;
     QPushButton* m_stopButton = nullptr;
     QPushButton* m_browseFolderButton = nullptr;
     QPushButton* m_browseTgzButton = nullptr;
     QPushButton* m_rescanButton = nullptr;
     QPushButton* m_detectButton = nullptr;
+    /// 忙碌时要禁用的按钮。
     QVector<QPushButton*> m_busyButtons;
 
     int m_scriptIndex = 0;                  // 当前刷写方式下标（循环切换）

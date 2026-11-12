@@ -51,7 +51,7 @@ const SRC = path.join(ROOT, 'src', 'cpp');
 const DIST = path.join(SRC, 'dist-static');
 const KEY = path.join(os.homedir(), '.ssh', 'kunkun_admin_ed25519');
 const REMOTE = DEPLOY.remoteBase;
-const LIVE = process.env.LIVE_BASE || 'https://kunawa.xyz';
+const LIVE = process.env.LIVE_BASE || 'https://kunawa.cn';
 const PM2_APP = process.env.PM2_APP || DEPLOY.pm2Name || 'KunClient-server';
 
 const argv = process.argv.slice(2);
@@ -246,7 +246,8 @@ function resolvePayload(ver) {
   console.log(`主包来源（${p.label}）：${p.localExeName} ${exeBytes ? `✓ ${mb(exeBytes)}` : '✗ 缺失'}`);
   if (useSetup) {
     console.log(`安装包：${setupName} ${setupBytes ? `✓ ${mb(setupBytes)}` : '✗ 缺失'}`);
-    console.log(`分发方式：安装包（跳过 .7z，省 ${mb(zipBytes || 0)}/轮传输）`);
+    console.log(`免安装包：${p.localZipName} ${zipBytes ? `✓ ${mb(zipBytes)}` : '✗ 缺失'}`);
+    console.log('分发方式：全放 —— 单文件 / 安装包 / 免安装压缩包三种形态同轮上传');
   } else {
     console.log(`7z 来源：${p.localZipName} ${zipBytes ? `✓ ${mb(zipBytes)}` : '✗ 缺失'}`);
   }
@@ -282,7 +283,14 @@ function resolvePayload(ver) {
     throw new Error(`--setup 模式但找不到安装包 ${setupPath}。` +
       `先构建安装器（见 src/cpp/installer/），或用 --setup-path 指定产物`);
   }
-  // 非 --setup 模式才要求 7z。
+  // "全放"模式（--setup）下三种形态必须同轮齐全：单文件 / 安装包 / 免安装压缩包。
+  // 缺 7z 就是硬失败 —— 服务端 zipUrl 由 exe 名换后缀派生，文件不在就是 404，
+  // 用户点「免安装版」会下到一个不存在的地址。
+  if (useSetup && !fs.existsSync(zipPath)) {
+    throw new Error(`--setup 模式要求同轮 7z：找不到 ${zipPath}。` +
+      `先打 7z 完整包（含 y700root 资源），否则线上 zipUrl 会 404`);
+  }
+  // 非 --setup 模式才把 7z 当可选项。
   const explicitPick = Boolean(payloadArg || usePacked || suffix);
   if (!useSetup && explicitPick && !fs.existsSync(zipPath)) {
     throw new Error(`找不到配套 7z ${zipPath}。zipUrl 由 exe 地址派生，7z 与 exe 必须同轮构建；` +
@@ -294,7 +302,12 @@ function resolvePayload(ver) {
     console.log(`  1. 上传 ${p.localExeName}（${mb(exeBytes)}） → ${REMOTE}/assets/${exeName}`);
     if (useSetup) {
       console.log(`  2. 上传 ${setupName}（${mb(setupBytes)}） → ${REMOTE}/assets/${setupName}`);
-      console.log(`     （跳过 ${p.localZipName}，--setup 模式不再传 .7z）`);
+      if (fs.existsSync(zipPath)) {
+        console.log(`     上传 ${p.localZipName}（${mb(zipBytes)}） → ${REMOTE}/assets/${zipName}`);
+        console.log('     （三种形态齐全：单文件 / 安装包 / 免安装压缩包）');
+      } else {
+        console.log(`     ⚠️ 没有 ${p.localZipName}，zipUrl 会 404 —— 先跑一次 7z 打包`);
+      }
     } else if (fs.existsSync(zipPath)) {
       console.log(`  2. 上传 ${p.localZipName}（${mb(zipBytes)}） → ${REMOTE}/assets/${zipName}`);
     } else {
@@ -314,15 +327,32 @@ function resolvePayload(ver) {
   const signed = signPackageToDist(exePath, exeName, ver);
   console.log(`签名 ${p.localExeName} → assets/${exeName}.sig.json（sha256 ${signed.manifest.sha256.slice(0, 12)}…）`);
 
+  // 安装包**必须单独签名**：它是另一个文件，哈希/签名都与主 exe 不同。
+  // 🔴 客户端在安装版下会用 setupSha256/setupSig 校验安装包 —— 少了这份签名，
+  //    安装版用户点「检查更新」会一直报「服务器未提供安装包的校验信息」，
+  //    表现就是「云端更新异常」。服务端按 assets/<文件名>.sig.json 自动读取，
+  //    所以这里只要把文件传上去就生效，不需要再改服务端。
+  let signedSetup = null;
+  if (useSetup) {
+    signedSetup = signPackageToDist(setupPath, setupName, ver);
+    console.log(`签名 ${setupName} → assets/${setupName}.sig.json（sha256 ${signedSetup.manifest.sha256.slice(0, 12)}…）`);
+  }
+
   if (!skipUpload) {
     const sftp = await new Promise((res, rej) => conn.sftp((e, s) => (e ? rej(e) : res(s))));
-    // --setup 模式：主 exe + 安装包 + 签名；**不上传 47MB 的 .7z**。
-    // 非 --setup 模式保持原行为（兼容旧流程）。
+    // --setup 模式：主 exe + 安装包 + **两份独立签名** + （存在时）47MB 的 .7z。
+    //
+    // 为什么 .7z 还要传：它给「不想安装、只想解压即用」的用户一条退路，
+    // 也让官网下载区三种形态齐全（单文件 / 安装包 / 免安装压缩包）。
+    // 7z 由 exe 名换后缀派生（服务端 zipUrl 就是这么算的），
+    // 所以只要文件在 dist-static 里，就必须一起传 —— 缺了它 zipUrl 会 404。
     const uploads = useSetup
       ? [
           [exePath, exeName],
-          [setupPath, setupName],
           [signed.outPath, `${exeName}.sig.json`],
+          [setupPath, setupName],
+          [signedSetup.outPath, `${setupName}.sig.json`],
+          [zipPath, zipName],
         ]
       : [
           [exePath, exeName],
@@ -396,7 +426,11 @@ const [dbPath, jsonPath] = process.argv.slice(2);
   console.log(`      体积 sizeText=${v.sizeText || '(空)'}`);
   console.log(`      changelog ${String(v.changelog || '').split('\n').length} 行`);
   if (v.version !== ver) throw new Error(`版本号没生效（线上 ${v.version} ≠ ${ver}）`);
-  if (v.downloadUrl && !v.downloadUrl.endsWith(exeName)) throw new Error(`downloadUrl 不是新包：${v.downloadUrl}`);
+  // 🔴 downloadUrl 形如 /assets/<file>[?h=<sha256前12>]：剥掉 query 再比对文件名，
+  //    安装包模式下期望的资产名是 KunClient-Setup-<ver>.exe。
+  const dlClean = String(v.downloadUrl || '').split('?')[0];
+  const expectedAsset = useSetup ? setupName : exeName;
+  if (dlClean && !dlClean.endsWith(expectedAsset)) throw new Error(`downloadUrl 不是新包：${v.downloadUrl}`);
 
   // 🔴 云端更新的必要条件：服务端必须从 .sig.json 读出并下发 sha256 + sig。
   //    缺了它们 2.0.7+ 客户端会 fail-closed、拒绝自动更新（2026-11-01 事故）。
@@ -406,7 +440,12 @@ const [dbPath, jsonPath] = process.argv.slice(2);
   }
   if (!skipUpload) {
     // 正常发版：线上必须等于**本次**刚签名的那一份。
-    if (v.sha256 !== signed.manifest.sha256 || v.sig !== signed.manifest.sig) {
+    // 🔴 --setup 模式下线上 v.sha256/v.sig 是安装包（KunClient-Setup-<ver>.exe）的哈希；
+    //    与主 exe 的签名不同，必须用 signedSetup（安装包）去比，不能拿主 exe 的签名比。
+    const expectedSig = useSetup ? signedSetup : signed;
+    const expectedSha = useSetup ? expectedSig.manifest.sha256 : signed.manifest.sha256;
+    const expectedSg = useSetup ? expectedSig.manifest.sig : signed.manifest.sig;
+    if (v.sha256 !== expectedSha || v.sig !== expectedSg) {
       throw new Error(`线上校验数据与本次签名不一致：sha256=${v.sha256} / sig=${String(v.sig).slice(0, 12)}…`);
     }
     console.log(`      校验数据 OK（sha256=${v.sha256.slice(0, 12)}…，sig 已下发）`);

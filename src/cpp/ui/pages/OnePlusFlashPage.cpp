@@ -7,11 +7,13 @@
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
 #include "ui/widgets/ToolProgressBar.h"
+#include "ui/widgets/UiKit.h"
 
 #include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -23,6 +25,7 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QThreadPool>
+#include <QScrollArea>
 #include <QVBoxLayout>
 
 #include <functional>
@@ -58,90 +61,108 @@ OnePlusFlashPage::~OnePlusFlashPage() = default;
 
 void OnePlusFlashPage::buildUi()
 {
+    // 2026-11 产品风重排：
+    //   旧版把「刷写包 / 刷写操作」两张手写卡塞进一个 QScrollArea，日志裸挂在
+    //   最底下 —— 内容本来就不多，先给滚动区的结果是大窗口下下半屏空着、
+    //   日志被挤成一条。现在按「选包 → 刷写 → 看日志」三张卡纵向铺满，
+    //   日志吃剩余高度，不再套滚动区。
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(10);
+    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
     layout->addWidget(m_notify);
 
-    // 2026-10-13：裸行平铺 → 按功能收进卡片（对齐 FastbootFlashPage 的 addCard 套路）。
-    auto addCard = [&](const QString& title) -> QVBoxLayout* {
-        auto* card = new QFrame(this);
-        card->setObjectName(QStringLiteral("card"));
-        card->setFrameShape(QFrame::StyledPanel);
-        auto* cardLayout = new QVBoxLayout(card);
-        cardLayout->setContentsMargins(14, 12, 14, 12);
-        cardLayout->setSpacing(8);
+    // ── 卡 1：刷写包 ────────────────────────────────────────────────────
+    auto* packageCard = new Card(QStringLiteral("刷写包"), this);
+    packageCard->setSubtitle(QStringLiteral("支持 .ofp / .ops / .ozip / .zip / .bin"));
+    auto* packageBody = packageCard->bodyLayout();
 
-        auto* header = new QLabel(title, card);
-        header->setObjectName(QStringLiteral("groupHeader"));
-        cardLayout->addWidget(header);
-
-        auto* body = new QVBoxLayout;
-        body->setSpacing(8);
-        cardLayout->addLayout(body);
-        layout->addWidget(card);
-        return body;
-    };
-
-    // ── 卡 1：刷写包（本地 + 云端）──────────────────────────────────────
-    QVBoxLayout* packageCard = addCard(QStringLiteral("刷写包"));
-    auto* localRow = new QHBoxLayout;
-    localRow->setSpacing(8);
-    m_localFileEdit = new QLineEdit(this);
-    m_localFileEdit->setPlaceholderText(QStringLiteral("刷写包路径（.ofp / .ops / .ozip / .zip / .bin）"));
-    m_browseButton = new QPushButton(QStringLiteral("浏览…"), this);
-    m_browseButton->setCursor(Qt::PointingHandCursor);
+    m_localFileEdit = new QLineEdit(packageCard);
+    m_localFileEdit->setPlaceholderText(QStringLiteral("刷写包路径"));
+    auto* fileHost = new QWidget(packageCard);
+    auto* fileRow = new QHBoxLayout(fileHost);
+    fileRow->setContentsMargins(0, 0, 0, 0);
+    fileRow->setSpacing(8);
+    fileRow->addWidget(m_localFileEdit, 1);
+    m_browseButton = new QPushButton(QStringLiteral("浏览…"), fileHost);
+    setButtonRole(m_browseButton, ButtonRole::Secondary);
+    fileRow->addWidget(m_browseButton);
+    packageBody->addWidget(new FieldRow(QStringLiteral("刷写包"), fileHost, packageCard));
     connect(m_browseButton, &QPushButton::clicked, this, [this] { browseLocal(); });
-    localRow->addWidget(m_localFileEdit, 1);
-    localRow->addWidget(m_browseButton);
-    packageCard->addLayout(localRow);
+    layout->addWidget(packageCard);
 
-    // 停更离线版（2.0.6）：「云端刷写包下载」整行已移除（服务器关停）。
-    // 刷写包一律通过上方「本地刷写包」选择本地文件。
+    // ── 卡 2：刷写操作 ──────────────────────────────────────────────────
+    auto* actionCard = new Card(QStringLiteral("刷写操作"), this);
+    actionCard->setSubtitle(QStringLiteral("一键刷写会按扩展名自动选 adb / fastboot 链路"));
+    auto* actionBody = actionCard->bodyLayout();
 
-    // ── 卡 2：刷写操作（动作按钮 + 进度）────────────────────────────────
-    QVBoxLayout* actionCard = addCard(QStringLiteral("刷写操作"));
     auto* actionRow = new QHBoxLayout;
     actionRow->setSpacing(8);
 
-    m_startButton = new QPushButton(QStringLiteral("一键刷写"), this);
-    m_startButton->setObjectName(QStringLiteral("primaryButton"));
-    m_stopButton = new QPushButton(QStringLiteral("停止"), this);
-    m_fastbootDButton = new QPushButton(QStringLiteral("重启FastbootD"), this);
-    m_formatDataButton = new QPushButton(QStringLiteral("格式化数据"), this);
-    m_extractButton = new QPushButton(QStringLiteral("提取Payload"), this);
-    // 2026-10-20 合规下线：「擦除 FRP」按钮已移除。
-    // FRP 是厂商防盗机制，工具不应提供针对它的专项操作 —— 服务端也把 oneplus.frp
-    // 从功能目录里删了（旧版本调 /api/app/check 会拿到「未知功能项」而被拒绝）。
-    for (QPushButton* b : { m_startButton, m_stopButton, m_fastbootDButton,
+    m_stopButton = new QPushButton(QStringLiteral("停止"), actionCard);
+    setButtonRole(m_stopButton, ButtonRole::Danger);
+    m_fastbootDButton = new QPushButton(QStringLiteral("重启FastbootD"), actionCard);
+    setButtonRole(m_fastbootDButton, ButtonRole::Secondary);
+    m_formatDataButton = new QPushButton(QStringLiteral("格式化数据"), actionCard);
+    // 会清空用户数据 → 危险动作红描边（不抢主操作的强调位）。
+    setButtonRole(m_formatDataButton, ButtonRole::Danger);
+    m_extractButton = new QPushButton(QStringLiteral("提取Payload"), actionCard);
+    setButtonRole(m_extractButton, ButtonRole::Secondary);
+    // 主操作「一键刷写」不在这里 —— 第二轮版式把它提到页面头右侧
+    //（contributeHeaderActions），并每次重新挂进 m_busyButtons。
+    for (QPushButton* b : { m_stopButton, m_fastbootDButton,
                             m_formatDataButton, m_extractButton }) {
-        b->setCursor(Qt::PointingHandCursor);
         m_busyButtons.append(b);
         actionRow->addWidget(b);
     }
     actionRow->addStretch();
-    actionCard->addLayout(actionRow);
+    actionBody->addLayout(actionRow);
 
-    connect(m_startButton, &QPushButton::clicked, this, [this] { startFlash(); });
     connect(m_stopButton, &QPushButton::clicked, this, [this] { stopFlash(); });
     connect(m_fastbootDButton, &QPushButton::clicked, this, [this] { rebootFastbootD(); });
     connect(m_formatDataButton, &QPushButton::clicked, this, [this] { formatData(); });
     connect(m_extractButton, &QPushButton::clicked, this, [this] { extractPayload(); });
 
-    m_progress = new ToolProgressBar(this);
-    m_progressLabel = new QLabel(this);
-    m_progressLabel->setObjectName(QStringLiteral("deviceHintLabel"));
-    actionCard->addWidget(m_progress);
-    actionCard->addWidget(m_progressLabel);
+    m_progress = new ToolProgressBar(actionCard);
+    actionBody->addWidget(m_progress);
+    m_progressLabel = new QLabel(QStringLiteral("就绪"), actionCard);
+    m_progressLabel->setObjectName(QStringLiteral("statusValue"));
+    // 状态里常带百分比 / 耗时，等宽字体让数字不左右跳。
+    {
+        QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        mono.setPointSizeF(m_progressLabel->font().pointSizeF());
+        m_progressLabel->setFont(mono);
+    }
+    actionBody->addWidget(m_progressLabel);
+    layout->addWidget(actionCard);
 
-    // ── 日志 ────────────────────────────────────────────────────────────
-    auto* log = new LogView(this);
+    // ── 卡 3：日志（吃剩余高度）────────────────────────────────────────
+    auto* logCard = new Card(QStringLiteral("运行日志"), this);
+    auto* log = new LogView(logCard);
+    log->setMinimumHeight(120);
+    logCard->bodyLayout()->addWidget(log, 1);
     registerLogView(log);
-    layout->addWidget(log, 1);
+    // 第二轮版式：日志吃剩余高度，收起后把空间还给上面的进度卡。
+    logCard->setCollapsible();
+    layout->addWidget(logCard, 1);
+}
+
+void OnePlusFlashPage::contributeHeaderActions(QHBoxLayout* actions)
+{
+    if (!actions) return;
+    // 主操作提到页面头右侧（2026-11 第二轮版式）。外壳切页会 deleteLater
+    // 旧按钮 → 每次新建；状态当场恢复：忙碌态取 m_busy，新按钮重新挂进
+    // m_busyButtons（旧的已置空并顺手清掉，向量不随切页次数变长）。
+    auto* btn = new QPushButton(QStringLiteral("一键刷写"), this);
+    m_startButton = QPointer<QPushButton>(btn);
+    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
+    btn->setToolTip(QStringLiteral("按包类型自动分流 adb edl / fastboot 链路"));
+    btn->setEnabled(m_busy.loadAcquire() == 0);
+    connect(btn, &QPushButton::clicked, this, [this] { startFlash(); });
+    actions->addWidget(btn);
 }
 
 void OnePlusFlashPage::setBusy(bool busy)
@@ -150,6 +171,7 @@ void OnePlusFlashPage::setBusy(bool busy)
     for (QPushButton* b : m_busyButtons) {
         if (b) b->setEnabled(!busy);
     }
+    if (m_startButton) m_startButton->setEnabled(!busy);
 }
 
 void OnePlusFlashPage::browseLocal()

@@ -179,7 +179,7 @@ void LoaderPickerDialog::buildUi()
     auto* spacer = new QWidget(this);
     auto* cancel = new QPushButton(QStringLiteral("取消"), this);
     m_confirmButton = new QPushButton(QStringLiteral("加载"), this);
-    m_confirmButton->setObjectName(QStringLiteral("primaryButton"));
+    m_confirmButton->setObjectName(QStringLiteral("btnPrimary"));
     m_confirmButton->setDefault(true);
     buttonRow->addWidget(m_browseAnyButton);
     buttonRow->addWidget(spacer, 1);

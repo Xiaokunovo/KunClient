@@ -10,6 +10,7 @@
 #include <QApplication>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPointer>
@@ -96,7 +97,6 @@ LogUploadDialog::~LogUploadDialog() = default;
 void LogUploadDialog::showEvent(QShowEvent* event)
 {
     AnimatedDialog::showEvent(event);   // 基类已复位 m_inPlayed / m_closing / windowOpacity
-
     // 🔴 弹窗是**复用**的（设置页持有一个成员，反复 exec）。
     //    上一次可能是「上传成功」或「上传失败」关掉的，这里必须把本轮状态清干净，
     //    否则第二次打开会带着上次的结果提示，用户以为刚点就出结果了。
@@ -105,15 +105,40 @@ void LogUploadDialog::showEvent(QShowEvent* event)
     setBusy(false);
     updateCounter();
 
+    // 上一次成功时按钮变成了「完成」、取消键被 hide() 掉了（见 finishUpload）。
+    // setBusy(false) 只会复位文字（因为它看 m_uploaded），**不会 show() 回来** ——
+    // 不加这句，第二次打开就只剩一个按钮，用户没有「取消」可点。
+    if (m_cancelButton) m_cancelButton->setVisible(true);
+
     // 清单只在**第一次**打开时采集：同一次会话里日志不会变多少，
     // 每次 show 都重扫一遍磁盘纯属浪费（而且会让开窗慢一拍）。
     if (!m_planLoaded && !m_loading) loadPlanAsync();
 }
 
+void LogUploadDialog::keyPressEvent(QKeyEvent* event)
+{
+    // Esc 统一走 reject()（见下面重载）：上传中 reject() 会被挡住，不关窗；
+    // 非上传中等价于点了取消（同一条 reject 路径）。
+    // 这里显式拦截是为了把两条路径的语义集中到 reject() 一处，
+    // 避免与基类 QDialog 的内建 Esc→reject() 两处口径漂移。
+    if (event && event->key() == Qt::Key_Escape) {
+        reject();
+        return;
+    }
+    AnimatedDialog::keyPressEvent(event);
+}
+
+void LogUploadDialog::reject()
+{
+    // 🔴 兜底守卫：关闭按钮的 lambda 只看自己那一条路径，Esc / 系统关闭 / 外部
+    //    调 reject() 都会走到这里。上传中一律忽略 —— 请求已经发出去了。
+    if (m_busy) return;
+    AnimatedDialog::reject();
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 //  界面
 // ─────────────────────────────────────────────────────────────────────────────
-
 void LogUploadDialog::buildUi()
 {
     auto* root = new QVBoxLayout(this);
@@ -256,7 +281,17 @@ void LogUploadDialog::buildUi()
     m_uploadButton->setObjectName(QStringLiteral("msgButton"));
     m_uploadButton->setProperty("variant", QStringLiteral("primary"));
     m_uploadButton->setCursor(Qt::PointingHandCursor);
-    connect(m_uploadButton, &QPushButton::clicked, this, [this] { submit(); });
+    // 🔴 一个按钮两段语义（上传 / 完成）必须在这里分流。
+    //    只改按钮文字、不在点击处判断，就是「传成功后按钮写着『完成』，点下去又传一份」——
+    //    而服务端同账号 1 小时只收 5 份，重复点会直接撞 429，用户还以为是工具坏了。
+    //    （AppealDialog / FeedbackDialog 同款分流，这里原先漏了。）
+    connect(m_uploadButton, &QPushButton::clicked, this, [this] {
+        if (m_uploaded) {
+            accept();
+            return;
+        }
+        submit();
+    });
     buttonLayout->addWidget(m_uploadButton);
 
     cardLayout->addWidget(buttonRow);
@@ -413,15 +448,14 @@ void LogUploadDialog::startUpload()
 
     const QString note = m_noteEdit->toPlainText().trimmed();
 
-    // QPointer 守卫：回调回来时窗口可能已经关了（虽然上传中禁用了关闭按钮，
-    // 但 Esc / 外部销毁仍可能发生）。
+    // 🔴 QPointer 守卫：回调回来时窗口可能已经关了（虽然上传中禁用了关闭按钮，
+    //    但 Esc / 外部销毁仍可能发生）。
     QPointer<LogUploadDialog> guard(this);
     m_service->upload(m_plan, note, [guard](const kc::diag::LogUploadResult& result) {
         if (guard.isNull()) return;
         guard->finishUpload(result);
     });
 }
-
 void LogUploadDialog::finishUpload(const kc::diag::LogUploadResult& result)
 {
     setBusy(false);

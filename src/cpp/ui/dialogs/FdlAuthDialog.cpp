@@ -103,7 +103,7 @@ void FdlAuthDialog::buildUi()
     auto* cancelButton = new QPushButton(QStringLiteral("取消"), this);
     cancelButton->setCursor(Qt::PointingHandCursor);
     m_okButton = new QPushButton(QStringLiteral("写入"), this);
-    m_okButton->setObjectName(QStringLiteral("primaryButton"));
+    m_okButton->setObjectName(QStringLiteral("btnPrimary"));
     m_okButton->setCursor(Qt::PointingHandCursor);
     m_okButton->setEnabled(false);
     buttonRow->addWidget(cancelButton);

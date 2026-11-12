@@ -40,7 +40,15 @@ QByteArray tryParseBytes(const QString& text)
     }
 
     // 再试 Base64。
-    const QByteArray b64 = QByteArray::fromBase64(trimmed.toLatin1());
+    //
+    // 🔴 必须用 AbortOnBase64DecodingErrors（严格模式）。默认的 fromBase64 是
+    //    **宽松**的：它忽略非法字符、能解多少算多少，于是几乎任何字符串都能解出
+    //    非空字节 —— 例如一句普通英文 "please check this signature" 会解出 18 字节。
+    //    后果是 Base64 这条分支永不失败，调用方拿到一堆垃圾签名数据继续往下跑，
+    //    真正的问题（数据被截断 / 格式不对）被掩盖成「签名校验失败」。
+    //    严格模式下非法输入直接返回空，让下面的 return {} 如实报告「解析不了」。
+    const QByteArray b64 =
+        QByteArray::fromBase64(trimmed.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
     if (!b64.isEmpty() && b64.size() >= 8) return b64;
     return {};
 }

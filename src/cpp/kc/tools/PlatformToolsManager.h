@@ -5,22 +5,32 @@
 //  移植自 KunFlashTool.Core.PlatformTools.PlatformToolsManager.cs（587 行）。
 //
 //  职责：
-//    · 确保 adb.exe / fastboot.exe 存在（云端下载 → 解压 / 程序目录随包兜底）
+//    · 确保 adb.exe / fastboot.exe 及两个 AdbWin*.dll 存在
+//      （程序目录随包优先 → 云端下载兜底）
 //    · 执行 adb / fastboot 命令并捕获 stdout/stderr
 //    · 流式执行 .bat 脚本（小米线刷：把工具目录前置进 PATH）
 //    · 用系统自带 tar.exe 解压 .tgz / .tar.gz 线刷包
 //    · 关闭随本工具启动的 adb 服务进程
 //
-//  ── 2026-11-01 恢复云端下载 ────────────────────────────────────────────────
-//  2.0.6「停更离线版」曾把这里砍成「只从程序目录拷贝」（当时服务器要关停）。
-//  现在服务器回来了（云端更新 / 驱动 / 工具包都在线），而**单文件版 exe 旁边并不带
-//  adb / fastboot** —— 只拷程序目录等于新机器永远拿不到工具。所以恢复下载链路：
+//  ── 2026-11-08 随包优先（本次调整）────────────────────────────────────────
+//  安装包 / 分发包从本版起随包携带 platform-tools（打包时放到 exe 旁的
+//  platform-tools / y700root/platform-tools / tools / resources 等目录）。
+//  本地复制是纯文件操作：毫秒级、离线可用；云端下载要几十 MB 且依赖网络。
+//  所以 ensureToolsExist 的顺序改为：
+//    ① 程序目录随包（copyFromAppDir，本地复制）
+//    ② 云端下载（downloadFromCloud，仅作兜底）
+//  且四个文件（adb.exe / fastboot.exe / AdbWinApi.dll / AdbWinUsbApi.dll）
+//  **全部**就位才算成功 —— 只查 adb/fastboot 会让 DLL 缺失在半套状态下被当成就绪。
 //
-//  端点顺序（逐级回落，全部实测在线）：
+//  ── 2026-11-01 恢复云端下载（历史背景，现为兜底）──────────────────────────
+//  2.0.6「停更离线版」曾把这里砍成「只从程序目录拷贝」（当时服务器要关停）。
+//  现在服务器回来了（云端更新 / 驱动 / 工具包都在线）——单文件便携版 exe 旁边
+//  不带 adb / fastboot 时，云端仍是拿不到随包工具时的最后一条路。
+//
+//  云端兜底端点顺序（逐级回落，全部实测在线）：
 //    ① {ServerUrl}/api/v2/tools/<name>        （逐文件二进制，下载量最小；优先）
 //    ② {ServerUrl}/assets/tools.zip           （整包，CDN 边缘缓存）
 //    ③ {ServerUrl}/api/v2/packages/tools/file （整包二进制 API）
-//  都失败 → 回落「从程序目录拷贝」（随包 / 绿色版用户），再失败才报错。
 //
 //  工具目录 = %LOCALAPPDATA%\KunClientState\cache\platform-tools（跨会话保留），
 //  用 AppStatePaths::ResolveCache("platform-tools","tools","adb.exe") 迁移老位置。
@@ -74,9 +84,12 @@ public:
     // adb.exe 与 fastboot.exe 是否都已就位。
     bool checkToolsExist();
 
-    // 确保平台工具存在，必要时**从云端下载**并解压。已存在 → 立即返回 true。
-    // 下载失败时回落到「从程序目录拷贝」（随包 / 绿色版）；两者都不行才返回 false。
-    // 🔴 阻塞方法（内含局部 QEventLoop）：只允许在 worker 线程调用。
+    // 确保平台工具存在。已就绪 → 立即返回 true。
+    // 顺序（2026-11-08 反转）：① 程序目录随包（copyFromAppDir，本地复制、离线可用）
+    //                        → ② 云端下载（downloadFromCloud，兜底）。
+    // 四个文件（adb.exe / fastboot.exe / AdbWinApi.dll / AdbWinUsbApi.dll）
+    // **全部**到位才算成功；只差一个 DLL 也会继续尝试下一级来源。
+    // 🔴 阻塞方法（云端兜底内含局部 QEventLoop）：只允许在 worker 线程调用。
     bool ensureToolsExist(const ProgressFn& onProgress = nullptr);
 
     // 云端服务根地址（如 https://kunawa.cn，不带尾斜杠）。为空时取
@@ -178,7 +191,12 @@ private:
     // 从云端下载并解出 needed 里的文件。成功返回 true（已落到工具目录）。
     // 内部按「逐文件 → tools.zip → packages/tools/file」逐级回落。
     bool downloadFromCloud(const QStringList& needed, const ProgressFn& onProgress);
-    // 从程序目录拷贝（随包 / 绿色版兜底）。
+    // 从程序目录（随包 / 绿色版）把 needed 里**缺失**的文件逐项复制到工具目录。
+    // 候选来源目录（按顺序找）：exe 目录本身、exe/platform-tools、
+    // exe/y700root/platform-tools、exe/tools、exe/resources/platform-tools
+    // （另兼容 exe/resources/y700root/platform-tools 这种老布局）。
+    // 🔴 返回 true 仅当 needed 的每个文件最终都在工具目录里 ——
+    //    「复制了几个」不算成功（DLL 缺失会让 spawn 时弹 0xC0000135）。
     bool copyFromAppDir(const QStringList& needed, const ProgressFn& onProgress);
     // 阻塞式单文件下载（内部局部 QEventLoop）。成功返回 true 且文件非空。
     bool httpDownloadToFile(const QString& url, const QString& localPath,

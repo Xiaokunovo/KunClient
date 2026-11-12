@@ -163,6 +163,22 @@ AppSettings AppSettings::load()
                     const QJsonValue v = r.get({"engineCompatMode", "EngineCompatMode"});
                     if (v.isBool()) s.engineCompatMode = v.toBool();
                 }
+                num({"edlEraseSentinelWaitMs", "EdlEraseSentinelWaitMs"}, s.edlEraseSentinelWaitMs);
+                if (s.edlEraseSentinelWaitMs <= 0) s.edlEraseSentinelWaitMs = 350;
+                if (s.edlEraseSentinelWaitMs < 80) s.edlEraseSentinelWaitMs = 80;
+                if (s.edlEraseSentinelWaitMs > 500) s.edlEraseSentinelWaitMs = 500;
+                {
+                    const QJsonValue v = r.get({"edlPostFlashVerify", "EdlPostFlashVerify"});
+                    if (v.isString()) {
+                        const QString m = v.toString().trimmed().toLower();
+                        if (m == QLatin1String("off") || m == QLatin1String("sample") || m == QLatin1String("full"))
+                            s.edlPostFlashVerify = m;
+                    }
+                }
+                {
+                    const QJsonValue v = r.get({"edlLastConnectMode", "EdlLastConnectMode"});
+                    if (v.isString()) s.edlLastConnectMode = v.toString();
+                }
                 // iOS 玩法六项（2026-10-29）：缺字段一律保留头文件里的默认值，
                 // 所以老 settings.json 读进来不会崩，只是这几项是新的默认。
                 {
@@ -250,6 +266,9 @@ void AppSettings::save() const
     o["engineMtkBaud"] = engineMtkBaud;
     o["engineThreads"] = engineThreads;
     o["engineCompatMode"] = engineCompatMode;
+    o["edlEraseSentinelWaitMs"] = edlEraseSentinelWaitMs;
+    o["edlPostFlashVerify"] = edlPostFlashVerify;
+    o["edlLastConnectMode"] = edlLastConnectMode;
     // iOS 玩法六项（2026-10-29）
     o["assistiveTouch"] = assistiveTouch;
     o["standbyIdleSeconds"] = standbyIdleSeconds;

@@ -19,6 +19,12 @@
 //   · 服务端不支持 Range（返回 200 而不是 206）→ 自动退回单连接，功能不受影响；
 //   · 小文件（< 阈值）不分段 —— 建连开销比省下的时间还多。
 //
+//  ── 2026-11-09 提速：4 段 → 8 段（服务端 clamp 上限同为 8）────────────────
+//  实测同一时刻 kunawa.cn 上的 56 MB 安装包：
+//    · 单连接 352 KB/s；4 段 ~1.6 MB/s；8 段 ~3.2 MB/s。
+//  8 段已接近「单 IP 在 Cloudflare 边缘拿到的总带宽」，再堆连接收益迅速递减，
+//  反而更容易触发源站/网关的连接数限制。所以默认与上限都定在 8。
+//
 //  ⚠️ 阻塞式（内部局部 QEventLoop），只允许在 worker 线程调用。
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -49,13 +55,13 @@ public:
 
     /// 下载 url 到 localPath。
     ///
-    /// @param parallel   分段数（建议 4；<= 1 表示不分段）
+    /// @param parallel   分段数（默认 8；<= 1 表示不分段）
     /// @param minChunk   小于这个大小的文件不分段（默认 1 MiB）
     /// @param userAgent  自定义 UA（服务端按 UA 区分客户端时用；可为空）
     ///
     /// 🔴 阻塞调用，只在 worker 线程用。
     static Result download(const QString& url, const QString& localPath,
-                           int parallel = 4,
+                           int parallel = 8,
                            qint64 minChunkBytes = 1024 * 1024,
                            const QByteArray& userAgent = QByteArray(),
                            const ProgressFn& progress = nullptr,

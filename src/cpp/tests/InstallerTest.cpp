@@ -149,6 +149,18 @@ bool readFileWide(const std::wstring& path, std::string* out)
     return true;
 }
 
+/// 逐级创建目录（CreateDirectoryW 只建**一级**，`sub/deeper` 必须先建 `sub`）。
+/// 测试夹具自己建深层目录时会踩这个坑，所以单独写一个。
+void createDirectories(const std::wstring& path)
+{
+    std::wstring::size_type position = 0;
+    while ((position = path.find(L'\\', position)) != std::wstring::npos) {
+        if (position > 0) CreateDirectoryW(path.substr(0, position).c_str(), nullptr);
+        ++position;
+    }
+    CreateDirectoryW(path.c_str(), nullptr);
+}
+
 /// 统计目录树里的文件数（含子目录）。
 int countFilesRecursive(const std::wstring& path)
 {
@@ -274,9 +286,13 @@ void testZipSlipRejectsWholeContainer()
 
     // 先用 buildContainer 造一个**合法**容器，再直接把 TOC 里的某条路径改坏 ——
     // 这样绕过了 buildContainer 的校验，模拟「恶意构造的容器」。
+    //
+    // ⚠️ 改路径必须在**等长**的前提下原地覆盖（容器是紧凑布局，改长度要重排
+    //    整张 TOC）。所以替身路径按长度挑：
+    //      `victim2.txt` (11) → `..\evil.txt` (11)
     std::vector<kc::installer::RawEntry> entries = {
         { "safe-1.txt", "one" },
-        { "safe-2.txt", "two" },
+        { "victim2.txt", "two" },
     };
     std::string container;
     std::string error;
@@ -284,9 +300,7 @@ void testZipSlipRejectsWholeContainer()
           "buildContainer succeeds for the zip-slip fixture");
     if (container.empty()) return;
 
-    // 把第二条路径改成 `..\evil.txt`（长度不同 → 需要重排，所以改成等长的
-    // `..\evil.txt` 与 `safe-2.txt` 都是 10 字节，正好可以直接覆盖）。
-    const std::string needle = "safe-2.txt";
+    const std::string needle = "victim2.txt";
     const std::string replacement = "..\\evil.txt";
     check(needle.size() == replacement.size(), "fixture paths have equal length");
     const std::size_t position = container.find(needle);
@@ -312,11 +326,11 @@ void testZipSlipRejectsWholeContainer()
 
 void testAbsolutePathRejectedInContainer()
 {
-    // 盘符路径：把 TOC 路径改成 `C:/e.txt`（7 字节，与 `safe-2.txt` 不同长，
-    // 所以换一个 7 字节的合法路径做替身）。
+    // 盘符路径：把 TOC 路径原地改成长度相同的 `C:/evil.b`（9 字节）。
+    //  等长是硬要求 —— 容器是紧凑布局，改长度要重排整张 TOC（见 zip-slip 测试）。
     std::vector<kc::installer::RawEntry> entries = {
         { "ok-1.txt", "one" },
-        { "ok-2.bin", "two" },
+        { "abs-2.bin", "two" }, // 9 字节
     };
     std::string container;
     std::string error;
@@ -324,12 +338,12 @@ void testAbsolutePathRejectedInContainer()
         check(false, "buildContainer succeeds for the absolute-path fixture");
         return;
     }
-    const std::string needle = "ok-2.bin";
-    const std::string replacement = "C:/e.bin"; // 等长
+    const std::string needle = "abs-2.bin";
+    const std::string replacement = "C:/evil.b";
     check(needle.size() == replacement.size(), "absolute-path fixture has equal length");
     const std::size_t position = container.find(needle);
     if (position == std::string::npos) {
-        check(false, "fixture path found");
+        check(false, "absolute-path fixture path found");
         return;
     }
     container.replace(position, needle.size(), replacement);
@@ -675,24 +689,27 @@ void testBuildFromDirectory()
     }
 
     // 造一棵小树：两个文件 + 一个空文件 + 一个空目录。
+    //  ⚠️ 相对路径用**反斜杠**：这个夹具是靠 Win32 API 直接建文件，不是容器路径，
+    //     Win32 的 CreateFileW 只认 `\`。
     struct Fixture {
         const wchar_t* relative;
         const char* content;
     };
     const Fixture fixtures[] = {
         { L"main.exe", "MZ fake executable" },
-        { L"sub/data.bin", "binary payload" },
-        { L"sub/deeper/note.txt", "deep note" },
+        { L"sub\\data.bin", "binary payload" },
+        { L"sub\\deeper\\note.txt", "deep note" },
         { L"empty.txt", "" },
     };
     for (const Fixture& item : fixtures) {
         const std::wstring path = source.wideChild(item.relative);
-        // 建父目录。
-        std::wstring parent = path.substr(0, path.find_last_of(L'\\'));
-        CreateDirectoryW(parent.c_str(), nullptr);
+        // 建父目录 —— 必须逐级（CreateDirectoryW 不建中间层）。
+        createDirectories(path.substr(0, path.find_last_of(L'\\')));
         HANDLE handle = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                                     FILE_ATTRIBUTE_NORMAL, nullptr);
         if (handle == INVALID_HANDLE_VALUE) {
+            std::fprintf(stderr, "  (failed to create fixture %ls, GetLastError=%lu)\n",
+                         item.relative, static_cast<unsigned long>(GetLastError()));
             check(false, "fixture file created");
             continue;
         }
@@ -704,7 +721,7 @@ void testBuildFromDirectory()
         CloseHandle(handle);
     }
     // 空目录不该进容器（容器里没有目录条目）。
-    CreateDirectoryW(source.wideChild(L"empty-dir").c_str(), nullptr);
+    createDirectories(source.wideChild(L"empty-dir"));
 
     std::string container;
     std::string error;
@@ -860,11 +877,32 @@ void testCommandLine()
               "/D= keeps spaces in the path");
     }
     // /D= 之后的参数全部并入路径（这是 NSIS 的约定，不是 bug）。
+    //  ⚠️ 但如果被吞进去的东西**看起来像一个已知开关**，解析器会报错而不是
+    //     默默接受 —— 见下面 `/D=C:\a /S` 的用例。这是刻意的：那种命令行几乎
+    //     总是「开关写错位置」，接受它会在卸载时造出一个怪目录。
+    {
+        const auto options = parse({ "/D=C:\\a", "extra" });
+        check(options.installDir == "C:\\a extra",
+              "/D= swallows following non-flag arguments into the path");
+        check(options.error.empty(), "swallowing a plain path fragment is not an error");
+    }
+    // 「/D=<路径> /S」必须报错（/S 会变成目录名的一部分）。
     {
         const auto options = parse({ "/D=C:\\a", "/S" });
-        check(options.installDir == "C:\\a /S",
-              "/D= swallows every following argument (documented NSIS behaviour)");
-        check(!options.silent, "the swallowed /S is NOT treated as a flag");
+        check(!options.error.empty(),
+              "/D= followed by a known flag is rejected instead of swallowing it");
+        check(options.error.find("/S") != std::string::npos,
+              "the error names the swallowed flag");
+    }
+    // 其它已知开关被吞也报错。
+    {
+        const auto options = parse({ "/D=C:\\a", "/UNINSTALL" });
+        check(!options.error.empty(), "/D= followed by /UNINSTALL is rejected");
+    }
+    // 但正常含空格的路径不受影响（不能被误判成「吞了开关」）。
+    {
+        const auto options = parse({ "/D=C:\\Program Files\\KunClient" });
+        check(options.error.empty(), "a path with spaces is not mistaken for swallowed flags");
     }
     // 带引号的路径去掉引号。
     {

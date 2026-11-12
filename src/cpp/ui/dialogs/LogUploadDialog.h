@@ -40,6 +40,7 @@ class QPlainTextEdit;
 class QProgressBar;
 class QPushButton;
 class QShowEvent;
+class QKeyEvent;
 
 namespace kc::net {
 class ApiClient;
@@ -62,6 +63,13 @@ public:
 
 protected:
     void showEvent(QShowEvent* event) override;
+
+    /// 上传中挡住 Esc / 关闭按钮。关窗按钮的 lambda 只能拦自己那一条路径，
+    /// **拦不住 QDialog 内建的 Esc→reject()**（基类 keyPressEvent 直接调 reject）。
+    /// 不挡的话，用户一按 Esc 窗口就没了，而请求还在路上、回调回来时对话框
+    /// 正在销毁 —— 正是 QPointer 想防的那种时序。
+    void keyPressEvent(QKeyEvent* event) override;
+    void reject() override;
 
 private:
     void buildUi();

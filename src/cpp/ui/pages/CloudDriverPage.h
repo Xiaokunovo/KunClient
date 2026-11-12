@@ -36,12 +36,15 @@
 #include "ui/pages/BasePage.h"
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QString>
 #include <QVector>
 
+class QGridLayout;
 class QLabel;
 class QProgressBar;
 class QPushButton;
+class QScrollArea;
 class QTableWidget;
 
 namespace kc::net {
@@ -51,6 +54,8 @@ class ApiClient;
 namespace kc::ui {
 
 class NotificationBar;
+class EmptyState;
+class StatusPill;
 
 class CloudDriverPage : public BasePage {
     Q_OBJECT
@@ -100,8 +105,13 @@ private:
     static QString defaultDownloadDir();
 
     NotificationBar* m_notify = nullptr;
-    QTableWidget* m_table = nullptr;
-    QLabel* m_empty = nullptr;        ///< 空态 / 加载中 / 失败提示（本页私有，不依赖基类）
+    // 驱动卡网格（2026-11 重排：表格 → 卡片网格 + 状态徽标）
+    QScrollArea* m_listScroll = nullptr;
+    QWidget* m_gridHost = nullptr;
+    QGridLayout* m_gridLayout = nullptr;
+    QVector<QPushButton*> m_rowButtons;
+    QHash<QString, StatusPill*> m_itemPills;
+    EmptyState* m_empty = nullptr;    ///< 空态 / 加载中 / 失败提示（本页私有，不依赖基类）
     QLabel* m_dirLabel = nullptr;
     QLabel* m_progressText = nullptr;
     QProgressBar* m_progress = nullptr;

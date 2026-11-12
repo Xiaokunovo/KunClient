@@ -190,6 +190,6 @@ patch 号不是它的本来位置。保留 2.3.6 的决定不变，但**按本�
 - 删除 `2.4.0` 两份（实为 2.3.1 草稿，未发布、与 2.3.1 冲突）；
 - 补写 `docs/releases/2.3.5.md`（2.3.5 只有 update.txt，没有发版说明）；
 - 修复 `set-version.js` 官网路径、增加降级保护；新增 `tools/release-check.js`；
-- 修正 `app.rc` 2.3.3 → 2.3.5、官网 `FALLBACK_VERSION` 2.0.4 → 2.3.5；
+- 修正 `app.rc` 2.3.3 → 2.3.5、官网 `FALLBACK_VERSION` 2.0.4 → 2.3.3（对齐当前线上版本；兜底永远等于线上已发布版本，不等于开发中的版本）；
 - `release-client.js` 默认线上地址 kunawa.cn（原 xyz 已失效）；
 - 新增 `docs/releases/README.md` 索引。

@@ -351,6 +351,22 @@ void LogUploadService::postNow(const LogUploadPlan& plan, const QString& note,
     auto doPost = [guard, plan, note, done, retried]() mutable {
         if (guard.isNull()) return;
 
+        // 🔴 每次真正发请求前**重取** token，而不是沿用 upload() 那一刻的快照。
+        //    上传途中用户可能被强制下线 / 重新登录（重试路径尤其如此：401 之后
+        //    对话框正是引导用户去重新登录）。沿用旧串会把「刚登录成功却仍报未登录」
+        //    这种诡异现象带给用户，而真正原因只是我们手里握着的是过期的那一份。
+        //    空串 = 登录态已被清掉，立刻按未登录收尾，不再白跑一趟网络。
+        const QString auth = kc::auth::AuthSession::instance().authorizationHeader();
+        if (auth.isEmpty()) {
+            guard->m_busy = false;
+            LogUploadResult r;
+            r.outcome = LogUploadOutcome::NotLoggedIn;
+            r.message = QStringLiteral("登录已过期，请重新登录后再上传");
+            if (done) done(r);
+            return;
+        }
+        guard->m_api->setAuthToken(auth);
+
         const QJsonObject payload = buildLogUploadPayload(
             plan.files, QString::fromLatin1(kc::kVersionString), note,
             [] {
@@ -434,27 +450,45 @@ void LogUploadService::postNow(const LogUploadPlan& plan, const QString& note,
             });
     };
 
-    if (m_api->signedIn()) {
+    // 🔴 首次尝试已握手就直接发；但**重试**时必须强制重新握手。
+    //
+    //    原因：ApiClient::signedIn() 只回答「内存里有没有 sid/secret」，它**看不出
+    //    这对已经过期**——服务端回 SIG_SESSION_EXPIRED 时，本地两个字段还好端端待着。
+    //    所以「重试」如果仍走 signedIn() 分支，就是把同一份过期会话原样再送一遍，
+    //    必然再吃一次同样的 401，而 retried 已经为 true、不会再重试 —— 这条重试
+    //    路径等于完全白写，用户看到的是「上传失败」而不是自愈。
+    //    重试走 handshake 分支，ApiClient 会用新 sid/secret 覆盖旧的。
+    //
+    // 🔴 重试时必须传 force=true（见下面的调用）。ApiClient::handshake() 默认会
+    //    复用「本地认为还新鲜」的会话直接返回成功、**根本不发网络请求**（那是防
+    //    握手限流 30 次/小时/IP 的短路）。而 SIG_SESSION_EXPIRED 这种错位恰恰是
+    //    「本地看着新鲜、服务端已经清掉」（服务端重启会清空 sigSessions，我们本地
+    //    记的到期时间却还在 24 小时之后）。不强制重握，就拿到同一个已死的会话，
+    //    再发一次同样的请求、再吃一次同样的 401 —— 重试路径等于白写。
+    if (m_api->signedIn() && !retried) {
         doPost();
         return;
     }
 
-    m_api->handshake([guard, doPost, done](bool ok, const QString& handshakeError) mutable {
-        if (guard.isNull()) return;
-        if (!ok) {
-            // 握手失败就别发 POST 了：服务端一定回 SIG_REQUIRED，
-            // 那个错误码会掩盖真正的「连不上服务器」。
-            guard->m_busy = false;
-            LogUploadResult r;
-            r.outcome = LogUploadOutcome::Network;
-            r.message = handshakeError.trimmed().isEmpty()
-                            ? QStringLiteral("无法连接服务器，请检查网络")
-                            : QStringLiteral("无法连接服务器：%1").arg(handshakeError.trimmed());
-            if (done) done(r);
-            return;
-        }
-        doPost();
-    });
+    m_api->handshake(
+        [guard, doPost, done](bool ok, const QString& handshakeError) mutable {
+            if (guard.isNull()) return;
+            if (!ok) {
+                // 握手失败就别发 POST 了：服务端一定回 SIG_REQUIRED，
+                // 那个错误码会掩盖真正的「连不上服务器」。
+                guard->m_busy = false;
+                LogUploadResult r;
+                r.outcome = LogUploadOutcome::Network;
+                r.message = handshakeError.trimmed().isEmpty()
+                                ? QStringLiteral("无法连接服务器，请检查网络")
+                                : QStringLiteral("无法连接服务器：%1")
+                                      .arg(handshakeError.trimmed());
+                if (done) done(r);
+                return;
+            }
+            doPost();
+        },
+        /*force=*/true);
 }
 
 } // namespace kc::diag

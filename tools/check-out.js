@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const OUT = 'e:/flashtool/website/out';
+const OUT = path.join(__dirname, '..', '_archive', 'website', 'out');
 const html = fs.readFileSync(path.join(OUT, 'index.html'), 'utf8');
 
 // 2026-10-03 官网重写后同步：下面两句标题被改写（去模板腔），护栏要跟着改，

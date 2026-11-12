@@ -48,9 +48,10 @@ public:
     // 侧栏显示形态："expanded"（默认：图标 + 文字）或 "collapsed"（仅图标）。
     QString sidebarMode = QStringLiteral("expanded");
 
-    // ── 灵动岛（2026-10-18 用户口径「可玩性和个性化太少」）──────────────────
-    //  这七项全部由外壳读出来喂给 DynamicIsland::setOptions()，改动即时生效。
-    //  默认值 = 改造前的外观，所以升级上来的老用户看到的还是原来那枚岛。
+    // ── 灵动岛（2026-10-18，2026-11-07 起仅为兼容读取容错）─────────────────
+    //  简化工具版重设计后动态岛整体移除，这七项**没有任何代码再读它们**；
+    //  仅为读入老配置/老主题包保留（见 AppSettings.cpp 的读取容错与 ThemePack）。
+    //  默认值不再代表任何「当前外观」。
 
     // 岛体配色：ink（纯黑，iOS 原味）/ accent（跟随主题强调色）/ glass（深色玻璃）。
     QString islandTheme = QStringLiteral("ink");
@@ -73,9 +74,11 @@ public:
     //  不碰语义色（成功绿 / 警告黄 / 危险红）—— 那三个换了会误导用户。
     QString accentColor;
 
-    // ── 液态玻璃（iOS 26 材质，2026-10-23）──────────────────────────────
-    //  这五项直接喂给 glass::Style（见 ui/widgets/LiquidGlass.h），由
-    //  ui/theme/GlassSettings 负责与 Style 互转。
+    // ── 液态玻璃（iOS 26 材质，2026-10-23 → 2026-11-07 起仅为兼容读取容错）──
+    //  简化工具版重设计后，玻璃材质机制整体移除（%GLASS_*% 占位符与
+    //  expandGlassAlpha 已删除）；这些字段只为读入老配置/老主题包保留
+    //  （GlassSettings.cpp 负责迁移），**产品里没有任何代码再读它们**。
+    //  出厂值不要再当「当前材质」宣传。
     //
     //  为什么要让用户调：不同壁纸下「好看」的玻璃参数差很多 —— 深色照片墙要
     //  高浓度低磨砂（否则糊成一片灰），浅色纯色墙要低浓度高折射（否则看不出
@@ -130,6 +133,16 @@ public:
     // （每片一次 XML 往返 + ACK，劣质线材/老固件下更不容易断流），
     // MTK 每个传输包之间插 3 ms 间隔（老 BROM 处理不过来会丢包）。
     bool engineCompatMode = false;
+
+    // ── EDL 引擎优化（2026-11 批次1）────────────────────────────────────
+    /// erase 哨兵回读等待基值 ms（可配置 80~500ms，默认 350ms）。
+    /// UFS UNMAP 是异步的：等得太短会把「尚未落地」误判成「假擦除」（擦除报错但
+    /// 设备其实已经擦了）。想更快可手动调小，代价是慢盘上偶发 NotLanded。
+    int edlEraseSentinelWaitMs = 350;
+    /// flashXml 写完后自动校验：off / sample / full。默认 sample（抽样）。
+    QString edlPostFlashVerify = QStringLiteral("sample");
+    /// 上次成功连接模式（firehose / sahara），用于一键化跳过探测等待。
+    QString edlLastConnectMode;
 
     // ── iOS 玩法六项（2026-10-29）────────────────────────────────────────
     //  用户口径「最近苹果新的系统加了好多好玩的，你加进工具里」。这六项全部

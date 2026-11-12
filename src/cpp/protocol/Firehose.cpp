@@ -1,6 +1,7 @@
 #include "protocol/Firehose.h"
 
 #include "core/DeviceIdentity.h"
+#include "kc/config/AppSettings.h"
 #include "storage/LunCapacity.h"
 #include "transport/SerialTransport.h"
 
@@ -16,6 +17,7 @@
 #include <QXmlStreamReader>
 #include <QtEndian>
 
+#include <algorithm>
 #include <cstring>
 #include <limits>
 #include <utility>
@@ -32,6 +34,27 @@ QString joinedMessages(const FirehoseResponse& response)
 {
     return response.messages.isEmpty() ? QStringLiteral("目标返回 NAK")
                                        : response.messages.join(QStringLiteral(" | "));
+}
+
+/// 单条命令允许累计的 Firehose 日志上限。
+///
+/// 单帧已有 2 MiB 上限，但一个「只吐日志不回 ACK」的设备可以连续发上千帧：
+/// 最坏 1024 × 2 MiB = 2 GiB —— 用户看到的是「EDL 通信卡死/内存爆掉」。这里给
+/// 累计量兜底，超限按协议错误中断，而不是继续往内存里堆。
+constexpr qsizetype kMaxAccumulatedXmlBytes = 8 * 1024 * 1024;
+constexpr qsizetype kMaxAccumulatedMessageChars = 4 * 1024 * 1024;
+
+qsizetype totalChars(const QStringList& messages)
+{
+    qsizetype total = 0;
+    for (const QString& message : messages) total += message.size();
+    return total;
+}
+
+QString accumulatedFrameLimitError()
+{
+    return QStringLiteral("Firehose 日志帧累计超限（>%1 MiB），已中止")
+        .arg(kMaxAccumulatedXmlBytes / (1024 * 1024));
 }
 
 /// 回读校验用：整段为 0 时才返回 true（空/已擦除的分区前后一致属于正常，不算假擦除）。
@@ -417,6 +440,8 @@ bool FirehoseClient::receiveResponse(FirehoseResponse* response, int timeoutMs, 
     *response = {};
     QElapsedTimer timer;
     timer.start();
+    qsizetype accumulatedXml = 0;
+    qsizetype accumulatedMessages = 0;
     // Modern OPPO programmers emit one <log> frame per supported function before
     // acknowledging the first VIP blob. SM8550 commonly exceeds 32 XML frames.
     for (int frameIndex = 0; frameIndex < 1024; ++frameIndex) {
@@ -432,6 +457,13 @@ bool FirehoseClient::receiveResponse(FirehoseResponse* response, int timeoutMs, 
         }
         FirehoseResponse current = parseResponse(frame);
         observeMessages(current.messages);
+        accumulatedXml += current.xml.size() * qsizetype(sizeof(QChar));
+        accumulatedMessages += totalChars(current.messages);
+        if (accumulatedXml > kMaxAccumulatedXmlBytes ||
+            accumulatedMessages > kMaxAccumulatedMessageChars) {
+            if (error) *error = accumulatedFrameLimitError();
+            return false;
+        }
         response->xml += current.xml;
         response->messages += current.messages;
         response->ack = response->ack || current.ack;
@@ -456,6 +488,8 @@ bool FirehoseClient::waitForVipPartitionRequest(quint64* requestedCapacity,
     if (requestedCapacity) *requestedCapacity = 0;
     QElapsedTimer timer;
     timer.start();
+    qsizetype accumulatedXml = 0;
+    qsizetype accumulatedMessages = 0;
     const QRegularExpression requestPattern(
         QStringLiteral("receiving\\s+the\\s+partition\\s+info\\s+of\\s+size\\s+(\\d+)"),
         QRegularExpression::CaseInsensitiveOption);
@@ -472,6 +506,13 @@ bool FirehoseClient::waitForVipPartitionRequest(quint64* requestedCapacity,
             return false;
         }
         FirehoseResponse current = parseResponse(frame);
+        accumulatedXml += current.xml.size() * qsizetype(sizeof(QChar));
+        accumulatedMessages += totalChars(current.messages);
+        if (accumulatedXml > kMaxAccumulatedXmlBytes ||
+            accumulatedMessages > kMaxAccumulatedMessageChars) {
+            if (error) *error = accumulatedFrameLimitError();
+            return false;
+        }
         observeMessages(current.messages);
         for (const QString& message : current.messages) {
             if (isBenignFirehoseNoise(message)) continue;
@@ -504,6 +545,8 @@ bool FirehoseClient::receiveVipPartitionResult(FirehoseResponse* response,
     *response = {};
     QElapsedTimer timer;
     timer.start();
+    qsizetype accumulatedXml = 0;
+    qsizetype accumulatedMessages = 0;
     const QRegularExpression acceptedPattern(
         QStringLiteral("partition_num\\s*=\\s*(\\d+).*partition_info_size\\s*=\\s*(\\d+)"),
         QRegularExpression::CaseInsensitiveOption);
@@ -520,6 +563,13 @@ bool FirehoseClient::receiveVipPartitionResult(FirehoseResponse* response,
             return false;
         }
         FirehoseResponse current = parseResponse(frame);
+        accumulatedXml += current.xml.size() * qsizetype(sizeof(QChar));
+        accumulatedMessages += totalChars(current.messages);
+        if (accumulatedXml > kMaxAccumulatedXmlBytes ||
+            accumulatedMessages > kMaxAccumulatedMessageChars) {
+            if (error) *error = accumulatedFrameLimitError();
+            return false;
+        }
         observeMessages(current.messages);
         response->xml += current.xml;
         response->messages += current.messages;
@@ -547,14 +597,23 @@ bool FirehoseClient::transact(const QString& xml, FirehoseResponse* response,
                               int timeoutMs, QString* error)
 {
     const QByteArray request = xml.toUtf8();
-    if (m_log) m_log(QStringLiteral("发送 Firehose 命令：%1").arg(xml.section(QLatin1Char('<'), 3, 3).section(QLatin1Char(' '), 0, 0)));
+    if (m_log) {
+        const QString tag = xml.section(QLatin1Char('<'), 3, 3).section(QLatin1Char(' '), 0, 0);
+        if (m_quietXmlLog) {
+            ++m_quietXmlCount;
+            if (m_quietXmlFirst.isEmpty()) {
+                m_quietXmlFirst = tag;
+                m_log(QStringLiteral("发送 Firehose 命令：%1（后续帧日志已降级）").arg(tag));
+            }
+        } else {
+            m_log(QStringLiteral("发送 Firehose 命令：%1").arg(tag));
+        }
+    }
     if (!m_transport.writeAll(request, timeoutMs, error)) {
-        m_transport.clear();   // 写失败时方向可能已乱，清残留再让上层重试/报错
+        m_transport.clear();
         return false;
     }
     if (!receiveResponse(response, timeoutMs, error)) {
-        // 超时后设备可能仍会把这条命令的 ACK 迟到地发上来；不清掉的话，
-        // 下一条命令（尤其是 <read>）会把旧 ACK 当成自己的响应。
         m_transport.clear();
         return false;
     }
@@ -1281,7 +1340,15 @@ FirehoseClient::EraseOutcome FirehoseClient::erase(quint64 startSector, quint64 
         // UFS UNMAP 是异步的：给设备一个落地窗口，两次都读到原值才判未生效。
         for (int attempt = 0; attempt < 2; ++attempt) {
             if (stopped()) return Sentinel::Unreadable;
-            if (attempt > 0) QThread::msleep(350);
+            if (attempt > 0) {
+                // UFS UNMAP 是异步的：给设备一个落地窗口，两次都读到原值才判未生效。
+                // 默认 350ms（老口径）；可配置范围 80~500ms —— 调得过短时慢盘上会
+                // 把「还没落地」误判成「假擦除」，所以下限不再允许 0/负数。
+                int waitMs = 350;
+                try { waitMs = kc::AppSettings::current().edlEraseSentinelWaitMs; } catch (...) {}
+                waitMs = std::clamp(waitMs, 80, 500);
+                QThread::msleep(waitMs);
+            }
             if (stopped()) return Sentinel::Unreadable;
             after.clear();
             readOk = readToByteArray(&after, sector, 1, lun, sectorSize, &readError,

@@ -7,9 +7,9 @@ import { ADMIN_EMAIL } from "@/lib/data";
  * 顶栏保留品牌与三份条款的互链，正文只负责好读 —— 这类页面不需要 3D、不需要动效。
  */
 export const LEGAL_LINKS = [
-  { href: "/privacy/", label: "隐私政策" },
-  { href: "/terms/", label: "用户协议" },
-  { href: "/disclaimer/", label: "免责声明" },
+  { href: "/privacy", label: "隐私政策" },
+  { href: "/terms", label: "用户协议" },
+  { href: "/disclaimer", label: "免责声明" },
 ];
 
 export function LegalShell({

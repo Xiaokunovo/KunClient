@@ -225,7 +225,7 @@ DisclaimerDialog::DisclaimerDialog(bool enforce, QWidget* parent)
     auto* agree = new QPushButton(m_enforce ? QStringLiteral("同意并继续")
                                             : QStringLiteral("我已阅读"),
                                   footer);
-    agree->setObjectName(QStringLiteral("primaryButton"));
+    agree->setObjectName(QStringLiteral("btnPrimary"));
     agree->setCursor(Qt::PointingHandCursor);
     agree->setMinimumHeight(38);
 

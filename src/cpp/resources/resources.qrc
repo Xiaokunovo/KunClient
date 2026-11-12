@@ -1,13 +1,11 @@
 <RCC>
+    <!-- 2026-11 重设计：单一外观模板。浅/深主题不再各存一份 QSS，
+         只由 ThemeManager 的令牌表决定具体色值（见 ui/theme/ThemeManager.cpp）。 -->
     <qresource prefix="/styles">
-        <file alias="dark.qss">dark.qss</file>
-        <file alias="light.qss">light.qss</file>
+        <file alias="app.qss">app.qss</file>
     </qresource>
     <qresource prefix="/icons">
         <file alias="logo.png">logo.png</file>
         <file alias="logo-badge.png">logo-badge.png</file>
-        <file alias="check-on.png">check-on.png</file>
-        <file alias="check-off-dark.png">check-off-dark.png</file>
-        <file alias="check-off-light.png">check-off-light.png</file>
     </qresource>
 </RCC>

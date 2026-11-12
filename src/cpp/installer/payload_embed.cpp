@@ -322,15 +322,37 @@ std::wstring joinWide(const std::wstring& left, const std::wstring& right)
 
 bool compressBlock(const std::string& raw, std::string* packed, int level, std::string* error)
 {
+    // 🔴 必须打开 zstd 的内容校验（xxhash32 帧尾校验和）。
+    //  默认 ZSTD_compress() 不带校验和：一个字节被改坏时，解压可能「成功」——
+    //  大小对得上、内容却是垃圾，于是安装器把损坏的 exe 装到用户机器上，直到
+    //  用户双击才发现「程序打不开」。安装包必须能自证完整性，代价是每帧多 4 字节。
+    ZSTD_CCtx* context = ZSTD_createCCtx();
+    if (context == nullptr) {
+        setError(error, "无法创建 zstd 压缩上下文（内存不足）");
+        return false;
+    }
+    auto setParam = [&](ZSTD_cParameter parameter, int value) {
+        return ZSTD_isError(ZSTD_CCtx_setParameter(context, parameter, value)) == 0;
+    };
+    bool configured = setParam(ZSTD_c_checksumFlag, 1)
+                      && setParam(ZSTD_c_compressionLevel, level);
+    if (!configured) {
+        ZSTD_freeCCtx(context);
+        setError(error, "无法配置 zstd 压缩参数");
+        return false;
+    }
+
     const std::size_t bound = ZSTD_compressBound(raw.size());
     try {
         packed->resize(bound);
     } catch (const std::bad_alloc&) {
+        ZSTD_freeCCtx(context);
         setError(error, "内存不足（无法为压缩缓冲区分配空间）");
         return false;
     }
-    const std::size_t written = ZSTD_compress(packed->data(), packed->size(),
-                                              raw.empty() ? "" : raw.data(), raw.size(), level);
+    const std::size_t written = ZSTD_compress2(context, packed->data(), packed->size(),
+                                               raw.empty() ? "" : raw.data(), raw.size());
+    ZSTD_freeCCtx(context);
     if (ZSTD_isError(written) != 0) {
         setError(error, std::string("zstd 压缩失败：") + ZSTD_getErrorName(written));
         return false;
@@ -366,6 +388,8 @@ bool decompressBlock(const std::uint8_t* packed, std::size_t packedSize, std::ui
         setError(error, "解压后大小与容器声明不符（容器已损坏）");
         return false;
     }
+    // ZSTD_decompress 会验证帧尾的 xxhash32 校验和（打包时用 ZSTD_c_checksumFlag=1
+    // 写入），所以走到这里内容已经自证没被改坏 —— 否则它会返回 ERROR(checksum_wrong)。
     return true;
 }
 
@@ -604,13 +628,21 @@ PathSafety classifyRelativePath(const std::string& path, std::string* detail)
         if (segment == L".") return reject(PathSafety::DotSegment, "拒绝 `.` 路径段");
         if (segment == L"..") return reject(PathSafety::Parent, "拒绝 `..` 路径段（目录穿越）");
 
-        // ⑥ Windows 会把段尾的点与空格裁掉：`".. "` 会变成 `..`。先归一化再判一次。
+        // ⑥ Windows 会裁掉段尾的空格与点，于是 `".. "` 在系统眼里就是 `..`。
+        //    判定顺序很关键：**先只去尾空格**看是不是 `..` / `.`，再去尾部的
+        //    点与空格看有没有被裁剪。
+        //    只做「去点也去空格」的一步归一化是不够的 —— `".."` 会被继续裁成
+        //    空串，Parent 就被误报成 TrailingDotOrSpace（实测踩过），而
+        //    TrailingDotOrSpace 的语义是「这个段会被裁短」，不是「它是父目录」。
+        std::wstring spaceTrimmed = segment;
+        while (!spaceTrimmed.empty() && spaceTrimmed.back() == L' ') spaceTrimmed.pop_back();
+        if (spaceTrimmed == L".") return reject(PathSafety::DotSegment, "拒绝 `.` 路径段");
+        if (spaceTrimmed == L"..") return reject(PathSafety::Parent, "拒绝 `..` 路径段（目录穿越）");
+
         const std::wstring normalized = trimTrailingDotsAndSpaces(segment);
         if (normalized.empty()) {
             return reject(PathSafety::TrailingDotOrSpace, "路径段只由点/空格构成（会被系统裁掉）");
         }
-        if (normalized == L".") return reject(PathSafety::DotSegment, "拒绝 `.` 路径段");
-        if (normalized == L"..") return reject(PathSafety::Parent, "拒绝 `..` 路径段（目录穿越）");
         if (normalized.size() != segment.size()) {
             return reject(PathSafety::TrailingDotOrSpace, "路径段以点或空格结尾（会被系统裁掉）");
         }
@@ -923,6 +955,26 @@ bool extractContainer(const std::uint8_t* data, std::size_t size, const std::str
     }
     std::wstring destAbsolute;
     if (!fullPathW(destWide, &destAbsolute, error)) return false;
+
+    // ── 第二道防线（**在动磁盘之前**）：把每个数据块都试解一遍 ──────────────
+    //  为什么值得多解一遍：容器可能毁在中间（下载截断、磁盘坏道、被改一个字节）。
+    //  如果边解边写，坏块之后的文件全都写不出去，而坏块之前的已经落地 —— 用户
+    //  看到「安装失败」，安装目录里却是「一半新一半旧」的混合体，既不能跑也不敢删。
+    //  先跑一遍全量校验（解压结果丢弃），保证「要么装完整，要么一个字节都不写」。
+    //  代价：解压 CPU 大约翻倍。91MB 的 zstd 解压在百毫秒级，值得。
+    for (const ContainerFile& file : parsed.files) {
+        std::string scratch;
+        std::string unpackError;
+        if (!decompressBlock(data + file.dataOffset, static_cast<std::size_t>(file.packedSize),
+                             file.rawSize, &scratch, &unpackError)) {
+            if (error) {
+                *error = "安装包数据损坏（" + file.path + "）：" + unpackError
+                         + "\n\n请重新下载安装程序；本次没有写入任何文件。";
+            }
+            return false;
+        }
+    }
+
     if (!ensureDirectoryW(destAbsolute, error)) return false;
 
     // 包含性判定的基准前缀：根目录（去掉尾部分隔符）+ 一个分隔符。
@@ -944,23 +996,38 @@ bool extractContainer(const std::uint8_t* data, std::size_t size, const std::str
             return false;
         }
 
+        // ── 第二道防线：物理包含性（**归一化之后**再比较）─────────────────
+        //  只比「拼接后的字符串是否以 rootPrefix 开头」是不够的：`root\..\evil`
+        //  在词法上确实以 root 开头，但系统解析后的落点在根目录之外。所以先让
+        //  系统自己做归一化（GetFullPathNameW 会消掉 `.`、`..`、多余分隔符，
+        //  并把它变成绝对路径），再检查结果是否仍在根目录之下。
+        //  这道防线独立于词法规则：即使将来有人改坏了 classifyRelativePath，
+        //  被穿越的路径也会在落地前被拦下。
         const std::wstring target = rootPrefix + relWide;
-
-        // ── 第二道防线：物理包含性 ─────────────────────────────────────────
-        //  即使词法检查漏了（未来规则改动引入回归），这里也要求目标路径以
-        //  「安装根 + 分隔符」开头，绝不会写到根目录之外。
-        if (!startsWithOrdinalICase(target, rootPrefix)) {
+        std::wstring normalizedTarget;
+        if (!fullPathW(target, &normalizedTarget, error)) {
+            if (error) *error = file.path + "：" + *error;
+            return false;
+        }
+        //  归一化结果末端可能带尾分隔符（`C:\x\`），统一去掉再比。
+        std::wstring compareTarget = normalizedTarget;
+        while (compareTarget.size() > rootPrefix.size() && compareTarget.back() == L'\\') {
+            compareTarget.pop_back();
+        }
+        if (!startsWithOrdinalICase(compareTarget + L"\\", rootPrefix)) {
             setError(error, "目标路径逃出了安装目录：" + file.path);
             return false;
         }
+        //  落点用归一化后的路径：`a\.\b` 之类即使混进来，写的也是它解析后的真实位置。
+        const std::wstring& finalTarget = normalizedTarget;
 
         // 建父目录（逐级，且拒绝 reparse point）。
-        const std::wstring::size_type slash = target.find_last_of(L'\\');
-        if (slash == std::wstring::npos || slash + 1 >= target.size()) {
+        const std::wstring::size_type slash = finalTarget.find_last_of(L'\\');
+        if (slash == std::wstring::npos || slash + 1 >= finalTarget.size()) {
             setError(error, "无法确定目标文件的父目录：" + file.path);
             return false;
         }
-        if (!ensureDirectoryW(target.substr(0, slash), error)) {
+        if (!ensureDirectoryW(finalTarget.substr(0, slash), error)) {
             if (error) *error = file.path + "：" + *error;
             return false;
         }
@@ -973,8 +1040,8 @@ bool extractContainer(const std::uint8_t* data, std::size_t size, const std::str
             if (error) *error = file.path + "：" + unpackError;
             return false;
         }
-        if (!writeWholeFileW(target, reinterpret_cast<const std::uint8_t*>(raw.data()), raw.size(),
-                             error)) {
+        if (!writeWholeFileW(finalTarget, reinterpret_cast<const std::uint8_t*>(raw.data()),
+                             raw.size(), error)) {
             if (error) *error = file.path + "：" + *error;
             return false;
         }

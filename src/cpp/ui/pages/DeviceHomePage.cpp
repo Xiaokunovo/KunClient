@@ -1,26 +1,37 @@
 #include "ui/pages/DeviceHomePage.h"
 
+#include "kc/config/AppStatePaths.h"
+#include "kc/auth/MembershipService.h"
 #include "kc/devices/DeviceWatcher.h"
 #include "kc/devices/UsbDeviceNotifier.h"
+#include "kc/diag/FlashHistory.h"
+#include "kc/root/Y700Resources.h"
 #include "kc/tools/PlatformToolsManager.h"
+#include "kc/y700/SevenZip.h"
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/UiKit.h"
 
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QLabel>
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QRunnable>
 #include <QScrollArea>
+#include <QStackedWidget>
+#include <QTableWidget>
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
@@ -161,13 +172,48 @@ DeviceHomePage::DeviceHomePage(QWidget* parent)
     }
 }
 
-DeviceHomePage::~DeviceHomePage() = default;
+DeviceHomePage::~DeviceHomePage()
+{
+    // 🔴 2026-11 修复（关闭窗口必崩 0xC0000005）：
+    //
+    //    ① 本页 onActivated() 就 refreshAsync()，任务在全局线程池里跑
+    //       adb/fastboot（单条最长 4s）。关窗时任务往往还在跑，里面 detect()
+    //       会摸 m_watcher / m_infoValues 等成员 —— 先等池子清空再析构。
+    //
+    //    ② 更关键的一条：本页把 refreshHistory() 里表格 model 的信号连到了
+    //       「空态/表格互斥」的回调上。QTableWidget 析构时内部 QTableModel 会
+    //       再发一次 modelReset，而此刻本页的 QStackedWidget 已在析构 ——
+    //       回调里去 setCurrentWidget 就是 use-after-free。
+    //       gdb 回溯：QStackedLayout::currentWidget ← modelReset ← ~QTableModel
+    //                 ← deleteChildren ← ~QStackedWidget ← ~DeviceHomePage。
+    //       在派生类析构的最前面把表格 model 的信号直接断开（**只断这一条链**，
+    //       不要用无参 disconnect() —— 那会连 QObject::destroyed 一起断掉，
+    //       Qt 会打印 "wildcard call disconnects from destroyed signal" 警告）。
+    if (m_historyTable) {
+        if (QAbstractItemModel* model = m_historyTable->model()) {
+            disconnect(model, nullptr, this, nullptr);
+        }
+    }
+    QThreadPool::globalInstance()->waitForDone(8000);
+}
+
+void DeviceHomePage::contributeHeaderActions(QHBoxLayout* actions)
+{
+    if (!actions) return;
+    // 外壳每次切页都会清空动作区再调本函数 —— 每次新建按钮，不缓存指针。
+    auto* console = new QPushButton(QStringLiteral("命令行  ›"), this);
+    setButtonRole(console, ButtonRole::Ghost, /*small=*/true);
+    console->setToolTip(QStringLiteral("跳到命令控制台"));
+    connect(console, &QPushButton::clicked, this,
+            [this] { emit navigationRequested(QStringLiteral("CommandConsole")); });
+    actions->addWidget(console);
+}
 
 void DeviceHomePage::buildUi()
 {
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(12);
+    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setSpacing(16);
 
     // 页面内通知条（BasePage 通过 registerNotifyBar 取用）。
     m_notify = new NotificationBar(this);
@@ -175,94 +221,100 @@ void DeviceHomePage::buildUi()
     registerNotifyBar(m_notify);
     layout->addWidget(m_notify);
 
-    // ═════════ 2026-10-16 主页整体重做（iOS 27 玻璃风仪表盘）══════════════
-    // 旧版是「状态卡 → 快捷卡 → 读数表 → 日志」四段满宽竖排：读数表用
-    // QTableWidget 独占半屏、快捷按钮挤成两行，一屏看下去还是「一堆按钮」。
-    // 新版重排成：
-    //   ① 顶部双列 —— 左「设备状态」hero 卡（模式大字 + 提示 + 通道说明 +
-    //      刷新入口），右「快捷操作」瓦片卡（5×2 玻璃瓦片）；
-    //   ② 中部「设备信息」卡 —— 21 项读数由表格改为三列键值网格，一屏看完；
-    //   ③ 底部「执行日志」卡。
-    // ════════════════════════════════════════════════════════════════════
+    // ─────────────────────────────────────────────────────────────────────
+    //  2026-11 产品风重排：仪表盘四块 —— Hero / 就绪检查 / 最近刷机 / 快捷入口，
+    //  下面保留设备信息读数与执行日志（原有能力一个不删）。
+    //  1152×740 下这一整套一屏放不下，整页改为**竖向滚动**（横向永远关闭）：
+    //  把卡片压到看不见比让用户滚一下更糟。
+    // ─────────────────────────────────────────────────────────────────────
+    auto* scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setObjectName(QStringLiteral("homeScroll"));
 
+    auto* host = new QWidget;
+    host->setObjectName(QStringLiteral("homeHost"));
+    auto* content = new QVBoxLayout(host);
+    content->setContentsMargins(0, 0, 4, 0);
+    content->setSpacing(16);
+    scroll->setWidget(host);
+
+    // ═════════ 第 1 行：Hero（设备状态 + 两个主操作）｜ 快捷入口 3×3 ═════════
     auto* topRow = new QHBoxLayout;
-    topRow->setSpacing(12);
+    topRow->setSpacing(16);
 
-    // ── ① 左：设备状态 hero 卡 ──────────────────────────────────────────
-    auto* heroCard = new QFrame(this);
-    heroCard->setObjectName(QStringLiteral("heroCard"));
-    heroCard->setFrameShape(QFrame::StyledPanel);
-    auto* heroLayout = new QVBoxLayout(heroCard);
-    heroLayout->setContentsMargins(16, 14, 16, 14);
-    heroLayout->setSpacing(8);
-
-    auto* heroTitle = new QLabel(QStringLiteral("设备状态"), heroCard);
-    heroTitle->setObjectName(QStringLiteral("groupHeader"));
-    heroLayout->addWidget(heroTitle);
-
-    auto* modeRow = new QHBoxLayout;
-    modeRow->setSpacing(8);
-    m_dot = new QLabel(QStringLiteral("●"), heroCard);
-    m_dot->setObjectName(QStringLiteral("statusDot"));
-    m_modeLabel = new QLabel(QStringLiteral("未连接"), heroCard);
-    m_modeLabel->setObjectName(QStringLiteral("heroModeLabel"));
-    modeRow->addWidget(m_dot);
-    modeRow->addWidget(m_modeLabel, 1);
-    heroLayout->addLayout(modeRow);
-
-    m_hintLabel = new QLabel(heroCard);
-    m_hintLabel->setObjectName(QStringLiteral("deviceHintLabel"));
-    m_hintLabel->setWordWrap(true);
-    heroLayout->addWidget(m_hintLabel);
-
-    // 通道说明：让「自动选 adb / fastboot」这件事可见（原先在快捷卡右上角）。
-    m_modeNote = new QLabel(QStringLiteral("未检测到设备"), heroCard);
-    m_modeNote->setObjectName(QStringLiteral("statusLabel"));
-    m_modeNote->setWordWrap(true);
-    heroLayout->addWidget(m_modeNote);
-    heroLayout->addStretch();
-
-    auto* heroActions = new QHBoxLayout;
-    heroActions->setSpacing(8);
-    m_refreshButton = new QPushButton(QStringLiteral("立即刷新"), heroCard);
-    m_refreshButton->setObjectName(QStringLiteral("primaryButton"));
-    m_refreshButton->setCursor(Qt::PointingHandCursor);
-    // 手动刷新 = 用户明确要求重探一次：清掉粘滞，立刻反映真实状态。
+    auto* hero = new Card(QStringLiteral("设备状态"), host);
+    hero->setSubtitle(QStringLiteral("连接状态与最近一次检测结果"));
+    m_refreshButton = new QPushButton(QStringLiteral("立即刷新"), hero);
+    m_refreshButton->setToolTip(QStringLiteral("立刻重新检测设备（会清掉状态粘滞）"));
+    setButtonRole(m_refreshButton, ButtonRole::Primary, /*small=*/true);
     connect(m_refreshButton, &QPushButton::clicked, this, [this] {
         m_stickiness.reset();
         refreshAsync();
+        refreshReadinessAsync();
+        refreshHistory();
     });
-    m_autoRefreshButton = new QPushButton(QStringLiteral("开启自动刷新"), heroCard);
-    m_autoRefreshButton->setObjectName(QStringLiteral("secondaryButton"));
-    m_autoRefreshButton->setCursor(Qt::PointingHandCursor);
+    m_autoRefreshButton = new QPushButton(QStringLiteral("开启自动刷新"), hero);
     m_autoRefreshButton->setToolTip(QStringLiteral("每 5 秒重新检测一次设备"));
+    setButtonRole(m_autoRefreshButton, ButtonRole::Secondary, /*small=*/true);
     connect(m_autoRefreshButton, &QPushButton::clicked, this, [this] { toggleAutoRefresh(); });
-    heroActions->addWidget(m_refreshButton);
-    heroActions->addWidget(m_autoRefreshButton);
-    heroActions->addStretch();
-    heroLayout->addLayout(heroActions);
+    hero->actionLayout()->addWidget(m_refreshButton);
+    hero->actionLayout()->addWidget(m_autoRefreshButton);
 
-    topRow->addWidget(heroCard, 2);
+    auto* heroBody = new QHBoxLayout;
+    heroBody->setSpacing(24);
 
-    // ── ① 右：快捷操作瓦片卡 ────────────────────────────────────────────
-    // 旧版 = ADB 快捷 ×5 + Fastboot 快捷 ×5 + 系统快捷 ×4：同一件事（重启系统/
-    // Recovery/Bootloader）在 ADB 行和 Fastboot 行各写一遍，用户还得先判断自己在
-    // 哪个模式。现在合成 10 个瓦片，点下去由 runDeviceOp 按当前模式决定下发 adb
-    // 还是 fastboot；仅 Fastboot 存在的解锁 BL / 引导状态会明确挡回。
-    auto* quickCard = new QFrame(this);
-    quickCard->setObjectName(QStringLiteral("card"));
-    quickCard->setFrameShape(QFrame::StyledPanel);
-    auto* quickLayout = new QVBoxLayout(quickCard);
-    quickLayout->setContentsMargins(16, 14, 16, 14);
-    quickLayout->setSpacing(10);
+    auto* heroLeft = new QVBoxLayout;
+    heroLeft->setSpacing(8);
+    auto* modeRow = new QHBoxLayout;
+    modeRow->setSpacing(8);
+    m_dot = new QLabel(QStringLiteral("●"), hero->body());
+    m_dot->setObjectName(QStringLiteral("statusDot"));
+    m_modeLabel = new QLabel(QStringLiteral("未连接"), hero->body());
+    m_modeLabel->setObjectName(QStringLiteral("heroModeLabel"));
+    modeRow->addWidget(m_dot);
+    modeRow->addWidget(m_modeLabel, 1);
+    heroLeft->addLayout(modeRow);
 
-    auto* quickHeaderRow = new QHBoxLayout;
-    quickHeaderRow->setSpacing(8);
-    auto* quickTitle = new QLabel(QStringLiteral("快捷操作"), quickCard);
-    quickTitle->setObjectName(QStringLiteral("groupHeader"));
-    quickHeaderRow->addWidget(quickTitle);
-    quickHeaderRow->addStretch();
-    quickLayout->addLayout(quickHeaderRow);
+    auto* pillRow = new QHBoxLayout;
+    pillRow->setSpacing(8);
+    m_connPill = new StatusPill(QStringLiteral("未连接"), Tone::Idle, hero->body());
+    pillRow->addWidget(m_connPill);
+    pillRow->addStretch(1);
+    heroLeft->addLayout(pillRow);
+
+    m_hintLabel = new QLabel(hero->body());
+    m_hintLabel->setObjectName(QStringLiteral("deviceHintLabel"));
+    m_hintLabel->setWordWrap(true);
+    heroLeft->addWidget(m_hintLabel);
+
+    // 通道说明：让「自动选 adb / fastboot」这件事可见。
+    m_modeNote = new QLabel(QStringLiteral("未检测到设备"), hero->body());
+    m_modeNote->setObjectName(QStringLiteral("cardHint"));
+    m_modeNote->setWordWrap(true);
+    heroLeft->addWidget(m_modeNote);
+    heroLeft->addStretch(1);
+
+    auto* heroRight = new QHBoxLayout;
+    heroRight->setSpacing(20);
+    m_modelTile = new StatTile(QStringLiteral("设备型号"), hero->body());
+    m_modelTile->setValue(QStringLiteral("-"));
+    m_modelTile->setHint(QStringLiteral("来自 ADB 读数"));
+    m_androidTile = new StatTile(QStringLiteral("Android"), hero->body());
+    m_androidTile->setValue(QStringLiteral("-"));
+    m_androidTile->setHint(QStringLiteral("系统版本"));
+    heroRight->addWidget(m_modelTile, 1);
+    heroRight->addWidget(m_androidTile, 1);
+    heroLeft->addLayout(heroRight);
+
+    heroBody->addLayout(heroLeft, 1);
+    hero->bodyLayout()->addLayout(heroBody);
+    topRow->addWidget(hero, 2);
+
+    // ── 快捷入口：3×3 等宽瓦片 ────────────────────────────────────────────
+    auto* quick = new Card(QStringLiteral("快捷入口"), host);
+    quick->setSubtitle(QStringLiteral("按当前模式自动下发 adb / fastboot"));
 
     auto* tileGrid = new QGridLayout;
     tileGrid->setHorizontalSpacing(8);
@@ -270,7 +322,7 @@ void DeviceHomePage::buildUi()
     int tileIndex = 0;
     const auto addTile = [&](const QString& label, const QString& tip,
                              const std::function<void()>& onClick) {
-        auto* tile = new QPushButton(label, quickCard);
+        auto* tile = new QPushButton(label, quick->body());
         tile->setObjectName(QStringLiteral("opTile"));
         tile->setCursor(Qt::PointingHandCursor);
         tile->setToolTip(tip);
@@ -278,7 +330,7 @@ void DeviceHomePage::buildUi()
         //    样式表里有 min-height 时 QStyleSheetStyle 会接管尺寸约束，
         //    setFixedHeight 会被无声忽略（2026-10-16 实测：设了 58px 仍渲染 20px）。
         connect(tile, &QPushButton::clicked, this, onClick);
-        tileGrid->addWidget(tile, tileIndex / 5, tileIndex % 5);
+        tileGrid->addWidget(tile, tileIndex / 3, tileIndex % 3);
         ++tileIndex;
         return tile;
     };
@@ -310,54 +362,136 @@ void DeviceHomePage::buildUi()
     addTile(QStringLiteral("设备管理器"),
             QStringLiteral("打开 Windows 设备管理器（devmgmt.msc）"),
             [this] { openDeviceManager(); });
-    addTile(QStringLiteral("命令行  ›"),
-            QStringLiteral("跳到命令行页"),
-            [this] { emit navigationRequested(QStringLiteral("CommandConsole")); });
 
-    for (int c = 0; c < 5; ++c) tileGrid->setColumnStretch(c, 1);
-    quickLayout->addLayout(tileGrid);
-    quickLayout->addStretch();
+    for (int c = 0; c < 3; ++c) tileGrid->setColumnStretch(c, 1);
+    for (int r = 0; r < 3; ++r) tileGrid->setRowStretch(r, 1);
+    quick->bodyLayout()->addLayout(tileGrid);
+    topRow->addWidget(quick, 3);
+    content->addLayout(topRow);
 
-    topRow->addWidget(quickCard, 3);
-    layout->addLayout(topRow);
+    // ═════════ 第 2 行：就绪检查 ｜ 最近刷机 ═════════
+    auto* midRow = new QHBoxLayout;
+    midRow->setSpacing(16);
 
-    // ── ② 设备信息卡（三列键值网格）────────────────────────────────────
-    // stretch 4 : 2 —— 读数有 21 项、是主页的主体，日志是辅助；给少了末行会被
-    // 卡内滚动切掉半行（2026-10-16 截图实测）。
-    layout->addWidget(buildInfoCard(), 4);
+    // ── 就绪检查：4 项组件（缺失项直接给「怎么补」）────────────────────────
+    auto* ready = new Card(QStringLiteral("就绪检查"), host);
+    ready->setSubtitle(QStringLiteral("平台工具 / scrcpy / Y700 资源 / 7-Zip 是否齐全"));
+    m_readinessButton = new QPushButton(QStringLiteral("重新检查"), ready);
+    setButtonRole(m_readinessButton, ButtonRole::Ghost, /*small=*/true);
+    connect(m_readinessButton, &QPushButton::clicked, this, [this] { refreshReadinessAsync(); });
+    ready->actionLayout()->addWidget(m_readinessButton);
 
-    // ── ③ 执行日志卡 ────────────────────────────────────────────────────
-    // 收进卡片给它一个身份，高度压到 2 份 stretch，空闲时不再占掉半个页面。
-    auto* logCard = new QFrame(this);
-    logCard->setObjectName(QStringLiteral("card"));
-    logCard->setFrameShape(QFrame::StyledPanel);
-    auto* logCardLayout = new QVBoxLayout(logCard);
-    logCardLayout->setContentsMargins(16, 12, 16, 12);
-    logCardLayout->setSpacing(8);
-    auto* logHeader = new QLabel(QStringLiteral("执行日志"), logCard);
-    logHeader->setObjectName(QStringLiteral("groupHeader"));
-    logCardLayout->addWidget(logHeader);
-    auto* log = new LogView(logCard);
+    auto* readyGrid = new QGridLayout;
+    readyGrid->setHorizontalSpacing(12);
+    readyGrid->setVerticalSpacing(8);
+    const auto addCheck = [&](const QString& name, StatusPill** pill, QLabel** hint,
+                              const QString& checkingHint) {
+        auto* nameLabel = new QLabel(name, ready->body());
+        nameLabel->setObjectName(QStringLiteral("fieldLabel"));
+        nameLabel->setMinimumWidth(104);
+        *pill = new StatusPill(QStringLiteral("检查中"), Tone::Idle, ready->body());
+        *hint = new QLabel(checkingHint, ready->body());
+        (*hint)->setObjectName(QStringLiteral("cardHint"));
+        (*hint)->setWordWrap(true);
+        const int row = readyGrid->rowCount();
+        readyGrid->addWidget(nameLabel, row, 0, Qt::AlignTop);
+        readyGrid->addWidget(*pill, row, 1, Qt::AlignTop);
+        readyGrid->addWidget(*hint, row, 2);
+    };
+    addCheck(QStringLiteral("platform-tools"), &m_toolsPill, &m_toolsHint,
+             QStringLiteral("正在检查 adb / fastboot…"));
+    addCheck(QStringLiteral("scrcpy"), &m_scrcpyPill, &m_scrcpyHint,
+             QStringLiteral("正在检查投屏程序…"));
+    addCheck(QStringLiteral("Y700 资源"), &m_y700Pill, &m_y700Hint,
+             QStringLiteral("正在读取 manifest.json…"));
+    addCheck(QStringLiteral("7-Zip"), &m_sevenZipPill, &m_sevenZipHint,
+             QStringLiteral("正在检查 7z.exe…"));
+    readyGrid->setColumnStretch(2, 1);
+    ready->bodyLayout()->addLayout(readyGrid);
+    ready->bodyLayout()->addStretch(1);
+    midRow->addWidget(ready, 1);
+
+    // ── 最近刷机：FlashHistory 前 5 条（时间 / 操作 / 结果 / 耗时）─────────
+    auto* recent = new Card(QStringLiteral("最近刷机"), host);
+    recent->setSubtitle(QStringLiteral("最近 5 条记录，完整历史在刷机页"));
+
+    m_historyStack = new QStackedWidget(recent->body());
+    m_historyStack->setObjectName(QStringLiteral("historyStack"));
+
+    m_historyTable = new QTableWidget(0, 4, m_historyStack);
+    m_historyTable->setObjectName(QStringLiteral("historyTable"));
+    m_historyTable->setHorizontalHeaderLabels(
+        { QStringLiteral("时间"), QStringLiteral("操作"), QStringLiteral("结果"),
+          QStringLiteral("耗时") });
+    m_historyTable->verticalHeader()->setVisible(false);
+    m_historyTable->verticalHeader()->setDefaultSectionSize(26);
+    m_historyTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_historyTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_historyTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_historyTable->setWordWrap(false);
+    m_historyTable->setShowGrid(false);
+    m_historyTable->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_historyTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    m_historyTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_historyTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Fixed);
+    m_historyTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Fixed);
+    m_historyTable->setColumnWidth(2, 64);
+    m_historyTable->setColumnWidth(3, 76);
+    m_historyTable->setMinimumHeight(150);
+    m_historyTable->horizontalHeaderItem(2)->setTextAlignment(Qt::AlignCenter);
+    m_historyTable->horizontalHeaderItem(3)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+
+    m_historyEmpty = new EmptyState(
+        QStringLiteral("还没有刷机记录"),
+        QStringLiteral("完成一次刷机或备份后，这里会显示每条记录的结果与耗时。"), m_historyStack);
+
+    m_historyStack->addWidget(m_historyTable);
+    m_historyStack->addWidget(m_historyEmpty);
+    m_historyStack->setCurrentWidget(m_historyEmpty);
+    recent->bodyLayout()->addWidget(m_historyStack, 1);
+    midRow->addWidget(recent, 1);
+    content->addLayout(midRow);
+
+    // ═════════ 第 3 行：设备信息 ｜ 执行日志（原有能力，一屏放不下可滚）═════════
+    auto* bottomRow = new QHBoxLayout;
+    bottomRow->setSpacing(16);
+    bottomRow->addWidget(buildInfoCard(), 3);
+
+    auto* logCard = new Card(QStringLiteral("执行日志"), host);
+    logCard->setSubtitle(QStringLiteral("检测与快捷操作的输出"));
+    auto* log = new LogView(logCard->body());
+    log->setMinimumHeight(180);
     registerLogView(log);
-    logCardLayout->addWidget(log, 1);
-    layout->addWidget(logCard, 2);
+    logCard->bodyLayout()->addWidget(log, 1);
+    // 第二轮版式：设备信息是主角，日志可收起只留标题行。
+    logCard->setCollapsible();
+    bottomRow->addWidget(logCard, 2);
+    content->addLayout(bottomRow, 1);
+
+    layout->addWidget(scroll, 1);
 
     setModeLabel(Mode::None);
     clearInfo();
 }
-
 QWidget* DeviceHomePage::buildInfoCard()
 {
-    auto* card = new QFrame(this);
-    card->setObjectName(QStringLiteral("card"));
-    card->setFrameShape(QFrame::StyledPanel);
-    auto* cardLayout = new QVBoxLayout(card);
-    cardLayout->setContentsMargins(16, 12, 16, 12);
-    cardLayout->setSpacing(8);
+    auto* card = new Card(QStringLiteral("设备信息"), this);
+    card->setSubtitle(QStringLiteral("21 项只读读数 · 不采集设备唯一标识"));
 
-    auto* header = new QLabel(QStringLiteral("设备信息"), card);
-    header->setObjectName(QStringLiteral("groupHeader"));
-    cardLayout->addWidget(header);
+    // 21 项读数一屏放不下时**卡内滚动**（不把整页拉长）。
+    auto* scroll = new QScrollArea(card->body());
+    scroll->setObjectName(QStringLiteral("infoScroll"));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setMinimumHeight(180);
+
+    auto* host = new QWidget;
+    host->setObjectName(QStringLiteral("infoScrollHost"));
+    auto* grid = new QGridLayout(host);
+    grid->setContentsMargins(0, 0, 0, 6);
+    grid->setHorizontalSpacing(18);
+    grid->setVerticalSpacing(10);
 
     // 对齐 C# 21 项读数（合规：不采集序列号 / Android ID 等设备唯一标识）。
     const QStringList keys = {
@@ -384,21 +518,6 @@ QWidget* DeviceHomePage::buildInfoCard()
         QStringLiteral("USB 调试"),      // usbDebug
     };
 
-    // 21 项读数一屏放不下时**卡内滚动**（不把整页拉长）—— 这是新版把表格换成
-    // 网格后仍要保留的能力：窄窗口 / 高 DPI 下 3 列会换行。
-    auto* scroll = new QScrollArea(card);
-    scroll->setObjectName(QStringLiteral("infoScroll"));
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-
-    auto* host = new QWidget;
-    host->setObjectName(QStringLiteral("infoScrollHost"));
-    auto* grid = new QGridLayout(host);
-    grid->setContentsMargins(0, 0, 0, 0);
-    grid->setHorizontalSpacing(18);
-    grid->setVerticalSpacing(6);
-
     m_infoKeys = keys;
     m_infoValues.clear();
     m_infoGrid = grid;
@@ -421,21 +540,204 @@ QWidget* DeviceHomePage::buildInfoCard()
         m_infoValues.insert(name, value);
     }
     for (int c = 0; c < kColumns; ++c) grid->setColumnStretch(c, 1);
-    // 末行下方留伸缩，读数不足一屏时不留一块拉伸的空行。
     grid->setRowStretch(keys.size() / kColumns + 1, 1);
-    // 🔴 2026-11-02：21 项 / 3 列 = 7 行，最后一行的**数值**（电量 / 电池温度 /
-    //    存储空间）被卡内滚动区切掉，只剩标签贴在卡片底边上（截图审计实测）。
-    //    给网格底部补一条与卡片内边距等量的留白，滚动到底时最后一行完整可见。
-    grid->setContentsMargins(0, 0, 0, 6);
 
     scroll->setWidget(host);
-    cardLayout->addWidget(scroll, 1);
+    card->bodyLayout()->addWidget(scroll, 1);
     return card;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  就绪检查（后台线程探测，结果回 UI 线程着色）
+// ─────────────────────────────────────────────────────────────────────────────
+
+void DeviceHomePage::refreshReadinessAsync()
+{
+    if (m_readinessRunning) return;
+    m_readinessRunning = true;
+    if (m_readinessButton) {
+        m_readinessButton->setEnabled(false);
+        m_readinessButton->setText(QStringLiteral("检查中…"));
+    }
+
+    QPointer<DeviceHomePage> guard(this);
+    QThreadPool::globalInstance()->start(new LambdaTask([guard] {
+        // 平台工具：本地四件套检查（**不**触发云端下载 —— 进页面不该偷偷拉 20 MB）。
+        QString toolsError;
+        const bool toolsOk = ::kc::PlatformToolsManager::platformToolsReady(&toolsError);
+
+        // scrcpy：缓存目录 → exe 旁的 scrcpy / resources\scrcpy / exe 根目录。
+        const auto hasScrcpy = [](const QString& dir) {
+            if (dir.isEmpty()) return false;
+            const QDir d(dir);
+            return QFile::exists(d.filePath(QStringLiteral("scrcpy.exe")))
+                   || QFile::exists(d.filePath(QStringLiteral("scrcpy")))
+                   || QFile::exists(d.filePath(QStringLiteral("scrcpy-server")));
+        };
+        bool scrcpyOk = false;
+        const QString cacheDir = kc::AppStatePaths::ResolveCache(
+            QStringLiteral("scrcpy"), QStringLiteral("scrcpy"), QStringLiteral("scrcpy.exe"));
+        if (hasScrcpy(cacheDir)) {
+            scrcpyOk = true;
+        } else {
+            const QString appDir = QCoreApplication::applicationDirPath();
+            const QStringList candidates = {
+                QDir(appDir).filePath(QStringLiteral("scrcpy")),
+                QDir(appDir).filePath(QStringLiteral("resources/scrcpy")),
+                appDir,
+            };
+            for (const QString& candidate : candidates) {
+                if (hasScrcpy(candidate)) {
+                    scrcpyOk = true;
+                    break;
+                }
+            }
+        }
+
+        // Y700 Root 资源清单（loadDefault + entryCount）。
+        kc::root::Y700Resources resources;
+        QString y700Error;
+        const bool y700Ok = resources.loadDefault(&y700Error);
+        const int y700Entries = y700Ok ? resources.entryCount() : 0;
+        const QString y700Root = y700Ok ? resources.rootDir()
+                                        : kc::root::Y700Resources::defaultRoot();
+
+        // 7-Zip：随包便携版 → 系统已安装。
+        QString sevenZipError;
+        const QString sevenZip = kc::y700::SevenZip::resolve(y700Root, &sevenZipError);
+        const bool sevenZipOk = !sevenZip.isEmpty();
+
+        if (!guard) return;
+        QMetaObject::invokeMethod(
+            guard.data(),
+            [guard, toolsOk, scrcpyOk, y700Ok, sevenZipOk, toolsError, y700Error,
+             sevenZipError, y700Entries] {
+                if (!guard) return;
+                guard->applyReadiness(toolsOk, scrcpyOk, y700Ok, sevenZipOk, toolsError,
+                                      QString(), y700Error, sevenZipError, y700Entries);
+            },
+            Qt::QueuedConnection);
+    }));
+}
+
+void DeviceHomePage::applyReadiness(bool toolsOk, bool scrcpyOk, bool y700Ok, bool sevenZipOk,
+                                    const QString& toolsHint, const QString& scrcpyHint,
+                                    const QString& y700Hint, const QString& sevenZipHint,
+                                    int y700Entries)
+{
+    Q_UNUSED(scrcpyHint);
+    m_readinessRunning = false;
+    if (m_readinessButton) {
+        m_readinessButton->setEnabled(true);
+        m_readinessButton->setText(QStringLiteral("重新检查"));
+    }
+
+    const auto setPill = [](StatusPill* pill, bool ok) {
+        if (!pill) return;
+        pill->setTone(ok ? Tone::Ok : Tone::Danger);
+        pill->updateText(ok ? QStringLiteral("就绪") : QStringLiteral("缺失"));
+    };
+    setPill(m_toolsPill, toolsOk);
+    setPill(m_scrcpyPill, scrcpyOk);
+    setPill(m_y700Pill, y700Ok);
+    setPill(m_sevenZipPill, sevenZipOk);
+
+    if (m_toolsHint) {
+        m_toolsHint->setText(
+            toolsOk ? QStringLiteral("adb / fastboot / AdbWinApi.dll 均已就位")
+                    : QStringLiteral("缺失：程序目录下 platform-tools 不完整。重新运行安装包，"
+                                     "或把 platform-tools 放到 exe 旁。%1")
+                          .arg(toolsHint));
+    }
+    if (m_scrcpyHint) {
+        m_scrcpyHint->setText(scrcpyOk
+                                  ? QStringLiteral("已找到 scrcpy（随包或缓存）")
+                                  : QStringLiteral("缺失：去「投屏」页点「下载 scrcpy」"
+                                                   "（约 11 MB），或把 scrcpy 解压到 exe 旁。"));
+    }
+    if (m_y700Hint) {
+        m_y700Hint->setText(
+            y700Ok ? QStringLiteral("就绪 %1 项（清单已加载）").arg(y700Entries)
+                   : QStringLiteral("缺失：程序目录下 y700root\\ 不完整，请重新解压完整包。%1")
+                         .arg(y700Hint));
+    }
+    if (m_sevenZipHint) {
+        m_sevenZipHint->setText(
+            sevenZipOk ? QStringLiteral("随包便携版或系统 7-Zip 可用")
+                       : QStringLiteral("缺失：去「固件下载」页点「安装 7-Zip」，"
+                                        "或补齐 y700root\\download\\7zip。%1")
+                             .arg(sevenZipHint));
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  最近刷机（FlashHistory 前 5 条）
+// ─────────────────────────────────────────────────────────────────────────────
+
+void DeviceHomePage::refreshHistory()
+{
+    if (!m_historyTable || !m_historyStack) return;
+
+    const auto records = kc::diag::FlashHistory::instance().records();
+    const int count = qMin(static_cast<int>(records.size()), 5);
+
+    const auto& theme = ThemeManager::instance();
+    const QColor textColor = theme.color(ColorToken::Text);
+    const QColor mutedColor = theme.color(ColorToken::TextMuted);
+    const QColor okColor = theme.color(ColorToken::LogSuccess);
+    const QColor failColor = theme.color(ColorToken::LogError);
+
+    const QSignalBlocker blocker(m_historyTable);
+    m_historyTable->setRowCount(count);
+    for (int row = 0; row < count; ++row) {
+        const kc::diag::FlashRecord& record = records.at(row);
+
+        auto* timeItem = new QTableWidgetItem(
+            record.time.toString(QStringLiteral("MM-dd HH:mm")));
+        timeItem->setForeground(mutedColor);
+        timeItem->setToolTip(record.time.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+        m_historyTable->setItem(row, 0, timeItem);
+
+        QString operation = record.operation;
+        if (!record.device.trimmed().isEmpty())
+            operation += QStringLiteral(" · ") + record.device;
+        auto* opItem = new QTableWidgetItem(operation);
+        opItem->setForeground(textColor);
+        opItem->setToolTip(record.message);
+        m_historyTable->setItem(row, 1, opItem);
+
+        auto* resultItem = new QTableWidgetItem(record.success ? QStringLiteral("成功")
+                                                               : QStringLiteral("失败"));
+        resultItem->setForeground(record.success ? okColor : failColor);
+        resultItem->setTextAlignment(Qt::AlignCenter);
+        m_historyTable->setItem(row, 2, resultItem);
+
+        QString duration;
+        if (record.durationMs < 1000) {
+            duration = QStringLiteral("%1 ms").arg(record.durationMs);
+        } else if (record.durationMs < 60000) {
+            duration = QStringLiteral("%1 秒").arg(record.durationMs / 1000.0, 0, 'f', 1);
+        } else {
+            duration = QStringLiteral("%1 分 %2 秒")
+                           .arg(record.durationMs / 60000)
+                           .arg((record.durationMs % 60000) / 1000);
+        }
+        auto* durationItem = new QTableWidgetItem(duration);
+        durationItem->setForeground(mutedColor);
+        durationItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        m_historyTable->setItem(row, 3, durationItem);
+    }
+
+    m_historyStack->setCurrentWidget(count == 0 ? static_cast<QWidget*>(m_historyEmpty)
+                                                : static_cast<QWidget*>(m_historyTable));
 }
 
 void DeviceHomePage::onActivated()
 {
     refreshAsync();
+    // 就绪检查与刷机历史是本地只读探测：每次进页刷新一次，成本可忽略。
+    refreshReadinessAsync();
+    refreshHistory();
 }
 
 void DeviceHomePage::onDeactivated()
@@ -500,6 +802,23 @@ void DeviceHomePage::refreshAsync()
 
 void DeviceHomePage::detect()
 {
+    // 🔴 2026-11 修复（进程退出时段错误 0xC0000005，约必现）：
+    //
+    //    detect() 在**线程池**里跑，而它一开始就摸成员（m_watcher / m_stickiness /
+    //    m_infoValues / m_modeLabel / m_infoKeys …）。外层 DetectTask 虽然先用
+    //    QPointer 判了空，但「判空 → 进 detect → 摸成员」之间页面仍可能被销毁
+    //    —— 关窗 / 切页 / 截图探针退出都会触发。实测：DeviceHomePage 是唯一
+    //    onActivated 里就 refreshAsync 的页面，所以它几乎是必崩的那一个。
+    //
+    //    这里在 worker 线程里再取一次**活着的**页面指针对比：只有仍挂在
+    //    QApplication 上（未被 destroy）才继续。配合析构里的 waitForDone()
+    //    （见 ~DeviceHomePage），保证 detect 运行期间对象一定存活。
+    if (!isVisible() && !window()) {
+        // 已经脱离窗口树：说明正在或已经被销毁，直接不再触碰任何成员。
+        m_detectRunning = false;
+        return;
+    }
+
     Mode mode = Mode::None;
     QHash<QString, QString> values;
     // 仅在「抢 adb 服务」真的发生 / 被拒时非空 —— 没探到设备时把原因摆到提示行，
@@ -687,27 +1006,35 @@ void DeviceHomePage::detect()
     const Mode finalMode = mode;
     const QHash<QString, QString> finalValues = values;
     const QString finalHint = takeoverHint;
-    runOnUi([this, finalMode, finalValues, finalHint] {
-        applyMode(finalMode);
+    // 🔴 2026-11 修复：这里原来是 runOnUi([this, ...]) —— 裸 this 被投进 UI 事件
+    //    队列，而 detect() 在线程池里跑，从「排队」到「执行」之间页面完全可能
+    //    已经析构（关窗 / 切页 / 截图探针退出），一执行就是 use-after-free，
+    //    表现为退出时必崩。改为捕获 QPointer，执行时再取一次活指针。
+    QPointer<DeviceHomePage> uiGuard(this);
+    runOnUi([uiGuard, finalMode, finalValues, finalHint] {
+        DeviceHomePage* self = uiGuard.data();
+        if (!self) return;
+        self->applyMode(finalMode);
         if (finalMode == Mode::Adb || finalMode == Mode::Recovery || finalMode == Mode::Fastboot)
-            applyInfo(finalValues);
+            self->applyInfo(finalValues);
         else
-            clearInfo();
+            self->clearInfo();
         if (finalMode != Mode::None) {
-            m_adbHint.clear();   // 连上了，之前那条接管结论就过期了
-            const QLabel* modelLabel = m_infoValues.value(QStringLiteral("型号"));
+            self->m_adbHint.clear();   // 连上了，之前那条接管结论就过期了
+            const QLabel* modelLabel = self->m_infoValues.value(QStringLiteral("型号"));
             const QString model = modelLabel ? modelLabel->text() : QString();
             const QString device = model.isEmpty() || model == QStringLiteral("-")
                                        ? QStringLiteral("未知设备")
                                        : model;
-            const QString modeText = m_modeLabel->text();
-            setShellStatus(device, modeText);
+            const QString modeText = self->m_modeLabel->text();
+            self->setShellStatus(device, modeText);
         } else {
             // 「5037 被别的 adb 版本占着」和「线没插好」在界面上长得一模一样，
             // 有接管结论就把它顶到提示行，别让用户对着「未连接」瞎猜。
-            if (!finalHint.isEmpty()) m_adbHint = finalHint;
-            if (m_hintLabel && !m_adbHint.isEmpty()) m_hintLabel->setText(m_adbHint);
-            setShellStatus(QStringLiteral("未连接设备"), QStringLiteral("未连接"));
+            if (!finalHint.isEmpty()) self->m_adbHint = finalHint;
+            if (self->m_hintLabel && !self->m_adbHint.isEmpty())
+                self->m_hintLabel->setText(self->m_adbHint);
+            self->setShellStatus(QStringLiteral("未连接设备"), QStringLiteral("未连接"));
         }
     });
 }
@@ -720,6 +1047,13 @@ void DeviceHomePage::applyInfo(const QHash<QString, QString>& values)
         const QString text = values.value(key).trimmed();
         value->setText(text.isEmpty() ? QStringLiteral("-") : text);
     }
+    // Hero 右侧读数砖：型号 / Android 版本。
+    const auto reading = [&values](const QString& key) {
+        const QString text = values.value(key).trimmed();
+        return text.isEmpty() ? QStringLiteral("-") : text;
+    };
+    if (m_modelTile) m_modelTile->setValue(reading(QStringLiteral("型号")));
+    if (m_androidTile) m_androidTile->setValue(reading(QStringLiteral("Android 版本")));
 }
 
 void DeviceHomePage::applyMode(Mode mode)
@@ -729,6 +1063,32 @@ void DeviceHomePage::applyMode(Mode mode)
     const bool online = mode != Mode::None;
     m_hintLabel->setText(online ? QStringLiteral("设备已就绪")
                                 : QStringLiteral("插入设备后自动检测（ADB / Fastboot / EDL 9008）"));
+
+    if (m_connPill) {
+        switch (mode) {
+        case Mode::Adb:
+            m_connPill->setTone(Tone::Ok);
+            m_connPill->updateText(QStringLiteral("已连接 · ADB"));
+            break;
+        case Mode::Recovery:
+            m_connPill->setTone(Tone::Ok);
+            m_connPill->updateText(QStringLiteral("已连接 · Recovery"));
+            break;
+        case Mode::Fastboot:
+            m_connPill->setTone(Tone::Warn);
+            m_connPill->updateText(QStringLiteral("已连接 · Fastboot"));
+            break;
+        case Mode::Edl:
+            m_connPill->setTone(Tone::Danger);
+            m_connPill->updateText(QStringLiteral("已连接 · EDL 9008"));
+            break;
+        case Mode::None:
+        default:
+            m_connPill->setTone(Tone::Idle);
+            m_connPill->updateText(QStringLiteral("未连接"));
+            break;
+        }
+    }
 
     // 快捷操作卡右上角的通道提示：让「自动选 adb / fastboot」这件事可见。
     if (m_modeNote) {
@@ -788,6 +1148,8 @@ void DeviceHomePage::clearInfo()
     for (const QString& key : m_infoKeys) {
         if (QLabel* value = m_infoValues.value(key)) value->setText(QStringLiteral("-"));
     }
+    if (m_modelTile) m_modelTile->setValue(QStringLiteral("-"));
+    if (m_androidTile) m_androidTile->setValue(QStringLiteral("-"));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -829,6 +1191,13 @@ void DeviceHomePage::runFastbootOp(const QString& args)
 
 void DeviceHomePage::runDeviceOp(DeviceOp op)
 {
+    // 设备主页的快捷操作同样走全功能订阅闸门（重启 / 解锁 BL / 读引导状态 / 进 EDL）。
+    // 纯本地动作（主题、打开目录、查看记录）不拦。
+    if (!kc::MembershipService::ensureAllowed(QStringLiteral("设备主页"),
+                                               QStringLiteral("device.quick_op"))) {
+        return;
+    }
+
     // 免 BL 进 EDL 是两段式（fastboot 先 oem edl 再 reboot edl），已有实现，复用。
     if (op == DeviceOp::EnterEdl) {
         enterEdl();

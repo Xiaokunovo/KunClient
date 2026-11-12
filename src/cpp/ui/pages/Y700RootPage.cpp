@@ -1,10 +1,12 @@
 #include "ui/pages/Y700RootPage.h"
 
+#include "kc/auth/MembershipService.h"
 #include "kc/root/RootWorker.h"
 #include "kc/root/Y700Resources.h"
 #include "ui/dialogs/ThemedMessageBox.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/UiKit.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -111,96 +113,87 @@ Y700RootPage::~Y700RootPage()
 void Y700RootPage::buildUi()
 {
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(14, 10, 14, 10);
-    root->setSpacing(8);
+    root->setContentsMargins(16, 12, 16, 10);
+    root->setSpacing(16);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
     root->addWidget(m_notify);
 
-    // ── 上半：标题/说明 + 三张卡片（超长可滚）─────────────────────────────
+    // ── 顶部风险条（Warning 色系，不用红）：改性引导分区必须先看见这句话 ────
+    {
+        auto* banner = new QFrame(this);
+        banner->setObjectName(QStringLiteral("card"));
+        banner->setAttribute(Qt::WA_StyledBackground, true);
+        banner->setFrameShape(QFrame::StyledPanel);
+        auto* row = new QHBoxLayout(banner);
+        row->setContentsMargins(20, 14, 20, 14);
+        row->setSpacing(12);
+        auto* badge = new StatusPill(QStringLiteral("高风险操作"), Tone::Warn, banner);
+        row->addWidget(badge, 0, Qt::AlignTop);
+        auto* risk = new QLabel(
+            QStringLiteral("本流程会改写引导分区（boot / init_boot / vbmeta / abl）。"
+                           "请保持平板电量 50% 以上，全程不要断开 USB；失败时不要反复重启，"
+                           "日志与工作目录会自动保留，便于排障。"),
+            banner);
+        risk->setObjectName(QStringLiteral("cardHint"));
+        risk->setWordWrap(true);
+        row->addWidget(risk, 1);
+        root->addWidget(banner);
+    }
+
+    // ── 上半：设备与方案 + 内置资源（超长可滚）────────────────────────────
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* host = new QWidget(scroll);
     auto* cards = new QVBoxLayout(host);
-    cards->setContentsMargins(0, 0, 0, 0);
-    cards->setSpacing(8);
+    cards->setContentsMargins(0, 0, 4, 0);
+    cards->setSpacing(16);
     scroll->setWidget(host);
 
-    auto addCard = [host, cards](const QString& title) -> QVBoxLayout* {
-        auto* card = new QFrame(host);
-        card->setObjectName(QStringLiteral("card"));
-        card->setFrameShape(QFrame::StyledPanel);
-        auto* cardLayout = new QVBoxLayout(card);
-        cardLayout->setContentsMargins(14, 10, 14, 10);
-        cardLayout->setSpacing(6);
-
-        auto* header = new QLabel(title, card);
-        header->setObjectName(QStringLiteral("groupHeader"));
-        cardLayout->addWidget(header);
-
-        auto* body = new QVBoxLayout;
-        body->setSpacing(6);
-        cardLayout->addLayout(body);
-        cards->addWidget(card);
-        return body;
-    };
-    auto makeKeyLabel = [](const QString& text) {
-        auto* label = new QLabel(text);
-        label->setObjectName(QStringLiteral("statusLabel"));
+    auto makeKeyLabel = [](const QString& text, QWidget* parent) {
+        auto* label = new QLabel(text, parent);
+        label->setObjectName(QStringLiteral("fieldLabel"));
         return label;
     };
 
-    // 标题 + 说明
+    // ── 卡片① 设备与方案：机型 / 管理器 / 槽位 三列 ────────────────────────
     {
-        auto* titleRow = new QHBoxLayout;
-        titleRow->setSpacing(10);
-        auto* title = new QLabel(QStringLiteral("Y700 一键免解 Root"), host);
-        title->setObjectName(QStringLiteral("sectionTitle"));
-        titleRow->addWidget(title);
-        auto* subtitle = new QLabel(
-            QStringLiteral("移植自 Y700Remote v3.2.3 · 读实际启动分区，现场修补 + 重签 + 完整回读"), host);
-        subtitle->setObjectName(QStringLiteral("settingsHint"));
-        titleRow->addWidget(subtitle);
-        titleRow->addStretch();
-        cards->addLayout(titleRow);
+        auto* card = new Card(QStringLiteral("设备与方案"), host);
+        card->setSubtitle(QStringLiteral("9008 端口、机型、管理器与写入槽位"));
+        auto* body = card->bodyLayout();
 
-        auto* risk = new QLabel(
-            QStringLiteral("风险提示：本流程会改写引导分区（boot / init_boot / vbmeta / abl）。"
-                           "请保持平板电量 50% 以上，全程不要断开 USB；失败时不要反复重启，"
-                           "日志与工作目录会自动保留，便于排障。"),
-            host);
-        risk->setObjectName(QStringLiteral("settingsHint"));
-        risk->setWordWrap(true);
-        cards->addWidget(risk);
-    }
-
-    // ── 卡片① 设备与方案 ──────────────────────────────────────────────────
-    {
-        QVBoxLayout* body = addCard(QStringLiteral("设备与方案"));
-
-        auto* grid = new QGridLayout;
-        grid->setHorizontalSpacing(10);
-        grid->setVerticalSpacing(6);
-        grid->setColumnStretch(1, 1);
-        grid->setColumnStretch(3, 1);
-
-        m_portCombo = new QComboBox(host);
-        m_portCombo->setMinimumWidth(180);
+        // 第一行：9008 端口 + 刷新 + 「用 root 权限重启」
+        auto* portRow = new QHBoxLayout;
+        portRow->setSpacing(10);
+        portRow->addWidget(makeKeyLabel(QStringLiteral("9008 端口"), card->body()));
+        m_portCombo = new QComboBox(card->body());
+        m_portCombo->setMinimumWidth(220);
         m_portCombo->setToolTip(
             QStringLiteral("只列出 Qualcomm 9008（EDL）串口。未选择时，点开始会先尝试通过 ADB "
                          "让已开机的平板自动重启进入 9008。"));
-        m_refreshPortsButton = new QPushButton(QStringLiteral("刷新端口"), host);
-        m_refreshPortsButton->setCursor(Qt::PointingHandCursor);
+        portRow->addWidget(m_portCombo, 1);
+        m_refreshPortsButton = new QPushButton(QStringLiteral("刷新端口"), card->body());
+        setButtonRole(m_refreshPortsButton, ButtonRole::Secondary, /*small=*/true);
         m_refreshPortsButton->setToolTip(QStringLiteral("重新枚举 Qualcomm 9008 端口；平板已开机连接时点开始会自动重启进 9008"));
+        portRow->addWidget(m_refreshPortsButton);
+        m_preferRootCheck = new QCheckBox(QStringLiteral("用 root 权限重启"), card->body());
+        m_preferRootCheck->setChecked(true);
+        m_preferRootCheck->setToolTip(
+            QStringLiteral("已有 root 时先授权 Shell，再执行 reboot edl；没有 su 时自动退化为普通 ADB。"));
+        m_preferRootCheck->setCursor(Qt::PointingHandCursor);
+        portRow->addWidget(m_preferRootCheck);
+        body->addLayout(portRow);
 
-        // 与原工具 Root 页一致：6 个机型全部列出。一代/二代/三代只做识别，
-        // 没有 Root 资源 —— 选中后按钮禁用并显示原工具的「缺少本机型已核验的
-        // 引导、免解 ABL 和内核适配资源」提示。
-        m_modelCombo = new QComboBox(host);
+        // 第二行：机型 / 管理器 / 槽位 —— 三列等宽（控件类型保持原样）。
+        auto* grid = new QGridLayout;
+        grid->setHorizontalSpacing(12);
+        grid->setVerticalSpacing(8);
+
+        m_modelCombo = new QComboBox(card->body());
         m_modelCombo->addItem(QStringLiteral("Y700 一代"),
                               static_cast<int>(kc::root::Y700Model::Gen1));
         m_modelCombo->addItem(QStringLiteral("Y700 二代"),
@@ -216,10 +209,10 @@ void Y700RootPage::buildUi()
         m_modelCombo->setCurrentIndex(
             m_modelCombo->findData(static_cast<int>(kc::root::Y700Model::Fourth)));
 
-        m_managerCombo = new QComboBox(host);
+        m_managerCombo = new QComboBox(card->body());
         m_managerCombo->setMinimumWidth(150);
 
-        m_slotCombo = new QComboBox(host);
+        m_slotCombo = new QComboBox(card->body());
         m_slotCombo->addItem(QStringLiteral("A 槽"), static_cast<int>(kc::root::SlotTarget::A));
         m_slotCombo->addItem(QStringLiteral("B 槽"), static_cast<int>(kc::root::SlotTarget::B));
         m_slotCombo->addItem(QStringLiteral("双槽 A + B"),
@@ -228,95 +221,85 @@ void Y700RootPage::buildUi()
             QStringLiteral("选择 Root 写入槽位；双槽分别提取和修补，完成后保留当前启动槽。"
                            "恢复原版沿用原策略（本项禁用）。"));
 
-        m_preferRootCheck = new QCheckBox(QStringLiteral("用 root 权限重启"), host);
-        m_preferRootCheck->setChecked(true);
-        m_preferRootCheck->setToolTip(
-            QStringLiteral("已有 root 时先授权 Shell，再执行 reboot edl；没有 su 时自动退化为普通 ADB。"));
-        m_preferRootCheck->setCursor(Qt::PointingHandCursor);
-
-        grid->addWidget(makeKeyLabel(QStringLiteral("9008 端口")), 0, 0);
-        grid->addWidget(m_portCombo, 0, 1);
-        grid->addWidget(m_refreshPortsButton, 0, 2);
-        grid->addWidget(makeKeyLabel(QStringLiteral("机型")), 1, 0);
-        grid->addWidget(m_modelCombo, 1, 1);
-        grid->addWidget(makeKeyLabel(QStringLiteral("管理器")), 1, 2);
-        grid->addWidget(m_managerCombo, 1, 3);
-        grid->addWidget(makeKeyLabel(QStringLiteral("槽位")), 2, 0);
-        grid->addWidget(m_slotCombo, 2, 1);
-        grid->addWidget(m_preferRootCheck, 2, 2, 1, 2);
+        grid->addWidget(makeKeyLabel(QStringLiteral("机型"), card->body()), 0, 0);
+        grid->addWidget(m_modelCombo, 0, 1);
+        grid->addWidget(makeKeyLabel(QStringLiteral("管理器"), card->body()), 0, 2);
+        grid->addWidget(m_managerCombo, 0, 3);
+        grid->addWidget(makeKeyLabel(QStringLiteral("槽位"), card->body()), 0, 4);
+        grid->addWidget(m_slotCombo, 0, 5);
+        grid->setColumnStretch(1, 3);
+        grid->setColumnStretch(3, 2);
+        grid->setColumnStretch(5, 2);
         body->addLayout(grid);
 
-        m_planHint = new QLabel(host);
-        m_planHint->setObjectName(QStringLiteral("settingsHint"));
+        m_planHint = new QLabel(card->body());
+        m_planHint->setObjectName(QStringLiteral("cardHint"));
         m_planHint->setWordWrap(true);
         body->addWidget(m_planHint);
+        cards->addWidget(card);
     }
 
-    // ── 卡片② 内置资源 ────────────────────────────────────────────────────
+    // ── 卡片② 内置资源：路径 + 就绪 N / 缺失 M ────────────────────────────
     {
-        QVBoxLayout* body = addCard(QStringLiteral("内置资源"));
+        auto* card = new Card(QStringLiteral("内置资源"), host);
+        card->setSubtitle(QStringLiteral("写入前会按 manifest.json 逐项核对长度与 SHA256"));
+        auto* body = card->bodyLayout();
 
         auto* pathRow = new QHBoxLayout;
-        pathRow->setSpacing(8);
-        pathRow->addWidget(makeKeyLabel(QStringLiteral("资源目录")));
-        m_resourcePathLabel = new QLabel(QStringLiteral("尚未读取"), host);
+        pathRow->setSpacing(10);
+        pathRow->addWidget(makeKeyLabel(QStringLiteral("资源目录"), card->body()));
+        m_resourcePathLabel = new QLabel(QStringLiteral("尚未读取"), card->body());
         m_resourcePathLabel->setObjectName(QStringLiteral("statusValue"));
         m_resourcePathLabel->setWordWrap(true);
         m_resourcePathLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
         pathRow->addWidget(m_resourcePathLabel, 1);
-        m_openResourceDirButton = new QPushButton(QStringLiteral("打开目录"), host);
-        m_openResourceDirButton->setCursor(Qt::PointingHandCursor);
+        m_openResourceDirButton = new QPushButton(QStringLiteral("打开目录"), card->body());
+        setButtonRole(m_openResourceDirButton, ButtonRole::Ghost, /*small=*/true);
         m_openResourceDirButton->setEnabled(false);
         pathRow->addWidget(m_openResourceDirButton);
         body->addLayout(pathRow);
 
         auto* statusRow = new QHBoxLayout;
-        statusRow->setSpacing(8);
-        statusRow->addWidget(makeKeyLabel(QStringLiteral("校验状态")));
-        m_resourceStatusLabel = new QLabel(QStringLiteral("尚未校验"), host);
+        statusRow->setSpacing(10);
+        statusRow->addWidget(makeKeyLabel(QStringLiteral("校验状态"), card->body()));
+        m_resourcePill = new StatusPill(QStringLiteral("未校验"), Tone::Idle, card->body());
+        statusRow->addWidget(m_resourcePill);
+        m_resourceStatusLabel = new QLabel(QStringLiteral("尚未校验"), card->body());
         m_resourceStatusLabel->setObjectName(QStringLiteral("statusValue"));
         m_resourceStatusLabel->setWordWrap(true);
         statusRow->addWidget(m_resourceStatusLabel, 1);
-        m_verifyResourcesButton = new QPushButton(QStringLiteral("校验资源"), host);
-        m_verifyResourcesButton->setObjectName(QStringLiteral("primaryButton"));
-        m_verifyResourcesButton->setCursor(Qt::PointingHandCursor);
+        m_verifyResourcesButton = new QPushButton(QStringLiteral("校验资源"), card->body());
+        setButtonRole(m_verifyResourcesButton, ButtonRole::Primary, /*small=*/true);
         m_verifyResourcesButton->setToolTip(
             QStringLiteral("按 manifest.json 逐项核对内置资源的长度与 SHA256（写入前也会再核验）。"));
         statusRow->addWidget(m_verifyResourcesButton);
         body->addLayout(statusRow);
+
+        body->addStretch(1);
+        cards->addWidget(card);
     }
 
     cards->addStretch();
     root->addWidget(scroll, 1);
 
-    // ── 卡片③ 执行（不进滚动区：主按钮 / 进度 / 结果必须常驻可见）─────────
-    auto* execCard = new QFrame(this);
-    execCard->setObjectName(QStringLiteral("card"));
-    execCard->setFrameShape(QFrame::StyledPanel);
-    auto* execLayout = new QVBoxLayout(execCard);
-    execLayout->setContentsMargins(14, 8, 14, 8);
-    execLayout->setSpacing(5);
-    auto* execHeader = new QLabel(QStringLiteral("执行"), execCard);
-    execHeader->setObjectName(QStringLiteral("groupHeader"));
-    execLayout->addWidget(execHeader);
+    // ── 卡片③ 执行（不进滚动区：主按钮 / 分段进度 / 结果必须常驻可见）─────
     {
-        auto* body = new QVBoxLayout;
-        body->setSpacing(6);
-        execLayout->addLayout(body);
+        auto* execCard = new Card(QStringLiteral("执行"), this);
+        execCard->setSubtitle(QStringLiteral("资源准备 → 识别 → 回读 → 修补 → 写入校验"));
+        auto* body = execCard->bodyLayout();
 
         auto* buttonRow = new QHBoxLayout;
         buttonRow->setSpacing(8);
-        m_startButton = new QPushButton(QStringLiteral("一键免解 Root"), execCard);
-        m_startButton->setObjectName(QStringLiteral("primaryButton"));
-        m_startButton->setCursor(Qt::PointingHandCursor);
+        m_startButton = new QPushButton(QStringLiteral("一键免解 Root"), execCard->body());
+        setButtonRole(m_startButton, ButtonRole::Primary);
         m_startButton->setMinimumWidth(170);
         m_startButton->setToolTip(
             QStringLiteral("识别实际内核、启动签名与槽位，读取实际分区后现场修补并重签。未知底层不会套用旧镜像。"));
-        m_installManagerButton = new QPushButton(QStringLiteral("安装管理器"), execCard);
-        m_installManagerButton->setCursor(Qt::PointingHandCursor);
+        m_installManagerButton = new QPushButton(QStringLiteral("安装管理器"), execCard->body());
+        setButtonRole(m_installManagerButton, ButtonRole::Secondary);
         m_installManagerButton->setEnabled(false);
-        m_cancelButton = new QPushButton(QStringLiteral("取消"), execCard);
-        m_cancelButton->setCursor(Qt::PointingHandCursor);
+        m_cancelButton = new QPushButton(QStringLiteral("取消"), execCard->body());
+        setButtonRole(m_cancelButton, ButtonRole::Ghost);
         m_cancelButton->setEnabled(false);
         m_cancelButton->setToolTip(
             QStringLiteral("只取消资源准备 / 读分区阶段；写入分区开始后不可中断。"));
@@ -326,18 +309,35 @@ void Y700RootPage::buildUi()
         buttonRow->addWidget(m_cancelButton);
         body->addLayout(buttonRow);
 
+        // 分段进度：5 步药丸（待执行 / 进行中 / 完成），下面保留细进度条报精确百分比。
+        auto* stepRow = new QHBoxLayout;
+        stepRow->setSpacing(6);
+        const QStringList stepNames = { QStringLiteral("准备资源"), QStringLiteral("识别设备"),
+                                        QStringLiteral("回读分区"), QStringLiteral("修补重签"),
+                                        QStringLiteral("写入校验") };
+        m_stepPills.clear();
+        for (int i = 0; i < stepNames.size(); ++i) {
+            auto* pill = new StatusPill(
+                QStringLiteral("%1 %2").arg(i + 1).arg(stepNames.at(i)), Tone::Idle,
+                execCard->body());
+            m_stepPills.append(pill);
+            stepRow->addWidget(pill);
+        }
+        stepRow->addStretch(1);
+        body->addLayout(stepRow);
+
         auto* progressRow = new QHBoxLayout;
         progressRow->setSpacing(8);
-        m_phaseLabel = new QLabel(QStringLiteral("就绪"), execCard);
+        m_phaseLabel = new QLabel(QStringLiteral("就绪"), execCard->body());
         m_phaseLabel->setObjectName(QStringLiteral("statusLabel"));
         m_phaseLabel->setMinimumWidth(120);
         // 阶段文案可能很长（含端口/计数）；允许被布局压缩，避免把进度条挤没。
         m_phaseLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        m_progressBar = new QProgressBar(execCard);
+        m_progressBar = new QProgressBar(execCard->body());
         m_progressBar->setRange(0, 100);
         m_progressBar->setValue(0);
         m_progressBar->setTextVisible(false);
-        m_percentLabel = new QLabel(QStringLiteral("0%"), execCard);
+        m_percentLabel = new QLabel(QStringLiteral("0%"), execCard->body());
         m_percentLabel->setObjectName(QStringLiteral("statusValue"));
         m_percentLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         m_percentLabel->setFixedWidth(46);
@@ -348,49 +348,46 @@ void Y700RootPage::buildUi()
 
         auto* resultGrid = new QGridLayout;
         resultGrid->setHorizontalSpacing(10);
-        resultGrid->setVerticalSpacing(2);
+        resultGrid->setVerticalSpacing(4);
         resultGrid->setColumnStretch(1, 1);
         resultGrid->setColumnStretch(3, 1);
 
-        m_resultStatus = new QLabel(QStringLiteral("尚未执行"), execCard);
+        m_resultStatus = new QLabel(QStringLiteral("尚未执行"), execCard->body());
         m_resultStatus->setObjectName(QStringLiteral("statusValue"));
         m_resultStatus->setWordWrap(true);
-        m_resultSlots = new QLabel(QStringLiteral("—"), execCard);
+        m_resultSlots = new QLabel(QStringLiteral("—"), execCard->body());
         m_resultSlots->setObjectName(QStringLiteral("statusValue"));
-        m_resultReadback = new QLabel(QStringLiteral("—"), execCard);
+        m_resultReadback = new QLabel(QStringLiteral("—"), execCard->body());
         m_resultReadback->setObjectName(QStringLiteral("statusValue"));
-        m_resultManager = new QLabel(QStringLiteral("—"), execCard);
+        m_resultManager = new QLabel(QStringLiteral("—"), execCard->body());
         m_resultManager->setObjectName(QStringLiteral("statusValue"));
 
-        resultGrid->addWidget(makeKeyLabel(QStringLiteral("结果")), 0, 0);
+        resultGrid->addWidget(makeKeyLabel(QStringLiteral("结果"), execCard->body()), 0, 0);
         resultGrid->addWidget(m_resultStatus, 0, 1, 1, 3);
-        resultGrid->addWidget(makeKeyLabel(QStringLiteral("写入槽位")), 1, 0);
+        resultGrid->addWidget(makeKeyLabel(QStringLiteral("写入槽位"), execCard->body()), 1, 0);
         resultGrid->addWidget(m_resultSlots, 1, 1);
-        resultGrid->addWidget(makeKeyLabel(QStringLiteral("镜像回读")), 1, 2);
+        resultGrid->addWidget(makeKeyLabel(QStringLiteral("镜像回读"), execCard->body()), 1, 2);
         resultGrid->addWidget(m_resultReadback, 1, 3);
-        resultGrid->addWidget(makeKeyLabel(QStringLiteral("管理器")), 2, 0);
+        resultGrid->addWidget(makeKeyLabel(QStringLiteral("管理器"), execCard->body()), 2, 0);
         resultGrid->addWidget(m_resultManager, 2, 1, 1, 3);
         body->addLayout(resultGrid);
+
+        root->addWidget(execCard, 0);
     }
-    root->addWidget(execCard);
 
     // ── 下半：详细日志 ────────────────────────────────────────────────────
-    auto* logCard = new QFrame(this);
-    logCard->setObjectName(QStringLiteral("card"));
-    logCard->setFrameShape(QFrame::StyledPanel);
-    logCard->setMinimumHeight(92);
-    logCard->setMaximumHeight(122);
-    auto* logLayout = new QVBoxLayout(logCard);
-    logLayout->setContentsMargins(14, 8, 14, 8);
-    logLayout->setSpacing(4);
-    auto* logHeader = new QLabel(QStringLiteral("运行日志"), logCard);
-    logHeader->setObjectName(QStringLiteral("groupHeader"));
-    logLayout->addWidget(logHeader);
-    auto* log = new LogView(logCard);
-    log->setMinimumHeight(56);
-    registerLogView(log);
-    logLayout->addWidget(log, 1);
-    root->addWidget(logCard, 0);
+    {
+        auto* logCard = new Card(QStringLiteral("运行日志"), this);
+        logCard->setMinimumHeight(88);
+        logCard->setMaximumHeight(118);
+        auto* log = new LogView(logCard->body());
+        log->setMinimumHeight(48);
+        registerLogView(log);
+        logCard->bodyLayout()->addWidget(log, 1);
+        // 第二轮版式：矮日志条也可收起，把高度还给上面的 Root 操作区。
+        logCard->setCollapsible();
+        root->addWidget(logCard, 0);
+    }
 
     // ── 接线 ──────────────────────────────────────────────────────────────
     connect(m_refreshPortsButton, &QPushButton::clicked, this,
@@ -414,6 +411,35 @@ void Y700RootPage::buildUi()
 
     // 初始占位项（真正的端口枚举在 onActivated，避免拖慢整个外壳的启动）。
     m_portCombo->addItem(QStringLiteral("自动（开始前通过 ADB 重启进入 9008）"), QString());
+    resetStepProgress();
+}
+
+void Y700RootPage::updateStepProgress(int percent)
+{
+    if (m_stepPills.isEmpty()) return;
+    const int value = qBound(0, percent, 100);
+    // 五段边界：0-14 准备 / 15-34 识别 / 35-59 回读 / 60-84 修补 / 85+ 写入校验。
+    static const int kBounds[5] = { 15, 35, 60, 85, 100 };
+    int active = 0;
+    while (active < 4 && value >= kBounds[active]) ++active;
+
+    for (int i = 0; i < m_stepPills.size(); ++i) {
+        StatusPill* pill = m_stepPills.at(i);
+        if (value >= 100 || i < active) {
+            pill->setTone(Tone::Ok);
+        } else if (i == active) {
+            pill->setTone(Tone::Accent);
+        } else {
+            pill->setTone(Tone::Idle);
+        }
+    }
+}
+
+void Y700RootPage::resetStepProgress()
+{
+    for (StatusPill* pill : m_stepPills) {
+        if (pill) pill->setTone(Tone::Idle);
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -643,6 +669,10 @@ void Y700RootPage::applyResourceResult(bool loaded, int entryCount, const QStrin
             m_resourceStatusLabel->setText(QStringLiteral("资源清单未加载：%1").arg(detail));
             setLabelState(m_resourceStatusLabel, "failed");
         }
+        if (m_resourcePill) {
+            m_resourcePill->setTone(Tone::Danger);
+            m_resourcePill->updateText(QStringLiteral("缺失"));
+        }
         logWarning(QStringLiteral("内置 Root 资源未就绪：%1").arg(detail));
         if (userInitiated) {
             ThemedMessageBox::warning(
@@ -661,6 +691,13 @@ void Y700RootPage::applyResourceResult(bool loaded, int entryCount, const QStrin
                     .arg(failures.size())
                     .arg(entryCount));
             setLabelState(m_resourceStatusLabel, failures.isEmpty() ? "ok" : "failed");
+        }
+        if (m_resourcePill) {
+            m_resourcePill->setTone(failures.isEmpty() ? Tone::Ok : Tone::Warn);
+            m_resourcePill->updateText(
+                failures.isEmpty()
+                    ? QStringLiteral("就绪")
+                    : QStringLiteral("缺失 %1 项").arg(failures.size()));
         }
         if (failures.isEmpty()) {
             logSuccess(QStringLiteral("内置 Root 资源校验通过（%1 项，长度 + SHA256 一致）。")
@@ -780,6 +817,9 @@ QString Y700RootPage::confirmText() const
 void Y700RootPage::startInstallManager()
 {
     if (m_busy || !m_alive->load(std::memory_order_relaxed)) return;
+    if (!kc::MembershipService::ensureAllowed(QStringLiteral("Y700 Root"),
+                                              QStringLiteral("y700.install_manager")))
+        return;
 
     if (!kc::root::modelRootAvailable(currentModel())) {
         ThemedMessageBox::warning(
@@ -857,6 +897,7 @@ void Y700RootPage::startInstallManager()
     if (m_phaseLabel) m_phaseLabel->setText(QStringLiteral("准备安装管理器…"));
     if (m_progressBar) m_progressBar->setValue(0);
     if (m_percentLabel) m_percentLabel->setText(QStringLiteral("0%"));
+    updateStepProgress(0);
     if (m_resultStatus) m_resultStatus->setText(QStringLiteral("执行中…"));
     if (m_resultSlots) m_resultSlots->setText(QStringLiteral("—"));
     if (m_resultReadback) m_resultReadback->setText(QStringLiteral("—（不写分区）"));
@@ -871,6 +912,12 @@ void Y700RootPage::startInstallManager()
 void Y700RootPage::startRoot()
 {
     if (m_busy || !m_alive->load(std::memory_order_relaxed)) return;
+    // 「恢复原版」与「一键 Root」同入口，按当前选择区分动作键。
+    if (!kc::MembershipService::ensureAllowed(QStringLiteral("Y700 Root"),
+                                              restoreSelected()
+                                                  ? QStringLiteral("y700.restore")
+                                                  : QStringLiteral("y700.root")))
+        return;
 
     // 一代/二代/三代：只识别、不支持 Root（与原工具一致）。
     if (!kc::root::modelRootAvailable(currentModel())) {
@@ -954,6 +1001,7 @@ void Y700RootPage::startRoot()
     if (m_phaseLabel) m_phaseLabel->setText(QStringLiteral("正在准备…"));
     if (m_progressBar) m_progressBar->setValue(0);
     if (m_percentLabel) m_percentLabel->setText(QStringLiteral("0%"));
+    updateStepProgress(0);
     if (m_resultStatus) {
         m_resultStatus->setText(QStringLiteral("执行中…"));
         setLabelState(m_resultStatus, "");
@@ -1029,6 +1077,7 @@ void Y700RootPage::ensureWorker()
             const int value = qBound(0, percent, 100);
             if (m_progressBar) m_progressBar->setValue(value);
             if (m_percentLabel) m_percentLabel->setText(QStringLiteral("%1%").arg(value));
+            updateStepProgress(value);
         });
     };
     callbacks.confirm = [this, alive](const QString& detail) {
@@ -1134,6 +1183,18 @@ void Y700RootPage::onWorkerFinished(bool ok, const QString& message,
 void Y700RootPage::updateResultCard(bool ok, const QString& message,
                                     const kc::root::RootResult& result)
 {
+    if (ok) {
+        updateStepProgress(100);
+    } else {
+        // 失败时把「当前停留步骤」标红，前面已完成的步骤保持绿色。
+        const int percent = m_progressBar ? m_progressBar->value() : 0;
+        updateStepProgress(percent);
+        static const int kBounds[5] = { 15, 35, 60, 85, 100 };
+        int active = 0;
+        while (active < 4 && percent >= kBounds[active]) ++active;
+        if (active < m_stepPills.size() && m_stepPills.at(active))
+            m_stepPills.at(active)->setTone(Tone::Danger);
+    }
     if (m_resultStatus) {
         m_resultStatus->setText(ok ? QStringLiteral("成功")
                                    : QStringLiteral("失败：%1").arg(

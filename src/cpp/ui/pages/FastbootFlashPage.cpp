@@ -8,12 +8,14 @@
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/UiKit.h"
 
 #include <QCheckBox>
 #include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QFrame>
 #include <QHash>
 #include <QHBoxLayout>
@@ -30,6 +32,7 @@
 #include <QThread>
 #include <QThreadPool>
 #include <QUuid>
+#include <QScrollArea>
 #include <QVBoxLayout>
 
 #include <functional>
@@ -135,169 +138,173 @@ FastbootFlashPage::FastbootFlashPage(QWidget* parent)
 
 void FastbootFlashPage::buildUi()
 {
+    // 2026-11 产品风重排：
+    //   旧版是「设备 → 固件 → 分区操作 → 表格 → 快速刷写 → 常用命令 → 日志」
+    //   一路纵向平铺，13 个常用命令按钮挤在一条横排里 —— 这张卡的最小宽是
+    //   1157px，而 1152 窗口的内容区只有 856px，结果整卡被压扁、最右侧按钮
+    //   直接画到窗口外（布局冒烟在这一页报了 15 个「控件被压扁」）。
+    //   现在：配置卡收进顶部（设备 / 固件 / 分区操作），分区表是主内容，
+    //   快速刷写与常用命令改成 4 列网格，日志粘底；中段内容可滚动。
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(10);
+    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
     layout->addWidget(m_notify);
 
-    // 2026-10-12：本页此前是「设备行 → 固件目录行 → 动作行 → 分区表 →
-    // 快速刷写行 → 命令行长龙」的平铺流，且设备行把模式、5 个读数、两个
-    // 按钮全挤在一行里（宽窗口才放得下）。现在按功能收进卡片：设备 /
-    // 固件目录 / 分区操作 / 快速刷写 / 常用命令。
-    auto addCard = [&](const QString& title) -> QVBoxLayout* {
-        auto* card = new QFrame(this);
-        card->setObjectName(QStringLiteral("card"));
-        card->setFrameShape(QFrame::StyledPanel);
-        auto* cardLayout = new QVBoxLayout(card);
-        cardLayout->setContentsMargins(14, 12, 14, 12);
-        cardLayout->setSpacing(8);
+    auto* scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    auto* content = new QWidget(scroll);
+    auto* contentLayout = new QVBoxLayout(content);
+    contentLayout->setContentsMargins(0, 0, 4, 0);
+    contentLayout->setSpacing(16);
 
-        auto* header = new QLabel(title, card);
-        header->setObjectName(QStringLiteral("groupHeader"));
-        cardLayout->addWidget(header);
-
-        auto* body = new QVBoxLayout;
-        body->setSpacing(8);
-        cardLayout->addLayout(body);
-        layout->addWidget(card);
-        return body;
+    // 统一的卡片构造器：UiKit::Card 自带标题行 / 20px 内边距 / 16px 圆角，
+    // 页面只描述信息，不再每段手写 QFrame#card + 14px 内边距。
+    auto addCard = [&](const QString& title, const QString& subtitle = QString()) -> Card* {
+        auto* card = new Card(title, content);
+        card->setSubtitle(subtitle);
+        contentLayout->addWidget(card);
+        return card;
     };
 
     // ── 卡 1：设备（模式 + 读数 + 入口按钮）────────────────────────────
-    QVBoxLayout* deviceCard = addCard(QStringLiteral("设备"));
+    auto* deviceCard = addCard(QStringLiteral("设备"),
+                               QStringLiteral("检测到 Fastboot 设备后读取序列号 / 槽位"));
+    auto* deviceBody = deviceCard->bodyLayout();
     auto* deviceTopRow = new QHBoxLayout;
     deviceTopRow->setSpacing(10);
 
-    m_modeLabel = new QLabel(QStringLiteral("未检测"), this);
+    m_modeLabel = new QLabel(QStringLiteral("未检测"), deviceCard);
     m_modeLabel->setObjectName(QStringLiteral("deviceModeLabel"));
-    QFont modeFont = m_modeLabel->font();
-    modeFont.setBold(true);
-    m_modeLabel->setFont(modeFont);
     deviceTopRow->addWidget(m_modeLabel);
 
     deviceTopRow->addStretch();
     // 「可视刷写 ›」快捷入口：C# 的 FASTBOOT 模式切换改为跳转式（对齐 FDL 入口先例）。
-    auto* visualButton = new QPushButton(QStringLiteral("可视刷写 ›"), this);
-    visualButton->setObjectName(QStringLiteral("primaryButton"));
-    visualButton->setCursor(Qt::PointingHandCursor);
+    auto* visualButton = new QPushButton(QStringLiteral("可视刷写 ›"), deviceCard);
+    setButtonRole(visualButton, ButtonRole::Ghost);
     visualButton->setToolTip(QStringLiteral("打开可视刷写（分区表 / GPT / rawprogram）"));
     connect(visualButton, &QPushButton::clicked, this,
             [this] { emit navigationRequested(QStringLiteral("VisualFlash")); });
     deviceTopRow->addWidget(visualButton);
 
-    m_refreshButton = new QPushButton(QStringLiteral("检测设备"), this);
-    m_refreshButton->setObjectName(QStringLiteral("primaryButton"));
-    m_refreshButton->setCursor(Qt::PointingHandCursor);
+    m_refreshButton = new QPushButton(QStringLiteral("检测设备"), deviceCard);
+    // 主操作是「写入选中」，检测设备是前置动作 → 描边次级按钮。
+    setButtonRole(m_refreshButton, ButtonRole::Secondary);
     m_busyButtons.append(m_refreshButton);
     connect(m_refreshButton, &QPushButton::clicked, this, [this] { refreshDevice(); });
     deviceTopRow->addWidget(m_refreshButton);
-    deviceCard->addLayout(deviceTopRow);
+    deviceBody->addLayout(deviceTopRow);
 
-    auto makeReading = [](const QString& label, QLabel** value) {
-        auto* box = new QWidget;
-        auto* row = new QHBoxLayout(box);
-        row->setContentsMargins(0, 0, 0, 0);
-        row->setSpacing(4);
+    // 5 个读数改成一排 StatTile 风格的小格：中文标签 + 等宽读数。
+    // 旧版把「标签: 值」两组 QLabel 挤在一行里，窗口一窄就整体被压。
+    auto makeReading = [this](const QString& label, QLabel** value) {
+        auto* box = new QWidget(this);
+        auto* col = new QVBoxLayout(box);
+        col->setContentsMargins(0, 0, 0, 0);
+        col->setSpacing(2);
         auto* key = new QLabel(label, box);
-        key->setObjectName(QStringLiteral("statusLabel"));
+        key->setObjectName(QStringLiteral("statLabel"));
         *value = new QLabel(QStringLiteral("-"), box);
-        (*value)->setObjectName(QStringLiteral("statusValue"));
-        row->addWidget(key);
-        row->addWidget(*value);
+        (*value)->setObjectName(QStringLiteral("fieldValue"));
+        // 序列号 / 槽位这类读数是逐字符比对的，等宽数字避免 0/O、1/l 看混。
+        QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        mono.setPointSizeF((*value)->font().pointSizeF());
+        (*value)->setFont(mono);
+        col->addWidget(key);
+        col->addWidget(*value);
         return box;
     };
-    // 5 个读数从「和设备模式抢同一行」挪到独立一行，窗口再窄也不会被挤没。
     auto* readingRow = new QHBoxLayout;
-    readingRow->setSpacing(18);
-    readingRow->addWidget(makeReading(QStringLiteral("序列号:"), &m_serialValue));
-    readingRow->addWidget(makeReading(QStringLiteral("安全启动:"), &m_secureValue));
-    readingRow->addWidget(makeReading(QStringLiteral("设备代号:"), &m_productValue));
-    readingRow->addWidget(makeReading(QStringLiteral("解锁状态:"), &m_unlockedValue));
-    readingRow->addWidget(makeReading(QStringLiteral("槽位:"), &m_slotValue));
+    readingRow->setSpacing(28);
+    readingRow->addWidget(makeReading(QStringLiteral("序列号"), &m_serialValue));
+    readingRow->addWidget(makeReading(QStringLiteral("安全启动"), &m_secureValue));
+    readingRow->addWidget(makeReading(QStringLiteral("设备代号"), &m_productValue));
+    readingRow->addWidget(makeReading(QStringLiteral("解锁状态"), &m_unlockedValue));
+    readingRow->addWidget(makeReading(QStringLiteral("槽位"), &m_slotValue));
     readingRow->addStretch();
-    deviceCard->addLayout(readingRow);
+    deviceBody->addLayout(readingRow);
 
     // ── 卡 2：固件目录（选目录后逐行按 <分区>.img/.bin/.mbn 匹配填充）────
-    QVBoxLayout* romCard = addCard(QStringLiteral("固件目录"));
+    auto* romCard = addCard(QStringLiteral("固件目录"),
+                            QStringLiteral("选线刷包目录，自动匹配每个分区的镜像"));
+    auto* romBody = romCard->bodyLayout();
     auto* romRow = new QHBoxLayout;
     romRow->setSpacing(8);
-    auto* romLabel = new QLabel(QStringLiteral("目录:"), this);
-    romLabel->setObjectName(QStringLiteral("statusLabel"));
-    romRow->addWidget(romLabel);
-
-    m_romDirEdit = new QLineEdit(this);
+    m_romDirEdit = new QLineEdit(romCard);
     m_romDirEdit->setPlaceholderText(QStringLiteral("选择线刷包 / 固件目录，自动匹配 boot.img 等分区镜像"));
     m_romDirEdit->setReadOnly(true);
     romRow->addWidget(m_romDirEdit, 1);
 
-    auto* romPickButton = new QPushButton(QStringLiteral("目录…"), this);
-    romPickButton->setObjectName(QStringLiteral("primaryButton"));
-    romPickButton->setCursor(Qt::PointingHandCursor);
+    auto* romPickButton = new QPushButton(QStringLiteral("选择目录…"), romCard);
+    setButtonRole(romPickButton, ButtonRole::Secondary);
     connect(romPickButton, &QPushButton::clicked, this, [this] { pickRomDir(); });
     romRow->addWidget(romPickButton);
-    romCard->addLayout(romRow);
+    romBody->addLayout(romRow);
 
-    // ── 卡 3：分区操作（写入/擦除/读表 + 搜索）──────────────────────────
-    QVBoxLayout* actionCard = addCard(QStringLiteral("分区操作"));
-    auto* actionRow = new QHBoxLayout;
-    actionRow->setSpacing(8);
-
-    auto* flashButton = new QPushButton(QStringLiteral("写入选中"), this);
-    flashButton->setObjectName(QStringLiteral("primaryButton"));
-    auto* eraseButton = new QPushButton(QStringLiteral("擦除选中"), this);
-    auto* readTableButton = new QPushButton(QStringLiteral("读取分区表"), this);
-    for (QPushButton* b : { flashButton, eraseButton, readTableButton }) {
-        b->setCursor(Qt::PointingHandCursor);
-        m_busyButtons.append(b);
-        actionRow->addWidget(b);
-    }
-    connect(flashButton, &QPushButton::clicked, this, [this] { flashSelected(); });
+    // ── 卡 3：分区表（主内容）──────────────────────────────────────────
+    auto* tableCard = new Card(QStringLiteral("分区表"), content);
+    tableCard->setSubtitle(QStringLiteral("勾选分区后写入；双击「镜像文件」单元格选镜像"));
+    contentLayout->addWidget(tableCard);
+    auto* tableActions = tableCard->actionLayout();
+    auto* eraseButton = new QPushButton(QStringLiteral("擦除选中"), tableCard);
+    setButtonRole(eraseButton, ButtonRole::Danger);
+    auto* readTableButton = new QPushButton(QStringLiteral("读取分区表"), tableCard);
+    setButtonRole(readTableButton, ButtonRole::Secondary);
+    // 这两个动作在忙碌时要统一置灰，把它们记进忙碌闸门的按钮表
+    //（setButtonRole 已经负责指针光标，不用再单独 setCursor）。
+    // 主操作「写入选中」不在这里 —— 第二轮版式把它提到页面头右侧
+    //（contributeHeaderActions），并每次重新挂进 m_busyButtons。
+    m_busyButtons.append(eraseButton);
+    m_busyButtons.append(readTableButton);
+    tableActions->addWidget(eraseButton);
+    tableActions->addWidget(readTableButton);
     connect(eraseButton, &QPushButton::clicked, this, [this] { eraseSelected(); });
     connect(readTableButton, &QPushButton::clicked, this, [this] { readPartitionTable(); });
 
-    actionRow->addStretch();
+    auto* tableBody = tableCard->bodyLayout();
+    auto* filterRow = new QHBoxLayout;
+    filterRow->setSpacing(10);
 
     // ADB 模式（对齐 YukiClient 自定义刷入的 UseADB）：勾选后「写入选中 / 快速刷写」
     // 改走 adb push + dd，适用于已 root 或处于 Fastbootd 的设备。
-    m_adbMode = new QCheckBox(QStringLiteral("ADB 模式"), this);
+    m_adbMode = new QCheckBox(QStringLiteral("ADB 模式"), tableCard);
     m_adbMode->setToolTip(QStringLiteral("push 到 /data/local/tmp → dd 到 /dev/block/by-name/<分区>\n"
                                          "需要 root 或 Fastbootd；失败会自动回落 su -c"));
-    actionRow->addWidget(m_adbMode);
+    filterRow->addWidget(m_adbMode);
 
-    m_filterEdit = new QLineEdit(this);
+    m_filterEdit = new QLineEdit(tableCard);
     m_filterEdit->setPlaceholderText(QStringLiteral("搜索分区"));
     m_filterEdit->setClearButtonEnabled(true);
-    // 🔴 2026-11-01：原来写死 180px 且前面只有一个 addStretch()，
-    //    在 1280 宽窗口里「ADB 模式 + 搜索框」被推到最右，中间空出 ~600px，
-    //    读起来像两个控件迷路了。改成给搜索框一个**上限宽度**并让它吃掉
-    //    剩余空间的一半：`addStretch(2)` + 搜索框 stretch(3) + `addStretch(2)`，
-    //    空白被摊到两侧而不是全挤在中间。
-    m_filterEdit->setMinimumWidth(160);
+    // 上限宽度 + 吃掉余量的一半：窄窗口下搜索框不会把整行撑破。
+    m_filterEdit->setMinimumWidth(140);
     m_filterEdit->setMaximumWidth(320);
     connect(m_filterEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
         applyFilter(text.trimmed());
     });
-    actionRow->addWidget(m_filterEdit, 1);
-    actionCard->addLayout(actionRow);
+    filterRow->addStretch(1);
+    filterRow->addWidget(m_filterEdit, 2);
+    filterRow->addStretch(1);
+    tableBody->addLayout(filterRow);
 
-    // ── 分区管理表 ──────────────────────────────────────────────────────
-    m_table = new QTableWidget(this);
+    m_table = new QTableWidget(tableCard);
     m_table->setColumnCount(5);
     m_table->setHorizontalHeaderLabels({ QStringLiteral("选"),
                                          QStringLiteral("分区"),
                                          QStringLiteral("类型"),
                                          QStringLiteral("大小"),
                                          QStringLiteral("镜像文件") });
-    // 🔴 2026-11-02：勾选列的表头「选」字走默认左对齐，而单元格里是一个居中的
-    //    复选框 —— 表头字比复选框图形左偏 17px，一列勾选框看着是歪的。
-    //    表头居中，与复选框对齐。
+    // 「选」列表头居中，与单元格里的复选框对齐。
     m_table->horizontalHeaderItem(kColCheck)
         ->setTextAlignment(Qt::AlignCenter);
     m_table->verticalHeader()->setVisible(false);
+    m_table->horizontalHeader()->setStretchLastSection(false);
+    m_table->horizontalHeader()->setMinimumSectionSize(56);
     m_table->horizontalHeader()->setSectionResizeMode(kColCheck, QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSectionResizeMode(kColName, QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSectionResizeMode(kColType, QHeaderView::ResizeToContents);
@@ -308,17 +315,27 @@ void FastbootFlashPage::buildUi()
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setWordWrap(false);
     m_table->verticalHeader()->setDefaultSectionSize(28);
+    m_table->setMinimumHeight(180);
     connect(m_table, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
         onItemChanged(item);
     });
     connect(m_table, &QTableWidget::cellDoubleClicked, this,
             [this](int row, int column) { onCellDoubleClicked(row, column); });
-    layout->addWidget(m_table, 3);
+    tableBody->addWidget(m_table, 1);
 
-    // ── 卡 4：快速刷写（6 个固定分区一键写入 + 自定义分区）──────────────
-    QVBoxLayout* quickCard = addCard(QStringLiteral("快速刷写"));
-    auto* quickRow = new QHBoxLayout;
-    quickRow->setSpacing(8);
+    // ── 卡 4 / 5：快速刷写 + 常用命令（4 列网格，替代超宽横排）──────────
+    // 两卡并排：1152 窗口下每卡 ~410px，4 列按钮的最小宽 ~360px，正好放得下；
+    // 9 个快速按钮与 13 个命令按钮各排 3~4 行。
+    auto* bottomRow = new QHBoxLayout;
+    bottomRow->setSpacing(16);
+    contentLayout->addLayout(bottomRow);
+
+    auto* quickCard = new Card(QStringLiteral("快速刷写"), content);
+    quickCard->setSubtitle(QStringLiteral("镜像取分区表对应行"));
+    bottomRow->addWidget(quickCard, 1);
+    auto* quickGrid = new QGridLayout;
+    quickGrid->setSpacing(8);
+    quickCard->bodyLayout()->addLayout(quickGrid);
 
     auto flashFromTable = [this](const QString& key) {
         for (int i = 0; i < m_rows.size(); ++i) {
@@ -328,21 +345,25 @@ void FastbootFlashPage::buildUi()
             }
         }
     };
+    int quickCol = 0;
+    auto addQuick = [&](QPushButton* b) {
+        setButtonRole(b, ButtonRole::Secondary, true);
+        b->setCursor(Qt::PointingHandCursor);
+        m_busyButtons.append(b);
+        quickGrid->addWidget(b, quickCol / 4, quickCol % 4);
+        ++quickCol;
+    };
     for (const QString& key : { QStringLiteral("boot"), QStringLiteral("init_boot"),
                                 QStringLiteral("vendor_boot"), QStringLiteral("dtbo"),
                                 QStringLiteral("recovery"), QStringLiteral("system") }) {
-        auto* b = new QPushButton(key, this);
-        b->setCursor(Qt::PointingHandCursor);
+        auto* b = new QPushButton(key, quickCard);
         b->setToolTip(QStringLiteral("写入 %1（镜像取分区表对应行）").arg(key));
-        m_busyButtons.append(b);
         connect(b, &QPushButton::clicked, this, [flashFromTable, key] { flashFromTable(key); });
-        quickRow->addWidget(b);
+        addQuick(b);
     }
 
     // 自定义分区：分区名 / 镜像都取表格 custom 行（与 C# _customImagePath 同一口径）。
-    auto* customButton = new QPushButton(QStringLiteral("写入自定义"), this);
-    customButton->setCursor(Qt::PointingHandCursor);
-    m_busyButtons.append(customButton);
+    auto* customButton = new QPushButton(QStringLiteral("写入自定义"), quickCard);
     connect(customButton, &QPushButton::clicked, this, [this, flashFromTable] {
         for (int i = 0; i < m_rows.size(); ++i) {
             if (m_rows.at(i).key != QStringLiteral("custom")) continue;
@@ -355,30 +376,25 @@ void FastbootFlashPage::buildUi()
             return;
         }
     });
-    quickRow->addWidget(customButton);
+    addQuick(customButton);
 
-    // 高级操作（对齐 YukiClient 自定义刷入）：放进「快速刷写」这一行 —— 该行右侧
-    // 本来就有富余空间，塞进「常用命令」会把那一行 13 个按钮挤到文字被截断。
-    auto* vbmetaButton = new QPushButton(QStringLiteral("禁用vbmeta"), this);
+    auto* vbmetaButton = new QPushButton(QStringLiteral("禁用vbmeta"), quickCard);
     vbmetaButton->setToolTip(QStringLiteral("对 vbmeta / vbmeta_system / vbmeta_vendor 逐个刷入，\n"
                                             "参数三选一（镜像取「固件目录」里的同名文件）"));
-    auto* cowButton = new QPushButton(QStringLiteral("删除COW"), this);
-    cowButton->setToolTip(QStringLiteral("先查询 is-logical:yes 且名字带 -cow 的逻辑分区，确认后逐个删除"));
-    for (QPushButton* b : { vbmetaButton, cowButton }) {
-        b->setCursor(Qt::PointingHandCursor);
-        m_busyButtons.append(b);
-        quickRow->addWidget(b);
-    }
     connect(vbmetaButton, &QPushButton::clicked, this, [this] { disableVbmeta(); });
+    addQuick(vbmetaButton);
+
+    auto* cowButton = new QPushButton(QStringLiteral("删除COW"), quickCard);
+    cowButton->setToolTip(QStringLiteral("先查询 is-logical:yes 且名字带 -cow 的逻辑分区，确认后逐个删除"));
     connect(cowButton, &QPushButton::clicked, this, [this] { scanCowPartitions(); });
+    addQuick(cowButton);
 
-    quickRow->addStretch();
-    quickCard->addLayout(quickRow);
-
-    // ── 卡 5：常用命令（引导锁 / 擦除 / 重启 / getvar）──────────────────
-    QVBoxLayout* cmdCard = addCard(QStringLiteral("常用命令"));
-    auto* cmdRow = new QHBoxLayout;
-    cmdRow->setSpacing(8);
+    auto* cmdCard = new Card(QStringLiteral("常用命令"), content);
+    cmdCard->setSubtitle(QStringLiteral("引导锁 / 擦除 / 重启 / getvar"));
+    bottomRow->addWidget(cmdCard, 1);
+    auto* cmdGrid = new QGridLayout;
+    cmdGrid->setSpacing(8);
+    cmdCard->bodyLayout()->addLayout(cmdGrid);
 
     struct Cmd { QString label; QString args; QString desc; QString confirm; QString quotaKey; bool refreshAfter = false; };
     const QVector<Cmd> cmds = {
@@ -395,7 +411,6 @@ void FastbootFlashPage::buildUi()
         { QStringLiteral("重启EDL"),     QStringLiteral("reboot-edl"),       QStringLiteral("重启到EDL(9008)"), {}, {} },
         { QStringLiteral("Getvar"),  QStringLiteral("getvar all"),       QStringLiteral("Getvar全部信息"), {}, {} },
         // A/B 槽切换（移植自 TMFTool 的「Slots Set / 切换A槽 / 切换A分区」）。
-        // 设备只读 current-slot、从不 set-active —— 之前想换槽只能自己去敲命令行。
         // 切换后重读设备读数（refreshAfter），否则顶部还挂着旧槽位。
         { QStringLiteral("切换A槽"),     QStringLiteral("--set-active=a"),   QStringLiteral("切换活动槽 → A"),
           QStringLiteral("将把活动槽切到 A（下次启动生效，当前系统不动）。\n\n"
@@ -410,9 +425,12 @@ void FastbootFlashPage::buildUi()
           QStringLiteral("将把活动槽切到**另一个**（下次启动生效，当前系统不动）。\n\n"
                          "仅 A/B 分区设备支持。是否继续？"), {}, true },
     };
+    int cmdCol = 0;
     for (const Cmd& c : cmds) {
-        auto* b = new QPushButton(c.label, this);
+        auto* b = new QPushButton(c.label, cmdCard);
+        setButtonRole(b, ButtonRole::Secondary, true);
         b->setCursor(Qt::PointingHandCursor);
+        b->setToolTip(c.desc);
         m_busyButtons.append(b);
         connect(b, &QPushButton::clicked, this, [this, c] {
             // 有确认文案的先确认（UI 线程），额度扣在 worker 里（阻塞 HTTP 不许上 GUI 线程）。
@@ -423,15 +441,22 @@ void FastbootFlashPage::buildUi()
                 return;
             runFastbootCommand(c.args, c.desc, 120000, c.quotaKey, c.refreshAfter);
         });
-        cmdRow->addWidget(b);
+        cmdGrid->addWidget(b, cmdCol / 4, cmdCol % 4);
+        ++cmdCol;
     }
 
-    cmdRow->addStretch();
-    cmdCard->addLayout(cmdRow);
-    // ── 日志 ────────────────────────────────────────────────────────────
-    auto* log = new LogView(this);
+    scroll->setWidget(content);
+    layout->addWidget(scroll, 1);
+
+    // ── 粘底日志 ────────────────────────────────────────────────────────
+    auto* logCard = new Card(QStringLiteral("运行日志"));
+    auto* log = new LogView(logCard);
+    log->setMinimumHeight(88);
+    logCard->bodyLayout()->addWidget(log, 1);
     registerLogView(log);
-    layout->addWidget(log, 2);
+    // 第二轮版式：命令区已经很长，日志可收起只留标题行。
+    logCard->setCollapsible();
+    layout->addWidget(logCard);
 
     buildPartitionRows();
 }
@@ -616,12 +641,28 @@ void FastbootFlashPage::onActivated()
 //  忙碌闸门 + 线程池调度
 // ─────────────────────────────────────────────────────────────────────────────
 
+void FastbootFlashPage::contributeHeaderActions(QHBoxLayout* actions)
+{
+    if (!actions) return;
+    // 主操作提到页面头右侧（2026-11 第二轮版式）。外壳切页会 deleteLater
+    // 旧按钮 → 每次新建；状态当场恢复：忙碌态取 m_busy，新按钮重新挂进
+    // m_busyButtons（旧的已置空并顺手清掉，向量不随切页次数变长）。
+    auto* btn = new QPushButton(QStringLiteral("写入选中"), this);
+    m_flashButton = QPointer<QPushButton>(btn);
+    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
+    btn->setToolTip(QStringLiteral("把勾选的分区按表格里的镜像写入设备"));
+    btn->setEnabled(m_busy.loadAcquire() == 0);
+    connect(btn, &QPushButton::clicked, this, [this] { flashSelected(); });
+    actions->addWidget(btn);
+}
+
 void FastbootFlashPage::setBusy(bool busy)
 {
     m_busy.storeRelease(busy ? 1 : 0);
     for (QPushButton* b : m_busyButtons) {
         if (b) b->setEnabled(!busy);
     }
+    if (m_flashButton) m_flashButton->setEnabled(!busy);
     m_table->setEnabled(!busy);
 }
 

@@ -3,6 +3,7 @@
 #include "kc/tools/FlashQueue.h"
 #include "ui/pages/BasePage.h"
 
+#include <QPointer>
 #include <QStringList>
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -28,12 +29,18 @@ class QTableWidget;
 namespace kc::ui {
 
 class LogView;
+class NotificationBar;
+class StatTile;
 
 class BatchFlashPage : public BasePage {
     Q_OBJECT
 
 public:
     explicit BatchFlashPage(QWidget* parent = nullptr);
+
+    /// 第二轮版式（2026-11）：主操作「开始 / 继续」提到页面头右侧。
+    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 成员自动置空。
+    void contributeHeaderActions(QHBoxLayout* actions) override;
 
     /// 外壳告诉本页「当前连上的设备是谁」（换设备后调）。
     /// 用于把队列里 Pending 的项自动对到当前设备上。
@@ -67,11 +74,19 @@ private:
     QString m_currentSerial;      ///< 正在刷的那一项的序列号
 
     QTableWidget* m_table = nullptr;
-    QLabel* m_summary = nullptr;
+    // 队列汇总用 StatTile（读数砖）而不是一行文字：整批刷机时用户盯的就是
+    // 「成功 / 失败 / 跳过」三个数，砖块比一句话扫得快。
+    StatTile* m_statTotal = nullptr;
+    StatTile* m_statDone = nullptr;
+    StatTile* m_statFailed = nullptr;
+    StatTile* m_statSkipped = nullptr;
     QLabel* m_deviceLabel = nullptr;
+    NotificationBar* m_notify = nullptr;
     QPushButton* m_addButton = nullptr;
     QPushButton* m_packageButton = nullptr;
-    QPushButton* m_startButton = nullptr;
+    /// 开始 / 继续（页头主操作）。QPointer：外壳切页回收按钮后自动置空，
+    /// 重建由 contributeHeaderActions 负责（enabled 从 m_queue 恢复）。
+    QPointer<QPushButton> m_startButton;
     QPushButton* m_resetButton = nullptr;
     QPushButton* m_clearButton = nullptr;
     LogView* m_log = nullptr;

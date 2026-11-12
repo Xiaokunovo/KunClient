@@ -24,13 +24,16 @@
 //     等待 N 秒。其余动作没有设备就无从谈起，不要在这里假装执行。
 // ─────────────────────────────────────────────────────────────────────────────
 
+class QBoxLayout;
 class QLineEdit;
 class QListWidget;
+class QResizeEvent;
 class QPushButton;
 class QTableWidget;
 
 namespace kc::ui {
 
+class Card;
 class LogView;
 class NotificationBar;
 
@@ -55,6 +58,8 @@ signals:
 
 protected:
     void showEvent(QShowEvent* event) override;
+    /// 1152 宽下左列表 + 右编辑器放不下：左右改上下（列表收成矮条）。
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
     void buildUi();
@@ -98,6 +103,9 @@ private:
     LogView* m_log = nullptr;
 
     NotificationBar* m_notify = nullptr;
+    // ── 版式（2026-11 产品风重排：左指令列表 / 右步骤编辑，窄窗改上下）──
+    QBoxLayout* m_bodyLayout = nullptr;
+    QWidget* m_listCard = nullptr;
     /// 编辑器那一块（名称 / 标签 / 步骤工具条 / 表格）。没有选中项时整块置灰，
     /// 免得用户对着空表点「上移」。
     QWidget* m_editorPane = nullptr;

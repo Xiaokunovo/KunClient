@@ -24,6 +24,7 @@
 #include <QRegularExpression>
 #include <QRunnable>
 #include <QThreadPool>
+#include <QScrollArea>
 #include <QVBoxLayout>
 
 #include <functional>
@@ -118,17 +119,36 @@ void XiaomiEdlPage::buildUi()
 {
     // 2026-10-17：本页是「裸行布局」（没有 #card），控件直接浮在壁纸上 ——
     // 铺一张与卡片同材质的整页玻璃板，用户口径「这页没实现液态玻璃」即指此处。
-    setGlassSheet(true);
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(10);
+    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setSpacing(12);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
     layout->addWidget(m_notify);
 
+    auto* scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* contentHost = new QWidget(scroll);
+    auto* contentLayout = new QVBoxLayout(contentHost);
+    contentLayout->setContentsMargins(0, 0, 4, 0);
+    contentLayout->setSpacing(12);
+
+
     // ── 设备读数行 + 动作按钮 ────────────────────────────────────────────
+    auto* deviceCard = new QFrame(contentHost);
+    deviceCard->setObjectName(QStringLiteral("card"));
+    deviceCard->setFrameShape(QFrame::StyledPanel);
+    deviceCard->setAttribute(Qt::WA_StyledBackground, true);
+    auto* deviceCardLayout = new QVBoxLayout(deviceCard);
+    deviceCardLayout->setContentsMargins(16, 14, 16, 14);
+    deviceCardLayout->setSpacing(10);
+    auto* deviceHeader = new QLabel(QStringLiteral("设备"), deviceCard);
+    deviceHeader->setObjectName(QStringLiteral("groupHeader"));
+    deviceCardLayout->addWidget(deviceHeader);
     auto* deviceRow = new QHBoxLayout;
     deviceRow->setSpacing(10);
 
@@ -150,7 +170,7 @@ void XiaomiEdlPage::buildUi()
     deviceRow->addStretch();
 
     m_runButton = new QPushButton(QStringLiteral("一键进入 EDL"), this);
-    m_runButton->setObjectName(QStringLiteral("primaryButton"));
+    m_runButton->setObjectName(QStringLiteral("btnPrimary"));
     m_refreshButton = new QPushButton(QStringLiteral("刷新设备"), this);
     m_stopButton = new QPushButton(QStringLiteral("停止"), this);
     m_stopButton->setEnabled(false);
@@ -162,22 +182,33 @@ void XiaomiEdlPage::buildUi()
     connect(m_runButton, &QPushButton::clicked, this, [this] { runFlow(); });
     connect(m_refreshButton, &QPushButton::clicked, this, [this] { refreshDevice(); });
     connect(m_stopButton, &QPushButton::clicked, this, [this] { stopFlow(); });
-    layout->addLayout(deviceRow);
+    deviceCardLayout->addLayout(deviceRow);
+    contentLayout->addWidget(deviceCard);
 
     // 卡密行 / 页内 sig 行已删除（2026-10-17）：签名来源统一收到「FDL Auth」弹窗里，
     // 原 token 与 sig 并排展示，用户核对完再写入。
 
     // ── 当前步骤 + 结果框 ────────────────────────────────────────────────
+    auto* statusCard = new QFrame(contentHost);
+    statusCard->setObjectName(QStringLiteral("card"));
+    statusCard->setFrameShape(QFrame::StyledPanel);
+    statusCard->setAttribute(Qt::WA_StyledBackground, true);
+    auto* statusCardLayout = new QVBoxLayout(statusCard);
+    statusCardLayout->setContentsMargins(16, 14, 16, 14);
+    statusCardLayout->setSpacing(10);
+    auto* statusHeader = new QLabel(QStringLiteral("状态"), statusCard);
+    statusHeader->setObjectName(QStringLiteral("groupHeader"));
+    statusCardLayout->addWidget(statusHeader);
     m_stepLabel = new QLabel(QStringLiteral("就绪"), this);
     m_stepLabel->setObjectName(QStringLiteral("deviceModeLabel"));
     QFont stepFont = m_stepLabel->font();
     stepFont.setBold(true);
     m_stepLabel->setFont(stepFont);
-    layout->addWidget(m_stepLabel);
+    statusCardLayout->addWidget(m_stepLabel);
 
     m_resultBox = new QWidget(this);
     auto* resultLayout = new QHBoxLayout(m_resultBox);
-    resultLayout->setContentsMargins(12, 10, 12, 10);
+    resultLayout->setContentsMargins(16, 12, 16, 10);
     resultLayout->setSpacing(10);
     m_resultIcon = new QLabel(m_resultBox);
     QFont iconFont = m_resultIcon->font();
@@ -199,9 +230,15 @@ void XiaomiEdlPage::buildUi()
     resultLayout->addWidget(m_resultIcon);
     resultLayout->addLayout(textColumn, 1);
     m_resultBox->hide();
-    layout->addWidget(m_resultBox);
+    statusCardLayout->addWidget(m_resultBox);
+    contentLayout->addWidget(statusCard);
 
     // ── 日志 ────────────────────────────────────────────────────────────
+
+    contentLayout->addStretch();
+    scroll->setWidget(contentHost);
+    layout->addWidget(scroll, 1);
+
     auto* log = new LogView(this);
     registerLogView(log);
     layout->addWidget(log, 2);

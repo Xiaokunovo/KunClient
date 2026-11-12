@@ -29,8 +29,13 @@ void runAsync(QObject* context, Work&& work, Done&& done)
          done = std::forward<Done>(done)]() mutable {
             auto result = work();                       // worker 线程：阻塞没关系
             if (guard.isNull()) return;                 // 对话框已经没了，别再投递
+            // 🔴 done 必须**按值移动捕获**，不能捕引用。
+            //    Qt::QueuedConnection 是「排队投递」：invokeMethod 立刻返回，这条
+            //    lambda 要等 GUI 线程转到才执行。此时 worker 这一帧早已结束，
+            //    形参 done 已销毁 —— 捕 &done 就是一个悬空引用，等到 GUI 线程真正
+            //    调用时就是 UAF（崩溃或随机行为，且与线程调度有关、极难复现）。
             QMetaObject::invokeMethod(
-                guard, [&done, result = std::move(result)]() mutable {
+                guard, [done = std::move(done), result = std::move(result)]() mutable {
                     done(std::move(result));            // GUI 线程：只碰 UI
                 },
                 Qt::QueuedConnection);

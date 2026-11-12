@@ -10,6 +10,7 @@
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/UiKit.h"
 
 #include <QCheckBox>
 #include <QCoreApplication>
@@ -39,6 +40,7 @@
 #include <QStyle>
 #include <QThread>
 #include <QThreadPool>
+#include <QScrollArea>
 #include <QVBoxLayout>
 
 #include <functional>
@@ -63,6 +65,32 @@ QString findScrcpyExe(const QString& dir)
     QDirIterator it(dir, { QStringLiteral("scrcpy.exe") }, QDir::Files,
                     QDirIterator::Subdirectories);
     return it.hasNext() ? it.next() : QString();
+}
+
+// ── 2026-11-08 本地随包优先 ────────────────────────────────────────────────
+//  scrcpy 的查找顺序（全部是纯文件系统探测，在线程池里调用也安全）：
+//    ① 缓存目录 —— 历史云端下载 / 老版本装好的
+//    ② exe/scrcpy —— 分发包把 scrcpy 解压在程序目录旁的 scrcpy/
+//    ③ exe/resources/scrcpy —— 安装版把资源收进 resources 子目录的布局
+//    ④ exe 根目录递归 —— 兼容老用户把 scrcpy 直接解压在程序目录任意位置
+//  四个都找不到才轮到云端下载。随包携带 scrcpy 后，正常安装版用户永远走不到
+//  联网那一步（11.3 MB 的下载对「点开投屏页」来说太贵了）。
+QString findLocalScrcpy()
+{
+    const QString cacheDir =
+        kc::AppStatePaths::ResolveCache(QStringLiteral("scrcpy"), QStringLiteral("scrcpy"),
+                                        QStringLiteral("scrcpy.exe"));
+    QString found = findScrcpyExe(cacheDir);
+    if (!found.isEmpty()) return found;
+
+    const QString appDir = QCoreApplication::applicationDirPath();
+    found = findScrcpyExe(QDir(appDir).filePath(QStringLiteral("scrcpy")));
+    if (!found.isEmpty()) return found;
+
+    found = findScrcpyExe(QDir(appDir).filePath(QStringLiteral("resources/scrcpy")));
+    if (!found.isEmpty()) return found;
+
+    return findScrcpyExe(appDir);
 }
 
 // C# StartScrcpyAsync 里 taskkill 不可用（process.Kill 只杀自己），
@@ -148,156 +176,139 @@ ScreenMirrorPage::ScreenMirrorPage(QWidget* parent)
 void ScreenMirrorPage::buildUi()
 {
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(10);
+    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
     layout->addWidget(m_notify);
 
-    // 2026-10-12：本页此前是 5 行控件的平铺流 —— 运行状态、参数、四个开关、
-    // 启动按钮、无线 IP、镜像快捷键之间完全没有边界（「下载 scrcpy」还和四个
-    // 复选框挤在同一行）。现在按功能收进 4 张卡：设备与 scrcpy / 投屏参数 /
-    // 投屏控制 / 镜像快捷操作。
-    //
-    // 2026-10-18（用户反馈「投屏用户使用不舒服」）三处重排：
-    //   ① 参数行原来是「键: 值」三组水平平铺、下拉全部 addWidget(combo, 1) 拉满，
-    //      1280 宽下变成三个超长空白框 —— 改 2×2 网格，两列等宽、下拉只占半行；
-    //   ② 控制卡原来 5 个控件挤一行，「设备IP + 连接」被推到最右和主按钮割裂
-    //      —— 拆成「主操作」「无线连接」两行，IP 和连接按钮成组；
-    //   ③ scrcpy 的绝对路径直接铺在状态行里（C:/Users/Administrator/… 60+ 字符），
-    //      把整行挤变形 —— 状态行只留「已就绪 / 不可用」，路径进 tooltip。
-    auto addCard = [&](const QString& title) -> QVBoxLayout* {
-        auto* card = new QFrame(this);
-        card->setObjectName(QStringLiteral("card"));
-        card->setFrameShape(QFrame::StyledPanel);
-        auto* cardLayout = new QVBoxLayout(card);
-        cardLayout->setContentsMargins(14, 12, 14, 12);
-        cardLayout->setSpacing(8);
+    // ─────────────────────────────────────────────────────────────────────
+    //  2026-11 产品风重排：预览区占主体（stretch），参数与操作收进右侧一张卡，
+    //  底部只留一条矮日志。1152 宽下两栏按 3:2 分配，不横向溢出、不出现滚动条。
+    // ─────────────────────────────────────────────────────────────────────
+    auto* bodyRow = new QHBoxLayout;
+    bodyRow->setSpacing(16);
 
-        auto* header = new QLabel(title, card);
-        header->setObjectName(QStringLiteral("groupHeader"));
-        cardLayout->addWidget(header);
-
-        auto* body = new QVBoxLayout;
-        body->setSpacing(8);
-        cardLayout->addLayout(body);
-        layout->addWidget(card);
-        return body;
-    };
-
-    // ── 卡 1：设备与 scrcpy 环境（状态 + 就绪情况 + 下载入口）────────────
-    // 状态行只放「读数」，不放路径：绝对路径 60+ 字符会把整行挤变形，
-    // 完整路径挂到 tooltip（要复制路径的话右键状态值即可）。
-    QVBoxLayout* envCard = addCard(QStringLiteral("设备与 scrcpy"));
-    auto makeKey = [this](const QString& text) {
-        auto* key = new QLabel(text, this);
-        key->setObjectName(QStringLiteral("statusLabel"));
+    auto makeKey = [this](const QString& text, QWidget* parent) {
+        auto* key = new QLabel(text, parent);
+        key->setObjectName(QStringLiteral("fieldLabel"));
         return key;
     };
 
+    // ═════════ 左：投屏预览（占主体）═════════
+    auto* previewCard = new Card(QStringLiteral("投屏预览"), this);
+    previewCard->setSubtitle(QStringLiteral("scrcpy 镜像窗口 · 通过下方按钮启动"));
+    auto* previewBody = previewCard->bodyLayout();
+
     auto* stateRow = new QHBoxLayout;
-    stateRow->setSpacing(8);
-    stateRow->addWidget(makeKey(QStringLiteral("投屏状态")));
-    m_stateLabel = new QLabel(QStringLiteral("未运行"), this);
+    stateRow->setSpacing(10);
+    stateRow->addWidget(makeKey(QStringLiteral("投屏状态"), previewCard->body()));
+    m_stateLabel = new QLabel(QStringLiteral("未运行"), previewCard->body());
     m_stateLabel->setObjectName(QStringLiteral("statusValue"));
-    QFont stateFont = m_stateLabel->font();
-    stateFont.setBold(true);
-    m_stateLabel->setFont(stateFont);
     stateRow->addWidget(m_stateLabel);
     stateRow->addSpacing(16);
-    stateRow->addWidget(makeKey(QStringLiteral("scrcpy")));
-    m_scrcpyLabel = new QLabel(QStringLiteral("检测中"), this);
+    stateRow->addWidget(makeKey(QStringLiteral("scrcpy"), previewCard->body()));
+    m_scrcpyLabel = new QLabel(QStringLiteral("检测中"), previewCard->body());
     m_scrcpyLabel->setObjectName(QStringLiteral("statusValue"));
     stateRow->addWidget(m_scrcpyLabel);
     stateRow->addStretch();
 
-    // 「下载 scrcpy」原来跟 4 个复选框在同一行（和「录制音频」这种参数混在一起），
-    // 它其实是 scrcpy 环境的兜底安装入口 —— 归到状态行才对。
-    // 就绪后按钮隐藏（常态下这行只剩两个读数，最干净）；失败时改成「重试下载」。
-    m_downloadButton = new QPushButton(QStringLiteral("下载 scrcpy"), this);
-    m_downloadButton->setCursor(Qt::PointingHandCursor);
+    // 「下载 scrcpy」是环境兜底安装入口：就绪后隐藏，失败时改成「重试下载」。
+    m_downloadButton = new QPushButton(QStringLiteral("下载 scrcpy"), previewCard->body());
+    setButtonRole(m_downloadButton, ButtonRole::Secondary, /*small=*/true);
     m_busyButtons.append(m_downloadButton);
     connect(m_downloadButton, &QPushButton::clicked, this, [this] { ensureScrcpy(); });
     stateRow->addWidget(m_downloadButton);
-    envCard->addLayout(stateRow);
+    previewBody->addLayout(stateRow);
 
-    // ── 卡 2：投屏参数（画质三项 + 行为四项）────────────────────────────
-    QVBoxLayout* paramCard = addCard(QStringLiteral("投屏参数"));
+    // 预览占位：正式投屏在独立的 scrcpy 窗口，这里给出「当前状态 + 下一步」。
+    auto* previewEmpty = new EmptyState(
+        QStringLiteral("预览区等待投屏"),
+        QStringLiteral("点右侧「USB 投屏」或填好 IP 后点「无线投屏」，"
+                       "scrcpy 会弹出独立镜像窗口；全屏 / 截图 / 录屏都在设备上生效。"),
+        previewCard->body());
+    previewBody->addWidget(previewEmpty, 1);
+    bodyRow->addWidget(previewCard, 3);
 
-    auto* qualityCaption = new QLabel(QStringLiteral("画质"), this);
-    qualityCaption->setObjectName(QStringLiteral("statusLabel"));
-    paramCard->addWidget(qualityCaption);
+    // ═════════ 右：参数与操作（收进一张卡）═════════
+    auto* paramCard = new Card(QStringLiteral("参数与操作"), this);
+    paramCard->setSubtitle(QStringLiteral("画质、行为、投屏控制与常用快捷键"));
+    auto* paramBody = paramCard->bodyLayout();
 
-    // 三项排一行：左「分辨率」中「比特率」右「帧率」，各自自然宽度，
-    // 剩余宽度交给末尾空列吃掉。原来三组水平平铺 + addWidget(combo, 1)，
-    // 1280 宽下每个下拉都被拉到 ~350px，读起来像三个空白输入框。
-    auto* grid = new QGridLayout;
-    grid->setHorizontalSpacing(10);
-    grid->setVerticalSpacing(8);
-    grid->setContentsMargins(0, 0, 0, 0);
-    auto addField = [&](int col, const QString& label, QComboBox** combo,
-                        const QStringList& items) {
-        auto* key = makeKey(label);
-        *combo = new QComboBox(this);
+    // ── 画质三项：2×2 网格（每项「标签 + 下拉」上下排，窄栏也不挤）────────
+    auto* qualityCaption = new QLabel(QStringLiteral("画质"), paramCard->body());
+    qualityCaption->setObjectName(QStringLiteral("sectionEyebrow"));
+    paramBody->addWidget(qualityCaption);
+
+    auto* qualityGrid = new QGridLayout;
+    qualityGrid->setHorizontalSpacing(10);
+    qualityGrid->setVerticalSpacing(8);
+    const auto addField = [&](int row, int col, const QString& label, QComboBox** combo,
+                              const QStringList& items) {
+        auto* cell = new QWidget(paramCard->body());
+        auto* colLay = new QVBoxLayout(cell);
+        colLay->setContentsMargins(0, 0, 0, 0);
+        colLay->setSpacing(4);
+        colLay->addWidget(makeKey(label, cell));
+        *combo = new QComboBox(cell);
         (*combo)->addItems(items);
-        // 上下限都卡住：内容最长的「原始分辨率」约 110px，给到 150 就够；
-        // 再宽就是空白，会把「比特率 / 帧率」的标签推远，读起来断成三段。
-        (*combo)->setMinimumWidth(150);
-        (*combo)->setMaximumWidth(220);
-        (*combo)->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-        grid->addWidget(key, 0, col * 2);
-        grid->addWidget(*combo, 0, col * 2 + 1);
+        (*combo)->setMinimumWidth(110);
+        colLay->addWidget(*combo);
+        qualityGrid->addWidget(cell, row, col);
     };
-    addField(0, QStringLiteral("分辨率"), &m_resolution,
+    addField(0, 0, QStringLiteral("分辨率"), &m_resolution,
              { QStringLiteral("原始分辨率"), QStringLiteral("1920x1080"),
                QStringLiteral("1280x720"), QStringLiteral("800x480") });
-    addField(1, QStringLiteral("比特率"), &m_bitrate,
+    addField(0, 1, QStringLiteral("比特率"), &m_bitrate,
              { QStringLiteral("8M"), QStringLiteral("4M"),
                QStringLiteral("16M"), QStringLiteral("32M") });
-    addField(2, QStringLiteral("帧率"), &m_fps,
+    addField(1, 0, QStringLiteral("帧率"), &m_fps,
              { QStringLiteral("60"), QStringLiteral("30"), QStringLiteral("25") });
-    // 末尾空列（第 6 列）吃掉剩余宽度：三组「标签 + 下拉」保持自然尺寸、靠左排。
-    grid->setColumnStretch(6, 1);
-    paramCard->addLayout(grid);
+    qualityGrid->setColumnStretch(0, 1);
+    qualityGrid->setColumnStretch(1, 1);
+    paramBody->addLayout(qualityGrid);
 
-    auto* behaviorCaption = new QLabel(QStringLiteral("行为"), this);
-    behaviorCaption->setObjectName(QStringLiteral("statusLabel"));
-    paramCard->addWidget(behaviorCaption);
+    // ── 行为四项：2×2 网格 ───────────────────────────────────────────────
+    auto* behaviorCaption = new QLabel(QStringLiteral("行为"), paramCard->body());
+    behaviorCaption->setObjectName(QStringLiteral("sectionEyebrow"));
+    paramBody->addWidget(behaviorCaption);
 
-    auto* checkRow = new QHBoxLayout;
-    checkRow->setSpacing(14);
-    m_audio = new QCheckBox(QStringLiteral("录制音频"), this);
+    auto* checkGrid = new QGridLayout;
+    checkGrid->setHorizontalSpacing(12);
+    checkGrid->setVerticalSpacing(6);
+    m_audio = new QCheckBox(QStringLiteral("录制音频"), paramCard->body());
     m_audio->setChecked(true);
-    m_crop = new QCheckBox(QStringLiteral("裁剪屏幕"), this);
+    m_crop = new QCheckBox(QStringLiteral("裁剪屏幕"), paramCard->body());
     m_crop->setToolTip(QStringLiteral("按设备实际分辨率与状态栏/导航栏高度自动算 --crop，去掉黑边"));
-    m_stayAwake = new QCheckBox(QStringLiteral("保持唤醒"), this);
+    m_stayAwake = new QCheckBox(QStringLiteral("保持唤醒"), paramCard->body());
     m_stayAwake->setChecked(true);
-    m_otg = new QCheckBox(QStringLiteral("OTG控制"), this);
+    m_otg = new QCheckBox(QStringLiteral("OTG控制"), paramCard->body());
     m_otg->setToolTip(QStringLiteral("仅 USB 连接有效；无线模式下会被忽略"));
-    for (QCheckBox* c : { m_audio, m_crop, m_stayAwake, m_otg }) checkRow->addWidget(c);
-    checkRow->addStretch();
-    paramCard->addLayout(checkRow);
+    checkGrid->addWidget(m_audio, 0, 0);
+    checkGrid->addWidget(m_crop, 0, 1);
+    checkGrid->addWidget(m_stayAwake, 1, 0);
+    checkGrid->addWidget(m_otg, 1, 1);
+    paramBody->addLayout(checkGrid);
 
-    // ── 卡 3：投屏控制（主操作一行 / 无线连接一行）───────────────────────
-    QVBoxLayout* controlCard = addCard(QStringLiteral("投屏控制"));
+    // ── 投屏控制：主操作 + 无线连接 ──────────────────────────────────────
+    auto* controlCaption = new QLabel(QStringLiteral("投屏控制"), paramCard->body());
+    controlCaption->setObjectName(QStringLiteral("sectionEyebrow"));
+    paramBody->addWidget(controlCaption);
 
     auto* actionRow = new QHBoxLayout;
     actionRow->setSpacing(8);
-    auto* usbButton = new QPushButton(QStringLiteral("USB 投屏"), this);
-    usbButton->setObjectName(QStringLiteral("primaryButton"));
+    auto* usbButton = new QPushButton(QStringLiteral("USB 投屏"), paramCard->body());
+    setButtonRole(usbButton, ButtonRole::Primary, /*small=*/true);
     usbButton->setToolTip(QStringLiteral("通过 USB 数据线投屏（启动时自动关闭设备屏幕）"));
-    auto* wifiButton = new QPushButton(QStringLiteral("无线投屏"), this);
-    wifiButton->setObjectName(QStringLiteral("primaryButton"));
+    auto* wifiButton = new QPushButton(QStringLiteral("无线投屏"), paramCard->body());
+    setButtonRole(wifiButton, ButtonRole::Secondary, /*small=*/true);
     wifiButton->setToolTip(QStringLiteral("需要先在下方填 IP 并点「连接」"));
     for (QPushButton* b : { usbButton, wifiButton }) {
-        b->setCursor(Qt::PointingHandCursor);
         m_busyButtons.append(b);
         actionRow->addWidget(b);
     }
-    // 只在「新开一次投屏」时扣额度；截图/录屏等是对已在跑会话的复用，
-    // 所以校验放这两个按钮上，不放进 startScrcpy（对齐 C# 注释口径）。
     connect(usbButton, &QPushButton::clicked, this, [this] {
         if (!kc::MembershipService::guardAndConsume(QStringLiteral("屏幕镜像"),
                                                     QStringLiteral("mirror.scrcpy")))
@@ -308,7 +319,6 @@ void ScreenMirrorPage::buildUi()
         // 🔴 IP 空着直接开跑等于没指定目标：buildScrcpyArgs 在 wifi 分支里
         //    「ip 为空就不加 -s」，scrcpy 会退回去抓**第一台 USB 设备** ——
         //    用户以为在无线投屏，其实投的是插着线的那台，或者干脆报「no devices」。
-        //    先拦住并聚焦到输入框，比让它跑一遍再报错清楚。
         if (m_deviceIp->text().trimmed().isEmpty()) {
             error(QStringLiteral("请先填写设备 IP：手机「无线调试」页里可以查看"), 5000);
             m_deviceIp->setFocus();
@@ -320,48 +330,43 @@ void ScreenMirrorPage::buildUi()
         startScrcpy(QStringLiteral("wifi"), {}, false);
     });
 
-    auto* stopButton = new QPushButton(QStringLiteral("关闭镜像"), this);
-    stopButton->setCursor(Qt::PointingHandCursor);
+    auto* stopButton = new QPushButton(QStringLiteral("关闭镜像"), paramCard->body());
+    setButtonRole(stopButton, ButtonRole::Ghost, /*small=*/true);
     connect(stopButton, &QPushButton::clicked, this, [this] { stopScrcpy(); });
     actionRow->addWidget(stopButton);
     actionRow->addStretch();
-    controlCard->addLayout(actionRow);
+    paramBody->addLayout(actionRow);
 
-    // 「设备IP + 连接」原来被推到同一行的最右端，和 USB/无线/关闭三个主按钮
-    // 混在一起分不清谁管谁。单独一行 + 左侧「无线连接」标签 + 右侧用法提示。
     auto* wifiRow = new QHBoxLayout;
     wifiRow->setSpacing(8);
-    wifiRow->addWidget(makeKey(QStringLiteral("无线连接")));
-    m_deviceIp = new QLineEdit(this);
-    m_deviceIp->setPlaceholderText(QStringLiteral("设备 IP，如 192.168.1.20"));
+    wifiRow->addWidget(makeKey(QStringLiteral("设备 IP"), paramCard->body()));
+    m_deviceIp = new QLineEdit(paramCard->body());
+    m_deviceIp->setPlaceholderText(QStringLiteral("如 192.168.1.20"));
     m_deviceIp->setClearButtonEnabled(true);
-    m_deviceIp->setFixedWidth(180);
-    wifiRow->addWidget(m_deviceIp);
-    auto* connectButton = new QPushButton(QStringLiteral("连接"), this);
-    connectButton->setCursor(Qt::PointingHandCursor);
+    m_deviceIp->setMinimumWidth(140);
+    wifiRow->addWidget(m_deviceIp, 1);
+    auto* connectButton = new QPushButton(QStringLiteral("连接"), paramCard->body());
+    setButtonRole(connectButton, ButtonRole::Secondary, /*small=*/true);
     connectButton->setToolTip(QStringLiteral("执行 adb connect <IP>:5555"));
     m_busyButtons.append(connectButton);
     connect(connectButton, &QPushButton::clicked, this, [this] { connectWifi(); });
     wifiRow->addWidget(connectButton);
-    auto* wifiHint = new QLabel(QStringLiteral("手机上先开启「无线调试」并查看 IP"), this);
-    wifiHint->setObjectName(QStringLiteral("statusLabel"));
-    wifiRow->addSpacing(6);
-    wifiRow->addWidget(wifiHint);
-    wifiRow->addStretch();
-    controlCard->addLayout(wifiRow);
+    paramBody->addLayout(wifiRow);
 
-    // ── 卡 4：镜像快捷操作 ─────────────────────────────────────────────
-    QVBoxLayout* quickCard = addCard(QStringLiteral("镜像快捷操作"));
-    auto* quickRow = new QHBoxLayout;
-    quickRow->setSpacing(8);
+    // ── 镜像快捷操作：ghost chip，4×2 网格 ───────────────────────────────
+    auto* quickCaption = new QLabel(QStringLiteral("镜像快捷操作"), paramCard->body());
+    quickCaption->setObjectName(QStringLiteral("sectionEyebrow"));
+    paramBody->addWidget(quickCaption);
+
+    auto* quickGrid = new QGridLayout;
+    quickGrid->setHorizontalSpacing(6);
+    quickGrid->setVerticalSpacing(6);
     struct Quick {
         QString label;
         std::function<void()> handler;
-        /// 组内序号：0~2 是「画面」类，3+ 是「导航」类，中间插一段间距。
-        int group = 0;
     };
     const QVector<Quick> quicks = {
-        { QStringLiteral("截图"), [this] { screenshot(); }, 0 },
+        { QStringLiteral("截图"), [this] { screenshot(); } },
         { QStringLiteral("录屏"), [this] {
              const QString path = QFileDialog::getSaveFileName(
                  this, QStringLiteral("保存录屏文件"),
@@ -371,8 +376,8 @@ void ScreenMirrorPage::buildUi()
              if (path.isEmpty()) return;
              logInfo(QStringLiteral("[投屏] 开始录制到 %1").arg(path));
              startScrcpy(m_lastMode, path, false);
-         }, 0 },
-        { QStringLiteral("全屏"), [this] { startScrcpy(m_lastMode, {}, true); }, 0 },
+         } },
+        { QStringLiteral("全屏"), [this] { startScrcpy(m_lastMode, {}, true); } },
         { QStringLiteral("息屏投屏"), [this] {
              if (m_mirroring.loadAcquire() == 0) {
                  notify(QStringLiteral("投屏未启动：USB 投屏启动时会自动关闭设备屏幕"),
@@ -381,51 +386,40 @@ void ScreenMirrorPage::buildUi()
                  return;
              }
              runKeyevent(26, QStringLiteral("息屏"));
-         }, 1 },
-        { QStringLiteral("返回"), [this] { runKeyevent(4, QStringLiteral("返回")); }, 1 },
-        { QStringLiteral("Home"), [this] { runKeyevent(3, QStringLiteral("Home")); }, 1 },
-        { QStringLiteral("最近任务"), [this] { runKeyevent(187, QStringLiteral("最近任务")); }, 1 },
+         } },
+        { QStringLiteral("返回"), [this] { runKeyevent(4, QStringLiteral("返回")); } },
+        { QStringLiteral("Home"), [this] { runKeyevent(3, QStringLiteral("Home")); } },
+        { QStringLiteral("最近任务"), [this] { runKeyevent(187, QStringLiteral("最近任务")); } },
     };
-    int lastGroup = 0;
+    int quickIndex = 0;
     for (const Quick& q : quicks) {
-        // 画面类（截图/录屏/全屏）与导航类（息屏/返回/Home/最近任务）之间留白：
-        // 七个同款按钮平铺成一条，扫视时找不到分界。
-        if (q.group != lastGroup) {
-            quickRow->addSpacing(14);
-            lastGroup = q.group;
-        }
-        auto* b = new QPushButton(q.label, this);
-        b->setCursor(Qt::PointingHandCursor);
+        auto* b = new QPushButton(q.label, paramCard->body());
+        setButtonRole(b, ButtonRole::Ghost, /*small=*/true);
         m_busyButtons.append(b);
         connect(b, &QPushButton::clicked, this, [this, handler = q.handler] {
             if (m_busy.loadAcquire() != 0) return;
             handler();
         });
-        quickRow->addWidget(b);
+        quickGrid->addWidget(b, quickIndex / 4, quickIndex % 4);
+        ++quickIndex;
     }
-    quickRow->addStretch();
-    quickCard->addLayout(quickRow);
+    for (int c = 0; c < 4; ++c) quickGrid->setColumnStretch(c, 1);
+    paramBody->addLayout(quickGrid);
+    paramBody->addStretch(1);
+    bodyRow->addWidget(paramCard, 2);
 
-    // ── 日志 ────────────────────────────────────────────────────────────
-    // 🔴 2026-11-02：原来 LogView 直接挂在页面布局上 —— 这一页其余五块都是
-    //    「玻璃卡 + groupHeader」，只有日志是裸的：首行日志贴着卡顶（上下留白
-    //    完全不对称，顶 0px / 底 69px），整页看起来少了一块。补一张同款卡片。
-    {
-        auto* logCard = new QFrame(this);
-        logCard->setObjectName(QStringLiteral("card"));
-        logCard->setFrameShape(QFrame::StyledPanel);
-        auto* logLayout = new QVBoxLayout(logCard);
-        logLayout->setContentsMargins(14, 12, 14, 12);
-        logLayout->setSpacing(8);
-        auto* logHeader = new QLabel(QStringLiteral("运行日志"), logCard);
-        logHeader->setObjectName(QStringLiteral("groupHeader"));
-        logLayout->addWidget(logHeader);
-        auto* log = new LogView(logCard);
-        log->setMinimumHeight(120);
-        registerLogView(log);
-        logLayout->addWidget(log, 1);
-        layout->addWidget(logCard, 1);
-    }
+    layout->addLayout(bodyRow, 1);
+
+    // ── 底部：一条矮日志（不再占掉预览的高度）────────────────────────────
+    auto* logCard = new Card(QStringLiteral("运行日志"), this);
+    logCard->setMaximumHeight(116);
+    auto* log = new LogView(logCard->body());
+    log->setMinimumHeight(52);
+    registerLogView(log);
+    logCard->bodyLayout()->addWidget(log, 1);
+    // 第二轮版式：矮日志条也可收起，把高度还给投屏预览。
+    logCard->setCollapsible();
+    layout->addWidget(logCard, 0);
 }
 
 void ScreenMirrorPage::onActivated()
@@ -437,16 +431,10 @@ void ScreenMirrorPage::onActivated()
     //    下载只由用户显式点「下载 scrcpy」触发。
     if (m_isDownloading) return;
 
-    const QString scrcpyDir =
-        kc::AppStatePaths::ResolveCache(QStringLiteral("scrcpy"), QStringLiteral("scrcpy"),
-                                        QStringLiteral("scrcpy.exe"));
-    QString found = findScrcpyExe(scrcpyDir);
-    if (found.isEmpty()) {
-        const QString appDir = QCoreApplication::applicationDirPath();
-        found = findScrcpyExe(appDir);
-        if (found.isEmpty())
-            found = findScrcpyExe(QDir(appDir).filePath(QStringLiteral("scrcpy")));
-    }
+    // 2026-11-08：改为走统一的「本地随包优先」探测（缓存 → exe/scrcpy →
+    // exe/resources/scrcpy → exe 根目录）。随包携带 scrcpy 后，安装版用户在这里
+    // 直接看到「已就绪」，不会触发任何下载。
+    const QString found = findLocalScrcpy();
 
     if (!found.isEmpty()) {
         m_scrcpyPath = found;
@@ -456,7 +444,8 @@ void ScreenMirrorPage::onActivated()
         m_downloadButton->hide();
     } else {
         m_scrcpyLabel->setText(QStringLiteral("未下载"));
-        m_scrcpyLabel->setToolTip(QStringLiteral("点「下载 scrcpy」从服务器获取（约 11 MB）"));
+        m_scrcpyLabel->setToolTip(QStringLiteral(
+            "本地（随包 / 缓存）未找到 scrcpy；点「下载 scrcpy」从服务器兜底获取（约 11 MB）"));
         setTone(m_scrcpyLabel, QStringLiteral("failed"));
         m_downloadButton->setText(QStringLiteral("下载 scrcpy"));
         m_downloadButton->show();
@@ -521,7 +510,7 @@ bool ScreenMirrorPage::downloadScrcpyFromCloud(const QString& destDir, QString* 
         const QString zipTmp = QDir(destDir).filePath(QStringLiteral(".scrcpy-cloud.zip"));
         const QByteArray ua = QByteArray("KunClient/") + kc::kVersionString;
         const auto r = kc::net::ChunkedDownloader::download(
-            base + QStringLiteral("/assets/scrcpy.zip"), zipTmp, /*parallel=*/4,
+            base + QStringLiteral("/assets/scrcpy.zip"), zipTmp, /*parallel=*/8,
             /*minChunkBytes=*/1 << 20, ua, /*progress=*/nullptr, /*cancelled=*/nullptr);
         if (r.ok) {
             QFile f(zipTmp);

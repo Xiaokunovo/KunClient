@@ -161,6 +161,7 @@ AppIcon appIconForKey(const QString& key)
         { QStringLiteral("Y700Download"),   AppIcon::DownloadTray },
         { QStringLiteral("Shortcuts"),      AppIcon::Command },
         { QStringLiteral("BatchFlash"),     AppIcon::Layers },
+        { QStringLiteral("VisualFlash"),    AppIcon::PhoneScan },
     };
     return table.value(key, AppIcon::Home);
 }

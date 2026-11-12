@@ -30,7 +30,6 @@ class QLineEdit;
 namespace kc::ui {
 
 class NotificationBar;
-class PageHeaderBar;
 class LogView;
 
 class BasePage : public QWidget {
@@ -44,6 +43,16 @@ public:
     /// 页面标题（外壳侧栏 / 页头显示）。
     QString title() const { return m_title; }
     virtual void setTitle(const QString& title);
+
+    // ── 页面副标题 / 页头动作（2026-11 产品风重设计）──────────────────────
+    /// 页面头副标题：一句话说明这页干什么。外壳切页时读它填页头。
+    QString subtitle() const { return m_subtitle; }
+    void setSubtitle(const QString& subtitle) { m_subtitle = subtitle; }
+
+    /// 页面往外壳的页头动作区里追加自己的主操作按钮。
+    /// 外壳每次切页都会先清空动作区再调这里，所以实现必须是**可重建**的
+    /// （不要缓存只属于一次布局的指针）。默认不贡献任何动作。
+    virtual void contributeHeaderActions(QHBoxLayout* actions) { Q_UNUSED(actions); }
 
     // ── 通知条 ────────────────────────────────────────────────────────────
     /// 页面通知条（可能为空，见 registerNotifyBar 注释）。仅在 UI 线程读。
@@ -87,17 +96,9 @@ protected:
     /// 可见则收起并清空其中输入框（取消过滤），不可见则展开并聚焦。
     void searchToggle(QPushButton* button);
 
-    /// 给页面铺一张玻璃底（2026-10-17）。
-    ///
-    /// 为什么要有这个：一批功能页（MTK / 应用管理 / 可视刷写 / 小米 EDL / 命令行）
-    /// 的布局是「裸行直接进 QVBoxLayout」—— 按钮、输入框、读数全部浮在壁纸上，
-    /// 一条 `#card` 都没有，用户看到的就是「这页没实现液态玻璃」。
-    /// 逐页包卡片改动大、还容易和已有布局打架；这里给整页铺一张与卡片同材质的
-    /// 玻璃板，控件落在这张板子上，观感立刻统一。
-    ///
-    /// ⚠️ 只给**没有卡片**的平铺页开；已经有 `#card` 的页面开了会玻璃叠玻璃。
+    /// 兼容保留：旧版用于给页面铺玻璃底，新 UI 已移除玻璃材质，变为空操作。
     void setGlassSheet(bool on);
-    bool hasGlassSheet() const { return m_glassSheet; }
+    bool hasGlassSheet() const { return false; }
 
     /// 便捷日志（内部已切 UI 线程）。
     void logInfo(const QString& message);
@@ -122,9 +123,9 @@ private:
     bool isOnUiThread() const;
 
     QString m_title;
+    QString m_subtitle;
     NotificationBar* m_notifyBar = nullptr;
     LogView* m_logView = nullptr;
-    bool m_glassSheet = false;
     bool m_emptyHintsAttached = false;
 };
 

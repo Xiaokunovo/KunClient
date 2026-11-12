@@ -1,11 +1,13 @@
 #include "ui/pages/Y700DownloadPage.h"
 
+#include "kc/auth/MembershipService.h"
 #include "kc/root/Y700Resources.h"
 #include "kc/y700/NdmEngine.h"
 #include "kc/y700/SevenZip.h"
 #include "ui/dialogs/ThemedMessageBox.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/UiKit.h"
 
 #include <QComboBox>
 #include <QDesktopServices>
@@ -22,6 +24,7 @@
 #include <QPair>
 #include <QPointer>
 #include <QProgressBar>
+#include <QStackedWidget>
 #include <QPushButton>
 #include <QRunnable>
 #include <QResizeEvent>
@@ -92,248 +95,248 @@ Y700DownloadPage::~Y700DownloadPage()
 void Y700DownloadPage::buildUi()
 {
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(14, 10, 14, 10);
-    root->setSpacing(6);
+    root->setContentsMargins(16, 12, 16, 10);
+    root->setSpacing(16);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
     root->addWidget(m_notify);
 
-    // ── 标题 + 说明 ────────────────────────────────────────────────────────
-    {
-        auto* titleRow = new QHBoxLayout;
-        titleRow->setSpacing(10);
-        auto* title = new QLabel(QStringLiteral("Y700 固件下载"), this);
-        title->setObjectName(QStringLiteral("sectionTitle"));
-        titleRow->addWidget(title);
-        auto* subtitle = new QLabel(
-            QStringLiteral("官方包 / 移植包用内置 NDM 下载；下载完成后可一键解压到本地目录"), this);
-        subtitle->setObjectName(QStringLiteral("settingsHint"));
-        titleRow->addWidget(subtitle);
-        titleRow->addStretch();
-        root->addLayout(titleRow);
-    }
-
-    auto makeCard = [this](const QString& title) -> QPair<QFrame*, QVBoxLayout*> {
-        auto* card = new QFrame(this);
-        card->setObjectName(QStringLiteral("card"));
-        card->setFrameShape(QFrame::StyledPanel);
-        auto* layout = new QVBoxLayout(card);
-        layout->setContentsMargins(14, 10, 14, 10);
-        layout->setSpacing(6);
-        if (!title.isEmpty()) {
-            auto* header = new QLabel(title, card);
-            header->setObjectName(QStringLiteral("groupHeader"));
-            layout->addWidget(header);
-        }
-        return { card, layout };
-    };
-    auto makeKeyLabel = [](const QString& text) {
-        auto* label = new QLabel(text);
-        label->setObjectName(QStringLiteral("statusLabel"));
+    auto makeKeyLabel = [](const QString& text, QWidget* parent) {
+        auto* label = new QLabel(text, parent);
+        label->setObjectName(QStringLiteral("fieldLabel"));
         return label;
     };
 
-    // ── 卡片① 下载目录（标题与路径同一行，省一整行高度）──────────────────
+    // ── 顶部条：下载目录（标题与路径同一行，省一整行高度）──────────────────
     {
-        QPair<QFrame*, QVBoxLayout*> card = makeCard(QString());
+        auto* card = new Card(QString(), this);
         auto* row = new QHBoxLayout;
-        row->setSpacing(8);
-        auto* header = new QLabel(QStringLiteral("下载目录"), card.first);
-        header->setObjectName(QStringLiteral("groupHeader"));
+        row->setSpacing(10);
+        auto* header = new QLabel(QStringLiteral("下载目录"), card->body());
+        header->setObjectName(QStringLiteral("cardTitle"));
         row->addWidget(header);
 
-        m_downloadDirLabel = new QLabel(QDir::toNativeSeparators(m_downloadDir), card.first);
+        m_downloadDirLabel = new QLabel(QDir::toNativeSeparators(m_downloadDir), card->body());
         m_downloadDirLabel->setObjectName(QStringLiteral("statusValue"));
         m_downloadDirLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
         m_downloadDirLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         m_downloadDirLabel->setToolTip(QDir::toNativeSeparators(m_downloadDir));
         row->addWidget(m_downloadDirLabel, 1);
 
-        m_browseDownloadDirButton = new QPushButton(QStringLiteral("更改…"), card.first);
-        m_browseDownloadDirButton->setCursor(Qt::PointingHandCursor);
-        m_openDownloadDirButton = new QPushButton(QStringLiteral("打开目录"), card.first);
-        m_openDownloadDirButton->setCursor(Qt::PointingHandCursor);
-        m_reloadResourcesButton = new QPushButton(QStringLiteral("校验资源"), card.first);
-        m_reloadResourcesButton->setCursor(Qt::PointingHandCursor);
+        m_browseDownloadDirButton = new QPushButton(QStringLiteral("更改…"), card->body());
+        setButtonRole(m_browseDownloadDirButton, ButtonRole::Ghost, /*small=*/true);
+        m_openDownloadDirButton = new QPushButton(QStringLiteral("打开目录"), card->body());
+        setButtonRole(m_openDownloadDirButton, ButtonRole::Ghost, /*small=*/true);
+        m_reloadResourcesButton = new QPushButton(QStringLiteral("校验资源"), card->body());
+        setButtonRole(m_reloadResourcesButton, ButtonRole::Secondary, /*small=*/true);
         m_reloadResourcesButton->setToolTip(
             QStringLiteral("重新读取内置 y700root 资源清单，并校验下载目录 / NDM / 7-Zip 资源。"));
         row->addWidget(m_browseDownloadDirButton);
         row->addWidget(m_openDownloadDirButton);
         row->addWidget(m_reloadResourcesButton);
-        card.second->addLayout(row);
-        root->addWidget(card.first);
+        card->bodyLayout()->addLayout(row);
+        root->addWidget(card);
     }
 
-    // ── 卡片② 固件列表（占满剩余高度）────────────────────────────────────
-    {
-        QPair<QFrame*, QVBoxLayout*> card = makeCard(QStringLiteral("固件列表"));
+    // ── 主体：左「可用固件」/ 右「本地已下载」（1152 宽下两栏也放得下）────
+    auto* bodyRow = new QHBoxLayout;
+    bodyRow->setSpacing(16);
 
-        auto* statusRow = new QHBoxLayout;
-        statusRow->setSpacing(8);
-        m_catalogStatusLabel = new QLabel(QStringLiteral("正在读取内置下载目录…"), card.first);
-        m_catalogStatusLabel->setObjectName(QStringLiteral("statusValue"));
-        m_catalogStatusLabel->setWordWrap(true);
-        m_catalogStatusLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        statusRow->addWidget(m_catalogStatusLabel, 1);
-        card.second->addLayout(statusRow);
+    // ① 可用固件（可滚表）
+    auto* listCard = new Card(QStringLiteral("可用固件"), this);
+    listCard->setSubtitle(QStringLiteral("内置目录里的官方包 / 移植包"));
+    auto* listBody = listCard->bodyLayout();
 
-        auto* categoryRow = new QHBoxLayout;
-        categoryRow->setSpacing(8);
-        categoryRow->addWidget(makeKeyLabel(QStringLiteral("分类")));
-        m_categoryCombo = new QComboBox(card.first);
-        m_categoryCombo->setMinimumWidth(200);
-        m_categoryCombo->setToolTip(QStringLiteral(
-            "官方包按四代、五代、无极分别列出；这里只选择下载来源，刷机前仍需核对机型与解压后的文件。"));
-        categoryRow->addWidget(m_categoryCombo);
-        categoryRow->addStretch();
-        card.second->addLayout(categoryRow);
+    m_catalogStatusLabel = new QLabel(QStringLiteral("正在读取内置下载目录…"), listCard->body());
+    m_catalogStatusLabel->setObjectName(QStringLiteral("statusValue"));
+    m_catalogStatusLabel->setWordWrap(true);
+    m_catalogStatusLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    listBody->addWidget(m_catalogStatusLabel);
 
-        m_table = new QTableWidget(card.first);
-        m_table->setObjectName(QStringLiteral("y700DownloadTable"));
-        m_table->setColumnCount(3);
-        m_table->setHorizontalHeaderLabels(
-            { QStringLiteral("标题"), QStringLiteral("文件名"), QStringLiteral("大小") });
-        m_table->verticalHeader()->setVisible(false);
-        m_table->verticalHeader()->setDefaultSectionSize(24);   // 行高 24px：标题/文件名单行不重叠
-        m_table->verticalHeader()->setMinimumSectionSize(22);
-        m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
-        m_table->setSelectionMode(QAbstractItemView::SingleSelection);
-        m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-        m_table->setAlternatingRowColors(true);
-        m_table->setWordWrap(false);
-        m_table->setTextElideMode(Qt::ElideMiddle);
-        m_table->setMinimumHeight(96);
-        m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-        m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-        m_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Fixed);
-        m_table->setColumnWidth(2, 96);
-        // 🔴 2026-11-02：单元格里的「大小」是右对齐（AlignRight），表头却走默认
-        //    居中/左对齐 —— 表头右缘比数值右缘内缩 31px，一列数字看着是斜的。
-        //    表头跟着数据一起右对齐（Qt 6 支持对 header item 设对齐）。
-        m_table->horizontalHeaderItem(2)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        card.second->addWidget(m_table, 1);
+    auto* categoryRow = new QHBoxLayout;
+    categoryRow->setSpacing(8);
+    categoryRow->addWidget(makeKeyLabel(QStringLiteral("分类"), listCard->body()));
+    m_categoryCombo = new QComboBox(listCard->body());
+    m_categoryCombo->setMinimumWidth(200);
+    m_categoryCombo->setToolTip(QStringLiteral(
+        "官方包按四代、五代、无极分别列出；这里只选择下载来源，刷机前仍需核对机型与解压后的文件。"));
+    categoryRow->addWidget(m_categoryCombo);
+    categoryRow->addStretch();
+    listBody->addLayout(categoryRow);
 
-        // 选中详情单独一行：长 URL 走省略号 + tooltip，不撑破表格下方的布局。
-        m_detailLabel = new QLabel(QStringLiteral("请选择一个固件包查看下载地址与大小。"), card.first);
-        m_detailLabel->setObjectName(QStringLiteral("settingsHint"));
-        m_detailLabel->setWordWrap(false);
-        m_detailLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        m_detailLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-        m_detailLabel->setFixedHeight(22);
-        card.second->addWidget(m_detailLabel);
+    m_table = new QTableWidget(listCard->body());
+    m_table->setObjectName(QStringLiteral("y700DownloadTable"));
+    m_table->setColumnCount(4);
+    m_table->setHorizontalHeaderLabels(
+        { QStringLiteral("标题"), QStringLiteral("文件名"), QStringLiteral("大小"),
+          QStringLiteral("状态") });
+    m_table->verticalHeader()->setVisible(false);
+    m_table->verticalHeader()->setDefaultSectionSize(26);
+    m_table->verticalHeader()->setMinimumSectionSize(24);
+    m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_table->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_table->setAlternatingRowColors(true);
+    m_table->setWordWrap(false);
+    m_table->setTextElideMode(Qt::ElideMiddle);
+    m_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_table->setMinimumHeight(96);
+    m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Fixed);
+    m_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Fixed);
+    m_table->setColumnWidth(2, 92);
+    m_table->setColumnWidth(3, 78);
+    m_table->horizontalHeaderItem(2)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_table->horizontalHeaderItem(3)->setTextAlignment(Qt::AlignCenter);
+    listBody->addWidget(m_table, 1);
 
-        auto* buttonRow = new QHBoxLayout;
-        buttonRow->setSpacing(8);
-        m_downloadButton = new QPushButton(QStringLiteral("下载（NDM）"), card.first);
-        m_downloadButton->setObjectName(QStringLiteral("primaryButton"));
-        m_downloadButton->setCursor(Qt::PointingHandCursor);
-        m_downloadButton->setMinimumWidth(150);
-        m_downloadButton->setToolTip(
-            QStringLiteral("用内置 NDM 下载所选固件包；等待期间可「取消等待」，NDM 会继续下载。"));
-        m_openNdmButton = new QPushButton(QStringLiteral("打开 NDM"), card.first);
-        m_openNdmButton->setCursor(Qt::PointingHandCursor);
-        m_openNdmButton->setToolTip(
-            QStringLiteral("下载速度、百分比、暂停和续传都在 NDM 窗口操作。"));
-        m_cancelButton = new QPushButton(QStringLiteral("取消等待"), card.first);
-        m_cancelButton->setCursor(Qt::PointingHandCursor);
-        m_cancelButton->setToolTip(
-            QStringLiteral("只停止本页的等待进度：NDM 下载会继续，可在 NDM 窗口暂停/续传。"));
-        m_cancelButton->setEnabled(false);
-        buttonRow->addWidget(m_downloadButton);
-        buttonRow->addWidget(m_openNdmButton);
-        buttonRow->addStretch();
-        buttonRow->addWidget(m_cancelButton);
-        card.second->addLayout(buttonRow);
+    m_detailLabel = new QLabel(QStringLiteral("请选择一个固件包查看下载地址与大小。"),
+                               listCard->body());
+    m_detailLabel->setObjectName(QStringLiteral("cardHint"));
+    m_detailLabel->setWordWrap(false);
+    m_detailLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_detailLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    m_detailLabel->setFixedHeight(22);
+    listBody->addWidget(m_detailLabel);
 
-        // 进度条并入固件列表卡片底部（下载/解压共用），省掉一整张卡的高度。
-        auto* progressRow = new QHBoxLayout;
-        progressRow->setSpacing(10);
-        m_phaseLabel = new QLabel(QStringLiteral("就绪"), card.first);
-        m_phaseLabel->setObjectName(QStringLiteral("statusLabel"));
-        m_phaseLabel->setMinimumWidth(150);
-        m_phaseLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        m_progressBar = new QProgressBar(card.first);
-        m_progressBar->setRange(0, 100);
-        m_progressBar->setValue(0);
-        m_progressBar->setTextVisible(false);
-        m_percentLabel = new QLabel(QStringLiteral("0%"), card.first);
-        m_percentLabel->setObjectName(QStringLiteral("statusValue"));
-        m_percentLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        m_percentLabel->setFixedWidth(46);
-        progressRow->addWidget(m_phaseLabel, 2);
-        progressRow->addWidget(m_progressBar, 3);
-        progressRow->addWidget(m_percentLabel);
-        card.second->addLayout(progressRow);
+    auto* buttonRow = new QHBoxLayout;
+    buttonRow->setSpacing(8);
+    // 主操作「下载（NDM）」不在这里 —— 第二轮版式把它提到页面头右侧
+    //（contributeHeaderActions）；「打开 NDM」留在卡片里（次操作）。
+    m_openNdmButton = new QPushButton(QStringLiteral("打开 NDM"), listCard->body());
+    setButtonRole(m_openNdmButton, ButtonRole::Secondary);
+    m_openNdmButton->setToolTip(
+        QStringLiteral("下载速度、百分比、暂停和续传都在 NDM 窗口操作。"));
+    m_cancelButton = new QPushButton(QStringLiteral("取消等待"), listCard->body());
+    setButtonRole(m_cancelButton, ButtonRole::Ghost);
+    m_cancelButton->setToolTip(
+        QStringLiteral("只停止本页的等待进度：NDM 下载会继续，可在 NDM 窗口暂停/续传。"));
+    m_cancelButton->setEnabled(false);
+    buttonRow->addWidget(m_openNdmButton);
+    buttonRow->addStretch();
+    buttonRow->addWidget(m_cancelButton);
+    listBody->addLayout(buttonRow);
 
-        root->addWidget(card.first, 1);
-    }
+    auto* progressRow = new QHBoxLayout;
+    progressRow->setSpacing(10);
+    m_phaseLabel = new QLabel(QStringLiteral("就绪"), listCard->body());
+    m_phaseLabel->setObjectName(QStringLiteral("statusLabel"));
+    m_phaseLabel->setMinimumWidth(150);
+    m_phaseLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_progressBar = new QProgressBar(listCard->body());
+    m_progressBar->setRange(0, 100);
+    m_progressBar->setValue(0);
+    m_progressBar->setTextVisible(false);
+    m_percentLabel = new QLabel(QStringLiteral("0%"), listCard->body());
+    m_percentLabel->setObjectName(QStringLiteral("statusValue"));
+    m_percentLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_percentLabel->setFixedWidth(46);
+    progressRow->addWidget(m_phaseLabel, 2);
+    progressRow->addWidget(m_progressBar, 3);
+    progressRow->addWidget(m_percentLabel);
+    listBody->addLayout(progressRow);
 
-    // ── 卡片③ 解压 ────────────────────────────────────────────────────────
-    {
-        QPair<QFrame*, QVBoxLayout*> card = makeCard(QStringLiteral("解压"));
+    bodyRow->addWidget(listCard, 3);
 
-        auto* archiveRow = new QHBoxLayout;
-        archiveRow->setSpacing(8);
-        archiveRow->addWidget(makeKeyLabel(QStringLiteral("压缩包")));
-        m_archiveEdit = new QLineEdit(card.first);
-        m_archiveEdit->setReadOnly(true);
-        m_archiveEdit->setPlaceholderText(
-            QStringLiteral("下载完成后自动填入；也可以手动选择 .7z / .zip / .rar"));
-        archiveRow->addWidget(m_archiveEdit, 1);
-        m_browseArchiveButton = new QPushButton(QStringLiteral("选择压缩包…"), card.first);
-        m_browseArchiveButton->setCursor(Qt::PointingHandCursor);
-        archiveRow->addWidget(m_browseArchiveButton);
+    // ② 本地已下载（扫描下载目录）
+    auto* localCard = new Card(QStringLiteral("本地已下载"), this);
+    localCard->setSubtitle(QStringLiteral("下载目录里的压缩包与镜像"));
+    m_localStack = new QStackedWidget(localCard->body());
+    localCard->bodyLayout()->addWidget(m_localStack, 1);
 
-        m_extractButton = new QPushButton(QStringLiteral("解压"), card.first);
-        m_extractButton->setObjectName(QStringLiteral("primaryButton"));
-        m_extractButton->setCursor(Qt::PointingHandCursor);
-        m_extractButton->setMinimumWidth(96);
-        m_extractButton->setToolTip(
-            QStringLiteral("在「解压到」下自动新建 解压_<时间> 目录并解压，完成后逐条目核对大小。"));
-        archiveRow->addWidget(m_extractButton);
+    m_localTable = new QTableWidget(0, 2, m_localStack);
+    m_localTable->setObjectName(QStringLiteral("y700LocalTable"));
+    m_localTable->setHorizontalHeaderLabels({ QStringLiteral("文件名"), QStringLiteral("大小") });
+    m_localTable->verticalHeader()->setVisible(false);
+    m_localTable->verticalHeader()->setDefaultSectionSize(26);
+    m_localTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_localTable->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_localTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_localTable->setWordWrap(false);
+    m_localTable->setTextElideMode(Qt::ElideMiddle);
+    m_localTable->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_localTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_localTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Fixed);
+    m_localTable->setColumnWidth(1, 84);
+    m_localTable->horizontalHeaderItem(1)->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
 
-        m_installSevenZipButton = new QPushButton(QStringLiteral("安装 7-Zip"), card.first);
-        m_installSevenZipButton->setCursor(Qt::PointingHandCursor);
-        m_installSevenZipButton->setToolTip(
-            QStringLiteral("打开内置 7-Zip 26.03 安装窗口，由你点击安装（解压默认用随包便携版，不强制安装）。"));
-        archiveRow->addWidget(m_installSevenZipButton);
-        card.second->addLayout(archiveRow);
+    m_localEmpty = new EmptyState(
+        QStringLiteral("本地还没有下载包"),
+        QStringLiteral("点「下载（NDM）」下载，或把压缩包放进下载目录后回来刷新。"), m_localStack);
+    m_localStack->addWidget(m_localTable);
+    m_localStack->addWidget(m_localEmpty);
+    m_localStack->setCurrentWidget(m_localEmpty);
+    bodyRow->addWidget(localCard, 2);
 
-        auto* dirRow = new QHBoxLayout;
-        dirRow->setSpacing(8);
-        dirRow->addWidget(makeKeyLabel(QStringLiteral("解压到")));
-        m_extractDirLabel = new QLabel(QDir::toNativeSeparators(m_extractParent), card.first);
-        m_extractDirLabel->setObjectName(QStringLiteral("statusValue"));
-        m_extractDirLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        m_extractDirLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        m_extractDirLabel->setToolTip(QDir::toNativeSeparators(m_extractParent));
-        dirRow->addWidget(m_extractDirLabel, 1);
-        m_browseExtractDirButton = new QPushButton(QStringLiteral("更改…"), card.first);
-        m_browseExtractDirButton->setCursor(Qt::PointingHandCursor);
-        m_openExtractDirButton = new QPushButton(QStringLiteral("打开解压目录"), card.first);
-        m_openExtractDirButton->setCursor(Qt::PointingHandCursor);
-        m_openExtractDirButton->setToolTip(
-            QStringLiteral("优先打开最近一次的解压结果目录；没有结果时打开默认父目录。"));
-        dirRow->addWidget(m_browseExtractDirButton);
-        dirRow->addWidget(m_openExtractDirButton);
-        card.second->addLayout(dirRow);
+    root->addLayout(bodyRow, 1);
 
-        root->addWidget(card.first);
-    }
+    // ── 底部：解压 ｜ 运行日志 ────────────────────────────────────────────
+    auto* bottomRow = new QHBoxLayout;
+    bottomRow->setSpacing(16);
 
-    // ── 卡片④ 运行日志 ────────────────────────────────────────────────────
-    {
-        QPair<QFrame*, QVBoxLayout*> card = makeCard(QStringLiteral("运行日志"));
-        card.first->setMinimumHeight(78);
-        card.first->setMaximumHeight(96);
-        auto* log = new LogView(card.first);
-        log->setMinimumHeight(40);
-        registerLogView(log);
-        card.second->addWidget(log, 1);
-        root->addWidget(card.first);
-    }
+    auto* extractCard = new Card(QStringLiteral("解压"), this);
+    extractCard->setSubtitle(QStringLiteral("随包 7-Zip，完成后逐条目核对大小"));
+    auto* extractBody = extractCard->bodyLayout();
+
+    auto* archiveRow = new QHBoxLayout;
+    archiveRow->setSpacing(8);
+    archiveRow->addWidget(makeKeyLabel(QStringLiteral("压缩包"), extractCard->body()));
+    m_archiveEdit = new QLineEdit(extractCard->body());
+    m_archiveEdit->setReadOnly(true);
+    m_archiveEdit->setPlaceholderText(
+        QStringLiteral("下载完成后自动填入；也可以手动选择 .7z / .zip / .rar"));
+    archiveRow->addWidget(m_archiveEdit, 1);
+    m_browseArchiveButton = new QPushButton(QStringLiteral("选择压缩包…"), extractCard->body());
+    setButtonRole(m_browseArchiveButton, ButtonRole::Ghost, /*small=*/true);
+    archiveRow->addWidget(m_browseArchiveButton);
+
+    m_extractButton = new QPushButton(QStringLiteral("解压"), extractCard->body());
+    setButtonRole(m_extractButton, ButtonRole::Primary, /*small=*/true);
+    m_extractButton->setMinimumWidth(80);
+    m_extractButton->setToolTip(
+        QStringLiteral("在「解压到」下自动新建 解压_<时间> 目录并解压，完成后逐条目核对大小。"));
+    archiveRow->addWidget(m_extractButton);
+
+    m_installSevenZipButton = new QPushButton(QStringLiteral("安装 7-Zip"), extractCard->body());
+    setButtonRole(m_installSevenZipButton, ButtonRole::Secondary, /*small=*/true);
+    m_installSevenZipButton->setToolTip(
+        QStringLiteral("打开内置 7-Zip 26.03 安装窗口，由你点击安装（解压默认用随包便携版，不强制安装）。"));
+    archiveRow->addWidget(m_installSevenZipButton);
+    extractBody->addLayout(archiveRow);
+
+    auto* dirRow = new QHBoxLayout;
+    dirRow->setSpacing(8);
+    dirRow->addWidget(makeKeyLabel(QStringLiteral("解压到"), extractCard->body()));
+    m_extractDirLabel = new QLabel(QDir::toNativeSeparators(m_extractParent), extractCard->body());
+    m_extractDirLabel->setObjectName(QStringLiteral("statusValue"));
+    m_extractDirLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_extractDirLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_extractDirLabel->setToolTip(QDir::toNativeSeparators(m_extractParent));
+    dirRow->addWidget(m_extractDirLabel, 1);
+    m_browseExtractDirButton = new QPushButton(QStringLiteral("更改…"), extractCard->body());
+    setButtonRole(m_browseExtractDirButton, ButtonRole::Ghost, /*small=*/true);
+    dirRow->addWidget(m_browseExtractDirButton);
+    m_openExtractDirButton = new QPushButton(QStringLiteral("打开解压目录"), extractCard->body());
+    setButtonRole(m_openExtractDirButton, ButtonRole::Ghost, /*small=*/true);
+    m_openExtractDirButton->setToolTip(
+        QStringLiteral("优先打开最近一次的解压结果目录；没有结果时打开默认父目录。"));
+    dirRow->addWidget(m_openExtractDirButton);
+    extractBody->addLayout(dirRow);
+    bottomRow->addWidget(extractCard, 3);
+
+    auto* logCard = new Card(QStringLiteral("运行日志"), this);
+    auto* log = new LogView(logCard->body());
+    log->setMinimumHeight(56);
+    registerLogView(log);
+    logCard->bodyLayout()->addWidget(log, 1);
+    // 第二轮版式：日志可收起，把底行高度还给下载/解压两张卡。
+    logCard->setCollapsible();
+    bottomRow->addWidget(logCard, 1);
+
+    root->addLayout(bottomRow);
 
     // ── 接线 ──────────────────────────────────────────────────────────────
     connect(m_browseDownloadDirButton, &QPushButton::clicked, this,
@@ -346,7 +349,6 @@ void Y700DownloadPage::buildUi()
     connect(m_table, &QTableWidget::itemSelectionChanged, this, [this] { refreshDetail(); });
     connect(m_table, &QTableWidget::cellDoubleClicked, this,
             [this](int, int) { startDownload(); });
-    connect(m_downloadButton, &QPushButton::clicked, this, [this] { startDownload(); });
     connect(m_openNdmButton, &QPushButton::clicked, this, [this] { openNdm(); });
     connect(m_cancelButton, &QPushButton::clicked, this, [this] { cancelWait(); });
     connect(m_browseArchiveButton, &QPushButton::clicked, this, [this] { browseArchive(); });
@@ -356,6 +358,71 @@ void Y700DownloadPage::buildUi()
     connect(m_extractButton, &QPushButton::clicked, this, [this] { startExtract(); });
     connect(m_installSevenZipButton, &QPushButton::clicked, this,
             [this] { installSevenZip(); });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  本地已下载（扫描下载目录）
+// ─────────────────────────────────────────────────────────────────────────────
+namespace {
+QString formatLocalSize(qint64 bytes)
+{
+    if (bytes <= 0) return QStringLiteral("-");
+    static const char* const kUnits[] = { "B", "KB", "MB", "GB", "TB" };
+    double value = static_cast<double>(bytes);
+    int unit = 0;
+    while (value >= 1024.0 && unit < 4) {
+        value /= 1024.0;
+        ++unit;
+    }
+    const int decimals = value >= 100.0 ? 0 : (value >= 10.0 ? 1 : 2);
+    return QStringLiteral("%1 %2")
+        .arg(QString::number(value, 'f', decimals), QString::fromLatin1(kUnits[unit]));
+}
+} // namespace
+
+void Y700DownloadPage::contributeHeaderActions(QHBoxLayout* actions)
+{
+    if (!actions) return;
+    // 主操作「下载（NDM）」提到页面头右侧（2026-11 第二轮版式）。外壳切页会
+    // deleteLater 旧按钮 → 每次新建；状态按任务状态恢复（QPointer 自动置空）。
+    auto* btn = new QPushButton(QStringLiteral("下载（NDM）"), this);
+    m_downloadButton = QPointer<QPushButton>(btn);
+    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
+    btn->setMinimumWidth(140);
+    btn->setToolTip(
+        QStringLiteral("用内置 NDM 下载所选固件包；等待期间可「取消等待」，NDM 会继续下载。"));
+    connect(btn, &QPushButton::clicked, this, [this] { startDownload(); });
+    actions->addWidget(btn);
+    // 与 refreshControls 同一条启用口径：任务未跑、catalog 已载、有选中条目。
+    refreshControls();
+}
+
+void Y700DownloadPage::refreshLocalFiles()
+{
+    if (!m_localTable || !m_localStack) return;
+
+    QDir dir(m_downloadDir);
+    QFileInfoList entries;
+    if (dir.exists()) {
+        entries = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot, QDir::Time);
+    }
+    const int count = qMin(static_cast<int>(entries.size()), 40);
+
+    const QSignalBlocker blocker(m_localTable);
+    m_localTable->setRowCount(count);
+    for (int row = 0; row < count; ++row) {
+        const QFileInfo& info = entries.at(row);
+        auto* nameItem = new QTableWidgetItem(info.fileName());
+        nameItem->setToolTip(QDir::toNativeSeparators(info.absoluteFilePath()));
+        m_localTable->setItem(row, 0, nameItem);
+
+        auto* sizeItem = new QTableWidgetItem(formatLocalSize(info.size()));
+        sizeItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        m_localTable->setItem(row, 1, sizeItem);
+    }
+
+    m_localStack->setCurrentWidget(count == 0 ? static_cast<QWidget*>(m_localEmpty)
+                                              : static_cast<QWidget*>(m_localTable));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -493,10 +560,18 @@ void Y700DownloadPage::refreshTable()
         auto* sizeItem = new QTableWidgetItem(item.lengthText());
         sizeItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
         m_table->setItem(row, 2, sizeItem);
+
+        // 状态列：下载目录里已有同名文件标「已下载」，一眼区分可用与本地已有。
+        const bool downloaded = QFileInfo::exists(QDir(m_downloadDir).filePath(item.filename));
+        auto* stateItem = new QTableWidgetItem(downloaded ? QStringLiteral("已下载")
+                                                          : QStringLiteral("未下载"));
+        stateItem->setTextAlignment(Qt::AlignCenter);
+        m_table->setItem(row, 3, stateItem);
         ++row;
     }
     // 不自动选中第一行：「下载（NDM）」保持禁用，直到用户明确点选某个包。
     refreshDetail();
+    refreshLocalFiles();
     refreshControls();
 }
 
@@ -638,6 +713,7 @@ void Y700DownloadPage::browseDownloadDir()
     m_downloadDir = dir;
     QSettings().setValue(QStringLiteral("y700Download/downloadDir"), dir);
     if (m_downloadDirLabel) m_downloadDirLabel->setText(QDir::toNativeSeparators(dir));
+    refreshLocalFiles();
     logInfo(QStringLiteral("下载目录已改为：%1").arg(QDir::toNativeSeparators(dir)));
 }
 
@@ -710,6 +786,8 @@ void Y700DownloadPage::startDownload()
 {
     if (busy()) return;
     if (!m_alive->load(std::memory_order_relaxed)) return;
+    if (!kc::MembershipService::ensureAllowed(QStringLiteral("Y700 固件下载"), QStringLiteral("y700.download")))
+        return;
     if (!m_catalogLoaded) {
         ThemedMessageBox::warning(
             this, QStringLiteral("Y700 固件下载"),
@@ -880,6 +958,8 @@ void Y700DownloadPage::startExtract()
 {
     if (busy()) return;
     if (!m_alive->load(std::memory_order_relaxed)) return;
+    if (!kc::MembershipService::ensureAllowed(QStringLiteral("Y700 固件下载"), QStringLiteral("y700.extract")))
+        return;
 
     const QString archive = archivePath();
     if (archive.isEmpty()) {

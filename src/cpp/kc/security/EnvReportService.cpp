@@ -339,7 +339,11 @@ void EnvReportService::setCollectorForTest(std::function<QList<EnvSignal>()> col
 QList<EnvSignal> EnvReportService::collect() const
 {
     if (m_collector) return m_collector();
+    return collectEnvironment();
+}
 
+QList<EnvSignal> EnvReportService::collectEnvironment()
+{
     QList<EnvSignal> list;
 
     // 进程快照只取一次，两个名单共用 —— 省一次遍历（C# 版曾取三次）。
@@ -570,6 +574,29 @@ QString EnvReportService::solvePuzzle(const QString& puzzle)
 
 void EnvReportService::reportAnonymous(std::function<void(const EnvReportResult&)> done)
 {
+    // 采集与上报拆成两段（见头文件 reportSignals 的说明）：这里只负责「采集」，
+    // 后面全部走同一个入口，保证两条路径的语义**逐条一致**。
+    QList<EnvSignal> list;
+    try {
+        list = collect();
+    } catch (...) {
+        // collect() 内部已经逐段吞异常了，这里是最后一道保险：
+        // 环境检测是附加功能，任何异常都不许冒到调用方。
+        EnvReportResult pre;
+        pre.skipReason = QString::fromUtf8("环境采集失败");
+        if (done) done(pre);
+        return;
+    }
+    reportSignals(list, std::move(done));
+}
+
+void EnvReportService::reportSignals(const QList<EnvSignal>& list,
+                                     std::function<void(const EnvReportResult&)> done)
+{
+    // 🔴 m_inFlight 的置位 / 清除**必须都在 UI 线程**：上层是先在线程池里跑
+    //    collect()、再回 UI 线程调本方法，所以这个函数本身就是 UI 线程的边界。
+    //    若有人把本方法也丢到 worker 上，标志位会与 UI 线程的复检定时器竞态
+    //    （表现为「复检偶尔被永久卡住，所有后续上报都返回『上一次检测还没结束』」）。
     EnvReportResult pre;
     if (m_inFlight) {
         pre.skipReason = QString::fromUtf8("上一次检测还没结束");
@@ -577,18 +604,8 @@ void EnvReportService::reportAnonymous(std::function<void(const EnvReportResult&
         return;
     }
 
-    // 采集失败 / 没有值得报的信号 → **不发请求**。
+    // 没有值得报的信号 → **不发请求**。
     // 匿名通道限流 10 次/10 分钟/IP，为「环境干净」这件事占一次额度没有意义。
-    QList<EnvSignal> list;
-    try {
-        list = collect();
-    } catch (...) {
-        // collect() 内部已经逐段吞异常了，这里是最后一道保险：
-        // 环境检测是附加功能，任何异常都不许冒到调用方。
-        pre.skipReason = QString::fromUtf8("环境采集失败");
-        if (done) done(pre);
-        return;
-    }
     pre.signalCount = int(list.size());
 
     if (list.isEmpty()) {
@@ -647,13 +664,15 @@ void EnvReportService::sendReport(const QList<EnvSignal>& list,
     });
     deadline->start(20 * 1000);
 
-    // ── ⓪ 先握手 ────────────────────────────────────────────────────────
+    // ── ⓪ 先保证有签名会话 ──────────────────────────────────────────────
     // 🔴 这两个「匿名」端点**也在 SIG_REQUIRED_PATHS 里**（server.js:625-628）——
     //    「匿名」指的是不需要**用户登录**，不是不需要**客户端签名**。
     //    不握手直接 POST 会被 sigGuard 拦成 401 SIG_REQUIRED，表现为
     //    「取校验题失败」，而且静默跳过 → 用户永远上报不上去，还查不出原因。
-    m_api->handshake([this, list, signalCount, finish](bool hsOk, const QString& hsErr) {
-        Q_UNUSED(hsErr);
+    //
+    //    ⚠️ 但**不是每次都重握**：见 withSignatureSession() 的注释（handshake
+    //    限流 30 次/小时/IP，而会话有 24 小时）。这里只负责「要有会话」。
+    withSignatureSession([this, list, signalCount, finish](bool hsOk) {
         if (!hsOk) {
             EnvReportResult r;
             r.signalCount = signalCount;
@@ -755,7 +774,26 @@ void EnvReportService::sendReport(const QList<EnvSignal>& list,
             (*finish)(r2);
         });
     });
-    });   // ← m_api->handshake(...) 收尾
+    });   // ← withSignatureSession(...) 收尾
+}
+
+void EnvReportService::withSignatureSession(std::function<void(bool ok)> next)
+{
+    // 会话还新鲜（含 ApiClient 自己的 5 分钟安全余量）就直接用 —— 见头文件的限流账：
+    // handshake 30 次/小时/IP，会话有保质期，没必要每次都重握。
+    // ⚠️ 这里**不再**自行记一份「24 小时有效期」：服务端会话 TTL 可能缩短、服务端
+    //    重启后所有 sid 立即失效 —— 本地记的过期时间对两者都是瞎的，只会让后续
+    //    上报静默撞 SIG_SESSION_EXPIRED，直到本地时间走完（最长 24 小时）。
+    //    换成 hasFreshSession()（对照 ApiClient 记录的真实过期时刻），错了也只是
+    //    多握一次手（限流 30 次/小时，够用），绝不会把死会话当活的用。
+    if (m_api->hasFreshSession()) {
+        next(true);
+        return;
+    }
+
+    m_api->handshake([next = std::move(next)](bool hsOk, const QString&) {
+        next(hsOk);
+    });
 }
 
 } // namespace kc::security

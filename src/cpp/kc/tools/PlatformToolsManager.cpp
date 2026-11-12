@@ -175,67 +175,117 @@ bool PlatformToolsManager::checkToolsExist()
 
 bool PlatformToolsManager::ensureToolsExist(const ProgressFn& onProgress)
 {
-    if (checkToolsExist()) return true;
-
     const QStringList needed = { QStringLiteral("adb.exe"),
                                  QStringLiteral("fastboot.exe"),
                                  QStringLiteral("AdbWinApi.dll"),
                                  QStringLiteral("AdbWinUsbApi.dll") };
 
-    // ── ① 云端下载（2026-11-01 恢复）──────────────────────────────────────
-    //  单文件版 exe 旁边**不带** adb / fastboot，只靠程序目录兜底 = 新机器永远
-    //  拿不到工具。所以先走云端；网络不通 / 服务端没包时再退回程序目录。
-    log(QStringLiteral("辅助工具未找到，正在从云端获取…"));
-    if (downloadFromCloud(needed, onProgress) && checkToolsExist()) {
-        log(QStringLiteral("辅助工具已就绪（来自云端）"));
+    // 四件套全部就位才算「已就绪」：只查 adb/fastboot 的话，DLL 缺失会被当成工具
+    // 可用，直到真正 spawn 时才被 ensureBinaryReady 拦下（甚至先弹系统错误框）。
+    auto allReady = [this, &needed]() {
+        for (const QString& name : needed) {
+            if (!QFile::exists(QDir(m_toolsDirectory).filePath(name))) return false;
+        }
         return true;
-    }
+    };
 
-    // ── ② 程序目录兜底（随包 / 绿色版）────────────────────────────────────
-    //  发布包里 adb.exe / fastboot.exe / AdbWinApi.dll / AdbWinUsbApi.dll
-    //  直接放在 exe 同目录时，复制到工具缓存目录后即可用。
-    //
-    //  为什么仍要复制到缓存目录而不是直接用 exe 同目录：AdbGptReader 等调用方
-    //  按 adbPath() 取路径，而 adbPath() 固定在 m_toolsDirectory 下 —— 保持单一
-    //  路径口径，避免「有的地方用包内、有的地方用缓存」两套来源打架。
-    log(QStringLiteral("云端获取失败，尝试从程序目录部署…"));
-    if (copyFromAppDir(needed, onProgress) && checkToolsExist()) {
+    if (allReady()) return true;
+
+    // ── ① 程序目录随包优先（2026-11-08）───────────────────────────────────
+    //  安装包 / 分发包随包携带 platform-tools 之后，这一步就是常态：纯本地复制，
+    //  毫秒级、离线可用。不再为了拿 adb 先等一次几十 MB 的云端下载 —— 那正是
+    //  用户反馈「云端下载太慢」的来源。
+    log(QStringLiteral("辅助工具未就绪，尝试从程序目录部署（随包优先）…"));
+    if (copyFromAppDir(needed, onProgress) && allReady()) {
         log(QStringLiteral("辅助工具已就绪（来自程序目录）"));
         return true;
     }
 
+    // ── ①.5 就地补齐 DLL（仍是本地操作，优先于联网）──────────────────────
+    //  兼容老缓存 / 老机器：adb.exe 与 fastboot.exe 已在，只差 DLL（历史上 DLL 可能
+    //  躺在 System32 里）。复用 executeAdb/executeFastboot 同一套 ensureBinaryReady
+    //  从 System32 / PATH / 程序目录补一次；能补齐就不必再走云端。
+    if (checkToolsExist()) {
+        ensureBinaryReady(adbPath());
+        ensureBinaryReady(fastbootPath());
+        if (allReady()) {
+            log(QStringLiteral("辅助工具已就绪（缺失 DLL 已就地补齐）"));
+            return true;
+        }
+    }
+
+    // ── ② 云端下载兜底 ────────────────────────────────────────────────────
+    //  随包目录没有（单文件便携版 / 用户删了 resources / 文件不全）时才走网络。
+    log(QStringLiteral("程序目录未找到完整的随包工具，尝试从云端下载（兜底）…"));
+    if (downloadFromCloud(needed, onProgress) && allReady()) {
+        log(QStringLiteral("辅助工具已就绪（来自云端）"));
+        return true;
+    }
+
     log(QStringLiteral("辅助工具不可用：请检查网络后重试，或把 adb.exe / fastboot.exe 及 "
-                       "AdbWinApi.dll / AdbWinUsbApi.dll 放到程序同目录"));
+                       "AdbWinApi.dll / AdbWinUsbApi.dll 放到程序目录"
+                       "（platform-tools / y700root/platform-tools / tools / resources 均可）"));
     return false;
 }
 
 bool PlatformToolsManager::copyFromAppDir(const QStringList& needed, const ProgressFn& onProgress)
 {
+    // 不同分发形态把 platform-tools 放的位置不同，逐个候选目录找：
+    //   · exe 目录本身        —— 老便携版把四个文件直接扔在 exe 旁；
+    //   · exe/platform-tools  —— 本版打包的新位置（与官方 platform-tools 解压布局一致）；
+    //   · exe/y700root/platform-tools —— Root 随包资源目录里的 platform-tools；
+    //   · exe/tools           —— 部分内部工具包布局；
+    //   · exe/resources/platform-tools / exe/resources/y700root/platform-tools
+    //                          —— 安装版 / 开发构建把 resources 收进子目录时的布局。
     const QString appDir = QCoreApplication::applicationDirPath();
-    int copied = 0;
+    const QDir appDirQ(appDir);
+    QStringList sourceDirs;
+    sourceDirs << appDir
+               << appDirQ.filePath(QStringLiteral("platform-tools"))
+               << appDirQ.filePath(QStringLiteral("y700root/platform-tools"))
+               << appDirQ.filePath(QStringLiteral("tools"))
+               << appDirQ.filePath(QStringLiteral("resources/platform-tools"))
+               << appDirQ.filePath(QStringLiteral("resources/y700root/platform-tools"));
+    sourceDirs.removeDuplicates();
+
+    // 逐文件处理：工具目录已有 → 视为就位；缺的才去候选目录找，命中第一个就复制。
+    // 这里只复制**缺的那几个**，不动已有文件（用户可能手动换过版本）。
+    int present = 0;
     for (const QString& name : needed) {
         const QString target = QDir(m_toolsDirectory).filePath(name);
-        if (QFile::exists(target)) { ++copied; continue; }
+        if (QFile::exists(target)) { ++present; continue; }
 
-        const QString source = QDir(appDir).filePath(name);
-        if (!QFile::exists(source)) {
-            // 缺文件不是致命错误：adb 与 fastboot 缺一仍可部分工作，
-            // 最终由 checkToolsExist() 判定；这里只把缺失项记进日志。
-            log(QStringLiteral("程序目录缺少 %1（该功能可能不可用）").arg(name));
+        QString source;
+        for (const QString& dir : sourceDirs) {
+            const QString candidate = QDir(dir).filePath(name);
+            if (QFile::exists(candidate)) {
+                source = candidate;
+                break;
+            }
+        }
+        if (source.isEmpty()) {
+            // 缺文件不是致命错误：四个文件里只差部分时，后面还有云端兜底；
+            // 是否算成功由函数末尾的「全部到位」判定，调用方不要只看日志。
+            log(QStringLiteral("程序目录缺少 %1（已查 platform-tools / y700root / tools / resources）")
+                    .arg(name));
             continue;
         }
         if (QFile::copy(source, target)) {
-            ++copied;
+            ++present;
+            log(QStringLiteral("已从随包目录复制 %1 ← %2").arg(name, source));
         } else {
-            log(QStringLiteral("复制 %1 失败").arg(name));
+            log(QStringLiteral("复制 %1 失败（源：%2）").arg(name, source));
         }
     }
 
     if (onProgress) {
-        // 部署是瞬间完成的，进度直接走满（调用方的进度条不会停在半路）。
-        onProgress(qMax(1, copied), qMax(1, copied));
+        // 部署是瞬间完成的，进度直接报「已就位 / 总数」，调用方的进度条不会停在半路。
+        onProgress(present, needed.size());
     }
-    return copied > 0;
+
+    // 🔴 只有 needed 里**全部**文件都在工具目录里才算成功。原来只要 copied > 0 就
+    //    返回 true，DLL 缺失也会被当成部署成功，随后 spawn 时弹 0xC0000135。
+    return present == needed.size();
 }
 
 QString PlatformToolsManager::serverUrl() const
@@ -396,7 +446,7 @@ bool PlatformToolsManager::httpDownloadToFile(const QString& url, const QString&
     // 实测 scrcpy/tools.zip(5~11 MB) 提升到 400~650 KB/s。服务端零改动。
     const QByteArray ua = QByteArray("KunClient/") + kc::kVersionString;
     const auto result = kc::net::ChunkedDownloader::download(
-        url, localPath, /*parallel=*/4, /*minChunkBytes=*/1 << 20, ua,
+        url, localPath, /*parallel=*/8, /*minChunkBytes=*/1 << 20, ua,
         onProgress, /*cancelled=*/nullptr);
     if (!result.ok) {
         log(QStringLiteral("下载失败：%1").arg(result.error));

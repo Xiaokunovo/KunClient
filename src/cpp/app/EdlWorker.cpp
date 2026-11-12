@@ -324,17 +324,29 @@ bool EdlWorker::resolveLunCapacity(quint32 lun, quint64* sectors)
         if (sectors) *sectors = cached;
         return true;
     }
+    // 已经确认这个 LUN 拿不到容量（空盘 + loader 不返回 storage_info）时不要再问。
+    // 失败路径单次 getstorageinfo 自带两轮 20s 超时；一个 UFS 有 6 个 LUN，
+    // 每个 XML 条目都重试一遍会让「空盘刷写」先卡几分钟才拒绝。
+    if (m_lunCapacityUnavailable.contains(lun)) return false;
     // GPT 没给出容量（该 LUN 为空 / 分区表损坏 / 还没读过分区表）时，向 loader
     // 逐 LUN 问一次 getstorageinfo —— 空设备刷机包时 NUM_DISK_SECTORS 的唯一
-    // 合法来源。问不到就返回 false，让调用方 fail-closed 中止。
+    // 合法来源。问不到就返回 false：动态表达式必须中止，绝对起始扇区则由调用方
+    // 跳过容量校验继续写入。
     if (!m_firehose) return false;
     quint64 bytes = 0;
     QString error;
-    if (!m_firehose->getStorageInfo(lun, &bytes, &error) || bytes == 0) return false;
+    if (!m_firehose->getStorageInfo(lun, &bytes, &error) || bytes == 0) {
+        m_lunCapacityUnavailable.insert(lun);
+        return false;
+    }
     const quint64 size = sectorSize();
-    if (bytes < size) return false;
+    if (bytes < size) {
+        m_lunCapacityUnavailable.insert(lun);
+        return false;
+    }
     const quint64 resolved = bytes / size;
     m_lunSectorCounts.insert(lun, resolved);
+    m_lunCapacityUnavailable.remove(lun);
     if (sectors) *sectors = resolved;
     return true;
 }
@@ -357,6 +369,7 @@ void EdlWorker::fail(const QString& message, bool closeTransport)
         if (m_transport) m_transport->close();
         m_deviceInfo = {};
         m_lunSectorCounts.clear();
+        m_lunCapacityUnavailable.clear();
         m_currentPartitions.clear();
         emit deviceInfoChanged(m_deviceInfo);
         emit partitionsReady(QVector<PartitionInfo>{});
@@ -421,6 +434,7 @@ void EdlWorker::connectDevice(const QString& portName, const QString& programmer
     // 当成这一台的 NUM_DISK_SECTORS 分母用（读分区表也会清，这里补上
     // 「没读分区表就直接刷写」的路径）。
     m_lunSectorCounts.clear();
+    m_lunCapacityUnavailable.clear();
     m_deviceInfo = {};
     m_deviceInfo.portName = portName;
     m_deviceInfo.storage = storageName(storage).toUpper();
@@ -445,7 +459,16 @@ void EdlWorker::connectDevice(const QString& portName, const QString& programmer
 
     setState(SessionState::OpeningPort);
     emit logMessage(QStringLiteral("打开端口 %1").arg(portName));
-    if (!m_transport->open(portName, &error)) {
+    // 端口刚枚举出来时，偶尔会有一次瞬时打开失败（驱动还在初始化/上一次
+    // 句柄尚未释放）。这里重试一次，避免把「早 100ms」当成通信故障。
+    bool portOpened = m_transport->open(portName, &error);
+    if (!portOpened && m_cancelled.load(std::memory_order_relaxed) == false) {
+        emit logMessage(QStringLiteral("首次打开端口失败（%1），150ms 后重试一次…").arg(error));
+        QThread::msleep(150);
+        error.clear();
+        portOpened = m_transport->open(portName, &error);
+    }
+    if (!portOpened) {
         fail(error);
         return;
     }
@@ -468,12 +491,43 @@ void EdlWorker::connectDevice(const QString& portName, const QString& programmer
     // Most BootROMs either expose HELLO immediately or wait for a host kick.
     // Keep this passive window short; the active Sahara recovery below handles
     // delayed qcusbser delivery without adding several seconds to every connect.
-    if (m_transport->peekExactly(8, &probeHeader, 400, &probeError)) {
+    const int peekMs = 400;
+    if (m_transport->peekExactly(8, &probeHeader, peekMs, &probeError)) {
         const auto* bytes = reinterpret_cast<const uchar*>(probeHeader.constData());
         const quint32 command = qFromLittleEndian<quint32>(bytes);
         const quint32 length = qFromLittleEndian<quint32>(bytes + 4);
         saharaDetected = command == 0x01 && length >= 48 && length <= 1024 * 1024;
         pendingSaharaTransfer = command == 0x04 && length >= 16 && length <= 1024 * 1024;
+    } else if (m_transport->bufferedBytes() > 0) {
+        // 只到部分字节：**必须用命令字确认**它是 Sahara（0x01 HELLO / 0x04
+        // END_TRANSFER）。不能「见字节即 Sahara」—— 设备真在 Firehose 模式时，
+        // programmer 启动日志/上一次句柄残留字节会让这里误判，随后向活着的
+        // Firehose 会话写 Sahara 唤醒包，真机表现就是「连接失败」。
+        const QByteArray prefix = m_transport->bufferedPreview(8);
+        if (prefix.size() >= 4) {
+            const auto* bytes = reinterpret_cast<const uchar*>(prefix.constData());
+            const quint32 command = qFromLittleEndian<quint32>(bytes);
+            const quint32 length = prefix.size() >= 8
+                ? qFromLittleEndian<quint32>(bytes + 4) : 0;
+            if (command == 0x01 && (prefix.size() < 8 || (length >= 48 && length <= 1024 * 1024))) {
+                saharaDetected = true;
+                emit logMessage(QStringLiteral("检测到 Sahara HELLO 部分帧（%1 字节），跳过 Firehose 探测")
+                                    .arg(prefix.size()));
+            } else if (command == 0x04 &&
+                       (prefix.size() < 8 || (length >= 16 && length <= 1024 * 1024))) {
+                pendingSaharaTransfer = true;
+                emit logMessage(QStringLiteral("检测到 Sahara END_TRANSFER 部分帧（%1 字节），按「Programmer 已传输」处理")
+                                    .arg(prefix.size()));
+            } else {
+                emit logMessage(QStringLiteral(
+                    "端口有 %1 字节未读数据，但前缀命令字 0x%2 不是 Sahara，按 Firehose 流程处理")
+                    .arg(prefix.size()).arg(command, 0, 16));
+            }
+        } else {
+            emit logMessage(QStringLiteral(
+                "端口仅到 %1 字节未读数据（不足 4 字节，无法判定 Sahara 命令字），按 Firehose 流程处理")
+                .arg(prefix.size()));
+        }
     }
 
     if (!saharaDetected && !pendingSaharaTransfer) {
@@ -481,7 +535,9 @@ void EdlWorker::connectDevice(const QString& portName, const QString& programmer
         auto firehose = std::make_unique<FirehoseClient>(
             *m_transport, m_cancelled, log, progress);
         QString firehoseError;
-        if (firehose->ping(&firehoseError, 1200)) {
+        // 直连探测给 2s：programmer 刚启动/慢固件/后置 Hub 时，首个 <nop/> 的
+        // ACK 可能晚于 1.2s。判负后再走 Sahara 流程，代价只是多等不到 1s。
+        if (firehose->ping(&firehoseError, 2000)) {
             emit logMessage(QStringLiteral("状态检测：设备已处于 Firehose 模式，跳过引导传输"));
             m_firehose = std::move(firehose);
             if (vipPackage.enabled) m_firehose->resumeOplusVip(vipPackage.digestPath);
@@ -507,6 +563,7 @@ void EdlWorker::connectDevice(const QString& portName, const QString& programmer
             const quint64 detectedSize = sectorSize();
             if (storageBytes >= detectedSize) {
                 m_lunSectorCounts.insert(0, storageBytes / detectedSize);
+                m_lunCapacityUnavailable.remove(0);
                 emit logMessage(QStringLiteral("LUN0 容量已由 getstorageinfo 解析：%1 扇区")
                                     .arg(storageBytes / detectedSize));
             }
@@ -519,12 +576,17 @@ void EdlWorker::connectDevice(const QString& portName, const QString& programmer
             emit overallProgressChanged(3, 3);
             m_busy = false;
             setState(SessionState::Ready);
+            // 不再改 AppSettings：edlLastConnectMode 目前没有任何读取方，
+            // worker 线程写共享单例只会引入无同步的跨线程写（见 EdlFlashPage
+            // 里的模式记忆逻辑说明）。
             emit logMessage(QStringLiteral("EDL 通道接管完成"));
             emit operationFinished(true, QStringLiteral("设备连接成功"));
             return;
         }
 
-        emit logMessage(QStringLiteral("Firehose 探测未响应，切换为 Sahara 引导流程"));
+        emit logMessage(QStringLiteral(
+            "Firehose 探测未响应（2s）：设备可能不在 Firehose 模式，或 Programmer 启动较慢；"
+            "切换为 Sahara 引导流程（若设备本就在 Firehose，重连一次通常可恢复）"));
         m_transport->close();
         QThread::msleep(220);
         if (!m_transport->open(portName, &error)) {
@@ -684,6 +746,7 @@ void EdlWorker::connectDevice(const QString& portName, const QString& programmer
         const quint64 size = sectorSize();
         if (storageBytes >= size) {
             m_lunSectorCounts.insert(0, storageBytes / size);
+            m_lunCapacityUnavailable.remove(0);
             emit logMessage(QStringLiteral("LUN0 容量已由 getstorageinfo 解析：%1 扇区")
                                 .arg(storageBytes / size));
         }
@@ -724,6 +787,7 @@ void EdlWorker::disconnectDevice()
     m_busy = false;
     m_deviceInfo = {};
     m_lunSectorCounts.clear();
+    m_lunCapacityUnavailable.clear();
     m_currentPartitions.clear();
     emit deviceInfoChanged(m_deviceInfo);
     emit partitionsReady(QVector<PartitionInfo>{});
@@ -739,6 +803,7 @@ void EdlWorker::readPartitionTable()
 
     QVector<PartitionInfo> allPartitions;
     m_lunSectorCounts.clear();
+    m_lunCapacityUnavailable.clear();
     const quint32 lunCount = m_storage == StorageType::Ufs ? 6U : 1U;
     const quint64 gptSectors = m_storage == StorageType::Ufs ? 6ULL : 34ULL;
     QString lastError;
@@ -778,7 +843,24 @@ void EdlWorker::readPartitionTable()
         const quint64 backupLba = qFromLittleEndian<quint64>(
             reinterpret_cast<const uchar*>(gpt.constData() + sectorSize() + 32));
         if (backupLba > 0 && backupLba < std::numeric_limits<quint64>::max()) {
-            m_lunSectorCounts.insert(lun, backupLba + 1);
+            const quint64 gptSectors = backupLba + 1;
+            // M-13：与 getstorageinfo 交叉验证，取较小值并告警。读分区表开头清过
+            // m_lunSectorCounts，所以这里必须现场问一次 —— 旧写法查缓存永远 miss，
+            // 等于没有交叉校验。
+            quint64 chosen = gptSectors;
+            quint64 infoBytes = 0;
+            QString infoError;
+            if (m_firehose->getStorageInfo(lun, &infoBytes, &infoError) &&
+                infoBytes >= sectorSize()) {
+                const quint64 infoSectors = infoBytes / sectorSize();
+                if (infoSectors > 0 && infoSectors != gptSectors) {
+                    chosen = qMin(infoSectors, gptSectors);
+                    emit logMessage(QStringLiteral(
+                        "LUN%1 容量不一致：getstorageinfo=%2 扇区, GPT backupLba+1=%3 扇区，取较小值 %4")
+                        .arg(lun).arg(infoSectors).arg(gptSectors).arg(chosen));
+                }
+            }
+            m_lunSectorCounts.insert(lun, chosen);
         } else {
             harvestLunCapacity(lun);
         }
@@ -799,14 +881,19 @@ void EdlWorker::readPartitionTable()
         //    空设备永远刷不进去（2026-10-13 用户报修：lun0-5 分区没数据时无法
         //    选择刷机并写入刷机包）。
         m_currentPartitions.clear();
-        emit partitionsReady(QVector<PartitionInfo>{});
         const QString reason = lastError.isEmpty()
             ? QStringLiteral("各 LUN 均无有效分区数据")
             : lastError;
-        fail(QStringLiteral("未读取到有效 GPT 分区表（%1）。设备可能为空或分区表已损坏；"
-                            "Firehose 会话保持连接，可直接选择刷机包（rawprogram XML）写入。")
-                 .arg(reason),
-             false);
+        // 空盘不是协议失败：分区表为空只是设备当前状态，Firehose 会话完全正常。
+        // 用独立信号告诉 UI「没有 GPT，但可以按 XML 绝对扇区刷写」，并按成功语义
+        // 收尾 —— 否则一键刷机在 onWorkerFinished 里被重置回 Idle，空盘永远走不到
+        // XML 刷写；headless 客户端也会把「未分区」误判成通信错误。
+        emit partitionTableUnavailable(reason);
+        emit partitionsReady(QVector<PartitionInfo>{});
+        emit overallProgressChanged(lunCount, lunCount);
+        finish(QStringLiteral("未检测到 GPT 分区表（%1）；设备可能为空或分区表已损坏，"
+                              "Firehose 会话保持连接，可按 rawprogram XML 的绝对扇区刷写。")
+                   .arg(reason));
         return;
     }
     emit overallProgressChanged(lunCount, lunCount);
@@ -1398,8 +1485,14 @@ bool EdlWorker::programFileRange(QFile& input, quint64 fileOffset, quint64 byteC
         if (error) *error = QStringLiteral("定位镜像数据失败：%1").arg(input.errorString());
         return false;
     }
-    return programDeviceRange(input, byteCount, targetStartSector, lun, xmlSectorSize,
-                              label, filename, completed, total, error);
+    if (!programDeviceRange(input, byteCount, targetStartSector, lun, xmlSectorSize,
+                            label, filename, completed, total, error)) {
+        return false;
+    }
+    // 记录「设备扇区 ← 源文件偏移」映射，供刷后内容比对（见 runPostFlashContentVerify）。
+    recordWrittenSegment(lun, targetStartSector, byteCount, xmlSectorSize,
+                         input.fileName(), fileOffset, label);
+    return true;
 }
 
 bool EdlWorker::programDeviceRange(QIODevice& input, quint64 byteCount,
@@ -1619,11 +1712,14 @@ void EdlWorker::flashXml(const QStringList& xmlPaths, bool allowProtected, bool 
         return;
     }
     quint64 totalBytes = 0;
+    QSet<quint32> capacityWarned;
     for (RawProgramEntry& entry : plan.entries) {
         if (m_cancelled.load(std::memory_order_relaxed)) {
             fail(QStringLiteral("操作已停止（尚未开始写入）"), false);
             return;
         }
+        // 记下解析前是否为动态表达式：动态起点必须依赖 LUN 容量，绝对扇区则不需要。
+        const bool dynamicStart = !entry.startSectorResolved;
         quint64 resolvedStart = 0;
         if (!entryStartSector(entry, &resolvedStart)) {
             fail(QStringLiteral("LUN %1 容量未知，未能解析动态扇区 %2：请重新读取分区表，"
@@ -1631,12 +1727,36 @@ void EdlWorker::flashXml(const QStringList& xmlPaths, bool allowProtected, bool 
                      .arg(entry.lun).arg(entry.startSectorExpression), false);
             return;
         }
-        quint64 diskSectors = 0;
-        if (!resolveLunCapacity(entry.lun, &diskSectors) || resolvedStart >= diskSectors ||
-            entry.sectorCount == 0 || entry.sectorCount > diskSectors - resolvedStart) {
-            fail(QStringLiteral("XML 条目 %1 的 LUN %2 容量未知或写入范围越界")
-                     .arg(entry.filename).arg(entry.lun), false);
+        if (entry.sectorCount == 0) {
+            fail(QStringLiteral("XML 条目 %1 的写入扇区数为 0").arg(entry.filename), false);
             return;
+        }
+        quint64 diskSectors = 0;
+        const bool capacityKnown = resolveLunCapacity(entry.lun, &diskSectors);
+        if (capacityKnown) {
+            if (resolvedStart >= diskSectors ||
+                entry.sectorCount > diskSectors - resolvedStart) {
+                fail(QStringLiteral("XML 条目 %1 的写入范围越界：LUN %2 起始扇区 %3，"
+                                    "长度 %4，容量 %5 扇区")
+                         .arg(entry.filename).arg(entry.lun).arg(resolvedStart)
+                         .arg(entry.sectorCount).arg(diskSectors), false);
+                return;
+            }
+        } else if (dynamicStart) {
+            // entryStartSector 已经会因容量未知失败；这里兜底，避免未来改动后
+            // 把未解析的动态表达式当成 0 写出去。
+            fail(QStringLiteral("LUN %1 容量未知，无法解析动态扇区 %2")
+                     .arg(entry.lun).arg(entry.startSectorExpression), false);
+            return;
+        } else if (!capacityWarned.contains(entry.lun)) {
+            // 空盘 / 分区表损坏时 loader 常常不返回 storage_info。此时 XML 里的
+            // 绝对起始扇区本身就可以直接写，不能因为「无法校验上界」而拒绝整包。
+            // 只对每个 LUN 警告一次，避免几百个条目刷屏。
+            capacityWarned.insert(entry.lun);
+            emit logMessage(QStringLiteral(
+                "LUN %1 容量未知：按 XML 中的绝对起始扇区直接写入，跳过该 LUN 的越界校验"
+                "（空盘/未分区设备属正常情况）。")
+                                .arg(entry.lun));
         }
         entry.startSector = resolvedStart;
         entry.startSectorResolved = true;
@@ -1994,21 +2114,26 @@ void EdlWorker::flashXml(const QStringList& xmlPaths, bool allowProtected, bool 
                 return;
             }
             quint64 diskSectors = 0;
-            if (!resolveLunCapacity(static_cast<quint32>(lun), &diskSectors)) {
-                restoreProgress();
-                fail(QStringLiteral("Patch 表达式解析失败：LUN %1 容量未知").arg(lun),
-                     false);
-                return;
-            }
+            const bool capacityKnown =
+                resolveLunCapacity(static_cast<quint32>(lun), &diskSectors);
+            const QString startExpression =
+                attrs.value(QLatin1String("start_sector")).toString();
+            const QString valueExpression = attrs.value(QLatin1String("value")).toString();
             QString startSector;
             QString value;
-            if (!resolvePatchExpression(
-                    attrs.value(QLatin1String("start_sector")).toString(), diskSectors,
-                    &startSector) ||
-                !resolvePatchExpression(attrs.value(QLatin1String("value")).toString(),
-                                        diskSectors, &value)) {
+            // 绝对表达式（纯数字）不依赖 NUM_DISK_SECTORS，LUN 容量未知时也能应用；
+            // 只有动态表达式会在 diskSectors == 0 时返回 false。空盘刷写必须先让
+            // 这类 patch 通过，否则 rawprogram 写了、patch 却把整次任务判失败。
+            if (!resolvePatchExpression(startExpression, diskSectors, &startSector) ||
+                !resolvePatchExpression(valueExpression, diskSectors, &value)) {
                 restoreProgress();
-                fail(QStringLiteral("Patch 表达式解析失败：LUN %1").arg(lun), false);
+                fail(capacityKnown
+                         ? QStringLiteral("Patch 表达式解析失败：LUN %1（%2）")
+                               .arg(lun).arg(QFileInfo(patchPath).fileName())
+                         : QStringLiteral("Patch 表达式依赖 LUN 容量（NUM_DISK_SECTORS），"
+                                          "但 LUN %1 容量未知：%2")
+                               .arg(lun).arg(QFileInfo(patchPath).fileName()),
+                     false);
                 return;
             }
             if (!m_firehose->patch(static_cast<quint32>(patchSectorSize), byteOffset,
@@ -2041,8 +2166,20 @@ void EdlWorker::flashXml(const QStringList& xmlPaths, bool allowProtected, bool 
     }
 
     restoreProgress();
-    finish(QStringLiteral("XML 刷机完成：%1 个 program 条目，super 全程免合并")
-               .arg(activeCount));
+    // 刷后自动校验（off/sample/full，默认 sample）。只读操作，不改变刷写结果；
+    // 🔴 校验失败/通信异常**不并入成功消息**：finish 的消息只表达「刷写是否成功」，
+    //    否则用户会把「校验读回失败」误判成刷机/EDL 通信失败（日志里单独说明）。
+    QString verifySummary;
+    try {
+        verifySummary = runPostFlashVerify(false);
+    } catch (...) { verifySummary = QStringLiteral("异常（不影响刷写结果）"); }
+    QString doneMsg = QStringLiteral("XML 刷机完成：%1 个 program 条目，super 全程免合并").arg(activeCount);
+    if (verifySummary.contains(QStringLiteral("通过")))
+        doneMsg += QStringLiteral("；刷后校验通过");
+    else if (!verifySummary.isEmpty() && verifySummary != QStringLiteral("已关闭"))
+        emit logMessage(QStringLiteral("刷后校验未完成：%1（不影响本次刷写结果）")
+                            .arg(verifySummary));
+    finish(doneMsg);
 }
 
 bool EdlWorker::validateEraseRange(const PartitionInfo& partition, QString* error)
@@ -2256,6 +2393,7 @@ void EdlWorker::closeSessionAfterReboot(const QString& destination, bool acknowl
     m_transport->close();
     m_deviceInfo = {};
     m_lunSectorCounts.clear();
+    m_lunCapacityUnavailable.clear();
     m_currentPartitions.clear();
     emit deviceInfoChanged(m_deviceInfo);
     emit partitionsReady(QVector<PartitionInfo>{});
@@ -2507,6 +2645,7 @@ void EdlWorker::readStorageInfo()
         // 顺手把容量灌进缓存：后面写 GPT / 擦 LUN 还要用（resolveLunCapacity 命中即用）。
         if (bytes >= sectorSize()) {
             m_lunSectorCounts.insert(lun, bytes / sectorSize());
+            m_lunCapacityUnavailable.remove(lun);
         }
     }
     emit overallProgressChanged(lunCount, lunCount);
@@ -2821,6 +2960,7 @@ void EdlWorker::writeGptFile(const QString& path, quint32 lun)
     // 分区表已经变了：缓存的分区列表和 LUN 容量全部作废，逼后续操作重新读表。
     m_currentPartitions.clear();
     m_lunSectorCounts.remove(lun);
+    m_lunCapacityUnavailable.remove(lun);
     emit partitionsReady(QVector<PartitionInfo>{});
     emit progressChanged(1, 1);
     emit overallProgressChanged(1, 1);
@@ -2872,3 +3012,254 @@ void EdlWorker::requestStop()
 }
 
 } // namespace swt::edl
+
+QVector<QPair<quint64, quint64>> swt::edl::EdlWorker::planSegmentProbes(
+    quint64 segmentSectors, int perSegment, quint64 maxProbeSectors)
+{
+    QVector<QPair<quint64, quint64>> probes;
+    if (segmentSectors == 0 || perSegment <= 0 || maxProbeSectors == 0) return probes;
+    // 均匀取样：把段按 perSegment 等分，每等分取起点。段尾部必须被覆盖到 ——
+    // 越界写错最常出现在末尾补齐区，只取「前 3 个点」是发现不了的。
+    const quint64 step = qMax<quint64>(1, segmentSectors / quint64(perSegment));
+    for (quint64 offset = 0; offset < segmentSectors; offset += step) {
+        const quint64 count = qMin<quint64>(maxProbeSectors, segmentSectors - offset);
+        probes.push_back({offset, count});
+        if (probes.size() >= perSegment) break;
+    }
+    // 保证最后一个采样点落在段尾（前面的均匀点可能刚好停在尾前一个步长）。
+    if (!probes.isEmpty()) {
+        const quint64 tailCount = qMin<quint64>(maxProbeSectors, segmentSectors);
+        const quint64 tailOffset = segmentSectors - tailCount;
+        if (probes.last().first != tailOffset)
+            probes.push_back({tailOffset, tailCount});
+    }
+    return probes;
+}
+
+
+void swt::edl::EdlWorker::recordWrittenSegment(quint32 lun, quint64 startSector,
+                                               quint64 byteCount, quint32 sectorSize,
+                                               const QString& sourcePath,
+                                               quint64 fileOffset, const QString& label)
+{
+    if (byteCount == 0 || sectorSize == 0) return;
+    WrittenSegment segment;
+    segment.lun = lun;
+    segment.startSector = startSector;
+    segment.byteCount = byteCount;
+    segment.sectorSize = sectorSize;
+    segment.sourcePath = sourcePath;
+    segment.fileOffset = fileOffset;
+    segment.label = label;
+    m_writtenSegments.push_back(segment);
+    // 兜底：正常刷机包几百条，这里防一个畸形计划把内存吃满。
+    if (m_writtenSegments.size() > 20000) m_writtenSegments.removeFirst();
+}
+
+bool swt::edl::EdlWorker::isCommunicationError(const QString& text)
+{
+    // 通信失步/超时一旦出现，继续读只会让主机与设备彻底错帧，必须立刻中止。
+    return text.contains(QStringLiteral("串口读取超时")) ||
+           text.contains(QStringLiteral("等待协议帧超时")) ||
+           text.contains(QStringLiteral("串口读取失败")) ||
+           text.contains(QStringLiteral("接收帧超过限制")) ||
+           text.contains(QStringLiteral("等待 Firehose ACK 超时")) ||
+           text.contains(QStringLiteral("Firehose 日志帧累计超限"));
+}
+
+QString swt::edl::EdlWorker::runPostFlashVerify(bool full)
+{
+    if (!m_firehose) return QStringLiteral("跳过（Firehose 未就绪）");
+    const QString mode = kc::AppSettings::current().edlPostFlashVerify.trimmed().toLower();
+    if (mode == QLatin1String("off")) return QStringLiteral("已关闭");
+    const bool doFull = (mode == QLatin1String("full")) || full;
+
+    // ① 首选「内容比对」：刷写时记下了「设备扇区 ← 源镜像偏移」映射，回读同一段
+    //    再与源镜像同偏移字节比 SHA-256 —— 这才能证明「写对了」，而不只是
+    //    「读得回来」。没有映射时（刚连上设备就点校验）才退化到 ②。
+    if (!m_writtenSegments.isEmpty()) return runPostFlashContentVerify(doFull);
+
+    const QStringList preferredNames{QStringLiteral("super"), QStringLiteral("boot_a"),
+                                     QStringLiteral("boot"), QStringLiteral("system_a"),
+                                     QStringLiteral("system"), QStringLiteral("vbmeta_a"),
+                                     QStringLiteral("vbmeta")};
+    PartitionInfo target;
+    bool found = false;
+    for (const QString& name : preferredNames) {
+        for (const PartitionInfo& partition : std::as_const(m_currentPartitions)) {
+            if (partition.name.compare(name, Qt::CaseInsensitive) == 0) {
+                target = partition;
+                found = true;
+                break;
+            }
+        }
+        if (found) break;
+    }
+    if (!found) {
+        if (m_currentPartitions.isEmpty())
+            return QStringLiteral("跳过（未加载分区表，无法定位采样分区）");
+        target = m_currentPartitions.first();
+    }
+    QString rangeError;
+    if (!validateEraseRange(target, &rangeError))
+        return QStringLiteral("跳过（%1：%2）").arg(target.name, rangeError);
+
+    // ② 退化为可读性检查。结果文案必须写明「仅验证可读性」，不能让人以为
+    //    镜像内容核对过了。
+    const quint32 blockSectorSize = sectorSize();
+    const quint64 sliceSectors = qMax<quint64>(1, sliceBytes() / blockSectorSize);
+    const auto probes = PartitionSampler::plan(target.sectorCount(), sliceSectors,
+                                               doFull ? 256 : 32);
+    if (probes.isEmpty()) return QStringLiteral("跳过（无法生成采样计划）");
+    const quint64 covered = PartitionSampler::coveredSectors(probes);
+    const double ratio = target.sectorCount()
+        ? 100.0 * double(covered) / double(target.sectorCount()) : 0.0;
+    emit logMessage(QStringLiteral("刷后抽样回读（%1）：%2，%3 点，覆盖 %4%（无源镜像映射，"
+                                   "仅验证可读性）")
+                        .arg(doFull ? QStringLiteral("full") : QStringLiteral("sample"),
+                             target.name)
+                        .arg(probes.size())
+                        .arg(ratio, 0, 'f', 3));
+    for (const auto& probe : probes) {
+        if (m_cancelled.load(std::memory_order_relaxed))
+            return QStringLiteral("中止（操作已停止）");
+        QByteArray block;
+        QString readError;
+        if (!m_firehose->readToByteArray(&block, target.firstLba + probe.offset,
+                                         probe.sectors, target.lun, blockSectorSize,
+                                         &readError, target.name,
+                                         target.name + QStringLiteral(".bin"))) {
+            if (isCommunicationError(readError)) {
+                emit logMessage(QStringLiteral("刷后抽样回读中止（通信异常）：%1").arg(readError));
+                return QStringLiteral("中止（通信异常：%1）").arg(readError);
+            }
+            return QStringLiteral("失败（%1@%2 读取失败：%3）")
+                .arg(probe.reason).arg(probe.offset).arg(readError);
+        }
+        if (block.size() != qsizetype(probe.sectors * blockSectorSize))
+            return QStringLiteral("失败（%1@%2 长度异常 %3/%4）")
+                .arg(probe.reason).arg(probe.offset)
+                .arg(block.size()).arg(probe.sectors * blockSectorSize);
+    }
+    const QString summary = QStringLiteral("通过（%1 点，覆盖 %2%，仅验证可读性）")
+                                .arg(probes.size()).arg(ratio, 0, 'f', 3);
+    emit logMessage(QStringLiteral("刷后抽样回读%1").arg(summary));
+    return summary;
+}
+
+QString swt::edl::EdlWorker::runPostFlashContentVerify(bool full)
+{
+    if (!m_firehose || m_writtenSegments.isEmpty()) return {};
+    // 只比对有源镜像的段：FILL 图案段和运行时生成的 super metadata 没有可比对的
+    // 源文件，强行比对只会制造假失败。
+    QVector<WrittenSegment> candidates;
+    for (const WrittenSegment& segment : std::as_const(m_writtenSegments)) {
+        if (segment.sourcePath.isEmpty()) continue;
+        if (!QFileInfo::exists(segment.sourcePath)) continue;
+        candidates.push_back(segment);
+    }
+    if (candidates.isEmpty())
+        return QStringLiteral("跳过（本次刷写没有可比对的源镜像段）");
+
+    // 每段至少查 3 个点（首/中/尾），full 模式每段最多 64 点；总点数封顶，
+    // 避免「刷完了再等十分钟」。单点最多读 128 扇区（512B 扇区下 64 KiB）。
+    const int maxPoints = full ? 2048 : 256;
+    const int perSegment = full ? 64 : 3;
+    const quint64 kMaxProbeSectors = 128;
+    int points = 0;
+    int checkedSegments = 0;
+    quint64 comparedBytes = 0;
+    QStringList failures;
+    emit logMessage(QStringLiteral("刷后内容校验（%1）：%2 段源镜像映射，最多 %3 个采样点")
+                        .arg(full ? QStringLiteral("full") : QStringLiteral("sample"))
+                        .arg(candidates.size())
+                        .arg(maxPoints));
+
+    for (const WrittenSegment& segment : std::as_const(candidates)) {
+        if (points >= maxPoints) break;
+        if (m_cancelled.load(std::memory_order_relaxed))
+            return QStringLiteral("中止（操作已停止）");
+        const quint64 segmentSectors = segment.byteCount / segment.sectorSize;
+        if (segmentSectors == 0) continue;
+        QFile source(segment.sourcePath);
+        ++checkedSegments;
+        if (!source.open(QIODevice::ReadOnly)) {
+            failures.push_back(QStringLiteral("%1：源镜像不可读（%2）").arg(segment.label,
+                                                                          source.errorString()));
+            continue;
+        }
+        const auto probes = planSegmentProbes(segmentSectors, perSegment, kMaxProbeSectors);
+        bool segmentOk = true;
+        for (const auto& probe : probes) {
+            if (!segmentOk || points >= maxPoints) break;
+            const quint64 offsetSector = probe.first;
+            const quint64 sectorCount = probe.second;
+            const quint64 byteOffset = offsetSector * segment.sectorSize;
+            const qint64 expectedBytes = qint64(sectorCount * segment.sectorSize);
+            if (!source.seek(qint64(segment.fileOffset + byteOffset))) {
+                failures.push_back(QStringLiteral("%1@%2：源镜像定位失败")
+                                       .arg(segment.label).arg(byteOffset));
+                segmentOk = false;
+                break;
+            }
+            const QByteArray expected = source.read(expectedBytes);
+            if (expected.size() != qsizetype(expectedBytes)) {
+                failures.push_back(QStringLiteral("%1@%2：源镜像长度不足（%3/%4）")
+                                       .arg(segment.label).arg(byteOffset)
+                                       .arg(expected.size()).arg(expectedBytes));
+                segmentOk = false;
+                break;
+            }
+            QByteArray actual;
+            QString readError;
+            if (!m_firehose->readToByteArray(&actual, segment.startSector + offsetSector,
+                                             sectorCount, segment.lun, segment.sectorSize,
+                                             &readError, segment.label,
+                                             segment.label + QStringLiteral(".bin"))) {
+                if (isCommunicationError(readError)) {
+                    emit logMessage(QStringLiteral("刷后内容校验中止（通信异常）：%1")
+                                        .arg(readError));
+                    return QStringLiteral("中止（通信异常：%1）").arg(readError);
+                }
+                failures.push_back(QStringLiteral("%1@%2：回读失败（%3）")
+                                       .arg(segment.label).arg(byteOffset).arg(readError));
+                segmentOk = false;
+                break;
+            }
+            ++points;
+            if (actual == expected) {
+                comparedBytes += quint64(expected.size());
+                continue;
+            }
+            // 差异定位到第一个字节：能区分「整段没写进去（差异在 0）」
+            // 与「末尾补齐区/空洞差异」。
+            qsizetype diffAt = 0;
+            const qsizetype limit = qMin(actual.size(), expected.size());
+            while (diffAt < limit && actual.at(diffAt) == expected.at(diffAt)) ++diffAt;
+            failures.push_back(QStringLiteral("%1@%2：内容不一致（首个差异字节 %3，回读 %4 字节）")
+                                   .arg(segment.label).arg(byteOffset).arg(diffAt)
+                                   .arg(actual.size()));
+            segmentOk = false;
+        }
+    }
+
+    if (!failures.isEmpty()) {
+        for (int i = 0; i < failures.size() && i < 5; ++i)
+            emit logMessage(QStringLiteral("刷后内容校验异常：%1").arg(failures.at(i)));
+        if (failures.size() > 5)
+            emit logMessage(QStringLiteral("刷后内容校验：另有 %1 处异常未逐条列出")
+                                .arg(failures.size() - 5));
+        const QString summary = QStringLiteral("失败（%1 处异常 / %2 段，%3 个采样点）")
+                                    .arg(failures.size()).arg(checkedSegments).arg(points);
+        emit logMessage(QStringLiteral("刷后内容校验%1").arg(summary));
+        return summary;
+    }
+    const QString summary =
+        QStringLiteral("通过（%1/%2 段，%3 个采样点，比对 %4 字节，抽样非全量）")
+            .arg(checkedSegments)
+            .arg(candidates.size())
+            .arg(points)
+            .arg(comparedBytes);
+    emit logMessage(QStringLiteral("刷后内容校验%1").arg(summary));
+    return summary;
+}

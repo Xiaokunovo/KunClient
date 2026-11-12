@@ -1,1 +1,843 @@
-<!DOCTYPE html><html lang="zh-CN"><head><meta charSet="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/><link rel="preload" as="image" href="/logo.png"/><link rel="stylesheet" href="/_next/static/chunks/0p8gnawtwcv81.ccb980ff.css" data-precedence="next"/><link rel="preload" as="script" fetchPriority="low" href="/_next/static/chunks/310vm2bl3xxpt.8a943b00.js"/><script src="/_next/static/chunks/1f0m_nyksetzr.7665fea1.js" async=""></script><script src="/_next/static/chunks/27t_qfc-3_lzs.f7155268.js" async=""></script><script src="/_next/static/chunks/15x19ialj-irb.328b68a2.js" async=""></script><script src="/_next/static/chunks/turbopack-23n7epoua96t-.64822ac5.js" async=""></script><script src="/_next/static/chunks/1hogki8fujp0g.dbdd10a6.js" async=""></script><script src="/_next/static/chunks/2muavww7chaee.36560fa2.js" async=""></script><meta name="theme-color" content="#ffffff"/><title>KunClient - 高通 / 联发科刷机工具</title><meta name="description" content="KunClient 是面向高通与联发科设备的刷机工具，支持 ADB / Fastboot / EDL 9008 / MTK BROM，欧加与小米线刷、可视分区管理与投屏控制。"/><meta name="keywords" content="KunClient,刷机工具,高通刷机,联发科刷机,MTK,EDL,9008,Fastboot,OFP,救砖"/><meta property="og:title" content="KunClient - 高通 / 联发科刷机工具"/><meta property="og:description" content="支持 ADB / Fastboot / EDL / MTK BROM 多模式刷写，免费下载使用，可选会员授权。"/><meta property="og:type" content="website"/><meta name="twitter:card" content="summary"/><meta name="twitter:title" content="KunClient - 高通 / 联发科刷机工具"/><meta name="twitter:description" content="支持 ADB / Fastboot / EDL / MTK BROM 多模式刷写，免费下载使用，可选会员授权。"/><link rel="icon" href="/favicon.ico?favicon.381vdaefnr3eg.ico" sizes="256x256" type="image/x-icon"/><link rel="icon" href="/favicon.ico"/><script src="/_next/static/chunks/0cz1d0mv5g_q7.0973c1d6.js" noModule=""></script></head><body><div hidden=""><!--$--><!--/$--></div><script>document.documentElement.classList.add('js')</script><div class="progress" aria-hidden="true"></div><nav class="nav"><div class="wrap nav-inner"><a href="/" class="brand" aria-label="KunClient 首页"><img class="brand-mark" src="/logo.png" alt="" width="26" height="26"/><span class="brand-text">Kun<em>Client</em></span></a><div class="nav-links"><a href="#caps" class="">能力速览</a><a href="#features" class="">能力全景</a><a href="#flow" class="">使用流程</a><a href="#shots" class="">界面一览</a><a href="#download" class="">下载安装</a><a href="#member" class="">会员权益</a><a href="#faq" class="">常见问题</a><a href="#about" class="">关于</a></div><div class="nav-right"><a href="/console/" class="btn btn-sm">控制台</a><button type="button" class="nav-toggle" aria-label="菜单" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"></path></svg></button></div></div><div class="mobile-menu"><div><div class="wrap"><a href="#caps">能力速览</a><a href="#features">能力全景</a><a href="#flow">使用流程</a><a href="#shots">界面一览</a><a href="#download">下载安装</a><a href="#member">会员权益</a><a href="#faq">常见问题</a><a href="#about">关于</a><a href="/console/" class="mm-cta">进入控制台</a></div></div></div></nav><main><section class="hero" id="top"><div class="wrap hero-inner"><div class="hero-copy"><span class="hero-pill closed"><i class="dot"></i>内测中 · 暂不开放下载</span><h1><span class="line">把设备</span><span class="line">从<span class="u">砖</span>里救回来</span></h1><p class="hero-tag">Qualcomm · MediaTek / EDL · FASTBOOT · BROM</p><p class="hero-sub">接上设备后自动判断它处在 ADB、Fastboot 还是 EDL 9008，联发科机型走 BROM。 读分区表、勾选分区、解析固件、写入并复位 —— 全在同一个窗口里， 每一步都留下可保存的日志。</p><div class="hero-cta"><a href="#download" class="btn btn-primary btn-lg">内测中 · 暂不开放下载</a><a href="/console/" class="btn btn-lg">进入控制台</a></div><p class="hero-note">单文件免安装 · Windows 10 / 11 64 位 · 无需额外运行时</p></div><div class="hero-visual"><div class="hero-floor" aria-hidden="true"><canvas></canvas></div><div class="deck" aria-hidden="true"><div class="dk dk-3"><div class="dk-bar"><span class="dk-dots"><i></i><i></i><i></i></span><span class="dk-title">固件解析</span></div><div class="dk-body"><div class="dk-row"><b>rawprogram</b><span>6 条 · OK</span></div><div class="dk-row"><b>patch</b><span>12 条 · OK</span></div><div class="dk-row"><b>super_4.img</b><span>4497.6 MB</span></div><div class="dk-row"><b>scatter</b><span>MT6789</span></div></div></div><div class="dk dk-2"><div class="dk-bar"><span class="dk-dots"><i></i><i></i><i></i></span><span class="dk-title">分区管理 · LUN</span></div><div class="dk-body"><div class="dk-row head"><span>LUN</span><span>分区</span><span>大小</span></div><div class="dk-row"><b>0</b><span>super</span><span>5.8 GB</span></div><div class="dk-row"><b>4</b><span>boot_a</span><span>96 MB</span></div><div class="dk-row"><b>4</b><span>modem_a</span><span>195 MB</span></div><div class="dk-row"><b>4</b><span>misc</span><span>1 MB</span></div></div></div><div class="dk dk-1"><div class="dk-bar"><span class="dk-dots"><i></i><i></i><i></i></span><span class="dk-title">正在刷写</span></div><div class="dk-body"><div class="dk-pl"><span>总进度</span><b>72%</b></div><div class="dk-track"><i style="width:72%"></i></div><div class="dk-pl"><span>super_4.img</span><b>61%</b></div><div class="dk-track"><i class="green" style="width:61%"></i></div><div class="dk-badge">38.4 MB/s · 剩余 04:12</div></div></div></div><span class="dk-float f1"><i class="sq"></i>EDL 9008 · UFS</span></div></div><div class="proto"><div class="wrap"><div class="proto-row"><div class="proto-cell"><b>EDL 9008</b><span>高通底层写入</span></div><div class="proto-cell"><b>FASTBOOT</b><span>槽位识别与快刷</span></div><div class="proto-cell"><b>MTK BROM</b><span>联发科刷写通道</span></div><div class="proto-cell"><b>ADB</b><span>应用 / 文件 / 命令行</span></div><div class="proto-cell"><b>OFP · OPS</b><span>欧加线刷固件</span></div><div class="proto-cell"><b>SCATTER</b><span>MTK 分区布局</span></div></div></div></div></section><section class="sec sec-soft" id="caps"><div class="wrap"><div class="rv" style="--d:0s"><div class="sec-head"><span class="eyebrow"><i>01</i>能力速览</span><h2 class="sec-title">十七个页面，收进一个窗口</h2><p class="sec-desc">从最底层的 9008 写入，到最表层的投屏操作 —— 整条链路收在同一个界面里， 不用在几个工具之间来回倒固件。</p></div></div><div class="rv" style="--d:0.08s"><div class="caps-grid"><article class="cap"><div class="cap-top"><span class="cap-proto">EDL 9008</span><span class="cap-no">01</span></div><h3>救砖级底层写入</h3><p>绕过系统直接对 UFS / eMMC 写分区，连 Fastboot 都进不去的机器也能拉回来。</p></article><article class="cap"><div class="cap-top"><span class="cap-proto">FASTBOOT</span><span class="cap-no">02</span></div><h3>槽位识别与快刷</h3><p>自动识别 A/B 槽位与当前活动槽，boot / dtbo / vbmeta 按槽位写入。</p></article><article class="cap"><div class="cap-top"><span class="cap-proto">MTK BROM</span><span class="cap-no">03</span></div><h3>联发科刷写通道</h3><p>BROM 握手与 DA 高速通道，解析 scatter，下载、读回、擦除分区。</p></article><article class="cap"><div class="cap-top"><span class="cap-proto">GPT / LUN</span><span class="cap-no">04</span></div><h3>按分区勾选即刷</h3><p>逐 LUN 解析分区表，可搜索、可分组勾选，只动你选中的那几个。</p></article><article class="cap"><div class="cap-top"><span class="cap-proto">OFP / OPS</span><span class="cap-no">05</span></div><h3>欧加线刷固件</h3><p>直接解析厂商 OFP / OPS 包，不必先手工转成 rawprogram 再刷。</p></article><article class="cap"><div class="cap-top"><span class="cap-proto">SCRCPY</span><span class="cap-no">06</span></div><h3>投屏与键鼠接管</h3><p>内置 scrcpy，刷机前后都能在电脑上直接操作设备、看进度。</p></article></div></div></div></section><section id="features" class="sec"><div class="wrap"><div class="rv" style="--d:0s"><div class="sec-head"><span class="eyebrow"><i>02</i>能力全景</span><h2 class="sec-title">三块模块，覆盖全部功能</h2><p class="sec-desc">刷写与擦除、读取与备份、专项与工具<!-- --> —— 客户端十七个页面按这三块组织， 会员授权也按这三块开通，官网、控制台与程序里看到的分类是同一套。</p></div></div><div class="mods"><div class="rv" style="--d:0s"><article class="mod"><div class="mod-head"><div class="mod-top"><span class="mod-no">MODULE <!-- -->01</span><span class="mod-count">9<!-- --> 项</span></div><h3>刷写与擦除</h3><p class="mod-desc">EDL / Fastboot / MTK 刷写、擦除、GPT 与引导锁操作。</p></div><ul class="mod-list"><li>Qualcomm · EDL 9008 写入指定分区</li><li>Qualcomm · 擦除 / 格式化分区</li><li>Qualcomm · GPT 分区表写入 / 修复</li><li>FASTBOOT · 槽位识别与快刷</li><li>FASTBOOT · 擦除 / 格式化</li><li>FASTBOOT · 引导锁解锁 / 回锁</li><li>欧加线刷 · OFP / OPS 一键刷写</li><li>小米线刷 · flash_all 三档脚本</li><li>MTK · BROM 握手与 scatter 刷写</li></ul><div class="mod-foot">归入模块 <!-- -->01<!-- --> · 会员授权按模块开通</div></article></div><div class="rv" style="--d:0.06s"><article class="mod"><div class="mod-head"><div class="mod-top"><span class="mod-no">MODULE <!-- -->02</span><span class="mod-count">4<!-- --> 项</span></div><h3>读取与备份</h3><p class="mod-desc">读取分区表、分区备份 / 导出镜像、Payload 分区提取、MTK 分区读回。</p></div><ul class="mod-list"><li>分区表 · 按 LUN 分组读取，可搜索</li><li>分区回读 · 导出为镜像文件</li><li>Payload · 超级镜像分区提取</li><li>MTK · BROM 直读分区</li></ul><div class="mod-foot">归入模块 <!-- -->02<!-- --> · 会员授权按模块开通</div></article></div><div class="rv" style="--d:0.12s"><article class="mod"><div class="mod-head"><div class="mod-top"><span class="mod-no">MODULE <!-- -->03</span><span class="mod-count">7<!-- --> 项</span></div><h3>专项与工具</h3><p class="mod-desc">Android 工具（OFP / OPS / Super）、清除 FRP、屏幕镜像、应用管理、文件传输、命令行、云端驱动。</p></div><ul class="mod-list"><li>安卓工具 · OFP / OPS / Super 处理</li><li>欧加线刷 · 擦除 FRP（合规确认）</li><li>投屏 · scrcpy 键鼠接管</li><li>应用管理 · 卸载 / 冻结 / 备份 APK</li><li>文件传输 · 拖放与批量安装</li><li>命令行 · ADB 与 Fastboot 指令台</li><li>云端驱动 · USB / ADB / MTK 驱动下载</li></ul><div class="mod-foot">归入模块 <!-- -->03<!-- --> · 会员授权按模块开通</div></article></div></div></div></section><section class="sec" style="padding:64px 0"><div class="wrap"><div class="rv" style="--d:0s"><div class="stats"><div class="stat"><b>0</b><i>功能页面 · 三组导航</i></div><div class="stat"><b>0</b><i>刷机通道 · 高通 / 联发科 / 厂商专用</i></div><div class="stat"><b>0</b><i>设备模式 · 自动识别</i></div><div class="stat"><b>0<!-- -->%</b><i>公测期免费开放</i></div></div></div></div></section><section id="flow" class="sec sec-soft"><div class="wrap"><div class="rv" style="--d:0s"><div class="sec-head"><span class="eyebrow"><i>03</i>使用流程</span><h2 class="sec-title">四步走完一次刷机</h2><p class="sec-desc">每一步都可以停下来看日志、看进度，出了问题能回到上一步； 不需要刷机时，工具组的七个页面可以单独使用。</p></div></div><div class="flow"><div class="flow-item"><span class="flow-node">01</span><h3>连接设备</h3><p>自动检测 ADB / Fastboot / EDL 9008 与联发科 BROM 设备，认出芯片型号，驱动异常时给出明确指引。</p></div><div class="flow-item"><span class="flow-node">02</span><h3>读取分区表</h3><p>逐 LUN 解析 GPT，分区按组呈现，可搜索、可勾选 —— 只动你选中的那几个。</p></div><div class="flow-item"><span class="flow-node">03</span><h3>解析固件</h3><p>rawprogram / patch XML 与 MTK scatter 全量解析，分段镜像按原始扇区完整刷入。</p></div><div class="flow-item"><span class="flow-node">04</span><h3>刷写与复位</h3><p>实时进度与速率反馈，完成后自动重启；全程日志可保存回溯。</p></div></div></div></section><section id="shots" class="sec"><div class="wrap"><div class="rv" style="--d:0s"><div class="sec-head"><span class="eyebrow"><i>04</i>界面一览</span><h2 class="sec-title">两条芯片线，同一套界面</h2><p class="sec-desc">高通 EDL 与联发科 MTK 是两套底层协议，但分区表、勾选方式、进度与日志的读法是一致的 —— 换机型不用重新学一遍。</p></div></div><div class="shots"><div class="rv shot-cell a" style="--d:0.04s"><div class="" style="transform-style:preserve-3d;will-change:transform"><div class="win"><div class="win-bar"><span class="win-dots"><i></i><i></i><i></i></span><span class="win-title">KunClient — Qualcomm · EDL 刷写</span></div><div class="win-body"><div class="win-toolbar"><span class="win-pill"><i class="dot"></i>已连接 · 9008 / UFS</span><span class="win-dim">已勾选 86 个分区</span><span class="win-search">搜索分区</span></div><div class="win-checks"><span>☑ 自动重启</span><span>☑ 保护分区</span><span>☑ 读取信息</span></div><div class="win-table"><div class="win-tr head"><span>选</span><span>分区名</span><span>文件名</span><span>大小</span><span>状态</span></div><div class="win-tr"><span>☑</span><span>super</span><span>super_4.img</span><span>5.8 GB</span><span class="ok">就绪</span></div><div class="win-tr"><span>☑</span><span>userdata</span><span>userdata_1.img</span><span>116 GB</span><span class="ok">就绪</span></div><div class="win-tr"><span>☑</span><span>boot_a</span><span>boot_a.img</span><span>96 MB</span><span class="ok">就绪</span></div><div class="win-tr"><span>☑</span><span>misc</span><span>misc.img</span><span>1 MB</span><span class="ok">就绪</span></div><div class="win-tr"><span>☐</span><span>xbl_a</span><span>xbl_a.img</span><span>3.5 MB</span><span class="ok">就绪</span></div><div class="win-tr"><span>☐</span><span>modem_a</span><span>modem_a.img</span><span>195 MB</span><span class="warn">保护分区</span></div></div><div class="win-foot"><span class="win-btn">读取分区表</span><span class="win-btn">读取版本</span><span class="win-btn">读取分区</span><span class="win-btn">擦除分区</span><span class="win-btn pri">写入分区</span></div></div></div></div></div><div class="rv shot-cell b" style="--d:0.12s"><div class="" style="transform-style:preserve-3d;will-change:transform"><div class="win"><div class="win-bar"><span class="win-dots"><i></i><i></i><i></i></span><span class="win-title">KunClient — MTK 刷写</span></div><div class="win-body"><div class="win-toolbar"><span class="win-pill"><i class="dot"></i>BROM 已连接</span><span class="win-dim">scatter.txt</span><span class="win-search">搜索分区</span></div><div class="win-checks"><span>芯片: MT6789</span><span>存储: UFS</span><span>HW code: 0x0E8D</span></div><div class="win-table"><div class="win-tr mtk head"><span>选</span><span>分区</span><span>起始地址</span><span>大小</span><span>状态</span></div><div class="win-tr mtk"><span>☑</span><span>preloader</span><span>0x0</span><span>512 KB</span><span class="ok">就绪</span></div><div class="win-tr mtk"><span>☑</span><span>boot</span><span>0x800000</span><span>64 MB</span><span class="ok">就绪</span></div><div class="win-tr mtk"><span>☑</span><span>system</span><span>0x4800000</span><span>1.2 GB</span><span class="ok">就绪</span></div><div class="win-tr mtk"><span>☐</span><span>userdata</span><span>0x1A000000</span><span>48 GB</span><span class="ok">就绪</span></div><div class="win-tr mtk"><span>☐</span><span>nvram</span><span>0x2C000000</span><span>5 MB</span><span class="warn">保护分区</span></div></div><div class="win-foot"><span class="win-btn">全选</span><span class="win-btn">全不选</span><span class="win-btn">读回选中</span><span class="win-btn pri">下载选中</span></div></div></div></div></div><div class="rv shot-cell c" style="--d:0.18s"><div class="" style="transform-style:preserve-3d;will-change:transform"><div><div class="win"><div class="win-bar"><span class="win-dots"><i></i><i></i><i></i></span><span class="win-title">KunClient — 正在刷写</span></div><div class="win-body"><div class="win-prog"><div class="win-pl"><span>总进度</span><b>0%</b></div><div class="win-track"><i style="width:0%"></i></div><div class="win-pl"><span>super_4.img</span><b>0%</b></div><div class="win-track"><i class="green" style="width:0%"></i></div></div><div class="win-checks"><span>速率 38.42 MB/s</span><span>已写入 4497.6 MB / 6144.0 MB</span></div><div class="win-log"><div>写入 12/47：super ← super_4.img（LUN 0）</div><div class="dim">Android Sparse：1 个块，展开 4497.6 MB</div><div>检测到 1 个 super 条目：启用免合并分段刷写</div><div class="dim">读写任务完成，按设置自动重启到系统…</div></div><div class="win-foot"><span class="win-btn pri">刷写中…</span><span class="win-btn">取消</span></div></div></div></div></div></div></div></div></section><section id="download" class="sec sec-soft"><div class="wrap"><div class="rv" style="--d:0s"><div class="sec-head"><span class="eyebrow"><i>05</i>下载安装</span><h2 class="sec-title">内测中</h2><p class="sec-desc">当前为内测阶段，暂不开放下载；开放时间请关注控制台公告。</p></div></div></div></section><section id="specs" class="sec"><div class="wrap"><div class="rv" style="--d:0s"><div class="sec-head"><span class="eyebrow"><i>06</i>技术规格</span><h2 class="sec-title">运行环境一目了然</h2></div></div><div class="rv" style="--d:0.06s"><dl class="specs"><div class="spec"><dt>支持系统</dt><dd class="">Windows 10 / 11 64 位</dd></div><div class="spec"><dt>程序大小</dt><dd class="">约 39 MB · 免安装单文件</dd></div><div class="spec"><dt>芯片支持</dt><dd class="">高通 Qualcomm · 联发科 MTK</dd></div><div class="spec"><dt>设备模式</dt><dd class="">ADB · Fastboot · EDL 9008 · MTK BROM</dd></div><div class="spec"><dt>使用许可</dt><dd class="">公测期免费使用</dd></div></dl></div></div></section><section id="faq" class="sec"><div class="wrap"><div class="rv" style="--d:0s"><div class="sec-head"><span class="eyebrow"><i>07</i>常见问题</span><h2 class="sec-title">使用前先看这里</h2></div></div><div class="rv" style="--d:0.06s"><div class="faq-list"><div class="faq-item open"><button type="button" class="faq-q" aria-expanded="true"><span class="qno">01</span><span class="qt">公测期收费吗？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><div class="faq-a"><div><p>公测期间完全免费，全部功能开放，不需要付费。公测结束转入正式版后会启用会员授权，价格会提前在官网与控制台公示；公测期间注册的账号会保留。工具收费只会用于维护工具与维护服务器，不会用于其他用途。</p></div></div></div><div class="faq-item"><button type="button" class="faq-q" aria-expanded="false"><span class="qno">02</span><span class="qt">需要安装额外的运行环境吗？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><div class="faq-a"><div><p>不需要。自 2.0.0 起 KunClient 为原生单文件程序，下载后双击即可运行，无需安装 .NET 或其他运行时。</p></div></div></div><div class="faq-item"><button type="button" class="faq-q" aria-expanded="false"><span class="qno">03</span><span class="qt">文件太大，有没有更小的下载？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><div class="faq-a"><div><p>有。下载区提供 7z 压缩包（约 10.6 MB，约为完整包的 1/4），用 7-Zip 或 WinRAR 解压后得到完全相同的 KunClient.exe；两种包内容一致，只是分发形态不同。</p></div></div></div><div class="faq-item"><button type="button" class="faq-q" aria-expanded="false"><span class="qno">04</span><span class="qt">支持哪些设备？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><div class="faq-a"><div><p>分两条芯片线：高通机型走 Fastboot / EDL，常见品牌包括 OPPO、OnePlus、realme、小米、vivo、iQOO、三星等；联发科机型走 MTK BROM 通道。实际能否刷写取决于机型固件与解锁状态。</p></div></div></div><div class="faq-item"><button type="button" class="faq-q" aria-expanded="false"><span class="qno">05</span><span class="qt">支持联发科（MTK）机型吗？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><div class="faq-a"><div><p>支持。MTK 页负责设备发现、BROM 握手与 scatter 解析，已打通 DA 高速通道，可直接下载、读回与擦除分区。</p></div></div></div><div class="faq-item"><button type="button" class="faq-q" aria-expanded="false"><span class="qno">06</span><span class="qt">EDL 模式是什么？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><div class="faq-a"><div><p>EDL（Emergency Download）是高通芯片的紧急下载模式，设备管理器中显示为 9008 端口，用于深度刷机与救砖。联发科对应的底层通道是 BROM。</p></div></div></div><div class="faq-item"><button type="button" class="faq-q" aria-expanded="false"><span class="qno">07</span><span class="qt">命令行页能做什么？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><div class="faq-a"><div><p>它是一个 ADB / Fastboot 指令台：常用指令有可视化入口，也可直接输入原始命令，输出原样回显，适合排查设备状态或执行工具里没做成按钮的操作。</p></div></div></div><div class="faq-item"><button type="button" class="faq-q" aria-expanded="false"><span class="qno">08</span><span class="qt">云端驱动是什么？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><div class="faq-a"><div><p>把常用的 USB / ADB / Fastboot / 联发科驱动集中在一处下载安装，避免装机时到处找驱动；驱动包由服务器统一分发，打开即可取用。</p></div></div></div><div class="faq-item"><button type="button" class="faq-q" aria-expanded="false"><span class="qno">09</span><span class="qt">账号在哪里注册？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><div class="faq-a"><div><p>在控制台首页即可注册，注册需要填写邮箱并输入邮件验证码；登录邮件通知可在注册时自行选择是否开启。</p></div></div></div><div class="faq-item"><button type="button" class="faq-q" aria-expanded="false"><span class="qno">10</span><span class="qt">刷机有风险吗？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><div class="faq-a"><div><p>有风险。刷机可能导致数据丢失或设备无法开机，操作前请务必备份重要数据，并自行承担相应后果。本工具仅供学习交流使用。</p></div></div></div></div></div></div></section><section id="about" class="sec sec-soft"><div class="wrap"><div class="rv" style="--d:0s"><div class="sec-head"><span class="eyebrow"><i>08</i>关于</span><h2 class="sec-title">由爱好者维护的工具</h2><p class="sec-desc">KunClient 由刷机爱好者一起开发维护，服务器、界面与测试都由社区成员志愿投入。</p></div></div><div class="team"><div class="rv" style="--d:0s"><div class="team-card"><span class="team-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 8.5 5 12l3.5 3.5"></path><path d="M15.5 8.5 19 12l-3.5 3.5"></path><path d="M13.4 6.5 10.6 17.5"></path></svg></span><h3>开发者</h3><p>小坤ovo</p><small>QQ: 2089449185</small></div></div><div class="rv" style="--d:0.06s"><div class="team-card"><span class="team-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="6.5" rx="1.5"></rect><rect x="3.5" y="13.5" width="17" height="6.5" rx="1.5"></rect><path d="M7 7.25h.01"></path><path d="M7 16.75h.01"></path></svg></span><h3>服务器支持</h3><p>香菜</p><small>QQ: 3328761646</small></div></div><div class="rv" style="--d:0.12s"><div class="team-card"><span class="team-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16" rx="2"></rect><path d="M3.5 9h17"></path><path d="M9.5 9v11"></path><path d="M13 14.5h4"></path></svg></span><h3>UI 设计</h3><p>魚</p><small>QQ: 1708315952</small></div></div></div><div class="rv" style="--d:0.1s"><div class="thanks"><div class="thanks-title">鸣谢</div><div class="thanks-list"><div class="thanks-item"><b>张天师</b><span>QQ: <!-- -->3098258542</span></div><div class="thanks-item"><b>Ramdisk</b><span>QQ: <!-- -->2669016593</span></div><div class="thanks-item"><b>小楠xiaonan</b><span>QQ: <!-- -->487825006</span></div><div class="thanks-item"><b>清辞</b><span>QQ: <!-- -->3756541352</span></div><div class="thanks-item"><b>皓皓的小月</b><span>QQ: <!-- -->1541420886</span></div></div></div></div><div class="rv" style="--d:0.14s"><div class="thanks"><div class="thanks-title">反馈人员<i class="thanks-note">提交缺陷与体验问题</i></div><div class="thanks-list"><div class="thanks-item"><b>河南省省长-青墨</b><span>QQ: <!-- -->2117598242</span></div><div class="thanks-item"><b>♂甩@棍🇨🇳</b><span>QQ: <!-- -->2433862624</span></div><div class="thanks-item"><b>是宝不是贝^</b><span>QQ: <!-- -->1781653834</span></div></div></div></div></div></section></main><footer class="footer"><div class="wrap footer-wrap"><div class="footer-mark" aria-hidden="true">Kun<em>Client</em></div><div class="footer-top"><a href="/" class="brand" aria-label="KunClient 首页"><img class="brand-mark" src="/logo.png" alt="" width="26" height="26"/><span class="brand-text">Kun<em>Client</em></span></a><nav class="footer-links"><a href="#caps">能力速览</a><a href="#features">能力全景</a><a href="#flow">使用流程</a><a href="#shots">界面一览</a><a href="#download">下载安装</a><a href="#member">会员权益</a><a href="#faq">常见问题</a><a href="#about">关于</a><a href="/console/">控制台</a><a href="/admin/">管理后台</a><a href="mailto:2089449185@qq.com">邮箱联系</a></nav></div><div class="footer-top footer-legal-row"><span class="footer-legal-title">法律与合规</span><nav class="footer-links"><a href="/privacy/">隐私政策</a><a href="/terms/">用户协议</a><a href="/disclaimer/">免责声明</a></nav></div><div class="footer-bottom"><p class="footer-note">本工具仅供学习交流使用，仅限对本人合法拥有、或已获得所有者明确授权的设备使用， 严禁用于来历不明、遗失或被盗的设备，严禁用于绕开设备的防盗与账号保护机制。刷机存在风险， 可能导致数据丢失或设备无法开机，请在操作前备份重要数据并自行承担相应后果。 详见<a href="/disclaimer/">《免责声明》</a>、<a href="/terms/">《用户协议》</a>与<a href="/privacy/">《隐私政策》</a>。</p><p class="footer-copy">© <!-- -->2026<!-- --> KunClient</p></div></div></footer><!--$--><!--/$--><button type="button" class="totop" aria-label="返回顶部"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"></path><path d="m5 12 7-7 7 7"></path></svg></button><script src="/_next/static/chunks/310vm2bl3xxpt.8a943b00.js" id="_R_" async=""></script><script>(self.__next_f=self.__next_f||[]).push([0])</script><script>self.__next_f.push([1,"1:\"$Sreact.fragment\"\n2:I[46083,[\"/_next/static/chunks/1hogki8fujp0g.dbdd10a6.js\"],\"ScrollProgress\"]\n3:I[56253,[\"/_next/static/chunks/1hogki8fujp0g.dbdd10a6.js\"],\"PageTransition\"]\n4:I[39756,[\"/_next/static/chunks/1hogki8fujp0g.dbdd10a6.js\"],\"default\"]\n5:I[37457,[\"/_next/static/chunks/1hogki8fujp0g.dbdd10a6.js\"],\"default\"]\n6:I[35631,[\"/_next/static/chunks/1hogki8fujp0g.dbdd10a6.js\"],\"ToTop\"]\n7:I[47257,[\"/_next/static/chunks/1hogki8fujp0g.dbdd10a6.js\"],\"ClientPageRoot\"]\n8:I[52683,[\"/_next/static/chunks/1hogki8fujp0g.dbdd10a6.js\",\"/_next/static/chunks/2muavww7chaee.36560fa2.js\"],\"default\"]\nb:I[97367,[\"/_next/static/chunks/1hogki8fujp0g.dbdd10a6.js\"],\"OutletBoundary\"]\nc:\"$Sreact.suspense\"\ne:I[97367,[\"/_next/static/chunks/1hogki8fujp0g.dbdd10a6.js\"],\"ViewportBoundary\"]\n10:I[97367,[\"/_next/static/chunks/1hogki8fujp0g.dbdd10a6.js\"],\"MetadataBoundary\"]\n12:I[68027,[\"/_next/static/chunks/1hogki8fujp0g.dbdd10a6.js\"],\"default\",1]\n:HL[\"/_next/static/chunks/0p8gnawtwcv81.ccb980ff.css\",\"style\"]\n0:{\"P\":null,\"c\":[\"\",\"\"],\"q\":\"\",\"i\":false,\"f\":[[[\"\",{\"children\":[\"__PAGE__\",{},\"$undefined\",\"$undefined\",4608]},\"$undefined\",\"$undefined\",4624],[[\"$\",\"$1\",\"c\",{\"children\":[[[\"$\",\"link\",\"0\",{\"rel\":\"stylesheet\",\"href\":\"/_next/static/chunks/0p8gnawtwcv81.ccb980ff.css\",\"precedence\":\"next\",\"crossOrigin\":\"$undefined\",\"nonce\":\"$undefined\"}],[\"$\",\"script\",\"script-0\",{\"src\":\"/_next/static/chunks/1hogki8fujp0g.dbdd10a6.js\",\"async\":true,\"nonce\":\"$undefined\"}]],[\"$\",\"html\",null,{\"lang\":\"zh-CN\",\"suppressHydrationWarning\":true,\"children\":[\"$\",\"body\",null,{\"children\":[[\"$\",\"script\",null,{\"dangerouslySetInnerHTML\":{\"__html\":\"document.documentElement.classList.add('js')\"}}],[\"$\",\"$L2\",null,{}],[\"$\",\"$L3\",null,{}],[\"$\",\"$L4\",null,{\"parallelRouterKey\":\"children\",\"error\":\"$undefined\",\"errorStyles\":\"$undefined\",\"errorScripts\":\"$undefined\",\"template\":[\"$\",\"$L5\",null,{}],\"templateStyles\":\"$undefined\",\"templateScripts\":\"$undefined\",\"notFound\":[[[\"$\",\"title\",null,{\"children\":\"404: This page could not be found.\"}],[\"$\",\"div\",null,{\"style\":{\"fontFamily\":\"system-ui,\\\"Segoe UI\\\",Roboto,Helvetica,Arial,sans-serif,\\\"Apple Color Emoji\\\",\\\"Segoe UI Emoji\\\"\",\"height\":\"100vh\",\"textAlign\":\"center\",\"display\":\"flex\",\"flexDirection\":\"column\",\"alignItems\":\"center\",\"justifyContent\":\"center\"},\"children\":[\"$\",\"div\",null,{\"children\":[[\"$\",\"style\",null,{\"dangerouslySetInnerHTML\":{\"__html\":\"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}\"}}],[\"$\",\"h1\",null,{\"className\":\"next-error-h1\",\"style\":{\"display\":\"inline-block\",\"margin\":\"0 20px 0 0\",\"padding\":\"0 23px 0 0\",\"fontSize\":24,\"fontWeight\":500,\"verticalAlign\":\"top\",\"lineHeight\":\"49px\"},\"children\":404}],[\"$\",\"div\",null,{\"style\":{\"display\":\"inline-block\"},\"children\":[\"$\",\"h2\",null,{\"style\":{\"fontSize\":14,\"fontWeight\":400,\"lineHeight\":\"49px\",\"margin\":0},\"children\":\"This page could not be found.\"}]}]]}]}]],[]],\"forbidden\":\"$undefined\",\"unauthorized\":\"$undefined\"}],[\"$\",\"$L6\",null,{}]]}]}]]}],{\"children\":[[\"$\",\"$1\",\"c\",{\"children\":[[\"$\",\"$L7\",null,{\"Component\":\"$8\",\"serverProvidedParams\":{\"searchParams\":{},\"params\":{},\"promises\":[\"$@9\",\"$@a\"]}}],[[\"$\",\"script\",\"script-0\",{\"src\":\"/_next/static/chunks/2muavww7chaee.36560fa2.js\",\"async\":true,\"nonce\":\"$undefined\"}]],[\"$\",\"$Lb\",null,{\"children\":[\"$\",\"$c\",null,{\"name\":\"Next.MetadataOutlet\",\"children\":\"$@d\"}]}]]}],{},null,false,null]},null,false,null],[\"$\",\"$1\",\"h\",{\"children\":[null,[\"$\",\"$Le\",null,{\"children\":\"$Lf\"}],[\"$\",\"div\",null,{\"hidden\":true,\"children\":[\"$\",\"$L10\",null,{\"children\":[\"$\",\"$c\",null,{\"name\":\"Next.Metadata\",\"children\":\"$L11\"}]}]}],null]}],false]],\"m\":\"$undefined\",\"G\":[\"$12\",[[\"$\",\"link\",\"0\",{\"rel\":\"stylesheet\",\"href\":\"/_next/static/chunks/0p8gnawtwcv81.ccb980ff.css\",\"precedence\":\"next\",\"crossOrigin\":\"$undefined\",\"nonce\":\"$undefined\"}]]],\"S\":true,\"h\":null,\"r\":\"$undefined\",\"s\":\"$undefined\",\"a\":\"$undefined\",\"l\":\"$undefined\",\"p\":\"$undefined\",\"d\":\"$undefined\",\"b\":\"LWo_PIQTIw5lZeIgbCwiI\"}\n9:{}\na:\"$0:f:0:1:1:children:0:props:children:0:props:serverProvidedParams:params\"\nf:[[\"$\",\"meta\",\"0\",{\"charSet\":\"utf-8\"}],[\"$\",\"meta\",\"1\",{\"name\":\"viewport\",\"content\":\"width=device-width, initial-scale=1\"}],[\"$\",\"meta\",\"2\",{\"name\":\"theme-color\",\"content\":\"#ffffff\"}]]\n13:I[27201,[\"/_next/static/chunks/1hogki8fujp0g.dbdd10a6.js\"],\"IconMark\"]\nd:null\n11:[[\"$\",\"title\",\"0\",{\"children\":\"KunClient - 高通 / 联发科刷机工具\"}],[\"$\",\"meta\",\"1\",{\"name\":\"description\",\"content\":\"KunClient 是面向高通与联发科设备的刷机工具，支持 ADB / Fastboot / EDL 9008 / MTK BROM，欧加与小米线刷、可视分区管理与投屏控制。\"}],[\"$\",\"meta\",\"2\",{\"name\":\"keywords\",\"content\":\"KunClient,刷机工具,高通刷机,联发科刷机,MTK,EDL,9008,Fastboot,OFP,救砖\"}],[\"$\",\"meta\",\"3\",{\"property\":\"og:title\",\"content\":\"KunClient - 高通 / 联发科刷机工具\"}],[\"$\",\"meta\",\"4\",{\"property\":\"og:description\",\"content\":\"支持 ADB / Fastboot / EDL / MTK BROM 多模式刷写，免费下载使用，可选会员授权。\"}],[\"$\",\"meta\",\"5\",{\"property\":\"og:type\",\"content\":\"website\"}],[\"$\",\"meta\",\"6\",{\"name\":\"twitter:card\",\"content\":\"summary\"}],[\"$\",\"meta\",\"7\",{\"name\":\"twitter:title\",\"content\":\"KunClient - 高通 / 联发科刷机工具\"}],[\"$\",\"meta\",\"8\",{\"name\":\"twitter:description\",\"content\":\"支持 ADB / Fastboot / EDL / MTK BROM 多模式刷写，免费下载使用，可选会员授权。\"}],[\"$\",\"link\",\"9\",{\"rel\":\"icon\",\"href\":\"/favicon.ico?favicon.381vdaefnr3eg.ico\",\"sizes\":\"256x256\",\"type\":\"image/x-icon\"}],[\"$\",\"link\",\"10\",{\"rel\":\"icon\",\"href\":\"/favicon.ico\"}],[\"$\",\"$L13\",\"11\",{}]]\n"])</script></body></html>
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charSet="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <link rel="preload" as="image" href="/logo.png"/>
+  <meta name="theme-color" content="#060b16"/>
+  <title>KunClient - 高通 / 联发科刷机工具</title>
+  <meta name="description" content="KunClient 是面向高通与联发科设备的专业刷机工具，支持 ADB / Fastboot / EDL 9008 / MTK BROM 多模式刷写。订阅制获取完整功能和技术支持。"/>
+  <meta name="keywords" content="KunClient,刷机工具,高通刷机,联发科刷机,MTK,EDL,9008,Fastboot,OFP,救砖"/>
+  <meta property="og:title" content="KunClient - 高通 / 联发科刷机工具"/>
+  <meta property="og:description" content="支持 ADB / Fastboot / EDL / MTK BROM 多模式刷写，订阅制获取完整功能和技术支持。"/>
+  <meta property="og:type" content="website"/>
+  <meta name="twitter:card" content="summary"/>
+  <meta name="twitter:title" content="KunClient - 高通 / 联发科刷机工具"/>
+  <meta name="twitter:description" content="支持 ADB / Fastboot / EDL / MTK BROM 多模式刷写，订阅制获取完整功能和技术支持。"/>
+  <link rel="icon" href="/favicon.ico?favicon.381vdaefnr3eg.ico" sizes="256x256" type="image/x-icon"/>
+  <link rel="icon" href="/favicon.ico"/>
+  <style>
+    :root{
+      --bg:#060b16;--bg-2:#0b1220;--bg-3:#101a2e;
+      --panel:rgba(255,255,255,0.04);
+      --line:rgba(255,255,255,0.08);
+      --ink:#eef2f8;--ink-2:#a9b4c6;--ink-3:#616d82;
+      --accent:#38bdf8;--accent-2:#818cf8;--accent-glow:rgba(56,189,248,0.35);
+      --ok:#34d399;--warn:#fbbf24;--bad:#f87171;
+      --radius:18px;--radius-sm:12px;
+      --font:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei","Helvetica Neue",Arial,sans-serif;
+    }
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth}
+    body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.7;overflow-x:hidden}
+    h1,h2,h3,h4{margin:0;letter-spacing:-0.02em}
+    p{margin:0}
+    a{color:inherit;text-decoration:none}
+    img{max-width:100%;display:block}
+    ::selection{background:rgba(56,189,248,0.35);color:#fff}
+    :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:6px}
+
+    /* ===== 背景光晕 + 网格 ===== */
+    .bg-fx{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
+    .orb{position:absolute;border-radius:50%;filter:blur(120px);opacity:0.5}
+    .orb-a{width:900px;height:900px;top:-15%;left:-10%;background:radial-gradient(circle,rgba(56,189,248,0.35),transparent 70%)}
+    .orb-b{width:800px;height:800px;bottom:-20%;right:-15%;background:radial-gradient(circle,rgba(129,140,248,0.28),transparent 70%)}
+    .grid{position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,0.03) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,0.03) 1px,transparent 1px);background-size:64px 64px;mask-image:radial-gradient(ellipse 80% 60% at 50% 20%,black,transparent)}
+
+    .wrap{max-width:1240px;margin:0 auto;padding:0 28px;position:relative;z-index:1}
+    .section{padding:96px 0}
+    .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:11px;font-weight:800;letter-spacing:0.18em;text-transform:uppercase;color:var(--accent);border:1px solid rgba(56,189,248,0.3);background:rgba(56,189,248,0.08);padding:6px 14px;border-radius:999px}
+    .eyebrow .dot{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 12px var(--accent);animation:pulse 2s infinite}
+    @keyframes pulse{0%,100%{opacity:1}50%{opacity:0.4}}
+    .sec-head{text-align:center;margin-bottom:64px}
+    .sec-head h2{font-size:clamp(30px,4vw,44px);line-height:1.15;margin:18px 0;font-weight:800}
+    .sec-head p{font-size:17px;color:var(--ink-2);max-width:620px;margin:0 auto}
+
+    /* ===== 导航 ===== */
+    nav{position:fixed;top:0;left:0;right:0;z-index:100;backdrop-filter:blur(20px);background:rgba(6,11,22,0.6);border-bottom:1px solid rgba(255,255,255,0.06);transition:all .4s}
+    nav.scrolled{background:rgba(6,11,22,0.88);border-color:rgba(255,255,255,0.1);box-shadow:0 8px 40px rgba(0,0,0,0.4)}
+    .nav-wrap{display:flex;align-items:center;justify-content:space-between;height:72px}
+    .brand{display:flex;align-items:center;gap:12px;font-weight:800;font-size:20px;letter-spacing:-0.02em}
+    .brand-mark{width:32px;height:32px;border-radius:8px;box-shadow:0 0 20px rgba(56,189,248,0.4)}
+    .nav-links{display:flex;gap:32px}
+    .nav-link{font-size:14px;font-weight:600;color:var(--ink-2);transition:color .2s}
+    .nav-link:hover{color:#fff}
+    .nav-cta{margin-left:8px}
+
+    /* ===== 按钮 ===== */
+    .btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;height:52px;padding:0 26px;border-radius:14px;font-weight:700;font-size:15px;cursor:pointer;transition:all .3s;border:1px solid transparent}
+    .btn-primary{background:linear-gradient(135deg,#38bdf8,#818cf8);color:#060b16;box-shadow:0 10px 36px -6px rgba(56,189,248,0.4)}
+    .btn-primary:hover{transform:translateY(-2px);box-shadow:0 18px 48px -8px rgba(56,189,248,0.5)}
+    .btn-glass{background:rgba(255,255,255,0.06);border-color:var(--line);color:var(--ink)}
+    .btn-glass:hover{background:rgba(255,255,255,0.1);border-color:rgba(255,255,255,0.16)}
+    .btn-block{width:100%}
+    .btn-sm{height:38px;padding:0 16px;font-size:13px;border-radius:10px}
+
+    /* ===== Hero ===== */
+    .hero{min-height:100vh;display:flex;align-items:center;position:relative;padding:100px 0 60px}
+    .hero-grid{display:grid;grid-template-columns:1.05fr 1fr;gap:64px;align-items:center}
+    .hero h1{font-size:clamp(44px,6.2vw,68px);line-height:1.08;font-weight:900}
+    .hero h1 .grad{background:linear-gradient(135deg,#38bdf8 0%,#818cf8 50%,#c084fc 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+    .hero-tag{margin:22px 0 10px;font-size:13px;font-weight:700;letter-spacing:0.14em;text-transform:uppercase;color:var(--ink-3)}
+    .hero-sub{font-size:18px;color:var(--ink-2);margin-bottom:28px;max-width:520px;line-height:1.7}
+    .hero-ctas{display:flex;gap:14px;margin-bottom:36px}
+    .hero-stats{display:flex;gap:40px}
+    .hstat b{font-size:28px;font-weight:800;letter-spacing:-0.03em;background:linear-gradient(180deg,#fff,#7c97b4);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+    .hstat span{display:block;font-size:12px;color:var(--ink-3);margin-top:2px}
+
+    /* ===== Hero 3D 设备卡 ===== */
+    .scene{position:relative;height:480px;perspective:1200px}
+    .device{position:absolute;top:50%;left:50%;width:280px;height:440px;transform:translate(-50%,-50%) rotateY(-10deg) rotateX(6deg);transform-style:preserve-3d;transition:transform .3s}
+    .device-body{position:absolute;inset:0;background:linear-gradient(160deg,#16233a,#0c1526);border:1px solid rgba(56,189,248,0.25);border-radius:28px;box-shadow:0 40px 80px rgba(0,0,0,0.6),0 0 60px rgba(56,189,248,0.12) inset;overflow:hidden}
+    .device-screen{position:absolute;inset:10px;border-radius:20px;background:#060b16;overflow:hidden}
+    .screen-inner{position:absolute;inset:0;background:radial-gradient(circle at 30% 20%,rgba(56,189,248,0.15),transparent 60%)}
+    .screen-header{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid rgba(255,255,255,0.06)}
+    .s-dot{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 10px var(--accent)}
+    .screen-title{font-size:12px;font-weight:700;color:var(--accent)}
+    .s-row{display:flex;justify-content:space-between;align-items:center;padding:8px 16px;font-size:10.5px;color:var(--ink-2)}
+    .s-row b{color:var(--ink)}
+    .s-ok{color:var(--ok)}
+    .prog{height:6px;margin:12px 16px;background:rgba(255,255,255,0.06);border-radius:99px;overflow:hidden}
+    .prog i{display:block;height:100%;width:0;background:linear-gradient(90deg,#38bdf8,#818cf8);border-radius:99px;box-shadow:0 0 12px rgba(56,189,248,0.7);transition:width .12s linear}
+    .screen-badge{position:absolute;bottom:14px;left:16px;right:16px;padding:8px;border-radius:10px;background:rgba(52,211,153,0.1);border:1px solid rgba(52,211,153,0.28);display:flex;align-items:center;gap:8px}
+    .screen-badge small{font-size:10.5px;color:#6ee7b7;font-weight:600}
+    .float-tag{position:absolute;font-size:11px;font-weight:700;padding:8px 12px;border-radius:10px;background:rgba(16,26,46,0.8);border:1px solid rgba(56,189,248,0.3);backdrop-filter:blur(8px);color:var(--ink);animation:float 5s ease-in-out infinite;box-shadow:0 0 24px rgba(56,189,248,0.18)}
+    .float-tag em{display:block;font-style:normal;font-weight:500;color:var(--ink-3);font-size:9px;margin-top:2px}
+    @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
+    .tg1{top:12%;right:0;animation-delay:0s}
+    .tg2{bottom:22%;left:-4%;animation-delay:1.6s}
+    .tg3{bottom:28%;right:-2%;animation-delay:3.2s}
+
+    /* ===== 协议跑马灯 ===== */
+    .proto-marquee{overflow:hidden;white-space:nowrap;border-top:1px solid var(--line);border-bottom:1px solid var(--line);padding:14px 0;margin:0;background:rgba(255,255,255,0.015)}
+    .marquee-inner{display:inline-flex;gap:0;animation:marquee 30s linear infinite}
+    @keyframes marquee{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+    .marquee-item{display:inline-flex;align-items:center;gap:10px;padding:0 28px;font-size:13px;font-weight:600;color:var(--ink-3)}
+    .marquee-item b{color:var(--ink)}
+    .marquee-sep{width:4px;height:4px;border-radius:50%;background:var(--accent);display:inline-block}
+
+    /* ===== 卡片通用 ===== */
+    .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);backdrop-filter:blur(12px);transition:transform .35s,border-color .35s,box-shadow .35s}
+    .card:hover{transform:translateY(-6px);border-color:rgba(56,189,248,0.35);box-shadow:0 30px 60px -20px rgba(0,0,0,0.6),0 0 0 1px rgba(56,189,248,0.15)}
+
+    /* ===== 能力卡 ===== */
+    .caps-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+    .cap{padding:26px;display:flex;flex-direction:column;gap:14px}
+    .cap-icon{width:48px;height:48px;border-radius:12px;display:flex;align-items:center;justify-content:center;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.25);color:var(--accent);box-shadow:0 0 20px rgba(56,189,248,0.12)}
+    .cap-icon svg{width:22px;height:22px}
+    .cap h3{font-size:18px;font-weight:800;letter-spacing:-0.01em}
+    .cap p{font-size:13px;color:var(--ink-2);line-height:1.65}
+    .cap-foot{margin-top:auto;display:flex;justify-content:space-between;align-items:center;padding-top:14px;border-top:1px solid var(--line)}
+    .cap-foot span{font-size:10px;font-weight:800;letter-spacing:0.14em;text-transform:uppercase;color:var(--ink-3)}
+    .cap-foot em{font-style:normal;font-size:11px;color:var(--accent);font-weight:700}
+
+    /* ===== 定价 ===== */
+    .pricing-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;align-items:stretch}
+    .plan{padding:34px 30px;display:flex;flex-direction:column;gap:18px;position:relative}
+    .plan-high{border:1.5px solid rgba(56,189,248,0.45);background:linear-gradient(180deg,rgba(56,189,248,0.09),rgba(129,140,248,0.06));box-shadow:0 0 80px rgba(56,189,248,0.12);transform:scale(1.02)}
+    .plan-high:hover{transform:scale(1.02) translateY(-6px)}
+    .plan-tag{position:absolute;top:-12px;left:50%;transform:translateX(-50%);font-size:10px;font-weight:900;letter-spacing:0.14em;text-transform:uppercase;padding:6px 18px;border-radius:999px;background:linear-gradient(135deg,#38bdf8,#818cf8);color:#060b16;box-shadow:0 8px 24px rgba(56,189,248,0.4)}
+    .plan-name{font-size:14px;font-weight:800;color:var(--ink-2);letter-spacing:0.06em}
+    .plan-price{display:flex;align-items:baseline;gap:6px}
+    .plan-price b{font-size:52px;font-weight:900;letter-spacing:-0.05em}
+    .plan-price span{color:var(--ink-3);font-size:14px;font-weight:600}
+    .plan-desc{font-size:13px;color:var(--ink-2)}
+    .plan-feats{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;font-size:13px;color:var(--ink-2)}
+    .plan-feats li{display:flex;gap:10px;align-items:flex-start}
+    .plan-feats svg{width:16px;height:16px;color:var(--ok);flex-shrink:0;margin-top:2px}
+    .plan-foot{margin-top:auto}
+    .plan-foot small{display:block;text-align:center;color:var(--ink-3);font-size:11px;margin-top:8px}
+
+    /* ===== 关于/鸣谢 ===== */
+    .thanks-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
+    .thanks{padding:28px}
+    .thanks h4{font-size:11px;font-weight:800;letter-spacing:0.18em;text-transform:uppercase;color:var(--ink-3);margin-bottom:16px;display:flex;justify-content:space-between;align-items:center}
+    .thanks h4 em{font-style:normal;letter-spacing:0;text-transform:none;font-weight:500;color:var(--ink-3)}
+    .thanks-list{display:flex;flex-wrap:wrap;gap:8px}
+    .chip{display:inline-flex;flex-direction:column;gap:1px;padding:8px 14px;border-radius:10px;background:rgba(255,255,255,0.03);border:1px solid var(--line)}
+    .chip b{font-size:13px;font-weight:700;color:var(--ink)}
+    .chip span{font-size:10.5px;color:var(--ink-3)}
+
+    /* ===== FAQ ===== */
+    .faq-wrap{max-width:760px;margin:0 auto}
+    .faq-item{border-bottom:1px solid var(--line);padding:18px 0}
+    .faq-q{display:flex;justify-content:space-between;align-items:center;gap:16px;cursor:pointer;width:100%;text-align:left;background:0;border:0;color:var(--ink);font-size:16px;font-weight:700}
+    .faq-q .qno{font-size:12px;color:var(--accent);font-weight:800;margin-right:14px}
+    .faq-q svg{width:18px;height:18px;color:var(--ink-3);transition:transform .3s;flex-shrink:0}
+    .faq-item.open .faq-q svg{transform:rotate(45deg);color:var(--accent)}
+    .faq-a{display:none;padding:12px 0 0 38px;font-size:14px;color:var(--ink-2);line-height:1.75}
+    .faq-item.open .faq-a{display:block}
+
+    /* ===== 页脚 ===== */
+    footer{border-top:1px solid var(--line);padding:56px 0 32px;background:rgba(0,0,0,0.2)}
+    .footer-top{display:flex;justify-content:space-between;gap:40px;flex-wrap:wrap;margin-bottom:40px}
+    .footer-note{font-size:12px;color:var(--ink-3);max-width:320px;line-height:1.7}
+    .footer-links{display:flex;gap:26px;font-size:13px;font-weight:600;color:var(--ink-2)}
+    .footer-links a:hover{color:#fff}
+    .footer-bottom{display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap;padding-top:28px;border-top:1px solid var(--line)}
+    .footer-mark{font-size:22px;font-weight:900;letter-spacing:-0.04em;color:#fff}
+    .footer-legal{display:flex;gap:18px;font-size:12px;color:var(--ink-3)}
+
+    /* ===== 返回顶部 ===== */
+    #backtop{position:fixed;right:24px;bottom:24px;width:52px;height:52px;border-radius:14px;background:rgba(16,26,46,0.8);backdrop-filter:blur(10px);border:1px solid rgba(56,189,248,0.35);display:flex;align-items:center;justify-content:center;color:var(--accent);opacity:0;visibility:hidden;transition:all .3s;z-index:99;box-shadow:0 8px 32px rgba(0,0,0,0.4)}
+    #backtop.show{opacity:1;visibility:visible}
+    #backtop:hover{transform:translateY(-4px);box-shadow:0 12px 40px rgba(56,189,248,0.25)}
+
+    @media (max-width:1000px){
+      .caps-grid,.pricing-grid{grid-template-columns:1fr}
+      .hero-grid{grid-template-columns:1fr;gap:40px}
+      .scene{height:380px;transform:scale(0.85)}
+      .thanks-grid{grid-template-columns:1fr}
+      .nav-links{display:none}
+      .hstat b{font-size:22px}
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-fx"><div class="orb orb-a"></div><div class="orb orb-b"></div><div class="grid"></div></div>
+
+  <nav id="nav">
+    <div class="wrap nav-wrap">
+      <a href="/" class="brand"><img class="brand-mark" src="/logo.png" alt=""/><span>KunClient</span></a>
+      <div class="nav-links">
+        <a href="#caps" class="nav-link">能力</a>
+        <a href="#shots" class="nav-link">界面</a>
+        <a href="#pricing" class="nav-link">订阅</a>
+        <a href="#faq" class="nav-link">常见问题</a>
+        <a href="#about" class="nav-link">关于</a>
+      </div>
+      <a href="/console/" class="btn btn-glass btn-sm nav-cta">控制台</a>
+    </div>
+  </nav>
+
+  <main>
+    <!-- HERO -->
+    <section class="hero">
+      <div class="wrap">
+        <div class="hero-grid">
+          <div class="hero-content">
+            <span class="eyebrow"><span class="dot"></span>找作者订阅 · 7 天免费试用</span>
+            <h1 style="margin-top:20px">把设备<br/>从<span class="grad">砖</span>里救回来</h1>
+            <p class="hero-tag">Qualcomm · MediaTek / EDL · FASTBOOT · BROM</p>
+            <p class="hero-sub">接上设备后自动判断处于 ADB、Fastboot 还是 EDL 9008，读分区表、勾选分区、解析固件、写入并复位 —— 全在一个窗口里，每一步都留下可保存的日志。</p>
+            <div class="hero-ctas">
+              <a href="#pricing" class="btn btn-primary">查看订阅方案</a>
+              <a href="/console/" class="btn btn-glass">进入控制台</a>
+            </div>
+            <div class="hero-stats">
+              <div class="hstat"><b>17</b><span>功能页面</span></div>
+              <div class="hstat"><b>6</b><span>刷机通道</span></div>
+              <div class="hstat"><b>4</b><span>设备模式</span></div>
+            </div>
+          </div>
+
+          <div class="scene" id="scene">
+            <div class="device" id="device">
+              <div class="device-body">
+                <div class="device-screen">
+                  <div class="screen-inner"></div>
+                  <div class="screen-header">
+                    <span class="screen-title">EDL 9008 · 正在刷写</span>
+                    <span class="s-dot"></span>
+                  </div>
+                  <div class="s-row"><span>super_4.img</span><b>61%</b></div>
+                  <div class="prog"><i id="progA"></i></div>
+                  <div class="s-row"><span>boot_a.img</span><b>95%</b></div>
+                  <div class="prog"><i id="progB"></i></div>
+                  <div class="s-row"><span>MODEM_a.img</span><b>88%</b></div>
+                  <div class="prog"><i id="progC"></i></div>
+                  <div class="s-row" style="margin-top:10px"><span>已写入</span><b>8.4 GB / 11.7 GB</b></div>
+                  <div class="s-row"><span>速率</span><b class="s-ok">38.4 MB/s</b></div>
+                  <div class="screen-badge"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><small>全部就绪 · 刷写完成后自动重启</small></div>
+                </div>
+              </div>
+            </div>
+            <div class="float-tag tg1">EDL 9008<em>高通底层写入</em></div>
+            <div class="float-tag tg2">MTK BROM<em>联发科通道</em></div>
+            <div class="float-tag tg3">FASTBOOT<em>槽位快刷</em></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 协议跑马灯 -->
+    <div class="proto-marquee">
+      <div class="marquee-inner">
+        <span class="marquee-item"><b>EDL 9008</b>高通底层写入<span class="marquee-sep"></span></span>
+        <span class="marquee-item"><b>FASTBOOT</b>A/B 槽位快刷<span class="marquee-sep"></span></span>
+        <span class="marquee-item"><b>MTK BROM</b>联发科刷写通道<span class="marquee-sep"></span></span>
+        <span class="marquee-item"><b>ADB</b>应用 / 文件 / 命令行<span class="marquee-sep"></span></span>
+        <span class="marquee-item"><b>OFP · OPS</b>欧加线刷固件<span class="marquee-sep"></span></span>
+        <span class="marquee-item"><b>SCATTER</b>MTK 分区布局<span class="marquee-sep"></span></span>
+        <span class="marquee-item"><b>EDL 9008</b>高通底层写入<span class="marquee-sep"></span></span>
+        <span class="marquee-item"><b>FASTBOOT</b>A/B 槽位快刷<span class="marquee-sep"></span></span>
+        <span class="marquee-item"><b>MTK BROM</b>联发科刷写通道<span class="marquee-sep"></span></span>
+        <span class="marquee-item"><b>ADB</b>应用 / 文件 / 命令行<span class="marquee-sep"></span></span>
+        <span class="marquee-item"><b>OFP · OPS</b>欧加线刷固件<span class="marquee-sep"></span></span>
+        <span class="marquee-item"><b>SCATTER</b>MTK 分区布局<span class="marquee-sep"></span></span>
+      </div>
+    </div>
+
+    <!-- 能力 -->
+    <section class="section" id="caps">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="eyebrow">核心能力</span>
+          <h2>六大刷机通道<br/>覆盖主流 Android 设备</h2>
+          <p>从最底层的 9008 写入到最表层的投屏操作，整条链路收在同一个界面里。</p>
+        </div>
+        <div class="caps-grid">
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"/></svg></div>
+            <h3>EDL 9008 底层写入</h3>
+            <p>绕过系统直接对 UFS / eMMC 写分区，连 Fastboot 都进不去的机器也能拉回来。</p>
+            <div class="cap-foot"><span>01</span><em>救砖级</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="m7 8 5-5 5 5"/><path d="m7 16 5 5 5-5"/></svg></div>
+            <h3>FASTBOOT 槽位快刷</h3>
+            <p>自动识别 A/B 槽位与活动槽，boot / dtbo / vbmeta 按槽位精准写入。</p>
+            <div class="cap-foot"><span>02</span><em>快刷</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="0.5" fill="currentColor"/></svg></div>
+            <h3>MTK BROM 刷写通道</h3>
+            <p>BROM 握手与 DA 高速通道，解析 scatter，下载、读回、擦除分区。</p>
+            <div class="cap-foot"><span>03</span><em>联发科</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h10"/></svg></div>
+            <h3>按分区勾选即刷</h3>
+            <p>逐 LUN 解析 GPT，可搜索、可分组勾选，只动你选中的那几个分区。</p>
+            <div class="cap-foot"><span>04</span><em>GPT / LUN</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 13h18"/><path d="M9 21h6"/></svg></div>
+            <h3>欧加 / 小米线刷</h3>
+            <p>直接解析厂商 OFP / OPS 包，无需手工转 rawprogram 再刷。</p>
+            <div class="cap-foot"><span>05</span><em>厂商专用</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="14" height="14" rx="2"/><path d="M16 9l6 3-6 3"/></svg></div>
+            <h3>投屏与键鼠接管</h3>
+            <p>内置 scrcpy，刷机前后在电脑上直接操作设备，实时看进度。</p>
+            <div class="cap-foot"><span>06</span><em>可视操控</em></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 能力全景 -->
+    <section class="section" id="features">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="eyebrow">能力全景</span>
+          <h2>三块模块<br/>覆盖全部功能</h2>
+          <p>刷写与擦除、读取与备份、专项与工具 —— 客户端的每个页面按这三块组织，订阅后全部开放。</p>
+        </div>
+        <div class="pricing-grid">
+          <div class="card" style="padding:28px;display:flex;flex-direction:column;gap:14px">
+            <div style="display:flex;align-items:center;gap:12px">
+              <div class="cap-icon" style="width:44px;height:44px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="m6 9 6-6 6 6"/><path d="m6 15 6 6 6-6"/></svg></div>
+              <div><div style="font-size:11px;font-weight:800;letter-spacing:0.14em;color:var(--ink-3);text-transform:uppercase">MODULE 01</div><h3 style="font-size:18px;margin-top:2px">刷写与擦除</h3></div>
+            </div>
+            <ul class="plan-feats" style="gap:8px">
+              <li>Qualcomm · EDL 9008 写入指定分区</li>
+              <li>Qualcomm · 擦除 / 格式化分区</li>
+              <li>Qualcomm · GPT 分区表写入 / 修复</li>
+              <li>FASTBOOT · 槽位识别与快刷</li>
+              <li>FASTBOOT · 引导锁解锁 / 回锁</li>
+              <li>欧加线刷 · OFP / OPS 一键刷写</li>
+              <li>小米线刷 · flash_all 三档脚本</li>
+              <li>MTK · BROM 握手与 scatter 刷写</li>
+              <li>MTK · DA 高速通道直读</li>
+            </ul>
+          </div>
+          <div class="card" style="padding:28px;display:flex;flex-direction:column;gap:14px">
+            <div style="display:flex;align-items:center;gap:12px">
+              <div class="cap-icon" style="width:44px;height:44px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg></div>
+              <div><div style="font-size:11px;font-weight:800;letter-spacing:0.14em;color:var(--ink-3);text-transform:uppercase">MODULE 02</div><h3 style="font-size:18px;margin-top:2px">读取与备份</h3></div>
+            </div>
+            <ul class="plan-feats" style="gap:8px">
+              <li>分区表 · 按 LUN 分组读取，可搜索</li>
+              <li>分区回读 · 导出为镜像文件</li>
+              <li>Payload · 超级镜像分区提取</li>
+              <li>MTK · BROM 直读分区</li>
+              <li>GPT 备份 · 导出完整分区表</li>
+              <li>十六进制查看 · 分区原始字节</li>
+            </ul>
+          </div>
+          <div class="card" style="padding:28px;display:flex;flex-direction:column;gap:14px">
+            <div style="display:flex;align-items:center;gap:12px">
+              <div class="cap-icon" style="width:44px;height:44px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M8 4v5"/><path d="M12 14h3"/></svg></div>
+              <div><div style="font-size:11px;font-weight:800;letter-spacing:0.14em;color:var(--ink-3);text-transform:uppercase">MODULE 03</div><h3 style="font-size:18px;margin-top:2px">专项与工具</h3></div>
+            </div>
+            <ul class="plan-feats" style="gap:8px">
+              <li>安卓工具 · OFP / OPS / Super 处理</li>
+              <li>投屏 · scrcpy 键鼠接管</li>
+              <li>应用管理 · 卸载 / 冻结 / 备份 APK</li>
+              <li>文件传输 · 拖放与批量安装</li>
+              <li>命令行 · ADB 与 Fastboot 指令台</li>
+              <li>云端驱动 · USB / ADB / MTK 驱动下载</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 使用流程 -->
+    <section class="section" id="flow" style="padding-top:0">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="eyebrow">使用流程</span>
+          <h2>四步走完一次刷机</h2>
+          <p>每一步都可停下来查看日志、看进度，出错能回到上一步。</p>
+        </div>
+        <div class="pricing-grid" style="grid-template-columns:repeat(4,1fr);gap:14px">
+          <div class="card" style="padding:24px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px">
+            <div style="width:44px;height:44px;border-radius:12px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);color:var(--accent);font-size:15px;font-weight:800;display:flex;align-items:center;justify-content:center">01</div>
+            <h3 style="font-size:16px">连接设备</h3>
+            <p style="font-size:12.5px;color:var(--ink-2);line-height:1.6">自动检测 ADB / Fastboot / EDL 9008 与 MTK BROM，认出芯片型号，驱动异常时给出明确指引。</p>
+          </div>
+          <div class="card" style="padding:24px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px">
+            <div style="width:44px;height:44px;border-radius:12px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);color:var(--accent);font-size:15px;font-weight:800;display:flex;align-items:center;justify-content:center">02</div>
+            <h3 style="font-size:16px">读取分区</h3>
+            <p style="font-size:12.5px;color:var(--ink-2);line-height:1.6">逐 LUN 解析 GPT，分区按组呈现，可搜索、可勾选 —— 只动你选中的那几个。</p>
+          </div>
+          <div class="card" style="padding:24px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px">
+            <div style="width:44px;height:44px;border-radius:12px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);color:var(--accent);font-size:15px;font-weight:800;display:flex;align-items:center;justify-content:center">03</div>
+            <h3 style="font-size:16px">解析固件</h3>
+            <p style="font-size:12.5px;color:var(--ink-2);line-height:1.6">rawprogram / patch XML 与 MTK scatter 全量解析，分段镜像按原始扇区完整刷入。</p>
+          </div>
+          <div class="card" style="padding:24px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px">
+            <div style="width:44px;height:44px;border-radius:12px;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);color:var(--accent);font-size:15px;font-weight:800;display:flex;align-items:center;justify-content:center">04</div>
+            <h3 style="font-size:16px">刷写与复位</h3>
+            <p style="font-size:12.5px;color:var(--ink-2);line-height:1.6">实时进度与速率反馈，完成后自动重启；全程日志可保存回溯。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 应用场景 -->
+    <section class="section" id="scenes" style="padding-top:0">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="eyebrow">使用场景</span>
+          <h2>你刷机的需求<br/>它都能解决</h2>
+          <p>无论救砖、解锁、升级还是刷面具——按需解锁对应能力。</p>
+        </div>
+        <div class="caps-grid">
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v13"/><path d="m8 12 4 4 4-4"/><path d="M4 21h16"/></svg></div>
+            <h3>设备变砖救砖</h3>
+            <p>无法开机 / 卡在 fastboot / 循环重启 · 使用 EDL 9008 底层写入恢复设备，9008 模式下完整刷机。</p>
+            <div class="cap-foot"><span>救砖</span><em>EDL 9008</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v6h8V4"/><path d="M8 14h8"/></svg></div>
+            <h3>解锁 / 锁定 Bootloader</h3>
+            <p>解锁Bootloader刷机、刷面具、获取 root · 刷完面具后可重新锁定引导，兼顾安全与功能。</p>
+            <div class="cap-foot"><span>解锁</span><em>fastboot</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-7-7"/><path d="M5 12a7 7 0 0 0 7 7"/></svg></div>
+            <h3>刷面具（Magisk）</h3>
+            <p>刷入 Magisk / KernelSU / APatch · 获取系统 root 权限，管理 root 授权与模块列表。</p>
+            <div class="cap-foot"><span>Root</span><em>Magisk</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v13"/><path d="m8 12 4 4 4-4"/><path d="M4 21h16"/></svg></div>
+            <h3>升级系统固件</h3>
+            <p>升级到指定版本 / 降级到旧版本 · 完整刷写厂商原始固件，避免国行版本限制与额外预装。</p>
+            <div class="cap-foot"><span>升级</span><em>固件刷写</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9"/><circle cx="12" cy="12" r="1"/><path d="M12 3v9"/></svg></div>
+            <h3>备份与还原</h3>
+            <p>完整备份 EFS、BL、QCN 等关键分区 · 恢复出厂设置后可完整还原网络、基带与指纹信息。</p>
+            <div class="cap-foot"><span>备份</span><em>分区回读</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"/></svg></div>
+            <h3>测试与调试</h3>
+            <p>批量刷机、产线测试、售后维修 · 按 LUN 分组勾选分区，仅刷写选中项目，快速验证。</p>
+            <div class="cap-foot"><span>调试</span><em>工程模式</em></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 技术规格 -->
+    <section class="section" id="specs" style="padding-top:0">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="eyebrow">技术规格</span>
+          <h2>运行环境一目了然</h2>
+        </div>
+        <div class="pricing-grid" style="grid-template-columns:repeat(4,1fr);gap:14px">
+          <div class="card" style="padding:22px;text-align:center"><div style="font-size:12px;color:var(--ink-3);margin-bottom:6px">支持系统</div><div style="font-weight:800;font-size:15px">Windows 10 / 11</div></div>
+          <div class="card" style="padding:22px;text-align:center"><div style="font-size:12px;color:var(--ink-3);margin-bottom:6px">程序大小</div><div style="font-weight:800;font-size:15px">约 39 MB 单文件</div></div>
+          <div class="card" style="padding:22px;text-align:center"><div style="font-size:12px;color:var(--ink-3);margin-bottom:6px">芯片支持</div><div style="font-weight:800;font-size:15px">高通 / 联发科</div></div>
+          <div class="card" style="padding:22px;text-align:center"><div style="font-size:12px;color:var(--ink-3);margin-bottom:6px">设备模式</div><div style="font-weight:800;font-size:15px">ADB / Fastboot / EDL / BROM</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 更新日志 -->
+    <section class="section" id="changelog" style="padding-top:0">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="eyebrow">版本更新</span>
+          <h2>v2.3.2 · 最新版本</h2>
+          <p>持续打磨中，每个版本都在向更稳定、更快、更易用靠近。</p>
+        </div>
+        <div class="card" style="padding:28px;display:flex;flex-direction:column;gap:14px">
+          <ul class="plan-feats" style="gap:8px">
+            <li><strong style="color:var(--accent)">[优化]</strong> EDL 写入链路提速，大文件分块下载更稳</li>
+            <li><strong style="color:var(--accent)">[优化]</strong> 分区表解析失败提示更清晰，EDL 枚举更完整</li>
+            <li><strong style="color:var(--accent)">[修复]</strong> MTK scatter 大文件卡住问题</li>
+            <li><strong style="color:var(--accent)">[修复]</strong> 投屏在高刷设备上帧率异常的问题</li>
+            <li><strong style="color:var(--accent)">[新增]</strong> 欧加 / 小米线刷一键导入 OFP / OPS</li>
+            <li><strong style="color:var(--accent)">[新增]</strong> 控制台反馈直连作者，问题响应更快</li>
+          </ul>
+          <p style="font-size:12px;color:var(--ink-3);border-top:1px solid var(--line);padding-top:14px">完整历史记录见 <a href="/console/" style="color:var(--accent)">控制台 › 更新日志</a>，持续更新。</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 常见错误排查 -->
+    <section class="section" id="troubleshoot" style="padding-top:0">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="eyebrow">常见错误</span>
+          <h2>刷机报错？<br/>先查这几条</h2>
+          <p>覆盖 90% 的常见问题，看完基本都能自己解决。</p>
+        </div>
+        <div class="pricing-grid">
+          <div class="card" style="padding:22px;display:flex;flex-direction:column;gap:10px">
+            <div style="color:var(--bad);font-weight:800;font-size:11px;letter-spacing:0.1em;text-transform:uppercase">ERROR · 9008</div>
+            <h3 style="font-size:16px">设备显示 9008 端口但程序无响应</h3>
+            <p style="font-size:12.5px;color:var(--ink-2);line-height:1.6">确认驱动已安装（高通 9008 / 联发科端口）、USB 线为数据线（非仅充电线）、换 USB 2.0 接口。</p>
+          </div>
+          <div class="card" style="padding:22px;display:flex;flex-direction:column;gap:10px">
+            <div style="color:var(--bad);font-weight:800;font-size:11px;letter-spacing:0.1em;text-transform:uppercase">ERROR · Fastboot</div>
+            <h3 style="font-size:16px">Fastboot 模式识别不到设备</h3>
+            <p style="font-size:12.5px;color:var(--ink-2);line-height:1.6">先用「Fastboot 按键解锁」进入引导菜单；如果设备被 USB 3.0 识别失败，改用 USB 2.0 并断开所有外设。</p>
+          </div>
+          <div class="card" style="padding:22px;display:flex;flex-direction:column;gap:10px">
+            <div style="color:var(--bad);font-weight:800;font-size:11px;letter-spacing:0.1em;text-transform:uppercase">ERROR · 写入失败</div>
+            <h3 style="font-size:16px">刷写过程中断 / 校验失败</h3>
+            <p style="font-size:12.5px;color:var(--ink-2);line-height:1.6">先断电重启再重试；避用充电宝供电；电量 &gt; 50%；关闭杀毒软件；换官方 m a 厂商固件源。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 订阅 -->
+    <section class="section" id="pricing" style="background:radial-gradient(ellipse 60% 50% at 50% 0%,rgba(56,189,248,0.07),transparent)">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="eyebrow">订阅方案</span>
+          <h2>找作者订阅<br/>支持 7 天免费试用</h2>
+          <p>软件由爱好者私人维护，所有订阅均由作者本人办理；试用后再决定订阅。</p>
+        </div>
+        <div class="pricing-grid">
+          <div class="card plan">
+            <div class="plan-name">基础版</div>
+            <div class="plan-price"><b>￥0</b><span>/ 月</span></div>
+            <p class="plan-desc">先试用再决定，入门够用。</p>
+            <ul class="plan-feats">
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>核心刷写功能</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>基础分区管理</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>ADB / Fastboot 模式</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>电子邮件技术支持</li>
+            </ul>
+            <div class="plan-foot"><a href="#faq" class="btn btn-glass btn-block">先试用看看</a></div>
+          </div>
+
+          <div class="card plan plan-high">
+            <span class="plan-tag">推荐</span>
+            <div class="plan-name">专业月度版</div>
+            <div class="plan-price"><b>￥28</b><span>/ 月</span></div>
+            <p class="plan-desc">全部功能，按月订阅，随时退订。</p>
+            <ul class="plan-feats">
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>全部基础版功能</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>高级分区备份 / 恢复</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>投屏控制与录制</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>欧加 / 小米线刷</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>优先技术支持</li>
+            </ul>
+            <div class="plan-foot"><a href="mailto:2089449185@qq.com?subject=KunClient%20%E8%AE%A2%E9%98%85" class="btn btn-primary btn-block">找作者订阅</a></div>
+          </div>
+
+          <div class="card plan">
+            <div class="plan-name">专业年度版</div>
+            <div class="plan-price"><b>￥128</b><span>/ 年</span></div>
+            <p class="plan-desc">相当于 ￥10.67 / 月，年度订阅更划算。</p>
+            <ul class="plan-feats">
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>全部专业版月度功能</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>相当于 ￥10.67 / 月</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>优先技术支持</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>无广告体验</li>
+              <li><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>一键搬家功能</li>
+            </ul>
+            <div class="plan-foot"><a href="mailto:2089449185@qq.com?subject=KunClient%20%E5%B9%B4%E5%BA%A6%E8%AE%A2%E9%98%85" class="btn btn-glass btn-block">找作者订阅</a></div>
+          </div>
+        </div>
+        <p style="text-align:center;margin-top:34px;color:var(--ink-3);font-size:13px">以上方案均为找作者订阅 · 作者 小坤ovo · QQ：2089449185 · 支持 7 天免费试用</p>
+      </div>
+    </section>
+
+    <!-- 界面展示 -->
+    <section class="section" id="shots">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="eyebrow">界面预览</span>
+          <h2>两条芯片线<br/>同一套界面</h2>
+          <p>高通 EDL 与联发科 MTK 是两套底层协议，但分区表、勾选方式、进度与日志的读法一致。</p>
+        </div>
+        <div class="caps-grid" style="grid-template-columns:repeat(3,1fr)">
+          <div class="card" style="padding:22px;display:flex;flex-direction:column;gap:14px">
+            <div style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:12px;background:#0a1120;border:1px solid var(--line);font-size:12px;font-weight:700;color:var(--accent)"><span class="s-dot"></span>Qualcomm · EDL 刷写</div>
+            <div style="font-size:11px;color:var(--ink-2)">已勾选 86 个分区 · 就绪</div>
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--ink-3)"><span>super · 5.8 GB</span><span class="s-ok">✓</span></div>
+              <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--ink-3)"><span>boot_a · 96 MB</span><span class="s-ok">✓</span></div>
+              <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--ink-3)"><span>modem_a · 195 MB</span><span class="s-ok">✓</span></div>
+            </div>
+            <div class="prog"><i style="width:61%"></i></div>
+          </div>
+          <div class="card" style="padding:22px;display:flex;flex-direction:column;gap:14px">
+            <div style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:12px;background:#0a1120;border:1px solid var(--line);font-size:12px;font-weight:700;color:#6ee7b7"><span class="s-dot" style="background:#6ee7b7;box-shadow:0 0 10px #6ee7b7"></span>MTK · BROM 刷写</div>
+            <div style="font-size:11px;color:var(--ink-2)">scatter.txt · MT6789 · UFS</div>
+            <div style="display:flex;flex-direction:column;gap:6px">
+              <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--ink-3)"><span>preloader · 512 KB</span><span class="s-ok">✓</span></div>
+              <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--ink-3)"><span>boot · 64 MB</span><span class="s-ok">✓</span></div>
+              <div style="display:flex;justify-content:space-between;font-size:10.5px;color:var(--ink-3)"><span>userdata · 48 GB</span><span class="s-ok">✓</span></div>
+            </div>
+            <div class="prog"><i style="width:78%"></i></div>
+          </div>
+          <div class="card" style="padding:22px;display:flex;flex-direction:column;gap:14px">
+            <div style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:12px;background:#0a1120;border:1px solid var(--line);font-size:12px;font-weight:700;color:#c084fc"><span class="s-dot" style="background:#c084fc;box-shadow:0 0 10px #c084fc"></span>命令行 · ADB / Fastboot</div>
+            <div style="font-size:11px;color:var(--ink-2)">指令台 · 原样回显</div>
+            <div style="font-family:ui-monospace,Consolas,monospace;font-size:10.5px;background:#060b16;border:1px solid var(--line);border-radius:8px;padding:12px;color:#a9b4c6;line-height:1.7">&gt; fastboot devices<br/><span class="s-ok">2a4d0d8ecf76f09c&nbsp;&nbsp;&nbsp;fastboot</span><br/>&gt; fastboot flash boot boot.img<br/><span class="s-ok">OKAY [0.412s]</span><br/>&gt; adb reboot</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 为什么选 KunClient -->
+    <section class="section" id="why" style="padding-top:0">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="eyebrow">为什么选择它</span>
+          <h2>把专业刷机<br/>做到极致</h2>
+          <p>原生单文件、完整中文、私人维护、订阅制全功能。</p>
+        </div>
+        <div class="caps-grid">
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-9L7 3H4v18h16z"/></svg></div>
+            <h3>原生单文件</h3>
+            <p>C++ / Qt6 原生实现，下载即用，无需安装 .NET 或其他运行时，体积约 39 MB。</p>
+            <div class="cap-foot"><span>01</span><em>开箱即用</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z"/></svg></div>
+            <h3>极速刷写</h3>
+            <p>EDL 直刷约 38 MB/s，DA 高速通道，百 GB 级镜像完整写入，中断可断点续刷。</p>
+            <div class="cap-foot"><span>02</span><em>38 MB/s</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.2 2"/></svg></div>
+            <h3>私人维护</h3>
+            <p>由刷机爱好者亲自开发、亲自维护，问题、需求、bug 作者亲自响应，不踢皮球。</p>
+            <div class="cap-foot"><span>03</span><em>作者直连</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 4 6v6c0 5.5 3.5 9.7 8 11 4.5-1.3 8-5.5 8-11V6l-8-4z"/></svg></div>
+            <h3>完整中文</h3>
+            <p>全界面中文、日志中文、中文报错提示，把每个英文专有名词都说清楚。</p>
+            <div class="cap-foot"><span>04</span><em>中文原生</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18"/><path d="M3 12h18"/><path d="M3 17h18"/></svg></div>
+            <h3>全程日志</h3>
+            <p>每一次读写操作都写入可保存的日志，排障有据可查，刷机过程透明可追溯。</p>
+            <div class="cap-foot"><span>05</span><em>可追溯</em></div>
+          </div>
+          <div class="card cap">
+            <div class="cap-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>
+            <h3>订阅制</h3>
+            <p>全部功能订阅后解锁，没有会员等级、卡密或次数限制，作者直销、自己维护。</p>
+            <div class="cap-foot"><span>06</span><em>找作者订阅</em></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 安全使用 -->
+    <section class="section" id="safety" style="padding-top:0">
+      <div class="wrap">
+        <div class="card" style="padding:28px;display:flex;gap:24px;align-items:center;border:1px solid rgba(251,191,36,0.25);background:linear-gradient(135deg,rgba(251,191,36,0.06),rgba(251,191,36,0.015))">
+          <div class="cap-icon" style="width:64px;height:64px;flex-shrink:0;background:rgba(251,191,36,0.1);border-color:rgba(251,191,36,0.4);color:var(--warn);box-shadow:0 0 24px rgba(251,191,36,0.15)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="width:30px;height:30px"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg></div>
+          <div>
+            <h3 style="font-size:18px;margin-bottom:8px;color:#fde68a">安全使用提示</h3>
+            <p style="font-size:13.5px;color:var(--ink-2);line-height:1.75">本工具仅用于<strong style="color:#fde68a">本人合法拥有、或已获得所有者明确授权的设备</strong>，严禁用于来历不明、遗失或被盗的设备，严禁用于绕开设备的防盗与账号保护机制。刷机存在<strong style="color:#fde68a">数据丢失、设备无法开机</strong>的风险，操作前请务必备份重要数据并充分了解每一步操作的含义。</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 版本信息 / 最终 CTA -->
+    <section class="section" style="padding-top:0;padding-bottom:80px">
+      <div class="wrap">
+        <div class="card" style="padding:36px 32px;display:flex;gap:28px;align-items:center;background:linear-gradient(135deg,rgba(56,189,248,0.12),rgba(129,140,248,0.08));border:1px solid rgba(56,189,248,0.28)">
+          <img src="/logo.png" alt="KunClient" style="width:96px;height:96px;border-radius:18px;box-shadow:0 0 50px rgba(56,189,248,0.35);flex-shrink:0"/>
+          <div style="flex:1;min-width:0">
+            <div style="font-size:12px;font-weight:800;color:var(--accent);letter-spacing:0.15em;text-transform:uppercase">当前版本 2.3.2</div>
+            <h3 style="font-size:22px;margin:8px 0 10px">单文件免安装 · 约 39 MB</h3>
+            <p style="font-size:13.5px;color:var(--ink-2);line-height:1.7">支持 Windows 10 / 11 64 位 · 原生 C++ / Qt6 实现 · 自动更新至最新功能 · 支持 EDL 9008、Fastboot、MTK BROM、ADB 四种模式。</p>
+          </div>
+          <div style="flex-shrink:0">
+            <a href="/console/" class="btn btn-primary" style="margin-bottom:10px">进入控制台</a>
+            <div style="text-align:center;font-size:11.5px;color:var(--ink-3)">你的设备账户与订阅在控制台管理</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="section" id="faq">
+      <div class="wrap">
+        <div class="sec-head" style="margin-bottom:40px">
+          <span class="eyebrow">常见问题</span>
+          <h2>使用前先看这里</h2>
+        </div>
+        <div class="faq-wrap">
+          <div class="faq-item open"><button class="faq-q" type="button"><span><span class="qno">01</span>KunClient 需要订阅吗？</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button><div class="faq-a">全部功能需订阅后使用：无会员等级、无卡密、无每日次数限制，登录即用。订阅方案为 ￥28/月 或 ￥128/年（年付 ￥10.67/月）。订阅由作者本人办理，支持 7 天免费试用。</div></div>
+          <div class="faq-item"><button class="faq-q" type="button"><span><span class="qno">02</span>怎么订阅？</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button><div class="faq-a">联系作者办理：开发者 小坤ovo · QQ 2089449185，或发送邮件至 2089449185@qq.com，主题写上订阅方案名称即可。</div></div>
+          <div class="faq-item"><button class="faq-q" type="button"><span><span class="qno">03</span>支持哪些设备？</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button><div class="faq-a">分两条芯片线：高通机型走 Fastboot / EDL，常见品牌包括 OPPO、OnePlus、realme、小米、vivo、iQOO、三星等；联发科机型走 MTK BROM 通道。实际能否刷写取决于机型固件与解锁状态。</div></div>
+          <div class="faq-item"><button class="faq-q" type="button"><span><span class="qno">04</span>需要安装额外运行环境吗？</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button><div class="faq-a">不需要。自 2.0.0 起 KunClient 为原生单文件程序，下载后双击即可运行，无需安装 .NET 或其他运行时。</div></div>
+          <div class="faq-item"><button class="faq-q" type="button"><span><span class="qno">05</span>刷机有风险吗？</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button><div class="faq-a">有风险。刷机可能导致数据丢失或设备无法开机，请在操作前备份重要数据并自行承担后果。</div></div>
+          <div class="faq-item"><button class="faq-q" type="button"><span><span class="qno">06</span>控制台在哪里？</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button><div class="faq-a">官网右上角「控制台」按钮，或点击页脚中的「控制台」链接，用邮箱注册登录后管理订阅与使用记录。</div></div>
+          <div class="faq-item"><button class="faq-q" type="button"><span><span class="qno">07</span>刷机前要注意什么？</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button><div class="faq-a">备份重要数据、确认固件与机型匹配、保证电量充足、充分了解每一步操作含义，并确认设备属于本人所有或已获所有者授权。</div></div>
+          <div class="faq-item"><button class="faq-q" type="button"><span><span class="qno">08</span>刷机依赖需要单独安装吗？</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button><div class="faq-a">不需要。所有刷机库与芯片依赖已内置在单文件程序中，解压即用，无需单独安装驱动包或 ADB。</div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 关于 / 鸣谢 -->
+    <section class="section" id="about">
+      <div class="wrap">
+        <div class="sec-head">
+          <span class="eyebrow">关于</span>
+          <h2>由爱好者<br/>一起维护的工具</h2>
+        </div>
+        <div class="thanks-grid">
+          <div class="card thanks">
+            <h4>开发团队</h4>
+            <div class="thanks-list">
+              <span class="chip"><b>小坤ovo</b><span>开发者 · QQ 2089449185</span></span>
+              <span class="chip"><b>香菜</b><span>服务器支持 · QQ 3328761646</span></span>
+              <span class="chip"><b>尾</b><span>UI 设计 · QQ 1708315952</span></span>
+            </div>
+          </div>
+          <div class="card thanks">
+            <h4>鸣谢<em>感谢支持与参与</em></h4>
+            <div class="thanks-list">
+              <span class="chip"><b>张天师</b><span>QQ 3098258542</span></span>
+              <span class="chip"><b>Ramdisk</b><span>QQ 2669016593</span></span>
+              <span class="chip"><b>小楠xiaonan</b><span>QQ 487825006</span></span>
+              <span class="chip"><b>清辞</b><span>QQ 3756541352</span></span>
+              <span class="chip"><b>皓皓的小月</b><span>QQ 1541420886</span></span>
+            </div>
+          </div>
+        </div>
+        <div class="thanks-grid" style="margin-top:18px">
+          <div class="card thanks">
+            <h4>反馈人员<em>提交缺陷与体验问题</em></h4>
+            <div class="thanks-list">
+              <span class="chip"><b>河南省省长-青墨</b><span>QQ 2117598242</span></span>
+              <span class="chip"><b>♂甩@棍🇨🇳</b><span>QQ 2433862624</span></span>
+              <span class="chip"><b>是宝不是贝^</b><span>QQ 1781653834</span></span>
+            </div>
+          </div>
+          <div class="card thanks" style="display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center">
+            <img src="/logo.png" alt="KunClient" style="width:72px;height:72px;border-radius:14px;margin-bottom:16px;box-shadow:0 0 40px rgba(56,189,248,0.35)"/>
+            <div style="font-size:18px;font-weight:800;letter-spacing:-0.02em">KunClient</div>
+            <div style="color:var(--ink-3);font-size:13px;margin-top:6px">高通 / 联发科刷机工具</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div class="footer-top">
+        <div>
+          <div class="footer-mark">Kun<span style="color:var(--accent)">Client</span></div>
+          <p class="footer-note" style="margin-top:16px">本工具仅供学习交流使用，仅限对本人合法拥有、或已获得所有者明确授权的设备使用。严禁用于来历不明、遗失或被盗的设备，严禁用于绕开设备的防盗与账号保护机制。刷机有风险，可能导致数据丢失或设备无法开机。</p>
+        </div>
+        <div>
+          <div class="footer-links" style="margin-bottom:14px">
+            <a href="#caps">能力</a><a href="#shots">界面</a><a href="#caps">下载</a><a href="#pricing">订阅</a><a href="/console/">控制台</a>
+          </div>
+          <div class="footer-links" style="font-size:12px;color:var(--ink-3)">
+            <a href="/terms/">用户协议</a><a href="/privacy/">隐私政策</a><a href="/disclaimer/">免责声明</a>
+          </div>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span style="font-size:13px;color:var(--ink-3)">© 2024 KunClient · 订阅制 · 全部功能解锁</span>
+        <div class="footer-legal"><span>Windows 10 / 11 64 位</span><span>·</span><span>v2.3.2</span></div>
+      </div>
+    </div>
+  </footer>
+
+  <button id="backtop" aria-label="返回顶部"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button>
+
+  <script>
+    // 导航滚动样式
+    const nav = document.getElementById('nav');
+    const bt = document.getElementById('backtop');
+    window.addEventListener('scroll', function(){
+      const y = window.pageYOffset;
+      nav.classList.toggle('scrolled', y > 60);
+      bt.classList.toggle('show', y > 300);
+    }, {passive:true});
+    bt.addEventListener('click', function(){ window.scrollTo({top:0, behavior:'smooth'}); });
+
+    // 进度条动画
+    const bars = [['progA',61],['progB',95],['progC',88]];
+    bars.forEach(function(pair, idx){
+      const el = document.getElementById(pair[0]);
+      if(!el) return;
+      setTimeout(function(){ el.style.width = pair[1] + '%'; }, 400 + idx*280);
+    });
+
+    // 设备 3D 跟随鼠标微动
+    const scene = document.getElementById('scene');
+    const device = document.getElementById('device');
+    if(scene && device && window.matchMedia('(pointer: fine)').matches){
+      scene.addEventListener('mousemove', function(e){
+        const r = scene.getBoundingClientRect();
+        const rx = ((e.clientX - r.left) / r.width - 0.5) * 22;
+        const ry = ((e.clientY - r.top) / r.height - 0.5) * -14;
+        device.style.transform = 'translate(-50%,-50%) rotateY(' + (-10 + rx) + 'deg) rotateX(' + (6 + ry) + 'deg)';
+      });
+      scene.addEventListener('mouseleave', function(){
+        device.style.transform = 'translate(-50%,-50%) rotateY(-10deg) rotateX(6deg)';
+      });
+    }
+
+    // FAQ 折叠
+    document.querySelectorAll('.faq-q').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        const item = btn.closest('.faq-item');
+        item.classList.toggle('open');
+      });
+    });
+  </script>
+</body>
+</html>

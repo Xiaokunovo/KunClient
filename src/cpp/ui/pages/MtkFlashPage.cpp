@@ -1,19 +1,23 @@
 #include "ui/pages/MtkFlashPage.h"
 
+#include "kc/auth/MembershipService.h"
 #include "kc/mtk/MtkDevice.h"
 #include "kc/mtk/MtkWorker.h"
 #include "kc/mtk/ScatterParser.h"
 #include "storage/GptParser.h"
 #include "ui/ShellStatus.h"
 #include "ui/dialogs/ThemedMessageBox.h"
+#include "ui/theme/ThemeManager.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/UiKit.h"
 
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
 #include <QDateTime>
 #include <QFile>
+#include <QFontDatabase>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStandardPaths>
@@ -217,60 +221,40 @@ void MtkFlashPage::onActivated()
 // ─────────────────────────────────────────────────────────────────────────────
 void MtkFlashPage::buildUi()
 {
-    // 本页从「裸行直铺 + 整页玻璃」改成 EDL 页那套「左配置卡 / 右日志卡」。
-    // 卡片自带玻璃底，再开 setGlassSheet 就是玻璃叠玻璃 —— 所以这里不开。
+    // 2026-11 产品风重排：
+    //   旧版顶部自己画了一条 38px 的「MediaTek · BROM 刷写」快捷条 —— 外壳已经
+    //   统一给每页挂了页头（标题 + 副标题 + 动作区），页内再画一条等于同一页
+    //   有两个标题，删掉。
+    //   分栏仍是「左配置+分区表 / 右日志+设备信息+进度」，但两栏的最小宽按内容
+    //   重算：左栏 ~420 起、右栏 ~330 起，合计 762 < 1152 窗口内容区的 856，
+    //   下拉/读数/按钮再也不会把分区表挤到出横向滚动条（旧版左卡 body 最小宽
+    //   923，1152 下必出横向条）。
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(16, 12, 16, 10);
     layout->setSpacing(0);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
 
-    // ── 顶部快捷条（与 EdlFlashPage 的 quickBar 同款）────────────────────
-    // 2026-11-04 用户口径：「MTK 页改成和 EDL 界面一样」。EDL 页最上面那条
-    // 38px 的浮条是它「整页有自己的头」的来源 —— MTK 之前直接从分栏开始，
-    // 页面顶端是一块光秃秃的页底，两页放在一起看明显不是一套 UI。
-    // 这里只承载说明文字（MTK 没有 FDL 那种独立入口流程），右侧留空即可。
-    {
-        auto* quickBar = new QFrame(this);
-        quickBar->setObjectName(QStringLiteral("quickBar"));
-        quickBar->setFixedHeight(38);
-        auto* quickLayout = new QHBoxLayout(quickBar);
-        quickLayout->setContentsMargins(14, 0, 14, 0);
-        quickLayout->setSpacing(8);
-        auto* hint = new QLabel(QStringLiteral("MediaTek · BROM 刷写"), quickBar);
-        hint->setObjectName(QStringLiteral("statusLabel"));
-        quickLayout->addWidget(hint);
-        quickLayout->addStretch();
-
-        // 与 EDL 页一样，浮条的外边距交给容器（写在 #quickBar 上会挤扁内容盒）。
-        auto* quickHost = new QWidget(this);
-        auto* quickHostLayout = new QHBoxLayout(quickHost);
-        quickHostLayout->setContentsMargins(12, 8, 12, 6);
-        quickHostLayout->setSpacing(0);
-        quickHostLayout->addWidget(quickBar);
-        layout->addWidget(quickHost);
-    }
-
-    // 分栏比例**不能照抄 EDL 页的 554/565**：EDL 左卡只放配置行，
-    // 本页左卡还要容纳 6~7 列的分区表。1:1 分的话左卡约 554px，
-    // 「勾选+分区+地址+大小+镜像+状态+来源」必然超宽，右侧按钮被裁。
-    // 3:2 让左卡拿到 ~660px，表格刚好不出现横向滚动条，右卡日志仍有 ~440px。
-    auto* splitterHost = new QWidget(this);
-    auto* splitterHostLayout = new QHBoxLayout(splitterHost);
-    splitterHostLayout->setContentsMargins(12, 0, 12, 10);
-    splitterHostLayout->setSpacing(0);
-    auto* splitter = new QSplitter(Qt::Horizontal, splitterHost);
+    auto* splitter = new QSplitter(Qt::Horizontal, this);
     splitter->setChildrenCollapsible(false);
-    splitter->setHandleWidth(10);
-    splitter->addWidget(buildLeftCard());
-    splitter->addWidget(buildRightCard());
+    splitter->setHandleWidth(12);
+    auto* left = buildLeftCard();
+    left->setMinimumWidth(400);
+    left->setMaximumWidth(560);
+    splitter->addWidget(left);
+    auto* right = buildRightCard();
+    right->setMinimumWidth(330);
+    splitter->addWidget(right);
     splitter->setStretchFactor(0, 3);
     splitter->setStretchFactor(1, 2);
-    splitter->setSizes({ 660, 440 });
-    splitterHostLayout->addWidget(splitter);
-    layout->addWidget(splitterHost, 1);
+    // 1152 宽下内容区 856：424 + 420 + 12 分隔 = 856，刚好铺满。
+    // 右卡最小宽实测 ~406（日志抬头 + 设备信息 + 进度的合计），给到 420 留余量；
+    // 更宽时左栏多吃（表格是主内容），右栏保持日志可读宽度。
+    splitter->setSizes({424, 420});
+
+    layout->addWidget(splitter, 1);
 
     applyHeaderLayout();
     updateCheckSummary();
@@ -386,7 +370,7 @@ QWidget* MtkFlashPage::buildLeftCard()
     // 「读分区表」原来在这里，已并入「高级功能 ▾」。
     // 保留按钮对象（成员仍被 updateActionButtons / 忙碌态引用），但不进布局。
     m_readGptButton = new QPushButton(QStringLiteral("读分区表"), tabs);
-    m_readGptButton->setObjectName(QStringLiteral("secondaryButton"));
+    m_readGptButton->setObjectName(QStringLiteral("btnSecondary"));
     m_readGptButton->setVisible(false);
     m_busyButtons.append(m_readGptButton);
     connect(m_readGptButton, &QPushButton::clicked, this, [this] { readDeviceGpt(); });
@@ -402,8 +386,12 @@ QWidget* MtkFlashPage::buildLeftCard()
     bodyLayout->addWidget(m_notify);
 
     // ── 设备读数行 + 连接 / 断开 ───────────────────────────────────────
-    auto* deviceRow = new QHBoxLayout;
-    deviceRow->setSpacing(14);
+    // 🔴 2026-11 重排：旧版把「设备 / 芯片 / HW code 三个读数 + 存储下拉 +
+    //    连接 / 断开」全塞在同一行 —— 这一行的最小宽 600+，而左卡在 1152 窗口
+    //    下只有 ~440px 可用，于是整张卡被压扁、里面又拉出横向滚动条。
+    //    拆成两行：读数一行、连接参数一行；两行各自最宽不到 400。
+    auto* readingsRow = new QHBoxLayout;
+    readingsRow->setSpacing(14);
     auto makeReading = [this](const QString& label, QLabel** value) {
         auto* box = new QWidget(this);
         auto* row = new QHBoxLayout(box);
@@ -417,14 +405,15 @@ QWidget* MtkFlashPage::buildLeftCard()
         row->addWidget(*value);
         return box;
     };
-    deviceRow->addWidget(makeReading(QStringLiteral("设备:"), &m_deviceValue));
-    deviceRow->addWidget(makeReading(QStringLiteral("芯片:"), &m_chipValue));
-    deviceRow->addWidget(makeReading(QStringLiteral("HW code:"), &m_hwCodeValue));
-    deviceRow->addStretch();
+    readingsRow->addWidget(makeReading(QStringLiteral("设备:"), &m_deviceValue));
+    readingsRow->addWidget(makeReading(QStringLiteral("芯片:"), &m_chipValue));
+    readingsRow->addWidget(makeReading(QStringLiteral("HW code:"), &m_hwCodeValue));
+    readingsRow->addStretch(1);
+    bodyLayout->addLayout(readingsRow);
 
-    // 🔴 2026-11-04：存储类型下拉从页签条挪到这一行 —— 对齐 EDL 的串口行
-    //    （那里是「串口 ▾ | 自动扫描 | 存储 ▾」，存储类型和连接参数并排）。
-    //    页签条因此只留 LUN + 高级功能，宽度和 EDL 一致。
+    auto* deviceRow = new QHBoxLayout;
+    deviceRow->setSpacing(8);
+
     auto* storageKey = new QLabel(QStringLiteral("存储"), card);
     storageKey->setObjectName(QStringLiteral("statusLabel"));
     deviceRow->addWidget(storageKey);
@@ -438,17 +427,18 @@ QWidget* MtkFlashPage::buildLeftCard()
     connect(m_storageCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) { updateActionButtons(); });
     deviceRow->addWidget(m_storageCombo);
-    deviceRow->addSpacing(8);
+    deviceRow->addStretch(1);
 
     m_disconnectButton = new QPushButton(QStringLiteral("断开连接"), card);
-    m_disconnectButton->setCursor(Qt::PointingHandCursor);
+    setButtonRole(m_disconnectButton, ButtonRole::Secondary);
     m_disconnectButton->setEnabled(false);
     connect(m_disconnectButton, &QPushButton::clicked, this, [this] { disconnectDevice(); });
     deviceRow->addWidget(m_disconnectButton);
 
     m_connectButton = new QPushButton(QStringLiteral("连接设备"), card);
-    m_connectButton->setObjectName(QStringLiteral("primaryButton"));
-    m_connectButton->setCursor(Qt::PointingHandCursor);
+    // 本页的主操作是「写入」（downloadButton），连接只是进入页面的前置动作 →
+    // 描边次级按钮，把唯一的强调色留给写入。
+    setButtonRole(m_connectButton, ButtonRole::Secondary);
     m_connectButton->setToolTip(QStringLiteral(
         "扫描 MTK BROM 口 → 握手 → 读芯片 ID → 引导 DA（选了 DA 文件就顺带引导）"));
     m_busyButtons.append(m_connectButton);
@@ -470,14 +460,14 @@ QWidget* MtkFlashPage::buildLeftCard()
     scatterRow->addWidget(m_scatterEdit, 1);
 
     m_browseButton = new QPushButton(QStringLiteral("浏览…"), card);
-    m_browseButton->setObjectName(QStringLiteral("primaryButton"));
-    m_browseButton->setCursor(Qt::PointingHandCursor);
+    // 主操作是「写入」，选 scatter 是前置动作 → 描边次级。
+    setButtonRole(m_browseButton, ButtonRole::Secondary, true);
     m_busyButtons.append(m_browseButton);
     connect(m_browseButton, &QPushButton::clicked, this, [this] { pickScatterFile(); });
     scatterRow->addWidget(m_browseButton);
 
     m_reparseButton = new QPushButton(QStringLiteral("重新解析"), card);
-    m_reparseButton->setCursor(Qt::PointingHandCursor);
+    setButtonRole(m_reparseButton, ButtonRole::Ghost, true);
     m_reparseButton->setEnabled(false);
     connect(m_reparseButton, &QPushButton::clicked, this, [this] { reparseScatter(); });
     scatterRow->addWidget(m_reparseButton);
@@ -497,7 +487,7 @@ QWidget* MtkFlashPage::buildLeftCard()
     daRow->addWidget(m_daEdit, 1);
 
     m_daBrowseButton = new QPushButton(QStringLiteral("浏览…"), card);
-    m_daBrowseButton->setCursor(Qt::PointingHandCursor);
+    setButtonRole(m_daBrowseButton, ButtonRole::Secondary, true);
     m_busyButtons.append(m_daBrowseButton);
     connect(m_daBrowseButton, &QPushButton::clicked, this, [this] { pickDaFile(); });
     daRow->addWidget(m_daBrowseButton);
@@ -506,14 +496,14 @@ QWidget* MtkFlashPage::buildLeftCard()
     //    把维护动作收进下拉是同一个口径，也让这一行从 5 个控件降到 2 个。
     //    对象仍保留（updateActionButtons 要管它们的可用态），只是不进布局。
     m_daBootButton = new QPushButton(QStringLiteral("引导 DA"), card);
-    m_daBootButton->setObjectName(QStringLiteral("secondaryButton"));
+    m_daBootButton->setObjectName(QStringLiteral("btnSecondary"));
     m_daBootButton->setEnabled(false);
     m_daBootButton->setVisible(false);
     m_daBootButton->setToolTip(QStringLiteral("用当前 DA 文件引导（连接设备后可随时重试）"));
     connect(m_daBootButton, &QPushButton::clicked, this, [this] { bootDaNow(); });
 
     m_readAllLunsButton = new QPushButton(QStringLiteral("读全部 LUN"), card);
-    m_readAllLunsButton->setObjectName(QStringLiteral("secondaryButton"));
+    m_readAllLunsButton->setObjectName(QStringLiteral("btnSecondary"));
     m_readAllLunsButton->setVisible(false);
     m_readAllLunsButton->setToolTip(QStringLiteral(
         "依次读取该存储类型下所有 LUN 的分区表（UFS 6 个 / eMMC 8 个），合并成一张表；"
@@ -536,7 +526,7 @@ QWidget* MtkFlashPage::buildLeftCard()
     imageRow->addWidget(m_imageDirEdit, 1);
 
     m_imageDirButton = new QPushButton(QStringLiteral("目录…"), card);
-    m_imageDirButton->setCursor(Qt::PointingHandCursor);
+    setButtonRole(m_imageDirButton, ButtonRole::Secondary, true);
     m_busyButtons.append(m_imageDirButton);
     connect(m_imageDirButton, &QPushButton::clicked, this, [this] {
         QString start = m_imageDir;
@@ -554,12 +544,16 @@ QWidget* MtkFlashPage::buildLeftCard()
     bodyLayout->addLayout(imageRow);
 
     // ── 动作行 ──────────────────────────────────────────────────────────
+    // 2026-11 重排：这一行原来把 5 个动作按钮 + 来源下拉 + 搜索框塞在一起
+    // （最小宽 620+），是左卡横向滚动条的另一半原因。现在：
+    //   · 动作行只留「全选 / 全不选 / 读回 / 写入 / 擦除」（~340px）；
+    //   · 来源筛选与搜索挪到表格正上方单独一行 —— 筛选本来就该贴着表格。
     auto* actionRow = new QHBoxLayout;
     actionRow->setSpacing(6);
     m_selectAllButton = new QPushButton(QStringLiteral("全选"), card);
     m_selectNoneButton = new QPushButton(QStringLiteral("全不选"), card);
     for (QPushButton* b : { m_selectAllButton, m_selectNoneButton }) {
-        b->setCursor(Qt::PointingHandCursor);
+        setButtonRole(b, ButtonRole::Ghost, true);
         // 别用 setMinimumWidth：「全不选」三个字在 56px 里会被压成「全不」。
         // 让它按 sizeHint 走，几个按钮总宽仍放得下（这一行还有 Stretch）。
         b->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
@@ -574,18 +568,17 @@ QWidget* MtkFlashPage::buildLeftCard()
     m_readbackButton = new QPushButton(QStringLiteral("读回"), card);
     m_readbackButton->setToolTip(QStringLiteral(
         "把勾选的分区经 DA 的 READ_DATA 读回，落盘到镜像目录（没选目录时用 readback/）"));
-    m_downloadButton = new QPushButton(QStringLiteral("写入"), card);
-    m_downloadButton->setToolTip(QStringLiteral("把勾选分区对应的镜像经 DA 的 WRITE_DATA 写入（全速）"));
     m_eraseButton = new QPushButton(QStringLiteral("擦除"), card);
     m_eraseButton->setToolTip(QStringLiteral("经 DA 的 FORMAT 擦除勾选分区（不可回滚，会二次确认）"));
-    for (QPushButton* b : { m_readbackButton, m_downloadButton, m_eraseButton }) {
-        b->setCursor(Qt::PointingHandCursor);
-        b->setMinimumWidth(64);
-        m_busyButtons.append(b);
-        actionRow->addWidget(b);
-    }
-    m_downloadButton->setObjectName(QStringLiteral("primaryButton"));
-    m_downloadButton->setProperty("edlRole", QStringLiteral("write"));
+    // 擦除是危险动作（红描边）；读回次级。主操作「写入」不在这里 ——
+    // 第二轮版式把它提到页面头右侧（contributeHeaderActions），并每次重新
+    // 挂进 m_busyButtons。
+    setButtonRole(m_readbackButton, ButtonRole::Secondary);
+    setButtonRole(m_eraseButton, ButtonRole::Danger);
+    m_busyButtons.append(m_readbackButton);
+    m_busyButtons.append(m_eraseButton);
+    actionRow->addWidget(m_readbackButton);
+    actionRow->addWidget(m_eraseButton);
     m_readbackButton->setProperty("edlRole", QStringLiteral("readPartition"));
     m_eraseButton->setProperty("edlRole", QStringLiteral("erase"));
 
@@ -640,28 +633,35 @@ QWidget* MtkFlashPage::buildLeftCard()
 
     actionRow->addStretch();
 
+    // ── 筛选行（来源 + 搜索，贴在表格正上方）─────────────────────────────
     // 来源筛选：多 LUN 合并后一张表里会有几百个分区，按来源收窄是刚需。
     // 只有一个来源时自动隐藏（见 rebuildSourceCombo）。
+    auto* filterRow = new QHBoxLayout;
+    filterRow->setSpacing(8);
     m_sourceCombo = new QComboBox(card);
     m_sourceCombo->setObjectName(QStringLiteral("lunCombo"));
-    m_sourceCombo->setFixedWidth(150);
+    m_sourceCombo->setFixedWidth(140);
     m_sourceCombo->setToolTip(QStringLiteral("按数据源筛选：每个 GPT LUN 一组，scatter 单独一组"));
     m_sourceCombo->addItem(QStringLiteral("全部来源"), QString());
     m_sourceCombo->setVisible(false);
     connect(m_sourceCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) { applyFilter(m_filterEdit ? m_filterEdit->text().trimmed() : QString()); });
-    actionRow->addWidget(m_sourceCombo);
+    filterRow->addWidget(m_sourceCombo);
 
     m_filterEdit = new QLineEdit(card);
     m_filterEdit->setPlaceholderText(QStringLiteral("搜索分区"));
     m_filterEdit->setClearButtonEnabled(true);
-    m_filterEdit->setFixedWidth(150);
+    m_filterEdit->setMinimumWidth(120);
+    m_filterEdit->setMaximumWidth(200);
     connect(m_filterEdit, &QLineEdit::textChanged, this, [this](const QString& text) {
         applyFilter(text.trimmed());
     });
-    actionRow->addWidget(m_filterEdit);
+    filterRow->addWidget(m_filterEdit, 1);
 
     // ── 分区表 ──────────────────────────────────────────────────────────
+    // 筛选行紧跟表格：来源下拉 + 搜索框都在表格正上方，扫表时手不用横跨半屏。
+    bodyLayout->addLayout(filterRow);
+
     // 🔴 2026-11-04：表格挪到选项行 / 动作行**之前** —— EDL 左卡的顺序是
     //    「配置行 → 表格 → 提示 → 选项行 → 动作行」，动作按钮永远贴在卡片底部。
     //    MTK 原来把表格放在最后，于是动作行悬在表格上方、表格自己贴底，
@@ -705,7 +705,10 @@ QWidget* MtkFlashPage::buildLeftCard()
     scroll->setObjectName(QStringLiteral("mtkBodyScroll"));
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    // 只允许纵向滚动：内容宽已经按 ~400px 重排过，横向滚动在任何一档窗口
+    // 都不该出现 —— 出现就等于某一行控件又被写宽了，应该是继续拆行而不是
+    // 让用户左右拖。
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     scroll->setAttribute(Qt::WA_TranslucentBackground, true);
     scroll->viewport()->setAutoFillBackground(false);
@@ -741,18 +744,27 @@ QWidget* MtkFlashPage::buildRightCard()
         QStringLiteral("开启后显示 BROM / DA 的原始帧、命令与重试等完整日志"));
 
     auto* exportLog = new QPushButton(QStringLiteral("导出"), logHeaderWidget);
-    exportLog->setObjectName(QStringLiteral("secondaryButton"));
+    exportLog->setObjectName(QStringLiteral("btnSecondary"));
     exportLog->setCursor(Qt::PointingHandCursor);
     exportLog->setToolTip(QStringLiteral("把当前日志导出为 .txt（内容 = 你现在看到的内容）"));
 
     auto* clearLog = new QPushButton(QStringLiteral("清空"), logHeaderWidget);
-    clearLog->setObjectName(QStringLiteral("secondaryButton"));
+    clearLog->setObjectName(QStringLiteral("btnSecondary"));
     clearLog->setCursor(Qt::PointingHandCursor);
+
+    // 第二轮版式（2026-11）：这张右栏卡是手搭双段结构（日志 + 设备信息），用不了
+    // UiKit::Card::setCollapsible —— 就地给日志段加同款收起按钮，只折日志本体，
+    // 抬头与下面的设备信息段不动。
+    auto* collapseLog = new QPushButton(QStringLiteral("收起"), logHeaderWidget);
+    setButtonRole(collapseLog, ButtonRole::Ghost, true);
+    collapseLog->setToolTip(QStringLiteral("收起日志只留抬头，再点展开"));
+
     logHeader->addWidget(logTitle);
     logHeader->addStretch();
     logHeader->addWidget(debugLog);
     logHeader->addWidget(exportLog);
     logHeader->addWidget(clearLog);
+    logHeader->addWidget(collapseLog);
     layout->addWidget(logHeaderWidget);
 
     auto* log = new LogView(card);
@@ -762,6 +774,11 @@ QWidget* MtkFlashPage::buildRightCard()
     log->setMaximumHeight(280);
     registerLogView(log);
     connect(clearLog, &QPushButton::clicked, this, [log] { log->clear(); });
+    connect(collapseLog, &QPushButton::clicked, this, [this, collapseLog, log] {
+        const bool nowHidden = !log->isVisible();
+        log->setVisible(!nowHidden);
+        collapseLog->setText(nowHidden ? QStringLiteral("收起") : QStringLiteral("展开"));
+    });
     // Debug 档位跟全局「日志详细」开关走（与 EDL 页同一口径：用户在控制中心
     // 拨过一次，进本页就该是那个档，而不是被这里按回「常规」）。
     const bool detailed = LogView::globalDebugVisible();
@@ -848,8 +865,11 @@ QWidget* MtkFlashPage::buildRightCard()
     // ── 状态条 + 进度 + 重启 ────────────────────────────────────────────
     m_stateBanner = new QLabel(QStringLiteral("连接设备后即可开始操作"), card);
     m_stateBanner->setObjectName(QStringLiteral("stateBanner"));
-    m_stateBanner->setFixedHeight(36);
-    m_stateBanner->setContentsMargins(12, 0, 12, 0);
+    // 用 minimumHeight 而不是 fixedHeight：状态文案换行时不该被截成一行
+    // （1200 以下宽度下「连接设备后即可开始操作」会被挤出省略号）。
+    m_stateBanner->setMinimumHeight(36);
+    m_stateBanner->setContentsMargins(12, 6, 12, 6);
+    m_stateBanner->setWordWrap(true);
     layout->addWidget(m_stateBanner);
 
     auto* progressArea = new QWidget(card);
@@ -884,18 +904,24 @@ QWidget* MtkFlashPage::buildRightCard()
     m_totalProgressBar->setObjectName(QStringLiteral("overallProgressBar"));
     m_speedText = new QLabel(QStringLiteral("速率  -"), card);
     m_speedText->setObjectName(QStringLiteral("speedText"));
-    m_speedText->setMinimumWidth(116);
+    m_speedText->setMinimumWidth(96);
     m_speedText->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    // 速率是数字读数：等宽字体让「12.3 MB/s」与「9.8 MB/s」的小数点对齐。
+    {
+        QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        mono.setPointSizeF(m_speedText->font().pointSizeF());
+        m_speedText->setFont(mono);
+    }
 
     m_rebootButton = new QPushButton(QStringLiteral("重启到系统"), card);
-    m_rebootButton->setObjectName(QStringLiteral("secondaryButton"));
+    m_rebootButton->setObjectName(QStringLiteral("btnSecondary"));
     m_rebootButton->setCursor(Qt::PointingHandCursor);
     m_rebootButton->setToolTip(QStringLiteral("让设备从 DA 退出并重启回系统"));
     connect(m_rebootButton, &QPushButton::clicked, this, [this] { rebootToSystem(); });
 
     // 「停止」在这里创建（唯一一处）—— 与 EDL 页一样摆在进度条旁边。
     m_stopButton = new QPushButton(QStringLiteral("■  停止"), card);
-    m_stopButton->setObjectName(QStringLiteral("dangerButton"));
+    m_stopButton->setObjectName(QStringLiteral("btnDangerSolid"));
     m_stopButton->setCursor(Qt::PointingHandCursor);
     m_stopButton->setEnabled(false);
     m_stopButton->setToolTip(QStringLiteral("中止当前写入 / 读回 / 擦除（设备侧不会回滚已写入的数据）"));
@@ -939,6 +965,19 @@ QWidget* MtkFlashPage::makeInfoCell(const QString& title, QLabel** value)
     *value = new QLabel(QStringLiteral("-"), cell);
     (*value)->setObjectName(QStringLiteral("infoValue"));
     (*value)->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // 🔴 必须允许换行：读回目录是绝对路径（几十个字符），不换行时这个 QLabel
+    //    的最小宽就是整条路径的宽度 —— 右卡最小宽被顶到 400+，与左栏合计
+    //    超过 1152 窗口的内容区（旧版布局冒烟的裁切就是这么来的）。
+    (*value)->setWordWrap(true);
+    // 🔴 光靠 wordWrap 不够：读回目录是 Windows 绝对路径，没有空格可断行，
+    //    QLabel 的最小宽会等于整条路径的宽度（实测把右卡最小宽顶到 406，
+    //    1152 窗口下 splitter 只肯给 374 → 整卡被压扁）。
+    //    读数本来就是「看不全可以看 tooltip」的信息，横向尺寸策略设为 Ignored
+    //    让布局不拿它的 sizeHint 当最小宽。
+    (*value)->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    mono.setPointSizeF((*value)->font().pointSizeF());
+    (*value)->setFont(mono);
     column->addWidget(key);
     column->addWidget(*value);
     return cell;
@@ -961,29 +1000,29 @@ void MtkFlashPage::applyHeaderLayout()
     m_table->setHorizontalHeaderLabels(headers);
 
     auto* header = m_table->horizontalHeader();
-    // 🔴 左卡只有 ~554px，「勾选+分区+地址+大小+镜像+状态+来源」7 列在
-    //    多数据源模式下必然超宽、拉出横向滚动条（来源列会被挤到视口外，
-    //    等于白加）。所以这里全部用**可压缩**的尺寸策略：
-    //    地址/大小/状态/来源用 Interactive 并给保守初值，镜像列 Stretch 吃余量。
+    // 🔴 2026-11 重排：左卡在 1152 窗口下只有 ~470px（表格可用 ~430px）。
+    //    旧列宽（30+104+88+68+66+62 + 最小 48 = 466）必出横向滚动条；
+    //    现在按 430 以内重新分配，镜像列 Stretch 吃余量、其余列按内容收紧。
     header->setSectionResizeMode(kColCheck, QHeaderView::Fixed);
-    m_table->setColumnWidth(kColCheck, 30);
+    m_table->setColumnWidth(kColCheck, 28);
     header->setSectionResizeMode(kColName, QHeaderView::Interactive);
-    m_table->setColumnWidth(kColName, 104);
+    m_table->setColumnWidth(kColName, 88);
     header->setSectionResizeMode(kColAddr, QHeaderView::Interactive);
-    m_table->setColumnWidth(kColAddr, 88);
+    m_table->setColumnWidth(kColAddr, 76);
     header->setSectionResizeMode(kColSize, QHeaderView::Interactive);
-    m_table->setColumnWidth(kColSize, 68);
+    m_table->setColumnWidth(kColSize, 60);
     // 镜像列吃掉剩下的宽度（给它一个下限，否则窄窗口下会压成一条缝）。
     header->setSectionResizeMode(kColFile, QHeaderView::Stretch);
-    header->setMinimumSectionSize(48);
+    header->setMinimumSectionSize(40);
     header->setSectionResizeMode(kColStatus, QHeaderView::Interactive);
-    m_table->setColumnWidth(kColStatus, 66);
+    m_table->setColumnWidth(kColStatus, 56);
     if (showSource) {
         header->setSectionResizeMode(kColSource, QHeaderView::Interactive);
-        m_table->setColumnWidth(kColSource, 62);
+        m_table->setColumnWidth(kColSource, 54);
     }
     header->setStretchLastSection(false);
-    // 一屏装不下时宁可横向滚动也不要压扁行高；横向滚动条交给表格自己。
+    // 内容宽已按 430 重排，正常情况下不需要横向滚动；真溢出了也要能滚，
+    // 但绝不靠横向拖动来「看全一列」——那说明该继续拆行。
     m_table->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
 }
 
@@ -1031,36 +1070,37 @@ void MtkFlashPage::updateRow(int index)
                                   : QFileInfo(row.imagePath).fileName();
     auto* imageItem = new QTableWidgetItem(imageText);
     if (row.imagePath.isEmpty()) {
-        imageItem->setForeground(QColor(QStringLiteral("#8A8F98")));
+        // 取色走主题令牌，不写死 hex —— 写死即深色主题下的一行浅色补丁。
+        imageItem->setForeground(ThemeManager::instance().color(ColorToken::TextMuted));
     }
     m_table->setItem(index, kColFile, imageItem);
 
     QString statusText;
-    QString statusColor;
+    QColor statusColor;
     if (row.guarded) {
         statusText = QStringLiteral("保护分区");
-        statusColor = QStringLiteral("#C77B0A");
+        statusColor = ThemeManager::instance().color(ColorToken::Warning);
     } else if (!row.isDownload) {
         // 文案要短：这一列是 ResizeToContents，长句会把镜像列挤没。
         statusText = QStringLiteral("不下载");
     } else if (row.fromDevice) {
         statusText = QStringLiteral("可读回");
-        statusColor = QStringLiteral("#138451");
+        statusColor = ThemeManager::instance().color(ColorToken::Success);
     } else if (row.imagePath.isEmpty()) {
         statusText = QStringLiteral("镜像缺失");
-        statusColor = QStringLiteral("#C77B0A");
+        statusColor = ThemeManager::instance().color(ColorToken::Warning);
     } else {
         statusText = QStringLiteral("就绪");
-        statusColor = QStringLiteral("#138451");
+        statusColor = ThemeManager::instance().color(ColorToken::Success);
     }
     auto* status = new QTableWidgetItem(statusText);
-    if (!statusColor.isEmpty()) status->setForeground(QColor(statusColor));
+    if (statusColor.isValid()) status->setForeground(statusColor);
     m_table->setItem(index, kColStatus, status);
 
     // 来源列（只在多数据源时存在）
     if (m_table->columnCount() > kColSource) {
         auto* source = new QTableWidgetItem(row.sourceShort);
-        source->setForeground(QColor(QStringLiteral("#6B7684")));
+        source->setForeground(ThemeManager::instance().color(ColorToken::TextMuted));
         m_table->setItem(index, kColSource, source);
     }
 
@@ -1397,6 +1437,7 @@ void MtkFlashPage::pickImageFor(int tableRow)
 void MtkFlashPage::readDeviceGpt()
 {
     if (m_busy) return;
+    if (!ensureLicensed(QStringLiteral("mtk.read_gpt"))) return;
     if (!m_connected) {
         error(QStringLiteral("请先连接设备"));
         return;
@@ -1516,6 +1557,7 @@ void MtkFlashPage::applyGptData(quint32 lun, quint32 sectorSize, const QByteArra
 void MtkFlashPage::readAllLuns()
 {
     if (m_busy) return;
+    if (!ensureLicensed(QStringLiteral("mtk.read_all_luns"))) return;
     if (!m_connected || !m_daReady) {
         error(QStringLiteral("请先连接设备并引导 DA"));
         return;
@@ -1673,6 +1715,7 @@ QString MtkFlashPage::preloaderPath() const
 void MtkFlashPage::bootDaNow()
 {
     if (m_busy) return;
+    if (!ensureLicensed(QStringLiteral("mtk.boot_da"))) return;
     if (!m_connected) {
         error(QStringLiteral("请先连接设备（BROM 会话建立后才能引导 DA）"));
         return;
@@ -1918,9 +1961,15 @@ void MtkFlashPage::scanDevicesOnly()
     });
 }
 
+bool MtkFlashPage::ensureLicensed(const QString& action)
+{
+    return kc::MembershipService::ensureAllowed(QStringLiteral("MTK 刷写"), action);
+}
+
 void MtkFlashPage::connectDevice()
 {
     if (m_busy) return;
+    if (!ensureLicensed(QStringLiteral("mtk.connect"))) return;
     if (m_daPath.isEmpty()) {
         // 不阻塞连接，但要先把话说明白：没有 DA 就进不了高速通道。
         logWarning(QStringLiteral("尚未选择 DA 文件：可以先连上 BROM 再补选 DA，"
@@ -2079,6 +2128,7 @@ bool MtkFlashPage::confirmProtected(const QVector<int>& rows, const QString& ver
 
 void MtkFlashPage::downloadSelected()
 {
+    if (!ensureLicensed(QStringLiteral("mtk.download"))) return;
     if (!m_connected) {
         error(QStringLiteral("请先连接设备"));
         return;
@@ -2170,6 +2220,7 @@ void MtkFlashPage::downloadSelected()
 
 void MtkFlashPage::readbackSelected()
 {
+    if (!ensureLicensed(QStringLiteral("mtk.readback"))) return;
     if (!m_connected) {
         error(QStringLiteral("请先连接设备"));
         return;
@@ -2240,6 +2291,7 @@ void MtkFlashPage::readbackSelected()
 // 所以这里挡两道 —— ① 总量/清单确认（默认 No）；② 保护分区二次确认。
 void MtkFlashPage::eraseSelected()
 {
+    if (!ensureLicensed(QStringLiteral("mtk.erase"))) return;
     if (!m_connected) {
         error(QStringLiteral("请先连接设备"));
         return;
@@ -2522,6 +2574,7 @@ void MtkFlashPage::finishWriteVerify(bool ok, const QString& summary)
 void MtkFlashPage::rebootToSystem()
 {
     if (m_busy) return;
+    if (!ensureLicensed(QStringLiteral("mtk.reboot"))) return;
     if (!m_connected) {
         error(QStringLiteral("请先连接设备"));
         return;
@@ -2626,6 +2679,27 @@ void MtkFlashPage::applyFilter(const QString& text)
 // ─────────────────────────────────────────────────────────────────────────────
 //  状态 / 按钮
 // ─────────────────────────────────────────────────────────────────────────────
+void MtkFlashPage::contributeHeaderActions(QHBoxLayout* actions)
+{
+    if (!actions) return;
+    // 主操作「写入」提到页面头右侧（2026-11 第二轮版式）。外壳切页会
+    // deleteLater 旧按钮 → 每次新建；新按钮重新挂进 m_busyButtons（旧的已
+    // 置空并顺手清掉），然后用 updateActionButtons() 按当前连接/勾选态收口。
+    auto* btn = new QPushButton(QStringLiteral("写入"), this);
+    m_downloadButton = QPointer<QPushButton>(btn);
+    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
+    btn->setToolTip(QStringLiteral("把勾选分区对应的镜像经 DA 的 WRITE_DATA 写入（全速）"));
+    btn->setProperty("edlRole", QStringLiteral("write"));
+    m_busyButtons.append(btn);
+    // ⚠️ 历史问题（2026-11 排查发现）：这三个动作按钮在 HEAD 里就没有连过线，
+    //    downloadSelected() 全仓只有定义、没有调用点 —— 「写入」点了没反应。
+    //    迁到页头时按本页注释的既定意图把线接上（downloadSelected 内部自带
+    //    ensureLicensed / 忙碌闸门 / 空表检查，直接连是安全的）。
+    connect(btn, &QPushButton::clicked, this, &MtkFlashPage::downloadSelected);
+    actions->addWidget(btn);
+    updateActionButtons();
+}
+
 void MtkFlashPage::setBusy(bool busy)
 {
     m_busy = busy;
@@ -2657,7 +2731,7 @@ void MtkFlashPage::updateActionButtons()
     m_selectAllButton->setEnabled(!m_busy && hasRows);
     m_selectNoneButton->setEnabled(!m_busy && hasRows);
     m_readbackButton->setEnabled(canOperate && checked);
-    m_downloadButton->setEnabled(canOperate && checked);
+    if (m_downloadButton) m_downloadButton->setEnabled(canOperate && checked);
     m_eraseButton->setEnabled(canOperate && checked);
     m_rebootButton->setEnabled(!m_busy && m_connected);
     m_stopButton->setEnabled(m_busy);

@@ -6,7 +6,7 @@ export const metadata = {
   description: "使用 KunClient 刷机工具的风险提示、合法使用范围、可能触犯的法律责任与刑事风险说明。",
 };
 
-const UPDATED = "2026-10-21";
+const UPDATED = "2026-11-12";
 
 export default function DisclaimerPage() {
   return (
@@ -21,7 +21,8 @@ export default function DisclaimerPage() {
       <p>
         KunClient 是一款面向高通（Qualcomm）与联发科（MediaTek）芯片设备的技术工具，
         仅供<strong>学习交流与个人设备维护</strong>使用。
-        本工具<strong>全部功能免费</strong>，不含会员等级、卡密或任何付费项目。
+        本工具采用<strong>订阅制</strong>：订阅（月度 / 年度）后即可在订阅期限内使用全部功能，
+        不设会员等级、卡密或一次性买断；未订阅账号无法使用全部功能。
         本工具不提供任何形式的兼容性保证，也不承诺任何特定设备、机型或固件版本一定可以刷写成功。
       </p>
 

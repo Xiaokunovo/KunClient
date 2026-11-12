@@ -20,6 +20,7 @@
 #include "ui/pages/BasePage.h"
 
 #include <QAtomicInt>
+#include <QPointer>
 #include <QVector>
 
 class QLabel;
@@ -39,6 +40,10 @@ class PayloadPage : public BasePage {
 
 public:
     explicit PayloadPage(QWidget* parent = nullptr);
+
+    /// 第二轮版式（2026-11）：主操作「提取选中」提到页面头右侧。
+    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 自动置空。
+    void contributeHeaderActions(QHBoxLayout* actions) override;
 
 private:
     /// 表格一行（与 C# PayloadPartitionInfo 对应）。
@@ -79,7 +84,9 @@ private:
     ToolProgressBar* m_progress = nullptr;
     QLabel* m_progressLabel = nullptr;
     QPushButton* m_parseButton = nullptr;
-    QPushButton* m_extractSelectedButton = nullptr;
+    /// 提取选中（页头主操作）。QPointer：外壳切页回收按钮后自动置空，
+    /// 重建见 contributeHeaderActions()。
+    QPointer<QPushButton> m_extractSelectedButton;
     QPushButton* m_extractAllButton = nullptr;
     QPushButton* m_selectAllButton = nullptr;
     QPushButton* m_deselectAllButton = nullptr;

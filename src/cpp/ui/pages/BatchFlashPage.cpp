@@ -1,6 +1,10 @@
 #include "ui/pages/BatchFlashPage.h"
 
+#include "kc/auth/MembershipService.h"
 #include "ui/widgets/LogView.h"
+#include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/TableEmptyHint.h"
+#include "ui/widgets/UiKit.h"
 
 #include <QComboBox>
 #include <QFileDialog>
@@ -30,44 +34,75 @@ BatchFlashPage::BatchFlashPage(QWidget* parent) : BasePage(parent)
 {
     setTitle(QStringLiteral("批量刷机"));
 
+    // 2026-11 产品风重排：
+    //   旧版是「一段说明长文 → 当前设备行 → 队列表格 → 汇总行 → 日志卡」的裸行
+    //   平铺，说明文字占了第一屏最上方；汇总只是一句灰字，整批刷机时最该被
+    //   扫到的「成功 / 失败 / 跳过」反而不显眼。现在：
+    //   · 当前设备收进一张卡；说明降为卡片副标题，不再单独占一行；
+    //   · 队列是主内容卡，汇总改成 4 个 StatTile 读数砖；
+    //   · 执行日志粘底，队列空时给 EmptyState 式引导（TableEmptyHint 文案）。
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(14, 12, 14, 12);
-    root->setSpacing(10);
+    root->setContentsMargins(16, 12, 16, 10);
+    root->setSpacing(16);
 
-    // ── 顶部说明 ──────────────────────────────────────────────────────────
-    auto* hint = new QLabel(this);
-    hint->setObjectName(QStringLiteral("settingsHint"));
-    hint->setWordWrap(true);
-    hint->setText(QStringLiteral(
-        "把要刷的设备排进队列，程序会逐个提示你换设备。"
-        "本项目的刷机链路是单设备架构，所以这里是「排队 + 逐个提示」而不是同时刷多台 —— "
-        "它的价值是不会漏、不用记。"));
-    root->addWidget(hint);
+    m_notify = new NotificationBar(this);
+    m_notify->hide();
+    registerNotifyBar(m_notify);
+    root->addWidget(m_notify);
 
-    // ── 当前设备 + 操作行 ─────────────────────────────────────────────────
-    auto* opRow = new QHBoxLayout;
-    opRow->setSpacing(8);
+    // ── 卡 1：当前设备 + 入队动作 ───────────────────────────────────────
+    auto* deviceCard = new Card(QStringLiteral("当前设备"), this);
+    deviceCard->setSubtitle(QStringLiteral("把要刷的设备排进队列，程序逐个提示你换设备"));
+    auto* deviceBody = deviceCard->bodyLayout();
+    auto* deviceRow = new QHBoxLayout;
+    deviceRow->setSpacing(8);
+    m_deviceLabel = new QLabel(QStringLiteral("当前设备：未连接"), deviceCard);
+    m_deviceLabel->setObjectName(QStringLiteral("fieldValue"));
+    deviceRow->addWidget(m_deviceLabel, 1);
 
-    m_deviceLabel = new QLabel(this);
-    m_deviceLabel->setObjectName(QStringLiteral("statusValue"));
-    m_deviceLabel->setText(QStringLiteral("当前设备：未连接"));
-    opRow->addWidget(m_deviceLabel);
-    opRow->addStretch();
-
-    m_addButton = new QPushButton(QStringLiteral("加入当前设备"), this);
-    m_addButton->setCursor(Qt::PointingHandCursor);
+    m_addButton = new QPushButton(QStringLiteral("加入当前设备"), deviceCard);
+    setButtonRole(m_addButton, ButtonRole::Secondary);
     m_addButton->setToolTip(QStringLiteral("把当前连着的设备加进队列"));
-    opRow->addWidget(m_addButton);
-
-    m_packageButton = new QPushButton(QStringLiteral("设置固件包…"), this);
-    m_packageButton->setCursor(Qt::PointingHandCursor);
+    m_packageButton = new QPushButton(QStringLiteral("设置固件包…"), deviceCard);
+    setButtonRole(m_packageButton, ButtonRole::Secondary);
     m_packageButton->setToolTip(QStringLiteral("给所有待处理的项设同一个包"));
-    opRow->addWidget(m_packageButton);
+    deviceRow->addWidget(m_addButton);
+    deviceRow->addWidget(m_packageButton);
+    deviceBody->addLayout(deviceRow);
+    root->addWidget(deviceCard);
 
-    root->addLayout(opRow);
+    // ── 卡 2：队列（主内容）────────────────────────────────────────────
+    auto* queueCard = new Card(QStringLiteral("队列"), this);
+    queueCard->setSubtitle(QStringLiteral("串行执行：换成下一台设备后点「开始 / 继续」"));
+    auto* queueActions = queueCard->actionLayout();
+    m_resetButton = new QPushButton(QStringLiteral("重置全部"), queueCard);
+    setButtonRole(m_resetButton, ButtonRole::Ghost, true);
+    m_resetButton->setToolTip(QStringLiteral("把所有项拉回待处理（整批重刷）"));
+    m_clearButton = new QPushButton(QStringLiteral("清空队列"), queueCard);
+    // 清空是不可撤销的 → 红描边危险动作。
+    setButtonRole(m_clearButton, ButtonRole::Danger, true);
+    queueActions->addWidget(m_resetButton);
+    queueActions->addWidget(m_clearButton);
+    // 主操作「开始 / 继续」不在这里 —— 第二轮版式把它提到页面头右侧，
+    // 见 contributeHeaderActions()。
 
-    // ── 队列表格 ──────────────────────────────────────────────────────────
-    m_table = new QTableWidget(this);
+    auto* queueBody = queueCard->bodyLayout();
+
+    // 汇总读数砖：整批刷机时用户盯的就是这四个数。
+    auto* statsRow = new QHBoxLayout;
+    statsRow->setSpacing(28);
+    m_statTotal = new StatTile(QStringLiteral("合计"), queueCard);
+    m_statDone = new StatTile(QStringLiteral("成功"), queueCard);
+    m_statDone->setTone(Tone::Ok);
+    m_statFailed = new StatTile(QStringLiteral("失败"), queueCard);
+    m_statFailed->setTone(Tone::Danger);
+    m_statSkipped = new StatTile(QStringLiteral("跳过"), queueCard);
+    for (StatTile* tile : { m_statTotal, m_statDone, m_statFailed, m_statSkipped })
+        statsRow->addWidget(tile);
+    statsRow->addStretch(1);
+    queueBody->addLayout(statsRow);
+
+    m_table = new QTableWidget(queueCard);
     m_table->setObjectName(QStringLiteral("batchFlashTable"));
     m_table->setColumnCount(5);
     QStringList headers;
@@ -76,57 +111,38 @@ BatchFlashPage::BatchFlashPage(QWidget* parent) : BasePage(parent)
     m_table->verticalHeader()->setVisible(false);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_table->horizontalHeader()->setStretchLastSection(true);
-    m_table->setColumnWidth(0, 150);
-    m_table->setColumnWidth(1, 160);
-    m_table->setColumnWidth(2, 240);
-    m_table->setColumnWidth(3, 90);
-    root->addWidget(m_table, 1);
+    // 列宽自适应：固件包 / 说明两列吃余量，其余按内容宽度 —— 1152 下不出横向条
+    // （旧版固定 150/160/240 + stretchLastSection，说明列在窄窗口里被压成一条缝）。
+    m_table->horizontalHeader()->setStretchLastSection(false);
+    m_table->horizontalHeader()->setMinimumSectionSize(60);
+    m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
+    m_table->setColumnWidth(0, 140);
+    m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Interactive);
+    m_table->setColumnWidth(1, 110);
+    m_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    m_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Interactive);
+    m_table->setColumnWidth(3, 76);
+    m_table->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
+    m_table->setMinimumHeight(160);
+    queueBody->addWidget(m_table, 1);
+    // 空队列不留白：给「下一步怎么做」。
+    TableEmptyHint::attach(m_table,
+        QStringLiteral("队列还是空的 · 连上设备后点「加入当前设备」"));
+    root->addWidget(queueCard, 1);
 
-    // ── 底部：汇总 + 按钮 ─────────────────────────────────────────────────
-    auto* bottomRow = new QHBoxLayout;
-    bottomRow->setSpacing(8);
-
-    m_summary = new QLabel(this);
-    m_summary->setObjectName(QStringLiteral("statusLabel"));
-    bottomRow->addWidget(m_summary);
-    bottomRow->addStretch();
-
-    m_resetButton = new QPushButton(QStringLiteral("重置全部"), this);
-    m_resetButton->setCursor(Qt::PointingHandCursor);
-    m_resetButton->setToolTip(QStringLiteral("把所有项拉回待处理（整批重刷）"));
-    bottomRow->addWidget(m_resetButton);
-
-    m_clearButton = new QPushButton(QStringLiteral("清空队列"), this);
-    m_clearButton->setCursor(Qt::PointingHandCursor);
-    bottomRow->addWidget(m_clearButton);
-
-    m_startButton = new QPushButton(QStringLiteral("开始 / 继续"), this);
-    m_startButton->setObjectName(QStringLiteral("primaryButton"));
-    m_startButton->setCursor(Qt::PointingHandCursor);
-    bottomRow->addWidget(m_startButton);
-
-    root->addLayout(bottomRow);
-
-    // ── 日志 ──────────────────────────────────────────────────────────────
-    auto* logCard = new QFrame(this);
-    logCard->setObjectName(QStringLiteral("card"));
-    auto* logLayout = new QVBoxLayout(logCard);
-    logLayout->setContentsMargins(12, 10, 12, 10);
-    logLayout->setSpacing(6);
-    auto* logTitle = new QLabel(QStringLiteral("执行日志"), logCard);
-    logTitle->setObjectName(QStringLiteral("groupHeader"));
-    logLayout->addWidget(logTitle);
+    // ── 卡 3：执行日志（粘底）──────────────────────────────────────────
+    auto* logCard = new Card(QStringLiteral("执行日志"), this);
     m_log = new LogView(logCard);
-    m_log->setMinimumHeight(120);
-    logLayout->addWidget(m_log, 1);
+    m_log->setMinimumHeight(96);
+    logCard->bodyLayout()->addWidget(m_log, 1);
     registerLogView(m_log);
-    root->addWidget(logCard, 1);
+    // 第二轮版式：长队列刷机时日志可收起，只留标题行（进度与队列在上面）。
+    logCard->setCollapsible();
+    root->addWidget(logCard);
 
     // ── 接线 ──────────────────────────────────────────────────────────────
     connect(m_addButton, &QPushButton::clicked, this, &BatchFlashPage::addCurrentDevice);
     connect(m_packageButton, &QPushButton::clicked, this, &BatchFlashPage::setPackageForPending);
-    connect(m_startButton, &QPushButton::clicked, this, &BatchFlashPage::startOrContinue);
 
     connect(m_clearButton, &QPushButton::clicked, this, [this] {
         m_queue.clear();
@@ -156,6 +172,20 @@ void BatchFlashPage::setCurrentDevice(const QString& summary)
                                : QStringLiteral("当前设备：%1").arg(summary));
 }
 
+void BatchFlashPage::contributeHeaderActions(QHBoxLayout* actions)
+{
+    if (!actions) return;
+    // 主操作提到页面头右侧（2026-11 第二轮版式）。外壳切页会 deleteLater
+    // 旧按钮 → 每次新建；enabled 当场按队列状态恢复（与 refreshSummary 同口径）。
+    auto* btn = new QPushButton(QStringLiteral("开始 / 继续"), this);
+    m_startButton = QPointer<QPushButton>(btn);
+    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
+    btn->setToolTip(QStringLiteral("取下一个待处理项开刷（同一包多台机器排队刷）"));
+    btn->setEnabled(m_queue.hasPending());
+    connect(btn, &QPushButton::clicked, this, &BatchFlashPage::startOrContinue);
+    actions->addWidget(btn);
+}
+
 void BatchFlashPage::rebuildTable()
 {
     const auto& items = m_queue.items();
@@ -173,10 +203,13 @@ void BatchFlashPage::rebuildTable()
 void BatchFlashPage::refreshSummary()
 {
     const kc::tools::QueueSummary s = m_queue.summary();
-    m_summary->setText(QStringLiteral("共 %1 项 · 成功 %2 · 失败 %3 · 跳过 %4")
-                           .arg(s.total).arg(s.done).arg(s.failed).arg(s.skipped));
+    // 读数砖各自更新：只有非零的失败数染红（0 个失败不用红着吓人）。
+    if (m_statTotal) m_statTotal->setValue(QString::number(s.total));
+    if (m_statDone) m_statDone->setValue(QString::number(s.done));
+    if (m_statFailed) m_statFailed->setValue(QString::number(s.failed));
+    if (m_statSkipped) m_statSkipped->setValue(QString::number(s.skipped));
     // 「开始」按钮只在还有待处理项时可用 —— 否则点了什么都不会发生，像坏了。
-    m_startButton->setEnabled(m_queue.hasPending());
+    if (m_startButton) m_startButton->setEnabled(m_queue.hasPending());
 }
 
 void BatchFlashPage::addCurrentDevice()
@@ -236,6 +269,7 @@ void BatchFlashPage::setPackageForPending()
 
 void BatchFlashPage::startOrContinue()
 {
+    if (!kc::MembershipService::ensureAllowed(QStringLiteral("批量刷机"), QStringLiteral("batch.flash"))) return;
     kc::tools::QueueItem next;
     if (!m_queue.next(&next)) {
         notify(QStringLiteral("没有待处理的项了。"), /*level=*/1);

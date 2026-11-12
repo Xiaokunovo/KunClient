@@ -8,12 +8,14 @@
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
 #include "ui/widgets/ToolProgressBar.h"
+#include "ui/widgets/UiKit.h"
 
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -25,6 +27,7 @@
 #include <QTableWidget>
 #include <QThreadPool>
 #include <QTimer>
+#include <QScrollArea>
 #include <QVBoxLayout>
 
 #include <cstring>
@@ -69,83 +72,89 @@ PayloadPage::PayloadPage(QWidget* parent)
 
 void PayloadPage::buildUi()
 {
+    // 2026-11 产品风重排：
+    //   旧版是「固件卡 + 分区操作卡塞进滚动区 → 裸表格 → 裸日志」的三段，
+    //   卡片是手写 QFrame（14/16px 内边距混用），表格与日志没有容器、
+    //   空表时是一大块白。现在：
+    //   · 固件配置收进一张 Card（配两行 FieldRow）；
+    //   · 分区表是主内容 Card，勾选 / 提取动作放表头右侧；
+    //   · 进度与日志合并成粘底卡 —— 提取时进度和日志本来就要一起看。
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(10);
+    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
     layout->addWidget(m_notify);
 
-    // 2026-10-13：裸行平铺 → 按功能收进卡片（对齐 FastbootFlashPage 的 addCard 套路）。
-    auto addCard = [&](const QString& title) -> QVBoxLayout* {
-        auto* card = new QFrame(this);
-        card->setObjectName(QStringLiteral("card"));
-        card->setFrameShape(QFrame::StyledPanel);
-        auto* cardLayout = new QVBoxLayout(card);
-        cardLayout->setContentsMargins(14, 12, 14, 12);
-        cardLayout->setSpacing(8);
-
-        auto* header = new QLabel(title, card);
-        header->setObjectName(QStringLiteral("groupHeader"));
-        cardLayout->addWidget(header);
-
-        auto* body = new QVBoxLayout;
-        body->setSpacing(8);
-        cardLayout->addLayout(body);
-        layout->addWidget(card);
-        return body;
-    };
-
     // ── 卡 1：固件 ──────────────────────────────────────────────────────
-    QVBoxLayout* fileCard = addCard(QStringLiteral("固件"));
-    auto* fileRow = new QHBoxLayout;
-    fileRow->setSpacing(8);
+    auto* fileCard = new Card(QStringLiteral("固件"), this);
+    fileCard->setSubtitle(QStringLiteral("payload.bin 解析与分区提取"));
+    auto* fileBody = fileCard->bodyLayout();
 
-    m_payloadEdit = new QLineEdit(this);
+    m_payloadEdit = new QLineEdit(fileCard);
     m_payloadEdit->setPlaceholderText(QStringLiteral("payload.bin 路径"));
-    m_browseButton = new QPushButton(QStringLiteral("浏览…"), this);
-    m_browseButton->setCursor(Qt::PointingHandCursor);
+    auto* payloadHost = new QWidget(fileCard);
+    auto* payloadRow = new QHBoxLayout(payloadHost);
+    payloadRow->setContentsMargins(0, 0, 0, 0);
+    payloadRow->setSpacing(8);
+    payloadRow->addWidget(m_payloadEdit, 1);
+    m_browseButton = new QPushButton(QStringLiteral("浏览…"), payloadHost);
+    setButtonRole(m_browseButton, ButtonRole::Secondary);
+    payloadRow->addWidget(m_browseButton);
+    fileBody->addWidget(new FieldRow(QStringLiteral("固件文件"), payloadHost, fileCard));
     connect(m_browseButton, &QPushButton::clicked, this, [this] { browsePayload(); });
 
-    m_saveDirEdit = new QLineEdit(this);
+    m_saveDirEdit = new QLineEdit(fileCard);
     m_saveDirEdit->setPlaceholderText(QStringLiteral("提取目录（留空则提取时选择）"));
-    m_pickDirButton = new QPushButton(QStringLiteral("目录…"), this);
-    m_pickDirButton->setCursor(Qt::PointingHandCursor);
+    auto* saveHost = new QWidget(fileCard);
+    auto* saveRow = new QHBoxLayout(saveHost);
+    saveRow->setContentsMargins(0, 0, 0, 0);
+    saveRow->setSpacing(8);
+    saveRow->addWidget(m_saveDirEdit, 1);
+    m_pickDirButton = new QPushButton(QStringLiteral("目录…"), saveHost);
+    setButtonRole(m_pickDirButton, ButtonRole::Secondary);
+    saveRow->addWidget(m_pickDirButton);
+    fileBody->addWidget(new FieldRow(QStringLiteral("提取目录"), saveHost, fileCard));
     connect(m_pickDirButton, &QPushButton::clicked, this, [this] { pickSaveDir(); });
 
-    m_parseButton = new QPushButton(QStringLiteral("解析固件"), this);
-    m_parseButton->setObjectName(QStringLiteral("primaryButton"));
-    m_parseButton->setCursor(Qt::PointingHandCursor);
+    // 解析是「提取」的前置动作：放卡片标题右侧当次级按钮，主操作留给提取选中。
+    m_parseButton = new QPushButton(QStringLiteral("解析固件"), fileCard);
+    setButtonRole(m_parseButton, ButtonRole::Secondary);
+    fileCard->actionLayout()->addWidget(m_parseButton);
     connect(m_parseButton, &QPushButton::clicked, this, [this] { parsePayload(); });
 
-    fileRow->addWidget(m_payloadEdit, 3);
-    fileRow->addWidget(m_browseButton);
-    fileRow->addWidget(m_saveDirEdit, 2);
-    fileRow->addWidget(m_pickDirButton);
-    fileRow->addWidget(m_parseButton);
-    fileCard->addLayout(fileRow);
+    m_infoLabel = new QLabel(fileCard);
+    m_infoLabel->setObjectName(QStringLiteral("cardHint"));
+    m_infoLabel->setWordWrap(true);
+    fileBody->addWidget(m_infoLabel);
 
-    m_infoLabel = new QLabel(this);
-    m_infoLabel->setObjectName(QStringLiteral("statusValue"));
-    fileCard->addWidget(m_infoLabel);
+    auto* configScroll = new QScrollArea(this);
+    configScroll->setObjectName(QStringLiteral("payloadConfigScroll"));
+    configScroll->setWidgetResizable(true);
+    configScroll->setFrameShape(QFrame::NoFrame);
+    configScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    configScroll->setWidget(fileCard);
+    configScroll->setMaximumHeight(210);
+    layout->addWidget(configScroll);
 
-    // ── 卡 2：分区操作（工具行 + 进度）──────────────────────────────────
-    QVBoxLayout* toolCard = addCard(QStringLiteral("分区操作"));
-    auto* toolRow = new QHBoxLayout;
-    toolRow->setSpacing(8);
-
-    m_selectAllButton = new QPushButton(QStringLiteral("全选"), this);
-    m_deselectAllButton = new QPushButton(QStringLiteral("取消全选"), this);
-    m_extractSelectedButton = new QPushButton(QStringLiteral("提取选中"), this);
-    m_extractSelectedButton->setObjectName(QStringLiteral("primaryButton"));
-    m_extractAllButton = new QPushButton(QStringLiteral("提取全部"), this);
-    for (QPushButton* b : { m_selectAllButton, m_deselectAllButton,
-                            m_extractSelectedButton, m_extractAllButton }) {
-        b->setCursor(Qt::PointingHandCursor);
-        toolRow->addWidget(b);
-    }
+    // ── 卡 2：分区表（主内容）──────────────────────────────────────────
+    auto* tableCard = new Card(QStringLiteral("分区表"), this);
+    tableCard->setSubtitle(QStringLiteral("勾选分区后提取；全选 / 取消全选在标题右侧"));
+    auto* tableActions = tableCard->actionLayout();
+    m_selectAllButton = new QPushButton(QStringLiteral("全选"), tableCard);
+    m_deselectAllButton = new QPushButton(QStringLiteral("取消全选"), tableCard);
+    m_extractAllButton = new QPushButton(QStringLiteral("提取全部"), tableCard);
+    setButtonRole(m_selectAllButton, ButtonRole::Ghost, true);
+    setButtonRole(m_deselectAllButton, ButtonRole::Ghost, true);
+    // 全页唯一强调色主操作：把勾选的分区提取出来。
+    // 主操作「提取选中」不在这里 —— 第二轮版式把它提到页面头右侧
+    //（contributeHeaderActions）；「提取全部」仍留在卡片动作区（次操作）。
+    setButtonRole(m_extractAllButton, ButtonRole::Secondary);
+    tableActions->addWidget(m_selectAllButton);
+    tableActions->addWidget(m_deselectAllButton);
+    tableActions->addWidget(m_extractAllButton);
     connect(m_selectAllButton, &QPushButton::clicked, this, [this] {
         m_updatingTable = true;
         for (auto& p : m_partitions) p.selected = true;
@@ -160,15 +169,16 @@ void PayloadPage::buildUi()
             m_table->item(r, kColCheck)->setCheckState(Qt::Unchecked);
         m_updatingTable = false;
     });
-    connect(m_extractSelectedButton, &QPushButton::clicked, this, [this] { extractSelected(); });
     connect(m_extractAllButton, &QPushButton::clicked, this, [this] { extractAll(); });
 
-    toolRow->addStretch();
-
-    m_searchEdit = new QLineEdit(this);
+    auto* tableBody = tableCard->bodyLayout();
+    auto* searchRow = new QHBoxLayout;
+    searchRow->setSpacing(8);
+    m_searchEdit = new QLineEdit(tableCard);
     m_searchEdit->setPlaceholderText(QStringLiteral("搜索分区"));
     m_searchEdit->setClearButtonEnabled(true);
-    m_searchEdit->setFixedWidth(180);
+    m_searchEdit->setMinimumWidth(160);
+    m_searchEdit->setMaximumWidth(260);
 
     // 搜索过滤防抖：手停 220ms 才真正过滤（与 C# 同款）。
     m_filterDebounce = new QTimer(this);
@@ -178,11 +188,11 @@ void PayloadPage::buildUi()
             [this] { applyFilter(m_searchEdit->text().trimmed()); });
     connect(m_searchEdit, &QLineEdit::textChanged, this,
             [this] { m_filterDebounce->start(); });
-    toolRow->addWidget(m_searchEdit);
-    toolCard->addLayout(toolRow);
+    searchRow->addStretch(1);
+    searchRow->addWidget(m_searchEdit);
+    tableBody->addLayout(searchRow);
 
-    // ── 分区表 ──────────────────────────────────────────────────────────
-    m_table = new QTableWidget(this);
+    m_table = new QTableWidget(tableCard);
     m_table->setColumnCount(5);
     m_table->setHorizontalHeaderLabels({ QStringLiteral("选"),
                                          QStringLiteral("#"),
@@ -190,34 +200,49 @@ void PayloadPage::buildUi()
                                          QStringLiteral("大小"),
                                          QStringLiteral("偏移地址") });
     m_table->verticalHeader()->setVisible(false);
+    m_table->horizontalHeader()->setStretchLastSection(false);
+    m_table->horizontalHeader()->setMinimumSectionSize(40);
     m_table->horizontalHeader()->setSectionResizeMode(kColCheck, QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSectionResizeMode(kColIndex, QHeaderView::ResizeToContents);
     m_table->horizontalHeader()->setSectionResizeMode(kColName, QHeaderView::Stretch);
-    m_table->horizontalHeader()->setSectionResizeMode(kColSize, QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setSectionResizeMode(kColOffset, QHeaderView::ResizeToContents);
+    m_table->horizontalHeader()->setSectionResizeMode(kColSize, QHeaderView::Interactive);
+    m_table->setColumnWidth(kColSize, 88);
+    m_table->horizontalHeader()->setSectionResizeMode(kColOffset, QHeaderView::Interactive);
+    m_table->setColumnWidth(kColOffset, 104);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setWordWrap(false);
     m_table->verticalHeader()->setDefaultSectionSize(26);
+    m_table->setMinimumHeight(160);
     connect(m_table, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
         if (m_updatingTable || !item || item->column() != kColCheck) return;
         if (item->row() < m_partitions.size())
             m_partitions[item->row()].selected = item->checkState() == Qt::Checked;
     });
-    layout->addWidget(m_table, 3);
+    tableBody->addWidget(m_table, 1);
+    layout->addWidget(tableCard, 1);
 
-    // ── 进度 ────────────────────────────────────────────────────────────
-    m_progress = new ToolProgressBar(this);
-    m_progressLabel = new QLabel(this);
-    m_progressLabel->setObjectName(QStringLiteral("deviceHintLabel"));
-    toolCard->addWidget(m_progress);
-    toolCard->addWidget(m_progressLabel);
-
-    // ── 日志 ────────────────────────────────────────────────────────────
-    auto* log = new LogView(this);
+    // ── 卡 3：进度与日志（粘底）────────────────────────────────────────
+    auto* logCard = new Card(QStringLiteral("进度与日志"), this);
+    auto* logBody = logCard->bodyLayout();
+    m_progress = new ToolProgressBar(logCard);
+    logBody->addWidget(m_progress);
+    m_progressLabel = new QLabel(QStringLiteral("就绪"), logCard);
+    m_progressLabel->setObjectName(QStringLiteral("statusValue"));
+    {
+        QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        mono.setPointSizeF(m_progressLabel->font().pointSizeF());
+        m_progressLabel->setFont(mono);
+    }
+    logBody->addWidget(m_progressLabel);
+    auto* log = new LogView(logCard);
+    log->setMinimumHeight(96);
+    logBody->addWidget(log, 1);
     registerLogView(log);
-    layout->addWidget(log, 2);
+    // 第二轮版式：折的是日志那块 —— 进度条必须一直露着，它是刷机时的心跳。
+    logCard->setCollapsible(log);
+    layout->addWidget(logCard);
 }
 
 void PayloadPage::browsePayload()
@@ -515,13 +540,27 @@ void PayloadPage::applyFilter(const QString& text)
 //  提取
 // ─────────────────────────────────────────────────────────────────────────────
 
+void PayloadPage::contributeHeaderActions(QHBoxLayout* actions)
+{
+    if (!actions) return;
+    // 主操作「提取选中」提到页面头右侧（2026-11 第二轮版式）。外壳切页会
+    // deleteLater 旧按钮 → 每次新建；状态当场恢复忙碌态（QPointer 自动置空）。
+    auto* btn = new QPushButton(QStringLiteral("提取选中"), this);
+    m_extractSelectedButton = QPointer<QPushButton>(btn);
+    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
+    btn->setToolTip(QStringLiteral("把勾选的分区按 payload 布局提取出来"));
+    btn->setEnabled(m_busy.loadAcquire() == 0);
+    connect(btn, &QPushButton::clicked, this, [this] { extractSelected(); });
+    actions->addWidget(btn);
+}
+
 void PayloadPage::setBusy(bool busy)
 {
     m_busy.storeRelease(busy ? 1 : 0);
     m_parseButton->setEnabled(!busy);
     m_browseButton->setEnabled(!busy);
     m_pickDirButton->setEnabled(!busy);
-    m_extractSelectedButton->setEnabled(!busy);
+    if (m_extractSelectedButton) m_extractSelectedButton->setEnabled(!busy);
     m_extractAllButton->setEnabled(!busy);
     m_selectAllButton->setEnabled(!busy);
     m_deselectAllButton->setEnabled(!busy);

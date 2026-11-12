@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 #  工具链：MSYS2 MinGW64 GCC 16.x + Qt6 (系统级安装于 mingw64/)
 # ─────────────────────────────────────────────────────────────────────────────
 
-project(KunClient VERSION 2.3.1 LANGUAGES CXX)
+project(KunClient VERSION 2.3.6 LANGUAGES CXX)
 
 # ── KC_FORCE_STATIC_DEPS：单文件构建开关 ─────────────────────────────────────
 #  让 find_library 优先选静态 .a（否则 MinGW 默认先命中 .dll.a 导入库，
@@ -42,6 +42,11 @@ set(KC_COMPRESSION_LIBS bz2 lzma zstd)
 #  Core/Widgets/SerialPort/Xml — SWT-EDL 原有
 #  Network                     — KunClient HTTP 通信（登录/下载/更新/环境上报）
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Widgets SerialPort Xml Network)
+# Test 组件**只在跑单测时需要**，而且不能放进上面那行 REQUIRED：
+# 发布用的精简 Qt（E:/qt6-min/6.12.0）里根本没有 Qt6Test，一旦 REQUIRED，
+# 单文件发布构建的 configure 阶段就直接失败（实测：Could NOT find Qt6Test）。
+# 这里单独按「可选」找，用到的地方再用 TARGET Qt6::Test 守卫。
+find_package(Qt6 6.5 QUIET COMPONENTS Test)
 
 qt_standard_project_setup()
 
@@ -217,6 +222,8 @@ set(KC_CORE_SOURCES
     kc/security/StrObf.h
     # SHA-256/HMAC：走 Windows CNG，避免 QCryptographicHash 把整个 OpenSSL（4.4MB）拉进来
     kc/security/Sha256.h            kc/security/Sha256.cpp
+    # AES-256-GCM + HKDF-SHA256：v2 API 报文体加密（同样走 CNG，不引入 OpenSSL）
+    kc/security/AesGcm.h            kc/security/AesGcm.cpp
     # 流式摘要（MD5 / SHA-256）：固件校验用，同样走 CNG
     kc/security/Digest.h            kc/security/Digest.cpp
     # 校验文件（.md5 / .sha256）的格式读写口径
@@ -244,6 +251,11 @@ set(KC_CORE_SOURCES
     kc/update/UpdateService.h       kc/update/UpdateService.cpp
     # 登录态（2026-11-02 恢复云端功能）：token 持久化 / 恢复 / 清除
     kc/auth/AuthSession.h           kc/auth/AuthSession.cpp
+    # 全功能订阅（2026-11）：权益值类型 / 线程安全闸门 / 订阅服务 / 旧调用点转发
+    kc/billing/Entitlement.h        kc/billing/Entitlement.cpp
+    kc/billing/SubscriptionGate.h   kc/billing/SubscriptionGate.cpp
+    kc/billing/SubscriptionService.h kc/billing/SubscriptionService.cpp
+    kc/auth/MembershipService.h     kc/auth/MembershipService.cpp
     # FDL 签名数据的解析口径（十六进制 / Base64）：纯本地，FdlAuthDialog 与
     # XiaomiEdlPage 共用。服务器关停不影响它 —— 签名是用户手工粘贴的。
     kc/auth/SignCodec.h             kc/auth/SignCodec.cpp
@@ -286,55 +298,33 @@ set(KC_CORE_SOURCES
 )
 
 # ── UI 源文件 ─────────────────────────────────────────────────────────────────
+#  2026-11 批次 1：移除 iOS 液态玻璃/灵动岛/控制台壳组件，改为简洁现代浅色风。
 set(UI_SOURCES
-    ui/MainWindow.h               ui/MainWindow.cpp
     ui/MainShell.h                ui/MainShell.cpp
     ui/ShellStatus.h              ui/ShellStatus.cpp
     ui/theme/ThemeManager.h       ui/theme/ThemeManager.cpp
     ui/theme/Motion.h             ui/theme/Motion.cpp
-    ui/theme/PageTransition.h     ui/theme/PageTransition.cpp
-    ui/theme/GlassSettings.h      ui/theme/GlassSettings.cpp
+    # EDL 内嵌旧窗（用户要求把 EDL 改回 git HEAD 的原始老版本）
+    ui/MainWindow.h                ui/MainWindow.cpp
+    ui/widgets/GlassMenu.h         ui/widgets/GlassMenu.cpp
+    ui/widgets/GlassPanel.h        ui/widgets/GlassPanel.cpp
+    ui/widgets/LiquidGlass.h       ui/widgets/LiquidGlass.cpp
     ui/widgets/NotificationBar.h  ui/widgets/NotificationBar.cpp
-    ui/widgets/PageHeaderBar.h    ui/widgets/PageHeaderBar.cpp
     ui/widgets/ToolProgressBar.h  ui/widgets/ToolProgressBar.cpp
     ui/widgets/LogView.h          ui/widgets/LogView.cpp
-    ui/widgets/MarqueeLabel.h     ui/widgets/MarqueeLabel.cpp
+    ui/widgets/UiKit.h            ui/widgets/UiKit.cpp
     ui/widgets/AppIcons.h         ui/widgets/AppIcons.cpp
     ui/widgets/SvgPath.h          ui/widgets/SvgPath.cpp
-    ui/widgets/DynamicIsland.h    ui/widgets/DynamicIsland.cpp
-    ui/widgets/LiquidGlass.h      ui/widgets/LiquidGlass.cpp
-    ui/widgets/GlassSurface.h     ui/widgets/GlassSurface.cpp
-    # 主屏小组件条（设备 / 最近刷机 / 时钟三块玻璃卡，2026-10-29）
-    ui/widgets/ConsoleWidgets.h   ui/widgets/ConsoleWidgets.cpp
-    # 重绘帧率探针（--fps-probe，2026-10-30「动画卡顿」定位用）
-    ui/widgets/FpsProbe.h         ui/widgets/FpsProbe.cpp
-    # iOS 玩法（2026-10-29）：辅助触控悬浮球 / 待机模式（通知中心已于 2026-10-31 移除）
-    ui/widgets/AssistiveTouch.h   ui/widgets/AssistiveTouch.cpp
-    ui/widgets/StandByOverlay.h   ui/widgets/StandByOverlay.cpp
-    ui/widgets/GlassPanel.h       ui/widgets/GlassPanel.cpp
-    ui/widgets/GlassMenu.h        ui/widgets/GlassMenu.cpp
-    ui/widgets/BottomSheet.h      ui/widgets/BottomSheet.cpp
-    ui/widgets/IosSwitch.h        ui/widgets/IosSwitch.cpp
+    ui/widgets/ToolMenu.h         ui/widgets/ToolMenu.cpp
     ui/widgets/SegmentedControl.h ui/widgets/SegmentedControl.cpp
-    ui/widgets/IosSpinner.h       ui/widgets/IosSpinner.cpp
-    ui/widgets/IosProgressRing.h  ui/widgets/IosProgressRing.cpp
-    ui/widgets/IosSearchField.h   ui/widgets/IosSearchField.cpp
-    ui/widgets/IosGroupedList.h   ui/widgets/IosGroupedList.cpp
-    ui/widgets/IosPageControl.h   ui/widgets/IosPageControl.cpp
-    ui/widgets/IosStepper.h       ui/widgets/IosStepper.cpp
-    ui/widgets/IosBadge.h         ui/widgets/IosBadge.cpp
-    ui/widgets/IosSwipeRow.h      ui/widgets/IosSwipeRow.cpp
     ui/widgets/TableEmptyHint.h   ui/widgets/TableEmptyHint.cpp
     ui/pages/BasePage.h             ui/pages/BasePage.cpp
-    ui/pages/ConsolePage.h          ui/pages/ConsolePage.cpp
-    ui/pages/ControlCenterPage.h    ui/pages/ControlCenterPage.cpp
     ui/pages/EdlFlashPage.h         ui/pages/EdlFlashPage.cpp
     ui/pages/DeviceHomePage.h       ui/pages/DeviceHomePage.cpp
     ui/pages/AppManagerPage.h       ui/pages/AppManagerPage.cpp
     ui/pages/FileTransferPage.h     ui/pages/FileTransferPage.cpp
     ui/pages/ScreenMirrorPage.h     ui/pages/ScreenMirrorPage.cpp
     ui/pages/SettingsPage.h         ui/pages/SettingsPage.cpp
-    # 云端驱动（2026-11-02 恢复）：清单来自 /api/v2/packages/drivers
     ui/pages/CloudDriverPage.h      ui/pages/CloudDriverPage.cpp
     ui/pages/AboutPage.h            ui/pages/AboutPage.cpp
     ui/pages/FastbootFlashPage.h    ui/pages/FastbootFlashPage.cpp
@@ -346,17 +336,10 @@ set(UI_SOURCES
     ui/pages/XiaomiFastbootPage.h   ui/pages/XiaomiFastbootPage.cpp
     ui/pages/VisualFlashPage.h      ui/pages/VisualFlashPage.cpp
     ui/pages/MtkFlashPage.h         ui/pages/MtkFlashPage.cpp
-    # 快捷指令页（2026-10-29，iOS「快捷指令」极简版；模型在 kc/tools/ShortcutModel）
     ui/pages/ShortcutsPage.h        ui/pages/ShortcutsPage.cpp
-    # 批量刷机队列页（2026-10-31）：排队 + 逐个提示换设备
     ui/pages/BatchFlashPage.h       ui/pages/BatchFlashPage.cpp
-    # Y700 一键免解 Root 页（2026-10-31，移植 Y700Remote v3.2.3；线程/流程在 kc/root）
     ui/pages/Y700RootPage.h         ui/pages/Y700RootPage.cpp
-    # Y700 固件下载页（2026-11-01，内置 NDM 下载 + 7-Zip 解压；引擎在 kc/y700）
     ui/pages/Y700DownloadPage.h     ui/pages/Y700DownloadPage.cpp
-    # 视频动态背景解码器：直接走 Windows Media Foundation，不依赖 Qt6::Multimedia
-    # （mingw64 没装该模块；ucrt64 静态 Qt 无 FFmpeg 后端，走 Qt 会让单文件包丢掉 mp4）。
-    kc/media/VideoBackground.h      kc/media/VideoBackground.cpp
 )
 
 # ── 对话框源文件 ─────────────────────────────────────────────────────────────
@@ -366,13 +349,8 @@ set(DIALOG_SOURCES
     ui/dialogs/GlassDialog.h         ui/dialogs/GlassDialog.cpp
     ui/dialogs/ThemedMessageBox.h    ui/dialogs/ThemedMessageBox.cpp
     ui/dialogs/EraseConfirmDialog.h  ui/dialogs/EraseConfirmDialog.cpp
-    # 刷机记录查看 / 导出窗（数据源 kc/diag/FlashHistory）
     ui/dialogs/FlashHistoryDialog.h  ui/dialogs/FlashHistoryDialog.cpp
-    # FDL 授权窗（blob 只读 + sig 手工粘贴）：纯本地，小米 FDL 流程必需，保留
     ui/dialogs/FdlAuthDialog.h       ui/dialogs/FdlAuthDialog.cpp
-    # ── 停更离线版（2.0.6）：FDL 授权 / 登录 / 更新 / 启动预载 / 云端引导库 /
-    #    申诉 / 日志上传 这些联网对话框全部移除。
-    # 2026-11-02 恢复云端功能：登录窗 + 申诉窗回来（服务器仍在，契约见 _archive/server）。
     ui/dialogs/LoginDialog.h        ui/dialogs/LoginDialog.cpp
     ui/dialogs/AppealDialog.h       ui/dialogs/AppealDialog.cpp
     ui/dialogs/LogUploadDialog.h    ui/dialogs/LogUploadDialog.cpp
@@ -380,12 +358,12 @@ set(DIALOG_SOURCES
     ui/dialogs/WelcomeDialog.h     ui/dialogs/WelcomeDialog.cpp
     ui/dialogs/DisclaimerDialog.h  ui/dialogs/DisclaimerDialog.cpp
     ui/dialogs/ComplianceConfirmDialog.h ui/dialogs/ComplianceConfirmDialog.cpp
-    # — picker dialogs（本地文件选择，保留）
     ui/dialogs/LoaderPickerDialog.h        ui/dialogs/LoaderPickerDialog.cpp
     ui/dialogs/PackageImageListDialog.h    ui/dialogs/PackageImageListDialog.cpp
-    ui/dialogs/WallpaperEnginePickerDialog.h ui/dialogs/WallpaperEnginePickerDialog.cpp
-    # WallpaperEngineService：非 UI 的发现服务，随对话框一起编译。
-    kc/tools/WallpaperEngineService.h      kc/tools/WallpaperEngineService.cpp
+    ui/dialogs/CheckoutDialog.h     ui/dialogs/CheckoutDialog.cpp
+    ui/dialogs/SubscriptionUpsellDialog.h ui/dialogs/SubscriptionUpsellDialog.cpp
+    # 订阅操作窗：订阅页删除后，续费/兑换/试用/订单都在这里（状态栏右下角点开）
+    ui/dialogs/SubscriptionDialog.h  ui/dialogs/SubscriptionDialog.cpp
 )
 
 # ── CLI 源文件（headless NDJSON 模式）──────────────────────────────────────────
@@ -455,6 +433,50 @@ add_custom_command(OUTPUT ${Y700_RESOURCE_STAMP}
     VERBATIM)
 add_custom_target(kc-y700-resources ALL DEPENDS ${Y700_RESOURCE_STAMP})
 add_dependencies(kc-y700-resources KunClient)
+
+# ── Android 平台工具随包分发：复制 resources/platform-tools → exe 旁 platform-tools\ ──
+#  为什么单独放一份而不是直接复用 y700root/platform-tools：安装器 payload 的
+#  `--dir <目标相对路径>=<源目录>` 决定了「安装根下必须有一个平级的 platform-tools\
+#  目录」，而 y700root 解到安装根后是 y700root\platform-tools\。两处目录深了一层，
+#  与其在打包时重排路径，不如让构建目录 / 安装根 / 绿色版三处口径完全一致
+#  （RootWorker::enterEdlAndWait 与 PlatformToolsManager 都按 <exe目录>\platform-tools
+#  找随包工具，见 kc/root/RootWorker.cpp）。
+#  adb/fastboot + 两个 AdbWin*.dll 约 7.4 MiB，用 stamp 文件避免每次 ninja 都全量复制。
+file(GLOB_RECURSE PLATFORM_TOOLS_RESOURCE_FILES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/resources/platform-tools/*)
+set(PLATFORM_TOOLS_RESOURCE_STAMP ${CMAKE_CURRENT_BINARY_DIR}/platform-tools-resources.stamp)
+add_custom_command(OUTPUT ${PLATFORM_TOOLS_RESOURCE_STAMP}
+    COMMAND ${CMAKE_COMMAND} -E remove_directory $<TARGET_FILE_DIR:KunClient>/platform-tools
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/resources/platform-tools
+            $<TARGET_FILE_DIR:KunClient>/platform-tools
+    COMMAND ${CMAKE_COMMAND} -E touch ${PLATFORM_TOOLS_RESOURCE_STAMP}
+    DEPENDS ${PLATFORM_TOOLS_RESOURCE_FILES}
+    COMMENT "复制 Android 平台工具（adb/fastboot）到输出目录"
+    VERBATIM)
+add_custom_target(kc-platform-tools-resources ALL DEPENDS ${PLATFORM_TOOLS_RESOURCE_STAMP})
+add_dependencies(kc-platform-tools-resources KunClient)
+
+# ── scrcpy 投屏包随包分发：复制 resources/scrcpy → exe 旁 scrcpy\ ──────────────
+#  为什么必须随包：投屏页优先查 %LOCALAPPDATA%\KunClientState\cache\scrcpy，
+#  查不到才看 <exe目录>\scrcpy（见 ui/pages/ScreenMirrorPage.cpp::onActivated），
+#  而缓存目录在新机器上是空的 —— 以前用户点开投屏页只能从云端拉 ~11 MB。
+#  源目录来自 _archive/server/assets/scrcpy.zip 解压（去掉顶层 scrcpy-win64-v4.1/），
+#  约 17.6 MiB；同样用 stamp 文件避免每次 ninja 全量复制。
+file(GLOB_RECURSE SCRCPY_RESOURCE_FILES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/resources/scrcpy/*)
+set(SCRCPY_RESOURCE_STAMP ${CMAKE_CURRENT_BINARY_DIR}/scrcpy-resources.stamp)
+add_custom_command(OUTPUT ${SCRCPY_RESOURCE_STAMP}
+    COMMAND ${CMAKE_COMMAND} -E remove_directory $<TARGET_FILE_DIR:KunClient>/scrcpy
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/resources/scrcpy
+            $<TARGET_FILE_DIR:KunClient>/scrcpy
+    COMMAND ${CMAKE_COMMAND} -E touch ${SCRCPY_RESOURCE_STAMP}
+    DEPENDS ${SCRCPY_RESOURCE_FILES}
+    COMMENT "复制 scrcpy 投屏包到输出目录"
+    VERBATIM)
+add_custom_target(kc-scrcpy-resources ALL DEPENDS ${SCRCPY_RESOURCE_STAMP})
+add_dependencies(kc-scrcpy-resources KunClient)
 
 target_include_directories(KunClient PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
@@ -1028,104 +1050,6 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME shortcut-tests COMMAND kc-shortcut-tests)
 
-    # iOS 玩法六件套的结构回归（2026-10-30）：设置页的开关必须**当场**生效。
-    # 三项最初是「构造时读一次 AppSettings」，设置页却写着「改完立刻生效」——
-    # 人眼很难发现（重启后一切正常），只有断言拦得住。
-    add_executable(kc-ios-features-tests
-        tests/IosFeaturesTest.cpp
-        ${EDL_FULL_SOURCES}
-        ${KC_CORE_SOURCES}
-        ${UI_SOURCES}
-        ${DIALOG_SOURCES}
-        ${ROOT_SOURCES}
-        ${RESOURCE_FILES}
-    )
-    target_include_directories(kc-ios-features-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(kc-ios-features-tests PRIVATE
-        Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS} z)
-    if(WIN32)
-        target_link_libraries(kc-ios-features-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid)
-    endif()
-    if(MSVC)
-        target_compile_options(kc-ios-features-tests PRIVATE /W4 /permissive- /utf-8)
-    else()
-        target_compile_options(kc-ios-features-tests PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-    add_test(NAME ios-features-tests COMMAND kc-ios-features-tests)
-
-    # 主题对比度 / 卡顿回归（2026-10-30）：「动画卡顿」与「浅色主题看不清」
-    # 都不会报错，只能把度量口径钉成断言。
-    add_executable(kc-theme-contrast-tests
-        tests/ThemeContrastTest.cpp
-        ui/theme/ThemeManager.cpp
-        ui/theme/GlassSettings.cpp
-        ui/theme/Motion.cpp
-        ui/widgets/MarqueeLabel.cpp
-        kc/config/AppSettings.cpp
-        kc/config/AppStatePaths.cpp
-        ${RESOURCE_FILES}
-    )
-    target_include_directories(kc-theme-contrast-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(kc-theme-contrast-tests PRIVATE Qt6::Core Qt6::Widgets Qt6::Gui)
-    if(WIN32)
-        target_link_libraries(kc-theme-contrast-tests PRIVATE crypt32 bcrypt advapi32)
-    endif()
-    if(MSVC)
-        target_compile_options(kc-theme-contrast-tests PRIVATE /W4 /permissive- /utf-8)
-    else()
-        target_compile_options(kc-theme-contrast-tests PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-    add_test(NAME theme-contrast-tests COMMAND kc-theme-contrast-tests)
-
-    # 刷机记录 / 分区表导出 / 日志导出的 UI 结构回归（2026-10-29 新功能）：
-    # 高级功能下拉的三个新条目、可用性口径、右键菜单策略、记录链路不误记过程动作。
-    add_executable(kc-flash-history-ui-tests
-        tests/FlashHistoryUiTest.cpp
-        ${EDL_FULL_SOURCES}
-        ${KC_CORE_SOURCES}
-        ${UI_SOURCES}
-        ${DIALOG_SOURCES}
-        ${ROOT_SOURCES}
-        ${RESOURCE_FILES}
-    )
-    target_include_directories(kc-flash-history-ui-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(kc-flash-history-ui-tests PRIVATE
-        Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS} z)
-    if(WIN32)
-        target_link_libraries(kc-flash-history-ui-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid)
-    endif()
-    if(MSVC)
-        target_compile_options(kc-flash-history-ui-tests PRIVATE /W4 /permissive- /utf-8)
-    else()
-        target_compile_options(kc-flash-history-ui-tests PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-    add_test(NAME flash-history-ui-tests COMMAND kc-flash-history-ui-tests)
-
-    # UI 测试（含完整应用）
-    add_executable(kc-ui-tests
-        tests/MainWindowLogTest.cpp
-        ${EDL_FULL_SOURCES}
-        ${KC_CORE_SOURCES}
-        ${UI_SOURCES}
-        ${DIALOG_SOURCES}
-        ${ROOT_SOURCES}
-        ${RESOURCE_FILES}
-    )
-    target_include_directories(kc-ui-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(kc-ui-tests PRIVATE
-        Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS} z)
-    if(WIN32)
-        # cfgmgr32：MTK 设备枚举用 CM_Get_Parent 读父设备（KC_CORE_SOURCES 里带进来）。
-        # mf*：MainShell 的视频背景解码器随 UI_SOURCES 一起被带进测试目标。
-        target_link_libraries(kc-ui-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid)
-    endif()
-    if(MSVC)
-        target_compile_options(kc-ui-tests PRIVATE /W4 /permissive- /utf-8)
-    else()
-        target_compile_options(kc-ui-tests PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-    add_test(NAME ui-tests COMMAND kc-ui-tests)
-
     # MTK 页「多数据源合并」回归（2026-11-03）：scatter + 每个 GPT LUN 各一组
     # 合并进同一张表。钉住四条不变量：读新 LUN 不冲掉旧 LUN / 重读同一 LUN 不翻倍 /
     # 「来源」列按需出现且标签正确 / 来源筛选只显示该来源的行。
@@ -1153,10 +1077,11 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME mtk-merge-ui-tests COMMAND kc-mtk-merge-ui-tests)
 
-    # EDL 高级功能页 UI 结构回归（竞品 9 项功能补齐的界面侧）：页签切换 / 九项操作 /
-    # LUN 选择器 / 重启菜单四项 / 未连接置灰。无头下不依赖 show()，沿用 ui-tests 范式。
-    add_executable(kc-maintenance-ui-tests
-        tests/EdlMaintenanceUiTest.cpp
+    # EDL 刷写页（新版）UI 结构与状态机回归（移植自旧 maintenance-ui-tests）：
+    # 构造 / fail-closed、高级功能下拉、重启下拉、状态机反射、分区表填表、
+    # LogView 操作行、刷机历史落盘、主题切换。无头、无设备、无网络。
+    add_executable(kc-edl-flash-ui-tests
+        tests/EdlFlashPageUiTest.cpp
         ${EDL_FULL_SOURCES}
         ${KC_CORE_SOURCES}
         ${UI_SOURCES}
@@ -1164,18 +1089,96 @@ if(BUILD_TESTING)
         ${ROOT_SOURCES}
         ${RESOURCE_FILES}
     )
-    target_include_directories(kc-maintenance-ui-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    target_link_libraries(kc-maintenance-ui-tests PRIVATE
+    target_include_directories(kc-edl-flash-ui-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-edl-flash-ui-tests PRIVATE
         Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS} z)
     if(WIN32)
-        target_link_libraries(kc-maintenance-ui-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid)
+        target_link_libraries(kc-edl-flash-ui-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid)
     endif()
     if(MSVC)
-        target_compile_options(kc-maintenance-ui-tests PRIVATE /W4 /permissive- /utf-8)
+        target_compile_options(kc-edl-flash-ui-tests PRIVATE /W4 /permissive- /utf-8)
     else()
-        target_compile_options(kc-maintenance-ui-tests PRIVATE -Wall -Wextra -Wpedantic)
+        target_compile_options(kc-edl-flash-ui-tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
-    add_test(NAME maintenance-ui-tests COMMAND kc-maintenance-ui-tests)
+    add_test(NAME edl-flash-ui-tests COMMAND kc-edl-flash-ui-tests)
+
+    # 全站布局冒烟（2026-11 产品风重设计）：20 页 × 双主题 × 三种窗口尺寸，
+    # 断言「每页有标题 / 无横向滚动 / 无控件被压扁 / 无控件超出窗口」。
+    # 为什么必须进 CI：排版坏了程序不报错，只有人眼看截图才发现；截图进不了 CI。
+    add_executable(kc-ui-layout-tests
+        tests/UiLayoutSmokeTest.cpp
+        ${EDL_FULL_SOURCES}
+        ${KC_CORE_SOURCES}
+        ${UI_SOURCES}
+        ${DIALOG_SOURCES}
+        ${ROOT_SOURCES}
+        ${RESOURCE_FILES}
+    )
+    target_include_directories(kc-ui-layout-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-ui-layout-tests PRIVATE
+        Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS} z)
+    if(WIN32)
+        target_link_libraries(kc-ui-layout-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid)
+    endif()
+    if(MSVC)
+        target_compile_options(kc-ui-layout-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-ui-layout-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME ui-layout-tests COMMAND kc-ui-layout-tests)
+
+    # 订阅内核纯逻辑测试（2026-11）：Entitlement 解析/到期/宽限/时钟回拨/缓存，
+    # SubscriptionGate 状态机与 notice，MembershipService 转发与 KC_SKIP_LICENSE。
+    # 不编译 SubscriptionService（依赖网络/登录态），保证测试离线可跑。
+    # 🔴 用 TARGET Qt6::Test 守卫：精简 Qt（发布用）没有 Test 组件，
+    #    没有它时只是不建这个测试目标，不影响主程序与发布构建。
+    if(TARGET Qt6::Test)
+    add_executable(kc-subscription-tests
+        tests/SubscriptionTests.cpp
+        kc/billing/Entitlement.cpp
+        kc/billing/SubscriptionGate.cpp
+        kc/billing/SubscriptionService.cpp
+        kc/auth/MembershipService.cpp
+        kc/auth/AuthSession.cpp
+        kc/net/ApiClient.cpp
+        kc/net/ChunkedDownloader.cpp
+        kc/security/Sha256.cpp
+        kc/security/AesGcm.cpp
+        kc/config/AppStatePaths.cpp
+        kc/config/ClientConfig.cpp
+    )
+    target_include_directories(kc-subscription-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-subscription-tests PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+    if(WIN32)
+        target_link_libraries(kc-subscription-tests PRIVATE bcrypt)
+    endif()
+    if(MSVC)
+        target_compile_options(kc-subscription-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-subscription-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME subscription-tests COMMAND kc-subscription-tests)
+    endif()
+
+    # UI 页面测试不应被订阅闸门拦截（它们验证布局/状态机，不验证商业逻辑）。
+    set_tests_properties(mtk-merge-ui-tests edl-flash-ui-tests ui-layout-tests
+        PROPERTIES ENVIRONMENT "KC_SKIP_LICENSE=1")
+
+    # 主题对比度回归（WCAG AA）：两套主题里「文字令牌 × 承载面」全部达标。
+    # 只链 QtCore + QtGui + ThemeManager，不建 QApplication，秒级完成。
+    add_executable(kc-theme-contrast-tests
+        tests/ThemeContrastTest.cpp
+        ui/theme/ThemeManager.cpp
+        ui/theme/ThemeManager.h
+    )
+    target_include_directories(kc-theme-contrast-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-theme-contrast-tests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+    if(MSVC)
+        target_compile_options(kc-theme-contrast-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-theme-contrast-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME theme-contrast-tests COMMAND kc-theme-contrast-tests)
 
     # 固件校验纯逻辑测试（移植自 TMFTool 的 MD5 / SHA-256 校验 + 生成校验文件）：
     # 摘要测试向量、流式跨块一致性、coreutils 校验文件格式（文本 / 二进制 / CRLF）。
@@ -1332,4 +1335,186 @@ if(BUILD_TESTING)
             COMMENT "运行 Y700 Root 全部单测（ctest -R ^kc-root-）"
             VERBATIM)
     endif()
+
+    # ═════════════════════════════════════════════════════════════════════════
+    #  安装器 payload / 命令行单测（2026-11-07）
+    #
+    #  被测代码是零 Qt 的（installer/ 下只有 Win32 + zstd），所以这里也**不链 Qt**
+    #  —— 与「安装器必须能在没装 Qt 的机器上跑」保持同一个承诺。链的只有 zstd
+    #  （容器压缩）和 shlwapi（CommandLineToArgvW）。
+    #
+    #  重点覆盖 zip-slip：`../evil`、`C:/evil`、`//server/share` 必须被拒绝，
+    #  且要证明「一个文件都没写出去」（见 tests/InstallerTest.cpp 里的穷举表）。
+    # ═════════════════════════════════════════════════════════════════════════
+    add_executable(kc-installer-tests
+        tests/InstallerTest.cpp
+        installer/payload_embed.cpp
+        installer/cmdline.cpp
+        installer/win_text.cpp
+    )
+    target_include_directories(kc-installer-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-installer-tests PRIVATE zstd shlwapi)
+    if(MSVC)
+        target_compile_options(kc-installer-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-installer-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME installer-tests COMMAND kc-installer-tests)
+endif()
+
+# ═════════════════════════════════════════════════════════════════════════════
+#  原生单文件安装器（2026-11-07）
+#
+#  用户明确拒绝 7z（任何形式），而本机 makensis.exe 会被杀软在写入时删掉 ⇒
+#  NSIS 也不可用。所以安装器是**自己写的 Win32 程序 + 自己定的 zstd 容器**：
+#
+#    kc-installer-stub  ──(kc-installer-pack 追加 payload)──▶ KunClient-Setup-<ver>.exe
+#
+#  · stub：纯 Win32（无 Qt），完全静态链接 ⇒ 干净机器上双击即跑，不缺 DLL。
+#  · payload：主程序 exe（29MB）+ resources/y700root（62MB，67 个文件）
+#    + resources/platform-tools（7.4MB，adb/fastboot 随包免下载）
+#    + resources/scrcpy（17.6MB，投屏包随包免下载），zstd -19 压完约 45MB。
+#  · 容器格式 / 命令行 / zip-slip 防护策略：见 installer/installer_main.cpp 文件头。
+#
+#  ⚠️ 这两个目标**不进**默认 ALL：payload 有 91MB，每次 ninja 都重打包会让
+#     「改一行代码」变成等三分钟。打包是显式发版步骤：
+#       ninja kc-installer-stub        # 编 stub（快）
+#       bash installer/build-installer.sh --build    # 打最终安装包
+#     只编 stub 不会触发 payload 打包，正是刻意的。
+#
+#  🔴 只在 WIN32 上定义：安装器全程 Win32 API（注册表 / IShellLink / 已知文件夹），
+#     没有非 Windows 实现，也不该假装有。
+# ═════════════════════════════════════════════════════════════════════════════
+if(WIN32)
+    # ── 安装器本体（stub）───────────────────────────────────────────────────
+    #  资源文件由模板生成：windres 的 -D 传不了带引号的字符串（实测 binutils
+    #  2.47 一律 syntax error），所以走 configure_file 在配置期展开版本号。
+    #  ⚠️ 变量名必须与 installer.rc.in 里的 @占位符@ 完全一致
+    #     （configure_file @ONLY 只替换 @VAR@，标准 ${VAR} 形式反而不动）。
+    #  图标 `logo.ico` 是相对 resources/ 找的（见下面的 include 路径）。
+    set(KC_SETUP_VERSION_NUM
+        "${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
+    set(KC_SETUP_VERSION_STR "${PROJECT_VERSION}")
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/installer/installer.rc.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/installer-installer.rc"
+        @ONLY)
+
+    add_executable(kc-installer-stub WIN32
+        installer/installer_main.cpp
+        installer/cmdline.cpp
+        installer/payload_embed.cpp
+        installer/win_text.cpp
+        "${CMAKE_CURRENT_BINARY_DIR}/installer-installer.rc"
+    )
+    target_include_directories(kc-installer-stub PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        # resources/ 进 include 路径：.rc 里的 `101 ICON "logo.ico"` 是相对
+        # **include 路径**找的，不加这条 windres 会报 "logo.ico not found"。
+        ${CMAKE_CURRENT_SOURCE_DIR}/resources)
+    target_compile_definitions(kc-installer-stub PRIVATE
+        KC_SETUP_VERSION="${PROJECT_VERSION}"
+        UNICODE _UNICODE)
+
+    # 只链系统库 + zstd。**没有 Qt** —— 这是安装器能在干净机器上跑起来的前提，
+    # 也请不要再往这里加任何第三方依赖。
+    target_link_libraries(kc-installer-stub PRIVATE
+        zstd
+        shell32     # SHGetKnownFolderPath / SHBrowseForFolder / ShellExecute
+        ole32       # CoCreateInstance / IShellLink 的 COM 运行时
+        uuid        # CLSID_ShellLink / IID_IShellLinkW 等 GUID 常量（MinGW 需要）
+        shlwapi     # CommandLineToArgvW / Path* 工具
+        advapi32    # 注册表
+        comctl32    # 进度条控件
+        # msimg32：GradientFill。安装器头部的品牌渐变用它画 ——
+        # 系统自带 DLL，不增加分发负担。
+        msimg32
+        user32 gdi32
+    )
+
+    # wWinMain 入口（宽字符命令行）。MinGW 需要 -municode；MSVC 靠 UNICODE 宏自动选。
+    if(MSVC)
+        target_compile_options(kc-installer-stub PRIVATE /W4 /permissive- /utf-8)
+        target_link_options(kc-installer-stub PRIVATE /ENTRY:wWinMainCRTStartup)
+    else()
+        target_compile_options(kc-installer-stub PRIVATE -Wall -Wextra -Wpedantic)
+        target_link_options(kc-installer-stub PRIVATE
+            -municode
+            # 🔴 完全静态：stub 里有 libstdc++/libgcc，动态版会在干净机器上要求
+            #    libstdc++-6.dll（单文件承诺当场破功）。
+            -static
+            -static-libgcc
+            -static-libstdc++)
+    endif()
+
+    set_target_properties(kc-installer-stub PROPERTIES
+        OUTPUT_NAME "KunClient-Setup-stub"
+        # 安装器不参与主程序的 DLL 闭包/UPX 流程，产物单独放。
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/installer"
+    )
+
+    # ── 打包工具（构建期，不随产品分发）─────────────────────────────────────
+    add_executable(kc-installer-pack
+        installer/installer_pack.cpp
+        installer/payload_embed.cpp
+        installer/win_text.cpp
+    )
+    target_include_directories(kc-installer-pack PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(kc-installer-pack PRIVATE UNICODE _UNICODE)
+    target_link_libraries(kc-installer-pack PRIVATE zstd shlwapi shell32)
+    if(MSVC)
+        target_compile_options(kc-installer-pack PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-installer-pack PRIVATE -Wall -Wextra -Wpedantic)
+        target_link_options(kc-installer-pack PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
+    set_target_properties(kc-installer-pack PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/installer"
+    )
+
+    # ── 一键产出最终安装包（显式目标，不进 ALL）─────────────────────────────
+    #  ninja kc-installer-package
+    #    1. 先编 stub 与 pack 工具；
+    #    2. 跑 pack：主程序 + y700root + platform-tools + scrcpy 打进 stub 末尾；
+    #    3. 产出到 dist-static/KunClient-Setup-<ver>.exe（与主程序发版目录一致）。
+    #
+    #  ⚠️ 主程序路径必须在 add_custom_target **之前**定好：CMake 在配置期就把
+    #     $ 变量展开进命令行了，写在后面对这里就是一个空串。
+    #  优先级：显式 -DKC_INSTALLER_PAYLOAD_EXE=... > dist-static 带版本号的 >
+    #          dist-static 不带版本号的 > 本构建目录里的 KunClient.exe。
+    #  注意 dist-static 是 build-release.sh 的产物，不在 CMake 的依赖图里，
+    #  所以「配置期找不到」不等于「构建期找不到」—— 真正缺失时 pack 工具会以
+    #  「找不到主程序」明确失败，不会静默产出半截包。
+    set(KC_INSTALLER_DIST "${CMAKE_CURRENT_SOURCE_DIR}/dist-static")
+    set(KC_INSTALLER_OUTPUT "${KC_INSTALLER_DIST}/KunClient-Setup-${PROJECT_VERSION}.exe")
+    set(KC_INSTALLER_Y700 "${CMAKE_CURRENT_SOURCE_DIR}/resources/y700root")
+    # adb/fastboot 与 scrcpy 随包：用户反馈「安装包都已经是安装包了，直接打包 adb
+    # 等必要文件在一起」——首启不再从云端下载，离线机器也能直接用 ADB / 投屏。
+    set(KC_INSTALLER_PLATFORM_TOOLS "${CMAKE_CURRENT_SOURCE_DIR}/resources/platform-tools")
+    set(KC_INSTALLER_SCRCPY "${CMAKE_CURRENT_SOURCE_DIR}/resources/scrcpy")
+
+    if(NOT DEFINED KC_INSTALLER_PAYLOAD_EXE)
+        if(EXISTS "${KC_INSTALLER_DIST}/KunClient-${PROJECT_VERSION}.exe")
+            set(KC_INSTALLER_PAYLOAD_EXE "${KC_INSTALLER_DIST}/KunClient-${PROJECT_VERSION}.exe")
+        elseif(EXISTS "${KC_INSTALLER_DIST}/KunClient.exe")
+            set(KC_INSTALLER_PAYLOAD_EXE "${KC_INSTALLER_DIST}/KunClient.exe")
+        else()
+            # 生成器表达式：构建期才解析成真实路径，且会让 Ninja 知道要先编 KunClient。
+            set(KC_INSTALLER_PAYLOAD_EXE "$<TARGET_FILE:KunClient>")
+        endif()
+    endif()
+    message(STATUS "安装器 payload 主程序：${KC_INSTALLER_PAYLOAD_EXE}")
+
+    add_custom_target(kc-installer-package
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${KC_INSTALLER_DIST}"
+        COMMAND kc-installer-pack
+                --stub $<TARGET_FILE:kc-installer-stub>
+                --output "${KC_INSTALLER_OUTPUT}"
+                --exe "${KC_INSTALLER_PAYLOAD_EXE}"
+                --dir "y700root=${KC_INSTALLER_Y700}"
+                --dir "platform-tools=${KC_INSTALLER_PLATFORM_TOOLS}"
+                --dir "scrcpy=${KC_INSTALLER_SCRCPY}"
+        DEPENDS kc-installer-stub kc-installer-pack
+        COMMENT "打包 KunClient-Setup-${PROJECT_VERSION}.exe（主程序 + y700root + platform-tools + scrcpy）"
+        VERBATIM)
 endif()

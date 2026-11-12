@@ -5,6 +5,215 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 
 ---
 
+## 2.3.6：订阅上线 + 2.3.4/2.3.5/2.3.6 三批变更首次发布（2026-11-12）
+
+> 线上 `app/version` 至本版发布前为 2.3.3（`clientVersion`/`updateEnabled=true`；`minVersion=2.3.2`），
+> 2.3.4 / 2.3.5 的改动未推送到服务器 —— 本版 = 2.3.4 + 2.3.5 + 2.3.6 变更的合并首发。
+
+### 1. 订阅 + 爱发电支付（本版核心）
+客户端 `kc/auth/MembershipService` + `kc/billing/{Entitlement,SubscriptionGate,SubscriptionService}` + `SubscriptionDialog`；
+`/api/v2/subscription/*` 全链路签名 GET/POST；状态栏右下角订阅读数；服务端 2026-11 中旬已部署上线，`plans` 在线验证。
+
+### 2. v2 API AES-256-GCM（`optional` 灰度）
+`kc/net/ApiClient`：对新服务端加密、对旧服务端回退明文，老客户端兼容。
+
+### 3. UI 全面重做（产品风）合并首发
+- 2.3.4：安装包随带 adb/fastboot/scrcpy【本地随包优先】+ 登录不再强制；
+- 2.3.5：下载并发 4→8 段；材质实色分层 / 每页统一「标题 + 大卡片」/ 配色 `#2563EB`；
+  侧栏重组 + 64px 图标收起；Ctrl+K 命令面板；状态栏三组读数；深色主题真正生效（`--dark` 被持久化设置盖回的 bug 已修）；
+  单一令牌 QSS 模板；关窗崩溃（空态回调时序）/ 设置页怪提示条 / 数字框黑三角等；布局冒烟 + 对比度测试；
+- 2.3.6：页头（标题 + 主操作按钮）按反馈整体移除；日志区可折叠（刷机双进度条常驻）；设置两列网格；
+  页/卡片 padding 全面收紧；命令面板迁 GlassDialog；**EDL 页按用户反馈改回改版前经典内嵌窗布局**；页面级死代码清理。
+
+### 4. 修复汇总
+关窗崩溃（FileTransfer/AppManager/DeviceHome 空态回调重入）；通知条只剩 i；数字框黑三角；
+双栏页 1152/1280 宽右侧按钮裁切；MTK「写入」按钮死按钮接上（`downloadSelected` 补上 connect）；
+深色主题失效；设置页保存条找不到；空态切换野指针。
+
+### 5. 版本闸门 / 产物
+`app_settings.version`=2.3.6（发版时脚本切换）；`minVersion` 保持 2.3.2；
+产物：`dist/KunClient-2.3.6.exe`（UPX 单文件）+ `dist-static/KunClient-Setup-2.3.6.exe`；
+发版说明：docs/releases/2.3.6.md；弹窗文案：docs/releases/2.3.6.update.txt。
+
+---
+
+## 2.3.5：下载并发 4 段 → 8 段 + 强制更新/登录核查（2026-11-09）
+
+### 1. 分片下载提速到 8 段
+
+用户反馈「下载东西太慢」。`ChunkedDownloader` 默认并发与上限统一提到 8 段
+（服务端支持 Range，零改动）。同一时刻实测 kunawa.cn 上的 56 MB 安装包：
+
+| 连接数 | 速度 | 耗时（56 MB） |
+|---|---|---|
+| 单连接 | 352 KB/s | ~160 s |
+| 4 段 | ~1.6 MB/s | ~35 s |
+| 8 段 | ~3.2 MB/s（峰值 4.1） | ~40 s 实测 / 约 18 s 理论 |
+
+自动更新包、云端驱动、scrcpy、ADB 工具包全部走 8 段；每段长度校验，任意段失败
+整体失败并清临时片。
+
+### 2. 「登录要求强制更新」核查结论
+
+线上 `/api/v2/app/version` 实测：`version=2.3.3`、`minVersion=2.3.2`、
+`forceUpdate=false`、`updateEnabled=true`。只有低于 **2.3.2** 的旧客户端会被
+服务端 426 `VERSION_TOO_OLD` 拦下并要求到官网更新 —— 这是服务端对旧版的硬闸门，
+本客户端不弹强制更新；2.3.5 高于 minVersion，不会触发。
+
+新增 `--sig-check` 探针：握手 + 向 `/api/v2/login` 发空 JSON，返回 400
+「请输入用户名和密码」= 签名链路正常（实测通过）；返回 401 SIG_* 才算协议不匹配。
+
+### 3. 其余
+
+沿用 2.3.4：安装包随带 adb/fastboot/scrcpy、启动不强制登录、注册页移除、
+三种登录可用、页面权限全放开。
+
+---
+
+## 2.3.4：安装包随带 adb/scrcpy + 下载提速 + 登录不再强制（2026-11-08）
+
+本轮按用户反馈解决三件事：**别再首启等云端下载、安装包把必要文件一起带上、
+把能用的功能都放出来**。
+
+### 1. adb / fastboot / scrcpy 打进安装包
+
+`KunClient-Setup-<ver>.exe` 的 payload 新增两棵目录树（安装根下平级）：
+
+- `platform-tools/`：`adb.exe`、`fastboot.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`；
+- `scrcpy/`：`scrcpy.exe`、`scrcpy-server` 与配套 DLL。
+
+客户端相应改为**本地随包优先**：
+
+- `PlatformToolsManager::ensureToolsExist()` 先查 `exe/platform-tools`、
+  `exe/y700root/platform-tools`、`exe/tools`、`exe/resources/...` 并复制到工具缓存，
+  四个文件全部到位才算成功；云端下载只作最后兜底。
+- `ScreenMirrorPage` 的就绪探测同样先查缓存 → `exe/scrcpy` → `exe/resources/scrcpy`，
+  都没有才允许云端下载。
+
+结果：装好即用，断网也能直接 ADB / 投屏；不再有「首启卡在正在获取 ADB/Fastboot」。
+
+### 2. 云端下载提速
+
+- 自动更新包（安装版 Setup，约 56 MB）下载从单连接 `download()` 改为
+  `downloadChunked()`（HTTP/1.1 + 4 段并发 Range），实测约为原速度 4 倍；
+- 驱动 / scrcpy / ADB 工具等大文件继续走已有的多段并发下载；
+- `PlatformToolsManager` 的云端兜底本身也走 `ChunkedDownloader`。
+
+### 3. 登录：不再强制、注册移除、三种方式全部可用
+
+- 启动**不再弹登录窗**，直接进主界面；刷机 / 分区 / 备份 / 解包 / MTK / Y700 /
+  工具 / 投屏等离线功能不登录也能用；
+- 登录改为「设置 → 账号 → 登录」的可选入口（登录后云端更新 / 云端驱动带 Bearer）；
+- 登录窗的「注册」页签彻底删除（服务端注册通道关闭）；
+- 保留的三种登录方式全部接通：
+  密码登录、密钥（卡密）登录 `POST /api/v2/auth/key-login`、
+  邮箱验证码登录 `POST /api/v2/auth/code-login`（含 `send-code` 发送按钮）。
+
+### 4. 页面权限全部放开
+
+- 「批量刷机」「快捷指令」不再要求订阅档位，所有用户可见可用；
+- 「可视刷写」页面取消默认隐藏，导航栏直接可见；
+- `SubscriptionManager::isPageAllowed()` 统一放行（仅保留函数以兼容旧调用点）。
+
+### 5. 验证
+
+- `ninja KunClient`（静态 Qt / MinGW）编译通过；`--tools-check` 探针验证随包
+  platform-tools → 工具缓存部署成功（不联网、4 个文件全部落地）。
+- 安装包实测：静默安装 85 个文件（113.4 MB 解压后），`platform-tools/` 与
+  `scrcpy/` 正确落地；装好后从干净 PATH 启动、截图成功。
+- `KunClient-Setup-2.3.4.exe` 体积约 62 MB（zstd-19），MD5 见构建日志。
+
+---
+
+## 2.3.2：原生安装包 + 云端更新对齐（2026-11-07）
+
+本轮解决两件事：**分发方式从「7z 分卷」改成单文件安装包**，以及**让云端更新认得安装版**。
+
+### 1. 原生单文件安装器（无 7z / 无 NSIS / 无外部工具）
+
+新增 `src/cpp/installer/`：
+- `installer_main.cpp` — Win32 安装向导 / 静默 / 卸载，**零 Qt 依赖**（干净机器双击即跑）；
+- `payload_embed.{h,cpp}` — zstd 压缩的自定义容器 + zip-slip 双防线；
+- `installer_pack.cpp` / `build-installer.sh` — 构建期打包编排；
+- `tests/InstallerTest.cpp` — 13 组测试，含 zip-slip 逃逸、坏容器、幂等覆盖。
+
+产物 `KunClient-Setup-<ver>.exe`（56 MB，含主程序 + 62 MB y700root 资源）：
+- 装到 `%LOCALAPPDATA%\Programs\KunClient`，**免管理员权限**（HKCU）；
+- 建开始菜单 / 桌面快捷方式，写卸载项；
+- 卸载只删程序，**保留** `%LOCALAPPDATA%\KunClientState` 与 `%APPDATA%\KunClient`；
+- 命令行：`/S` 静默、`/D=<路径>` 指定目录（必须最后）、`/UNINSTALL` 卸载。
+
+**为什么不用 NSIS**：本机安全软件把 `makensis.exe` 写入后立即删除，物理上走不通；
+**为什么不用 7z**：用户明确要求。所以安装器与容器格式都是自己写的。
+
+### 2. 🔴 云端更新：安装版与便携版分流（本次核心修复）
+
+**症状**：安装版用户点「检查更新」永远不会成功。
+
+**根因有三层，缺一不可**：
+1. 客户端原来只有一条路径：下载单个 exe、替换文件。安装版这样更新会留下**残缺安装**
+   ——y700root 资源不更新、卸载项里的版本与实际不符；
+2. 服务端只下发主 exe 的 `sha256`/`sig`，**安装包没有自己的签名**；
+   拿 exe 的哈希去校验安装包必然失败；
+3. 安装包地址的派生规则把 `-Setup` 缀在扩展名前，得到
+   `KunClient-2.3.2-Setup.exe`，与实际产物 `KunClient-Setup-2.3.2.exe` 对不上，
+   于是服务端读不到 `sig.json`，下发的校验字段全是空。
+
+**修法**：
+- 客户端 `UpdateService::detectInstallation()` 识别分发形态（注册表 **或**
+  同目录 `uninstall.exe` 兜底），安装版下载 Setup 包并 `/S /D=<安装目录>` 静默升级；
+- 服务端 `server.js` 增加 `setupUrl` / `setupSha256` / `setupSig` 三个字段，
+  并把安装包加入 `downloadAllowlist()`（否则 `/assets` 403）；
+- 修正安装包命名派生：`KunClient-<ver>.exe → KunClient-Setup-<ver>.exe`；
+- 🔴（复测补录 2026-11-07）`SettingsPage` 的下载完成回调此前**只有** `applyUpdate()`
+  一条路径 —— `applyUpdateViaSetup()` 落库了却没有调用点，安装版依旧走 exe 替换
+  脚本，会把 `KunClient.exe` 换成安装器。现在按 `isInstallerEdition` 分流；
+- 🔴（同上）`ApiClient::download()`（自更新下载用）此前不带 UA 头 ——
+  服务端 `download_guard=ua` 档放行的是「UA 含 `KunClient/`」的请求，
+  更新包会被 403。现在与 `downloadChunked` 同一组 UA；
+- 🔴（同上）`UpdateService::check()` 此前**完全不消费** `verified`/
+  `downloadTicket`/`ticketExpiresIn` 三个鉴权字段。现在站内直链下载会把
+  未过期的票据拼成 `?t=` 附上（过期余量 10% 作废，服务端 URL 自带 `?t=` 时不覆写），
+  `download_guard` 收紧到 `strict` 档的第一步；
+- 🔴（同上）`ApiClient` 此前对 QNAM **没有传输超时**：连接被网络设备静默丢弃时
+  reply 永不结束，握手槽位永久被占，该实例上所有云端功能挂死且无提示。
+  现在 30s 无传输（收/发都算）即中止 —— 按「无传输间隔」计数，正常大文件下载
+  不受影响；
+- 🔴（同上）签名 path 编码口径：`QUrl::path()` 默认是**解码形态**，express 的
+  `req.path` 是**线上原始形态**。纯 ASCII 路径两者一致（当前所有调用点），
+  但路径带空格 / 中文 / 保留字符时必然 SIG_INVALID。改为 `path(FullyEncoded)`
+  与服务端对齐，对 ASCII 路径零行为变化。
+
+**兜底设计**：注册表写入在受限环境（沙箱/策略锁定/安全软件拦截）会返回
+`ERROR_ACCESS_DENIED`。安装器改为**只告警不失败**（文件已装好却报"安装失败"
+会留下半装目录），并用 `uninstall.exe` 作为安装版的可靠文件标记，
+使云端更新在无注册表的情况下仍能工作。
+
+### 3. 发版提速
+
+`release-client.js` 新增 `--setup` 模式：上传主 exe + 安装包 + **两份独立签名**，
+**不再上传 47 MB 的 .7z**。安装包缺失时硬失败，绝不静默退回旧分发方式。
+
+### 测试与验证
+
+- `ctest` **43/43 全过**（新增 `installer-tests`）。
+- 实测：`KunClient-2.3.2-Setup` 静默安装 → 69 文件落地 → 干净 PATH 启动 → 关于页显示 2.3.2。
+- 线上验收：`setupUrl` / `setupSha256` / `setupSig` 全部下发；
+  下载线上安装包 sha256 与签名记录一致；客户端 `UpdateVerifier` →
+  **hashOk=1 sigOk=1 ok=1**。
+
+### 已知限制
+
+- 安装包 56 MB（含 62 MB 资源），自动更新要下载整包。资源不变时可考虑做增量，
+  当前优先保证「更新后安装完整」。
+- MTK 改动仍未真机验证（本机无 MTK 设备）。
+
+### 版本
+
+- 2.3.1 → 2.3.2。
+
+---
+
 ## 2.3.1：存储类型自动判定 + 修掉「一次失败即失效」（2026-11-06）
 
 上一版留了两个尾巴（XML DA 数据帧、试读反证），这一版都收了；过程中还挖出一个
@@ -1037,7 +1246,7 @@ UpdateRequest / Paint 次数并按控件排行。实测数据：
 ## 发版：2.0.7（2026-10-30）
 
 线上主包 `KunClient-2.0.7.exe`（7.89 MB，UPX + 精简 Qt 静态单文件），
-MD5 `ee208acfcb4da4d19405b9ebfa8db20f`。详见 `RELEASE-2.0.7.md`。
+MD5 `ee208acfcb4da4d19405b9ebfa8db20f`。详见 [`docs/releases/2.0.7.md`](docs/releases/2.0.7.md)。
 
 ### 版本号
 
@@ -1144,7 +1353,7 @@ adb server 是单例，谁先占住 5037 谁当服务端，后来者只能当客
 
 - 关于页移除「关于收费」卡片（付费体系已下线，文案与实际冲突）。
 
-> 2.0.3 / 2.0.4 的变更见仓库根目录 `CHANGELOG-2.0.3.txt` / `CHANGELOG-2.0.4.txt`。
+> 2.0.3 / 2.0.4 的变更见仓库根目录 [`docs/releases/2.0.3.update.txt`](docs/releases/2.0.3.update.txt) / [`docs/releases/2.0.4.update.txt`](docs/releases/2.0.4.update.txt)。
 
 ## 2.0.2 — 2026-10-18
 

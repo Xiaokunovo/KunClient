@@ -26,6 +26,7 @@
 #include <QAtomicInt>
 #include <QString>
 #include <QStringList>
+#include <QVector>
 
 #include <atomic>
 #include <memory>
@@ -44,6 +45,7 @@ class RootWorker;
 namespace kc::ui {
 
 class NotificationBar;
+class StatusPill;
 
 class Y700RootPage : public BasePage {
     Q_OBJECT
@@ -61,6 +63,9 @@ signals:
 
 private:
     void buildUi();
+    /// 分段进度：5 步药丸随 worker 的百分比推进（0=准备，>85=写入校验）。
+    void updateStepProgress(int percent);
+    void resetStepProgress();
 
     // ── 控件状态 ──────────────────────────────────────────────────────────
     /// 枚举 Qualcomm 9008 串口（QSerialPortInfo；VID 05C6 + PID 9008 优先）。
@@ -131,6 +136,8 @@ private:
     QLabel* m_resultSlots = nullptr;
     QLabel* m_resultReadback = nullptr;
     QLabel* m_resultManager = nullptr;
+    StatusPill* m_resourcePill = nullptr;
+    QVector<StatusPill*> m_stepPills;
 
     // worker / 线程
     QThread* m_thread = nullptr;

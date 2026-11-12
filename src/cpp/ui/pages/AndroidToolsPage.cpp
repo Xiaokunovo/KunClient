@@ -8,10 +8,13 @@
 #include "oplus/OpsExtractor.h"
 #include "ui/dialogs/ThemedMessageBox.h"
 #include "ui/theme/ThemeManager.h"
-#include "ui/widgets/BottomSheet.h"
+#include "ui/dialogs/ThemedMessageBox.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/UiKit.h"
 
+#include <QBoxLayout>
+#include <QButtonGroup>
 #include <QComboBox>
 #include <QCompleter>
 #include <QCoreApplication>
@@ -31,6 +34,7 @@
 #include <QPointer>
 #include <QProcess>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QScrollArea>
 #include <QThreadPool>
 #include <QThread>
@@ -133,60 +137,78 @@ AndroidToolsPage::~AndroidToolsPage() = default;
 
 void AndroidToolsPage::buildUi()
 {
-    auto* layout = new QHBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(12);
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(16, 12, 16, 10);
+    outer->setSpacing(16);
 
-    // ── 左列：日志（对应 C# 左列「日志」分组框，占满剩余高度）────────────
-    // 2026-10-12：日志列此前只有一个「日志」标题浮在同色空白上，左边的区域
-    // 看起来像一块没画完的空洞 —— 收进卡片，与右列工具卡同一族视觉语言。
-    auto* log = new LogView(this);
-    registerLogView(log);
-    log->setMinimumWidth(320);
+    m_notify = new NotificationBar(this);
+    m_notify->hide();
+    registerNotifyBar(m_notify);
+    outer->addWidget(m_notify);
 
-    auto* logCard = new QFrame(this);
-    logCard->setObjectName(QStringLiteral("card"));
-    logCard->setFrameShape(QFrame::StyledPanel);
-    auto* logColumn = new QVBoxLayout(logCard);
-    logColumn->setContentsMargins(14, 12, 14, 12);
-    logColumn->setSpacing(8);
-    auto* logHeader = new QLabel(QStringLiteral("日志"), logCard);
-    logHeader->setObjectName(QStringLiteral("groupHeader"));
-    logColumn->addWidget(logHeader);
-    logColumn->addWidget(log, 1);
+    // ─────────────────────────────────────────────────────────────────────
+    //  2026-11 产品风重排：三栏 —— 左「工具选择」/ 中「参数与执行」/ 右「运行日志」。
+    //  工具选择只是**锚点导航**（点一项滚到对应卡片），六组工具始终都在，
+    //  没有隐藏任何入口；1152 宽下三栏压不住，选择条转横排、参数与日志上下堆叠。
+    // ─────────────────────────────────────────────────────────────────────
+    auto* body = new QHBoxLayout;
+    body->setSpacing(16);
+    m_bodyLayout = body;
 
-    // ── 右列：工具分组框（可滚，对应 C# 右列 ScrollViewer）────────────────
-    auto* toolsScroll = new QScrollArea(this);
-    toolsScroll->setWidgetResizable(true);
-    toolsScroll->setFrameShape(QFrame::NoFrame);
-    toolsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // ── 左栏：工具选择 ────────────────────────────────────────────────────
+    m_selectorCard = new Card(QStringLiteral("工具选择"), this);
+    m_selectorCard->setFixedWidth(190);
+    m_selectorBody = new QVBoxLayout;
+    m_selectorBody->setSpacing(4);
+    m_selectorBody->setContentsMargins(0, 0, 0, 0);
+    m_selectorCard->bodyLayout()->addLayout(m_selectorBody);
+    auto* navGroup = new QButtonGroup(this);
+    navGroup->setExclusive(true);
+
+    // ── 中栏：工具分组（可滚）────────────────────────────────────────────
+    m_toolsScroll = new QScrollArea(this);
+    m_toolsScroll->setWidgetResizable(true);
+    m_toolsScroll->setFrameShape(QFrame::NoFrame);
+    m_toolsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* toolsHost = new QWidget;
     auto* tools = new QVBoxLayout(toolsHost);
-    tools->setContentsMargins(0, 0, 0, 0);
-    tools->setSpacing(10);
+    tools->setContentsMargins(0, 0, 4, 0);
+    tools->setSpacing(16);
 
     // 每个功能一张卡 ───────────────────────────────────────────────────────
-    // 2026-10-12：此前是「一行标题 + 一组控件」平铺在同一条竖直流里，块与块
-    // 之间没有任何边界 —— 五件事（Super 合并 / OFP 解包 / Payload 转换 /
-    // OCDT / TWRP）糊成一坨，标题和输入框混在一起看不出归属。现在每块收进
-    // 一张卡片（与「设置」页的 settingsCard 同族），标题在卡内、操作在卡内。
     auto addGroup = [&](const QString& title) -> QVBoxLayout* {
-        auto* card = new QFrame(toolsHost);
-        card->setObjectName(QStringLiteral("card"));
-        card->setFrameShape(QFrame::StyledPanel);
-        auto* cardLayout = new QVBoxLayout(card);
-        cardLayout->setContentsMargins(14, 12, 14, 12);
-        cardLayout->setSpacing(8);
-
-        auto* header = new QLabel(title, card);
-        header->setObjectName(QStringLiteral("groupHeader"));
-        cardLayout->addWidget(header);
-
+        auto* card = new Card(title, toolsHost);
         auto* box = new QVBoxLayout;
-        box->setSpacing(6);
-        cardLayout->addLayout(box);
-
+        box->setContentsMargins(0, 0, 0, 0);
+        box->setSpacing(8);
+        card->bodyLayout()->addLayout(box);
         tools->addWidget(card);
+
+        // 锚点按钮：短标签进左栏，完整标题进 tooltip。
+        QString shortLabel = title;
+        if (title.startsWith(QStringLiteral("OPLUS")))
+            shortLabel = QStringLiteral("Super 合并");
+        else if (title.startsWith(QStringLiteral("OFP")))
+            shortLabel = QStringLiteral("OFP / OPS");
+        else if (title.startsWith(QStringLiteral("Payload")))
+            shortLabel = QStringLiteral("Payload");
+        else if (title.startsWith(QStringLiteral("OCDT")))
+            shortLabel = QStringLiteral("OCDT");
+        else if (title.startsWith(QStringLiteral("TWRP")))
+            shortLabel = QStringLiteral("TWRP");
+        else if (title.startsWith(QStringLiteral("固件校验")))
+            shortLabel = QStringLiteral("固件校验");
+
+        auto* nav = new QPushButton(shortLabel, m_selectorCard->body());
+        setButtonRole(nav, ButtonRole::Ghost, /*small=*/true);
+        nav->setCheckable(true);
+        nav->setToolTip(title);
+        navGroup->addButton(nav);
+        m_toolNavButtons.append(nav);
+        m_selectorBody->addWidget(nav);
+        connect(nav, &QPushButton::clicked, this, [this, card] {
+            if (m_toolsScroll) m_toolsScroll->ensureWidgetVisible(card, 0, 12);
+        });
         return box;
     };
     auto makeFileRow = [&](QVBoxLayout* group, QLineEdit** edit, const QString& placeholder) {
@@ -209,8 +231,7 @@ void AndroidToolsPage::buildUi()
                                     QStringLiteral("Super 镜像（*.img / *.bin，仅校验用）"));
     m_superEdit->setObjectName(QStringLiteral("toolInput"));
     auto* mergeButton = new QPushButton(QStringLiteral("合并 Super"), toolsHost);
-    mergeButton->setObjectName(QStringLiteral("primaryButton"));
-    mergeButton->setCursor(Qt::PointingHandCursor);
+    setButtonRole(mergeButton, ButtonRole::Primary);
     m_busyButtons.append(mergeButton);
     superGroup->addWidget(mergeButton);
     superGroup->addStretch();
@@ -225,10 +246,10 @@ void AndroidToolsPage::buildUi()
     auto* ofpRow = new QHBoxLayout;
     ofpRow->setSpacing(6);
     auto* unpackOfpButton = new QPushButton(QStringLiteral("解包 OFP"), toolsHost);
-    unpackOfpButton->setObjectName(QStringLiteral("primaryButton"));
+    setButtonRole(unpackOfpButton, ButtonRole::Primary);
     auto* unpackOpsButton = new QPushButton(QStringLiteral("解包 OPS"), toolsHost);
+    setButtonRole(unpackOpsButton, ButtonRole::Secondary);
     for (QPushButton* b : { unpackOfpButton, unpackOpsButton }) {
-        b->setCursor(Qt::PointingHandCursor);
         m_busyButtons.append(b);
         ofpRow->addWidget(b);
     }
@@ -245,8 +266,7 @@ void AndroidToolsPage::buildUi()
                                       QStringLiteral("payload.bin（*.bin）"));
     m_payloadEdit->setObjectName(QStringLiteral("toolInput"));
     auto* convertButton = new QPushButton(QStringLiteral("转 Fastboot 脚本"), toolsHost);
-    convertButton->setObjectName(QStringLiteral("primaryButton"));
-    convertButton->setCursor(Qt::PointingHandCursor);
+    setButtonRole(convertButton, ButtonRole::Primary);
     m_busyButtons.append(convertButton);
     payloadGroup->addWidget(convertButton);
     payloadGroup->addStretch();
@@ -254,9 +274,6 @@ void AndroidToolsPage::buildUi()
     connect(convertButton, &QPushButton::clicked, this, [this] { convertPayload(); });
 
     // ④ OCDT 生成 ──────────────────────────────────────────────────────────
-    //  2026-10-19：原来只 adb 读一下机型再写个 XML（那不是 OCDT，真机刷进去无效）。
-    //  现在按 YukiClient 的 TDCO 容器逐字节生成：平台 → 机型代号 → 项目号 → 变体
-    //  → （可选）OSIG 备份，输出 8MB 联发科 / 128KB 高通整幅镜像。
     auto* ocdtGroup = addGroup(QStringLiteral("OCDT 生成"));
     m_ocdtPlatform = new QComboBox(toolsHost);
     m_ocdtPlatform->addItem(QStringLiteral("8MB 联发科"), QStringLiteral("8mb"));
@@ -309,10 +326,10 @@ void AndroidToolsPage::buildUi()
     auto* ocdtRow = new QHBoxLayout;
     ocdtRow->setSpacing(6);
     auto* ocdtButton = new QPushButton(QStringLiteral("生成 OCDT"), toolsHost);
-    ocdtButton->setObjectName(QStringLiteral("primaryButton"));
+    setButtonRole(ocdtButton, ButtonRole::Primary);
     auto* ocdtAnalyzeButton = new QPushButton(QStringLiteral("分析 OCDT"), toolsHost);
+    setButtonRole(ocdtAnalyzeButton, ButtonRole::Secondary);
     for (QPushButton* b : { ocdtButton, ocdtAnalyzeButton }) {
-        b->setCursor(Qt::PointingHandCursor);
         m_busyButtons.append(b);
         ocdtRow->addWidget(b);
     }
@@ -342,24 +359,29 @@ void AndroidToolsPage::buildUi()
     twrpRow->addWidget(twrpBrowse);
     twrpGroup->addLayout(twrpRow);
 
+    // 四个动作分两行：三栏版式下 380px 宽放不下一条四按钮行。
     auto* twrpActions = new QHBoxLayout;
     twrpActions->setSpacing(8);
     auto* readButton = new QPushButton(QStringLiteral("读取分区"), toolsHost);
+    setButtonRole(readButton, ButtonRole::Secondary, /*small=*/true);
     auto* writeButton = new QPushButton(QStringLiteral("写入分区"), toolsHost);
-    writeButton->setObjectName(QStringLiteral("primaryButton"));
+    setButtonRole(writeButton, ButtonRole::Primary, /*small=*/true);
     auto* eraseButton = new QPushButton(QStringLiteral("擦除分区"), toolsHost);
-    // 卡刷包直刷（移植自 TMFTool 的「Twrp FlashZip / 刷入卡刷包」）：
-    // 推包到 /sdcard/Download 再交给 TWRP 的 `twrp install`，由 recovery 自己解包执行
-    // updater-script —— 与「把 zip 解开再 dd 分区」是两回事，后者会漏掉脚本里的
-    // 分区挂载 / 权限修复 / 增量 patch。
-    auto* zipButton = new QPushButton(QStringLiteral("刷入卡刷包"), toolsHost);
-    for (QPushButton* b : { readButton, writeButton, eraseButton, zipButton }) {
-        b->setCursor(Qt::PointingHandCursor);
+    setButtonRole(eraseButton, ButtonRole::Secondary, /*small=*/true);
+    for (QPushButton* b : { readButton, writeButton, eraseButton }) {
         m_busyButtons.append(b);
         twrpActions->addWidget(b);
     }
     twrpActions->addStretch();
     twrpGroup->addLayout(twrpActions);
+    auto* zipRow = new QHBoxLayout;
+    zipRow->setSpacing(8);
+    auto* zipButton = new QPushButton(QStringLiteral("刷入卡刷包"), toolsHost);
+    setButtonRole(zipButton, ButtonRole::Secondary, /*small=*/true);
+    m_busyButtons.append(zipButton);
+    zipRow->addWidget(zipButton);
+    zipRow->addStretch();
+    twrpGroup->addLayout(zipRow);
     twrpGroup->addStretch();
     connect(twrpBrowse, &QPushButton::clicked, this, [this] { browseTwrpImage(); });
     connect(readButton, &QPushButton::clicked, this, [this] { twrpRead(); });
@@ -368,9 +390,6 @@ void AndroidToolsPage::buildUi()
     connect(zipButton, &QPushButton::clicked, this, [this] { twrpFlashZip(); });
 
     // ⑥ 固件校验（MD5 / SHA-256）──────────────────────────────────────────
-    //  移植自 TMFTool 的「MD5校验 / 校验Sha256 / 生成校验文件」。
-    //  校验文件格式按 coreutils 走（`<hash>  <name>`），这样和网上发布的
-    //  SHA256SUMS 能直接互认；「核对」按钮就是读那种文件逐条比对。
     auto* sumGroup = addGroup(QStringLiteral("固件校验（MD5 / SHA-256）"));
     auto* sumRow = new QHBoxLayout;
     sumRow->setSpacing(6);
@@ -387,6 +406,7 @@ void AndroidToolsPage::buildUi()
     sumRow->insertWidget(0, m_checksumEdit, 1);
     sumGroup->addLayout(sumRow);
 
+    // 两行：算法 + 开始校验 / 生成 + 核对（一条行放不下四个控件）。
     auto* sumActions = new QHBoxLayout;
     sumActions->setSpacing(8);
     m_checksumAlgo = new QComboBox(toolsHost);
@@ -396,17 +416,24 @@ void AndroidToolsPage::buildUi()
     m_checksumAlgo->addItem(QStringLiteral("两者都算"));
     m_checksumAlgo->setToolTip(QStringLiteral("SHA-256 抗碰撞，核对第三方校验文件时才用 MD5"));
     auto* sumRunButton = new QPushButton(QStringLiteral("开始校验"), toolsHost);
-    sumRunButton->setObjectName(QStringLiteral("primaryButton"));
-    auto* sumWriteButton = new QPushButton(QStringLiteral("生成校验文件"), toolsHost);
-    auto* sumVerifyButton = new QPushButton(QStringLiteral("核对校验文件…"), toolsHost);
-    for (QPushButton* b : { sumRunButton, sumWriteButton, sumVerifyButton }) {
-        b->setCursor(Qt::PointingHandCursor);
-        m_busyButtons.append(b);
-        sumActions->addWidget(b);
-    }
-    sumActions->insertWidget(0, m_checksumAlgo);
+    setButtonRole(sumRunButton, ButtonRole::Primary, /*small=*/true);
+    sumActions->addWidget(m_checksumAlgo);
+    sumActions->addWidget(sumRunButton);
     sumActions->addStretch();
     sumGroup->addLayout(sumActions);
+
+    auto* sumActions2 = new QHBoxLayout;
+    sumActions2->setSpacing(8);
+    auto* sumWriteButton = new QPushButton(QStringLiteral("生成校验文件"), toolsHost);
+    setButtonRole(sumWriteButton, ButtonRole::Secondary, /*small=*/true);
+    auto* sumVerifyButton = new QPushButton(QStringLiteral("核对校验文件…"), toolsHost);
+    setButtonRole(sumVerifyButton, ButtonRole::Secondary, /*small=*/true);
+    for (QPushButton* b : { sumWriteButton, sumVerifyButton }) {
+        m_busyButtons.append(b);
+        sumActions2->addWidget(b);
+    }
+    sumActions2->addStretch();
+    sumGroup->addLayout(sumActions2);
     sumGroup->addStretch();
     connect(sumFileButton, &QPushButton::clicked, this, [this] { browseChecksumTarget(); });
     connect(sumDirButton, &QPushButton::clicked, this, [this] { browseChecksumDir(); });
@@ -414,19 +441,52 @@ void AndroidToolsPage::buildUi()
     connect(sumWriteButton, &QPushButton::clicked, this, [this] { writeChecksumFile(); });
     connect(sumVerifyButton, &QPushButton::clicked, this, [this] { verifyChecksumFile(); });
 
+    // 补全 sumRunButton 在 busy 列表里的登记（其余按钮已在各自循环里登记）。
+    m_busyButtons.append(sumRunButton);
     tools->addStretch();
+    m_toolsScroll->setWidget(toolsHost);
 
-    toolsScroll->setWidget(toolsHost);
+    // ── 右栏：运行日志 ────────────────────────────────────────────────────
+    auto* logCard = new Card(QStringLiteral("运行日志"), this);
+    auto* log = new LogView(logCard->body());
+    registerLogView(log);
+    logCard->bodyLayout()->addWidget(log, 1);
+    // 第二轮版式：工具区是主角，日志可收起只留标题行。
+    logCard->setCollapsible();
 
-    // 左列 日志 / 右列 工具 —— C# 左列固定 316，这里给日志列一个相近的宽度感。
-    layout->addWidget(logCard, 2);
-    layout->addWidget(toolsScroll, 3);
+    m_selectorBody->addStretch(1);
+    if (!m_toolNavButtons.isEmpty()) m_toolNavButtons.first()->setChecked(true);
 
-    // 通知条（BasePage 依赖 registerNotifyBar）。
-    m_notify = new NotificationBar(this);
-    m_notify->hide();
-    registerNotifyBar(m_notify);
-    layout->insertWidget(0, m_notify);
+    m_bodyLayout->addWidget(m_selectorCard);
+    m_bodyLayout->addWidget(m_toolsScroll, 3);
+    m_bodyLayout->addWidget(logCard, 2);
+    outer->addLayout(m_bodyLayout, 1);
+}
+
+void AndroidToolsPage::resizeEvent(QResizeEvent* event)
+{
+    BasePage::resizeEvent(event);
+    if (!m_bodyLayout || !m_selectorCard || !m_selectorBody) return;
+
+    // 1152 宽（页面可用宽约 900）下三栏会把参数区压到 380px 以下：
+    // 选择条转横排、参数与日志上下堆叠；1280 起恢复三栏。
+    const bool narrow = width() < 1000;
+    const bool stacked = m_bodyLayout->direction() == QBoxLayout::TopToBottom;
+    if (narrow == stacked) return;
+
+    if (narrow) {
+        m_bodyLayout->setDirection(QBoxLayout::TopToBottom);
+        m_selectorBody->setDirection(QBoxLayout::LeftToRight);
+        m_selectorCard->setMinimumWidth(0);
+        m_selectorCard->setMaximumWidth(QWIDGETSIZE_MAX);
+        m_selectorCard->setMinimumHeight(0);
+        m_selectorCard->setMaximumHeight(QWIDGETSIZE_MAX);
+    } else {
+        m_bodyLayout->setDirection(QBoxLayout::LeftToRight);
+        m_selectorBody->setDirection(QBoxLayout::TopToBottom);
+        m_selectorCard->setFixedWidth(190);
+    }
+    m_bodyLayout->invalidate();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -564,14 +624,12 @@ void AndroidToolsPage::generateOcdt()
         !modelCode.isEmpty()
         && swt::edl::OcdtGenerator::tryGetProjectId(modelCode, &knownProjectId);
     if (modelKnown && knownProjectId != projectId) {
-        // iOS 底部上滑抽屉确认（玻璃 + 遮罩），取代居中实色弹窗。
-        const bool go = BottomSheet::confirmSync(
-            QStringLiteral("项目号与机型不一致"),
+        const bool go = (ThemedMessageBox::custom(
+            this, QStringLiteral("项目号与机型不一致"),
             QStringLiteral("机型 %1 在表里对应项目号 %2，当前填的是 %3。\n\n仍按 %3 生成吗？")
-                .arg(modelCode)
-                .arg(knownProjectId)
-                .arg(projectId),
-            QStringLiteral("继续生成"));
+                .arg(modelCode).arg(knownProjectId).arg(projectId),
+            { QStringLiteral("继续生成"), QStringLiteral("取消") },
+            /*defaultIndex=*/1, ThemedMessageBox::Severity::Question) == 1);
         if (!go) return;
     }
 

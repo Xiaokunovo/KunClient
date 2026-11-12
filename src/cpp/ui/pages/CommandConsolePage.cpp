@@ -1,8 +1,10 @@
 #include "ui/pages/CommandConsolePage.h"
 
+#include "kc/auth/MembershipService.h"
 #include "kc/tools/PlatformToolsManager.h"
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/UiKit.h"
 
 #include <QComboBox>
 #include <QDir>
@@ -27,6 +29,13 @@ namespace {
 
 /// 控制台保留的最大块数，防止 adb logcat 之类长时间输出把内存堆爆（同 C# MaxConsoleLines）。
 constexpr int kMaxConsoleLines = 3000;
+
+/// 功能闸门：统一模块名「命令控制台」，action 用稳定英文键。
+/// 只用无网络、线程安全的本地判断；绝不在这里弹窗/发请求（引导由外壳统一弹）。
+bool ensureLicensed(const QString& action)
+{
+    return kc::MembershipService::ensureAllowed(QStringLiteral("命令控制台"), action);
+}
 
 } // namespace
 
@@ -59,41 +68,36 @@ void CommandConsolePage::showEvent(QShowEvent* event)
 
 void CommandConsolePage::buildUi()
 {
-    // 2026-10-17：整页铺玻璃板。命令窗口（#consoleView）本身也是玻璃，两层叠起来
-    // 才有足够的底给等宽正文 —— 单层 30% 的白压在壁纸上，adb 输出根本读不出来。
-    setGlassSheet(true);
-
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(8);
+    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
     layout->addWidget(m_notify);
 
-    // ── 分组标题 ────────────────────────────────────────────────────────────
-    auto* header = new QLabel(QStringLiteral("命令窗口"), this);
-    header->setObjectName(QStringLiteral("groupHeader"));
-    layout->addWidget(header);
+    // ─────────────────────────────────────────────────────────────────────
+    //  2026-11 产品风重排：底部「输入 + 常用命令 chip」固定条，上方大输出区吃满
+    //  剩余高度；输出区保持等宽字体（adb logcat 对不齐就没法读）。
+    // ─────────────────────────────────────────────────────────────────────
+    QFont mono(QStringLiteral("Consolas"));
+    mono.setStyleHint(QFont::TypeWriter);
+    mono.setPointSize(9);
 
     // ── 输出区：等宽只读控制台（对应 C# TxtConsole LogRichTextBox）──────────
-    m_console = new QPlainTextEdit(this);
+    auto* outputCard = new Card(QStringLiteral("命令输出"), this);
+    outputCard->setSubtitle(QStringLiteral("只读控制台 · 最多保留 %1 行").arg(kMaxConsoleLines));
+    m_console = new QPlainTextEdit(outputCard->body());
     m_console->setObjectName(QStringLiteral("consoleView"));
     m_console->setReadOnly(true);
     m_console->setUndoRedoEnabled(false);
     m_console->setMaximumBlockCount(kMaxConsoleLines);
     m_console->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    QFont mono(QStringLiteral("Consolas"));
-    mono.setStyleHint(QFont::TypeWriter);
-    mono.setPointSize(9);
     m_console->setFont(mono);
-    layout->addWidget(m_console, 1);
+    outputCard->bodyLayout()->addWidget(m_console, 1);
 
-    // 空态提示（2026-11-02）：命令窗口是全页最大的元素，没跑过命令时是一整块
-    // 空白 —— 用户不知道是「还没输出」还是「会话没起来」。
-    // 🔴 与 LogView 同款做法：浮在 viewport 上，**不排进布局**（排进去会把
-    //    控制台挤小，有输出时布局还会跳一下）。
+    // 空态提示：浮在 viewport 上，**不排进布局**（排进去会把控制台挤小）。
     m_consoleEmpty = new QLabel(
         QStringLiteral("命令输出会显示在这里 · 在下面输入命令后按回车执行"), m_console);
     m_consoleEmpty->setObjectName(QStringLiteral("consoleEmptyHint"));
@@ -102,11 +106,16 @@ void CommandConsolePage::buildUi()
     m_consoleEmpty->setAttribute(Qt::WA_TransparentForMouseEvents, true);
     QTimer::singleShot(0, this, [this] { updateConsoleEmptyHint(); });
 
-    // ── 命令行：> 提示符 + 模式下拉 + 输入框（回车执行、↑/↓ 翻历史）+ 执行 ──
-    auto* inputRow = new QHBoxLayout;
-    inputRow->setSpacing(6);
+    layout->addWidget(outputCard, 1);
 
-    auto* prompt = new QLabel(QStringLiteral(">"), this);
+    // ── 粘底输入卡：命令行 + 常用命令 chip + 会话动作 ─────────────────────
+    auto* controlCard = new Card(QStringLiteral("命令输入"), this);
+    auto* controlLayout = controlCard->bodyLayout();
+
+    auto* inputRow = new QHBoxLayout;
+    inputRow->setSpacing(8);
+
+    auto* prompt = new QLabel(QStringLiteral(">"), controlCard->body());
     QFont monoPrompt = mono;
     monoPrompt.setBold(true);
     prompt->setFont(monoPrompt);
@@ -117,19 +126,18 @@ void CommandConsolePage::buildUi()
         prompt->setPalette(pal);
     }
 
-    m_modeCombo = new QComboBox(this);
+    m_modeCombo = new QComboBox(controlCard->body());
     m_modeCombo->addItem(QStringLiteral("adb shell"));
     m_modeCombo->addItem(QStringLiteral("fastboot"));
     m_modeCombo->addItem(QStringLiteral("原样执行 (cmd)"));
     m_modeCombo->setFixedWidth(140);
 
-    m_inputEdit = new QLineEdit(this);
+    m_inputEdit = new QLineEdit(controlCard->body());
     m_inputEdit->setPlaceholderText(QStringLiteral("输入命令，回车执行；↑/↓ 翻历史"));
     connect(m_inputEdit, &QLineEdit::returnPressed, this, [this] { sendInput(); });
 
-    m_runButton = new QPushButton(QStringLiteral("执行"), this);
-    m_runButton->setObjectName(QStringLiteral("primaryButton"));
-    m_runButton->setCursor(Qt::PointingHandCursor);
+    m_runButton = new QPushButton(QStringLiteral("执行"), controlCard->body());
+    setButtonRole(m_runButton, ButtonRole::Primary);
     m_runButton->setMinimumWidth(72);
     connect(m_runButton, &QPushButton::clicked, this, [this] { sendInput(); });
 
@@ -137,27 +145,58 @@ void CommandConsolePage::buildUi()
     inputRow->addWidget(m_modeCombo);
     inputRow->addWidget(m_inputEdit, 1);
     inputRow->addWidget(m_runButton);
-    layout->addLayout(inputRow);
+    controlLayout->addLayout(inputRow);
 
-    // ── 按键翻历史（C# TxtCommand_KeyDown 的 ↑/↓）──────────────────────────
+    // ── 常用命令 chip 行：点一下填进输入框，不自动执行 ───────────────────
+    auto* chipRow = new QHBoxLayout;
+    chipRow->setSpacing(6);
+    auto* chipCaption = new QLabel(QStringLiteral("常用"), controlCard->body());
+    chipCaption->setObjectName(QStringLiteral("sectionEyebrow"));
+    chipRow->addWidget(chipCaption);
+    const QStringList chips = {
+        QStringLiteral("adb devices"),
+        QStringLiteral("adb shell"),
+        QStringLiteral("adb reboot"),
+        QStringLiteral("adb logcat"),
+        QStringLiteral("fastboot devices"),
+        QStringLiteral("adb install -r"),
+    };
+    for (const QString& command : chips) {
+        auto* chip = new QPushButton(command, controlCard->body());
+        setButtonRole(chip, ButtonRole::Ghost, /*small=*/true);
+        chip->setToolTip(QStringLiteral("填入输入框：%1").arg(command));
+        connect(chip, &QPushButton::clicked, this, [this, command] {
+            m_inputEdit->setText(command);
+            m_inputEdit->setFocus();
+        });
+        chipRow->addWidget(chip);
+    }
+    chipRow->addStretch(1);
+    controlLayout->addLayout(chipRow);
+
+    // ── 按键历史（C# TxtCommand_KeyDown 的 ↑/↓）────────────────────────────
     m_inputEdit->installEventFilter(this);
 
     // ── 快捷操作行：停止 / 重启会话 / 清屏 / 系统CMD / 检测工具 ─────────────
     auto* actionRow = new QHBoxLayout;
-    actionRow->setSpacing(6);
+    actionRow->setSpacing(8);
 
-    m_stopButton = new QPushButton(QStringLiteral("停止"), this);
-    m_restartButton = new QPushButton(QStringLiteral("重启会话"), this);
-    auto* clearButton = new QPushButton(QStringLiteral("清屏"), this);
-    auto* openCmdButton = new QPushButton(QStringLiteral("系统 CMD"), this);
-    m_checkToolsButton = new QPushButton(QStringLiteral("检测工具"), this);
+    m_stopButton = new QPushButton(QStringLiteral("停止"), controlCard->body());
+    setButtonRole(m_stopButton, ButtonRole::Secondary, /*small=*/true);
+    m_restartButton = new QPushButton(QStringLiteral("重启会话"), controlCard->body());
+    setButtonRole(m_restartButton, ButtonRole::Secondary, /*small=*/true);
+    auto* clearButton = new QPushButton(QStringLiteral("清屏"), controlCard->body());
+    setButtonRole(clearButton, ButtonRole::Ghost, /*small=*/true);
+    auto* openCmdButton = new QPushButton(QStringLiteral("系统 CMD"), controlCard->body());
+    setButtonRole(openCmdButton, ButtonRole::Ghost, /*small=*/true);
+    m_checkToolsButton = new QPushButton(QStringLiteral("检测工具"), controlCard->body());
+    setButtonRole(m_checkToolsButton, ButtonRole::Ghost, /*small=*/true);
     for (QPushButton* b : { m_stopButton, m_restartButton, clearButton, openCmdButton,
                             m_checkToolsButton }) {
-        b->setCursor(Qt::PointingHandCursor);
         actionRow->addWidget(b);
     }
     actionRow->addStretch();
-    layout->addLayout(actionRow);
+    controlLayout->addLayout(actionRow);
 
     connect(m_stopButton, &QPushButton::clicked, this,
             [this] { stopSession(QString()); });
@@ -186,9 +225,11 @@ void CommandConsolePage::buildUi()
     connect(m_modeCombo, &QComboBox::currentIndexChanged, this, [this] { onModeChanged(); });
 
     // ── 提示行（C# TxtHint，文案全部由代码写入）────────────────────────────
-    m_hintLabel = new QLabel(QStringLiteral("回车执行；↑ / ↓ 翻历史命令。"), this);
-    m_hintLabel->setObjectName(QStringLiteral("consoleHint"));
-    layout->addWidget(m_hintLabel);
+    m_hintLabel = new QLabel(QStringLiteral("回车执行；↑ / ↓ 翻历史命令。"),
+                             controlCard->body());
+    m_hintLabel->setObjectName(QStringLiteral("cardHint"));
+    controlLayout->addWidget(m_hintLabel);
+    layout->addWidget(controlCard, 0);
 
     setSessionButtons();
 }
@@ -275,6 +316,7 @@ void CommandConsolePage::checkTools(bool silent)
 
 void CommandConsolePage::startSession(bool announce)
 {
+    if (!ensureLicensed(QStringLiteral("console.start"))) return;
     const QString mode = currentMode();
 
     // 子进程 PATH 前置 platform-tools 目录（同 C#：只影响这一个子进程）。
@@ -359,6 +401,8 @@ void CommandConsolePage::stopSession(const QString& reason)
 
 void CommandConsolePage::onModeChanged()
 {
+    // 先判定权益再动旧会话：未订阅时不能把还开着的会话白白杀掉。
+    if (!ensureLicensed(QStringLiteral("console.start"))) return;
     // 模式切换：杀掉旧会话并立即按新模式重启（任务约定：kill and respawn）。
     if (m_proc) {
         stopSession(QStringLiteral("[模式切换，旧会话已关闭]"));
@@ -368,6 +412,8 @@ void CommandConsolePage::onModeChanged()
 
 void CommandConsolePage::sendInput()
 {
+    // 会话已在跑时也要检查：过期后输入的命令同样要拦。
+    if (!ensureLicensed(QStringLiteral("console.input"))) return;
     const QString input = m_inputEdit->text().trimmed();
     if (input.isEmpty()) return;
 

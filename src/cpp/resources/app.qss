@@ -1,0 +1,1034 @@
+/* ============================================================================
+   KunClient · 单一外观模板（app.qss）
+   ----------------------------------------------------------------------------
+   🔴 本文件是**唯一**的样式源：浅色 / 深色只差 ThemeManager 里的令牌值，
+      不再各写一份。改样式只改这里；改配色只改 ThemeManager 的 kLight/kDark 表。
+
+   令牌写法：「百分号 + 大写令牌名 + 百分号」（例如 BG / ACCENT，写法见下面各条规则）；
+   由 ThemeManager::expandTokens() 在 apply() 时替换成当前主题的具体颜色。
+   构造期不允许再出现写死的 hex —— 写死即深色主题下的浅色补丁。
+
+   产品风规范（2026-11 重设计）：
+     · 表面靠色阶分层：页面 %BG% → 卡片 %SURFACE% → 次级面 %SURFACE2% → 悬停 %SURFACE3%
+     · 结构靠 1px 细线：%LINE%（卡片）/%LINE2%（输入框）/%LINE3%（悬停）/%LINE_SOFT%（卡内分隔）
+     · 唯一强调色 %ACCENT% 只做四件事：当前项、主操作、进度、焦点环
+     · 圆角三档：%R_SM%(8) 小控件 / %R_CTRL%(10) 控件 / %R_CARD%(16) 卡片 / %R_DLG%(20) 弹窗
+     · 所有技术读数用 tabular-nums 等宽数字（由页面侧设置，QSS 无法指定）
+
+   生成方式：本文件由 tools/gen-qss-tokens.py 从旧 light.qss 做色值令牌化得到，
+   之后允许手工精修；再次跑脚本会覆盖，精修前请先确认脚本的映射表已同步。
+   ============================================================================ */
+
+* {
+    font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    font-size: 13px;
+    color: %TEXT%;
+}
+
+QMainWindow { background: %BG%; }
+/* 独立运行的老 EDL 窗（swt::edl::MainWindow 独立用法）根容器 */
+QFrame#root { background: %BG%; border: 1px solid %LINE%; }
+QWidget { background: transparent; }
+QWidget#contentArea { background: transparent; }
+QStackedWidget#pageStack { background: %BG%; }
+QWidget#shellRoot, QWidget#shellBody { background: %BG%; }
+QFrame#shellRoot { background: transparent; border: 0; }
+QWidget#edlLegacyPage { background: transparent; }
+QScrollArea#pageScroll, QScrollArea { background: transparent; }
+QWidget#pageContent, QWidget#scrollContent { background: transparent; }
+
+/* ═══════════ 左侧导航（MainShell）═══════════ */
+QFrame#navPane, QFrame#navRail {
+    background: %SURFACE%;
+    border: 0;
+    border-right: 1px solid %LINE%;
+}
+QLabel#navBrand, QLabel#shellBrandName {
+    color: %TEXT%; font-size: 18px; font-weight: 700; padding: 2px 6px;
+}
+QLabel#navBrandSub {
+    color: %TEXT3%; font-size: 11px; padding: 0 6px 4px 6px;
+}
+QLabel#navBrandVersion, QLabel#shellBrandVersion {
+    color: %TEXT3%; font-size: 10.5px; padding: 0 6px;
+}
+QLabel#shellBrandMeta { color: %TEXT3%; font-size: 11px; }
+QLabel#navSection {
+    color: %TEXT3%; font-size: 11px; font-weight: 600;
+    padding: 10px 8px 3px 8px;
+}
+QLabel#navGroup {
+    color: %TEXT3%; font-size: 11px; font-weight: 600;
+    padding: 10px 14px 4px 14px;
+}
+QFrame#navSep { background: %LINE%; max-height: 1px; border: none; }
+QScrollArea#navScroll, QWidget#navBody { background: transparent; border: none; }
+QScrollArea#navScroll QScrollBar:vertical { width: 6px; margin: 2px; }
+QScrollArea#navScroll QScrollBar::handle:vertical { min-height: 24px; border-radius: 3px; }
+
+/* 导航项：左对齐图标 + 文字；激活态 = 浅蓝底 + 蓝字 */
+QToolButton#navItem, QPushButton#navItem {
+    background: transparent;
+    border: 0;
+    border-radius: %R_CTRL%;
+    padding: 6px 10px;
+    text-align: left;
+    color: %TEXT2%;
+    font-size: 13px;
+}
+QToolButton#navItem:hover, QPushButton#navItem:hover { background: %SURFACE3%; color: %TEXT%; }
+QToolButton#navItem:checked, QPushButton#navItem[active="true"],
+QToolButton#navItem:checked:hover, QPushButton#navItem[active="true"]:hover {
+    background: %ACCENT_SUBTLE%;
+    color: %ACCENT_DEEP%;
+    font-weight: 600;
+}
+QToolButton#navItem:focus, QPushButton#navItem:focus { background: %SURFACE3%; }
+QToolButton#navItem:disabled, QPushButton#navItem:disabled { color: %TEXT_DISABLED%; }
+QPushButton#navThemeBtn {
+    background: %SURFACE2%;
+    border: 1px solid %LINE%;
+    border-radius: %R_CTRL%;
+    color: %TEXT2%;
+    padding: 0 10px;
+    font-size: 12px;
+    min-height: 0;
+}
+QPushButton#navThemeBtn:hover { background: %SURFACE3%; border-color: %LINE3%; color: %ACCENT_DEEP%; }
+QPushButton#navThemeBtn:pressed { background: %TRACK%; }
+QPushButton#navThemeBtn:disabled { color: %TEXT_DISABLED%; background: %SURFACE3%; }
+
+/* ═══════════ 底部状态栏 ═══════════ */
+QFrame#shellStatusBar {
+    background: %SURFACE%;
+    border: 0;
+    border-top: 1px solid %LINE%;
+}
+QFrame#statusProgressRow, QFrame#statusInfoRow { background: transparent; border: none; }
+QFrame#statusProgressRow QLabel { color: %TEXT3%; font-size: 11px; }
+QLabel#statusDevice, QLabel#statusMode, QLabel#statusTask, QLabel#statusPartition,
+QLabel#statusSpeed, QLabel#statusTotal, QLabel#statusPercent,
+QLabel#statusProtocol, QLabel#statusLink { color: %TEXT2%; font-size: 12px; }
+QLabel#statusSpeed, QLabel#statusTotal, QLabel#statusPercent {
+    color: %TEXT%; font-weight: 600;
+}
+QLabel#statusLink[linkState="ok"], QLabel#statusValue[linkState="ok"] {
+    color: %OK%; font-weight: 600;
+}
+QLabel#statusLink[linkState="failed"], QLabel#statusValue[linkState="failed"] {
+    color: %DANGER%; font-weight: 600;
+}
+QFrame#statusSep { background: %LINE%; border: none; max-width: 1px; }
+QLabel#pageTitle { color: %TEXT%; font-size: 16px; font-weight: 700; }
+QLabel#statusLabel { color: %TEXT3%; font-size: 12px; }
+QLabel#statusValue { color: %TEXT%; font-weight: 600; }
+QLabel#statusDot { font-size: 14px; }
+
+/* ═══════════ 卡片与标题层级 ═══════════ */
+QFrame#card, QFrame#heroCard, QFrame#settingsCard, QFrame#aboutCard,
+QFrame#quickCard, QFrame#logCard, QFrame#summaryCard, QFrame#actionCard,
+QFrame#infoCard, QFrame#toolCard {
+    background: %SURFACE%;
+    border: 1px solid %LINE%;
+    border-radius: %R_CARD%;
+}
+QFrame#cardTabs, QFrame#sectionHeader { background: transparent; border-bottom: 1px solid %LINE_SOFT%; }
+QFrame#pageHeader, QFrame#toolbar, QFrame#headerBar { background: transparent; border: none; }
+QLabel#cardTitle { color: %TEXT%; font-size: 13.5px; font-weight: 600; }
+QLabel#sectionTitle { color: %TEXT%; font-size: 15px; font-weight: 700; }
+QLabel#pageHeaderTitle { color: %TEXT%; font-size: 15px; font-weight: 600; }
+QLabel#sectionHeader { color: %TEXT%; font-size: 13px; font-weight: 600; }
+QLabel#groupHeader { color: %TEXT%; font-size: 13px; font-weight: 600; }
+QLabel#title { color: %TEXT%; font-size: 18px; font-weight: 700; }
+QLabel#subtitle, QLabel#subTitle, QLabel#desc, QLabel#description { color: %TEXT2%; font-size: 12.5px; }
+QLabel#mutedLabel, QLabel#hint, QLabel#settingsHint { color: %TEXT3%; font-size: 12px; }
+QLabel#strongLabel { color: %TEXT%; font-weight: 600; }
+QLabel#updateVersionTo { color: %ACCENT_DEEP%; font-size: 18px; font-weight: 700; }
+QLabel#emptyState { color: %TEXT2%; }
+QLabel#infoKey { color: %TEXT3%; font-size: 11.5px; }
+QLabel#infoValue { color: %TEXT%; font-size: 13px; font-weight: 600; }
+QLabel#heroModeLabel { color: %TEXT%; font-size: 20px; font-weight: 700; }
+QLabel#deviceModeLabel { color: %TEXT%; font-size: 16px; font-weight: 700; }
+QLabel#deviceHintLabel { color: %TEXT2%; }
+QLabel#brandVendor { color: %TEXT%; font-size: 26px; font-weight: 700; }
+QLabel#brandName { color: %TEXT2%; font-size: 13px; font-weight: 600; }
+QLabel#aboutBrandName { color: %TEXT%; font-size: 22px; font-weight: 700; }
+QLabel#placeholderTitle { color: %TEXT%; }
+QLabel#placeholderMessage { color: %TEXT2%; }
+QLabel#pathLabel, QLabel#fileLabel { color: %TEXT2%; }
+QLabel#speedText, QLabel#progressOverlay { color: %TEXT2%; }
+QLabel#stateBanner {
+    background: %ACCENT_SUBTLE%; color: %ACCENT_DEEP%; border: 1px solid %ACCENT%;
+    border-radius: %R_CTRL%; margin: 0 10px; padding: 6px 12px;
+}
+QLabel#footerWarning { color: %DANGER%; }
+QLabel#protocolStatus { color: %OK%; }
+QLabel#protocolStatus[failed="true"] { color: %DANGER%; }
+QLabel#footerStatus { color: %TEXT2%; }
+QLabel#footerStatus[connected="true"] { color: %OK%; }
+QLabel#footerStatus[failed="true"] { color: %DANGER%; }
+QFrame#footer { background: %SURFACE2%; border-top: 1px solid %LINE%; }
+QFrame#divider, QFrame#separator { background: %LINE%; border: none; max-height: 1px; min-height: 1px; }
+QFrame#line, QFrame[frameShape="4"], QFrame[frameShape="5"] { color: %LINE%; }
+QFrame#shellSep { background: %LINE%; border: 0; }
+
+/* 主页快捷操作瓦片。⚠️ 高度必须在这里写 min-height：有样式表时
+   setFixedHeight() 会被 QStyleSheetStyle 忽略（历史实测）。 */
+QPushButton#opTile {
+    background: %SURFACE%;
+    border: 1px solid %LINE%;
+    border-radius: %R_CARD%;
+    padding: 8px 6px;
+    min-height: 44px;
+    color: %TEXT%;
+    font-size: 12px;
+    font-weight: 600;
+}
+QPushButton#opTile:hover { background: %ACCENT_SUBTLE%; border-color: %ACCENT%; color: %ACCENT_DEEP%; }
+QPushButton#opTile:pressed { background: %ACCENT_PRESSED%; border-color: %ACCENT%; }
+QPushButton#opTile:disabled { color: %TEXT_DISABLED%; border-color: %LINE_SOFT%; background: %SURFACE2%; }
+QScrollArea#infoScroll { background: transparent; border: 0; }
+QScrollArea#infoScroll QWidget, QWidget#infoScrollHost { background: transparent; }
+QScrollArea#mtkBodyScroll { background: transparent; border: none; }
+
+/* ═══════════ 输入类 ═══════════ */
+QLineEdit, QComboBox, QSpinBox {
+    background: %SURFACE%;
+    border: 1px solid %LINE2%;
+    border-radius: %R_CTRL%;
+    padding: 6px 10px;
+    selection-background-color: %ACCENT%;
+    selection-color: %SURFACE%;
+    min-height: 18px;
+    placeholder-text-color: %TEXT3%;
+}
+QLineEdit:hover, QComboBox:hover, QSpinBox:hover { border-color: %LINE3%; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus { border-color: %ACCENT%; }
+QLineEdit:read-only { background: %SURFACE2%; color: %TEXT2%; }
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {
+    color: %TEXT_DISABLED%; background: %SURFACE3%; border-color: %LINE%;
+}
+QComboBox::drop-down { border: 0; width: 24px; }
+QComboBox QAbstractItemView {
+    background: %SURFACE%;
+    border: 1px solid %LINE%;
+    border-radius: %R_CTRL%;
+    selection-background-color: %ACCENT_SUBTLE%;
+    selection-color: %ACCENT_DEEP%;
+    outline: 0;
+    padding: 4px;
+}
+/* 「芯片 / 引导程序」下拉：行高由 CompactRowDelegate 定死，这里只收窄留白。 */
+QComboBox#chipsetCombo QAbstractItemView::item { padding: 0px 8px; }
+QComboBox#lunCombo, QComboBox#advancedCombo {
+    background: %SURFACE%; border: 1px solid %LINE2%;
+    border-radius: %R_CTRL%; padding: 4px 10px; font-size: 12px;
+    color: %TEXT%; min-height: 16px;
+}
+QComboBox#lunCombo:hover, QComboBox#advancedCombo:hover { border-color: %ACCENT%; background: %ACCENT_TINT%; }
+QComboBox#lunCombo:disabled, QComboBox#advancedCombo:disabled {
+    color: %TEXT_DISABLED%; border-color: %LINE_SOFT%; background: %SURFACE3%;
+}
+QComboBox#lunCombo QAbstractItemView::item,
+QComboBox#advancedCombo QAbstractItemView::item { padding: 0px 8px; }
+
+/* ═══════════ 多行文本 ═══════════ */
+QPlainTextEdit, QTextEdit {
+    background: %SURFACE%;
+    border: 1px solid %LINE%;
+    border-radius: %R_CTRL%;
+    padding: 8px 10px;
+    selection-background-color: %ACCENT%;
+    selection-color: %SURFACE%;
+}
+QPlainTextEdit:focus, QTextEdit:focus { border-color: %ACCENT%; }
+QPlainTextEdit:disabled, QTextEdit:disabled { color: %TEXT_DISABLED%; background: %SURFACE3%; }
+QPlainTextEdit#consoleView, QTextEdit#consoleView {
+    background: %SURFACE2%;
+    border: 1px solid %LINE%;
+    border-radius: %R_CTRL%;
+    padding: 10px 12px;
+    color: %TEXT%;
+    font-family: "Cascadia Mono", "Consolas", "JetBrains Mono", monospace;
+    font-size: 12px;
+}
+QLabel#consoleEmptyHint { color: %TEXT3%; font-size: 12px; padding: 0 16px; }
+QLabel#consoleHint { color: %TEXT3%; }
+QTextEdit#logTextEdit {
+    background: %SURFACE%;
+    border: 1px solid %LINE%; border-radius: %R_CTRL%;
+    margin: 0; padding: 9px;
+}
+QTextBrowser, QPlainTextEdit#log, QTextEdit#log {
+    background: %SURFACE2%; border: 1px solid %LINE%; border-radius: %R_CTRL%;
+}
+QLabel#logEmptyHint { color: %TEXT3%; font-size: 11px; padding: 0 16px; }
+QLabel#tableEmptyHintLabel { color: %TEXT3%; font-size: 12px; padding: 0 8px; }
+QLabel#listEmptyHintLabel { color: %TEXT3%; font-size: 12px; padding: 0 12px; }
+
+/* ═══════════ 滑条 ═══════════ */
+QSlider { min-height: 20px; background: transparent; }
+QSlider::groove:horizontal { height: 6px; border-radius: 3px; background: %TRACK%; }
+QSlider::sub-page:horizontal { height: 6px; border-radius: 3px; background: %ACCENT%; }
+QSlider::add-page:horizontal { height: 6px; border-radius: 3px; background: %TRACK%; }
+QSlider::handle:horizontal {
+    width: 16px; height: 16px; margin: -5px 0;
+    border-radius: %R_CTRL%; background: %SURFACE%;
+    border: 1px solid %LINE3%;
+}
+QSlider::handle:horizontal:hover { border-color: %ACCENT%; }
+QSlider::handle:horizontal:pressed { background: %ACCENT_SUBTLE%; border-color: %ACCENT%; }
+QSlider::sub-page:horizontal:disabled { background: rgba(%ACCENT_R%, %ACCENT_G%, %ACCENT_B%, .35); }
+
+/* ═══════════ 按钮 ═══════════
+   主操作 = 强调色实心白字；危险 = 红实心白字；其余白底描边。 */
+QPushButton {
+    background: %SURFACE%;
+    border: 1px solid %LINE2%;
+    border-radius: %R_CTRL%;
+    padding: 6px 14px;
+    color: %TEXT%;
+    min-height: 18px;
+}
+QPushButton:hover { background: %SURFACE2%; border-color: %LINE3%; }
+QPushButton:pressed { background: %SURFACE3%; }
+QPushButton:focus { border-color: %ACCENT%; }
+QPushButton:disabled { color: %TEXT_DISABLED%; background: %SURFACE3%; border-color: %LINE%; }
+QPushButton#secondaryButton, QPushButton#secondaryButton:hover, QPushButton#secondaryButton:pressed {
+    background: %SURFACE%; border: 1px solid %LINE2%; color: %TEXT%;
+}
+QPushButton#secondaryButton:hover { background: %SURFACE2%; border-color: %LINE3%; }
+QPushButton#secondaryButton:pressed { background: %SURFACE3%; }
+QPushButton#primaryButton {
+    background: %ACCENT%; border: 1px solid %ACCENT%; color: %SURFACE%; font-weight: 600;
+}
+QPushButton#primaryButton:hover { background: %ACCENT2%; border-color: %ACCENT2%; }
+QPushButton#primaryButton:pressed { background: %ACCENT_PRESSED%; border-color: %ACCENT_PRESSED%; }
+QPushButton#primaryButton:disabled { background: rgba(%ACCENT_R%, %ACCENT_G%, %ACCENT_B%, 0.45); border-color: rgba(%ACCENT_R%, %ACCENT_G%, %ACCENT_B%, 0.45); color: %ON_ACCENT_85%; }
+QPushButton#dangerButton {
+    background: %DANGER_SOLID%; border: 1px solid %DANGER_SOLID%; color: %SURFACE%; font-weight: 600;
+}
+QPushButton#dangerButton:hover { background: %DANGER_HOVER%; border-color: %DANGER_HOVER%; }
+QPushButton#dangerButton:pressed { background: %DANGER_PRESSED%; border-color: %DANGER_PRESSED%; }
+QPushButton#dangerButton:disabled { background: %DANGER_DISABLED%; border-color: %DANGER_DISABLED%; color: %DANGER_BG%; }
+QPushButton#debugButton:checked { background: %ACCENT_SUBTLE%; border-color: %ACCENT%; color: %ACCENT_DEEP%; }
+QPushButton#linkButton { background: transparent; border: none; color: %ACCENT_DEEP%; padding: 2px; }
+QPushButton#linkButton:hover { color: %ACCENT%; text-decoration: underline; }
+QPushButton#linkButton:pressed { color: %ACCENT_PRESSED%; }
+QPushButton#quickLink {
+    background: %SURFACE%; border: 1px solid %ACCENT%; border-radius: %R_CTRL%;
+    padding: 4px 14px; font-size: 12px; color: %ACCENT_DEEP%;
+}
+QPushButton#quickLink:hover { border-color: %ACCENT%; color: %ACCENT_ON%; background: %ACCENT_TINT%; }
+QPushButton#quickLink:pressed { background: %ACCENT_PRESSED%; }
+QPushButton#quickLink:disabled { color: %TEXT_DISABLED%; border-color: %LINE%; background: %SURFACE3%; }
+
+/* 浮层（ToolDialog / BottomSheet）里的按钮 —— 选择器名沿用历史 objectName */
+QPushButton#glassBtnGhost {
+    background: %SURFACE3%; border: 1px solid %LINE2%; border-radius: %R_CTRL%;
+    color: %TEXT%; font-size: 12.5px; font-weight: 600; padding: 0 16px;
+}
+QPushButton#glassBtnGhost:hover { background: %LINE_SOFT%; }
+QPushButton#glassBtnGhost:pressed { background: %SURFACE3%; }
+QPushButton#glassBtnGhost:disabled { color: %TEXT_DISABLED%; background: %SURFACE2%; border-color: %LINE%; }
+QPushButton#glassBtnPrimary {
+    background: %ACCENT%; border: 0; border-radius: %R_CTRL%;
+    color: %SURFACE%; font-size: 12.5px; font-weight: 600; padding: 0 16px;
+}
+QPushButton#glassBtnPrimary:hover { background: %ACCENT2%; }
+QPushButton#glassBtnPrimary:pressed { background: %ACCENT_PRESSED%; }
+QPushButton#glassBtnPrimary:disabled { background: rgba(%ACCENT_R%, %ACCENT_G%, %ACCENT_B%, 0.45); color: %ON_ACCENT_85%; }
+QPushButton#glassBtnDanger {
+    background: %DANGER_SOLID%; border: 0; border-radius: %R_CTRL%;
+    color: %SURFACE%; font-size: 12.5px; font-weight: 600; padding: 0 16px;
+}
+QPushButton#glassBtnDanger:hover { background: %DANGER_HOVER%; }
+QPushButton#glassBtnDanger:pressed { background: %DANGER_PRESSED%; }
+QPushButton#glassBtnDanger:disabled { background: %DANGER_DISABLED%; color: %DANGER_BG%; }
+/* 动作面板行（BottomSheet::showActions） */
+QPushButton#glassActionRow {
+    background: transparent; border: 0; border-bottom: 1px solid %LINE_SOFT%;
+    border-radius: 0; color: %TEXT%; font-size: 13.5px; font-weight: 500; padding: 0 16px;
+}
+QPushButton#glassActionRow:hover { background: %SURFACE3%; }
+QPushButton#glassActionRow:pressed { background: %LINE_SOFT%; }
+QPushButton#glassActionRow:disabled { color: %TEXT_DISABLED%; }
+QPushButton#glassActionDanger {
+    background: transparent; border: 0; border-bottom: 1px solid %LINE_SOFT%;
+    border-radius: 0; color: %DANGER%; font-size: 13.5px; font-weight: 600; padding: 0 16px;
+}
+QPushButton#glassActionDanger:hover { background: %DANGER_BG%; }
+QPushButton#glassActionDanger:pressed { background: %DANGER_BG%; }
+QPushButton#glassActionDanger:disabled { color: %TEXT_DISABLED%; }
+
+/* 旧外壳 / 兼容选择器 */
+QFrame#titleBar, QFrame#navigation { background: %SURFACE%; border-bottom: 1px solid %LINE%; }
+QLabel#appBadge { background: transparent; border: 0; color: %TEXT%; font-size: 12px; font-weight: 700; }
+QLabel#appTitle { color: %TEXT%; font-size: 18px; font-weight: 700; }
+QLabel#appVersion, QLabel#titleMeta { color: %TEXT3%; }
+QPushButton#windowButton, QPushButton#closeButton {
+    background: transparent; border: 0; border-radius: %R_CTRL%; padding: 0; color: %TEXT2%;
+}
+QPushButton#windowButton:hover { background: %SURFACE3%; color: %TEXT%; }
+QPushButton#closeButton:hover { background: %DANGER_SOLID%; color: %SURFACE%; }
+QPushButton#navButton, QPushButton#themeButton, QPushButton#cardTab {
+    background: transparent; border: 0; border-radius: 0; padding: 0 10px; color: %TEXT2%;
+}
+QPushButton#navButton[active="true"], QPushButton#cardTab[active="true"] {
+    color: %ACCENT_DEEP%; border-bottom: 3px solid %ACCENT%; font-weight: 600;
+}
+QPushButton#navButton:disabled, QPushButton#cardTab:disabled { color: %TEXT_DISABLED%; }
+QPushButton#themeButton { color: %TEXT2%; padding: 0 6px; }
+QPushButton#themeButton:hover { color: %ACCENT_DEEP%; }
+QPushButton#shellBack {
+    background: %SURFACE%; border: 1px solid %LINE2%; border-radius: %R_CTRL%;
+    padding: 0; color: %ACCENT_DEEP%;
+}
+QPushButton#shellBack:hover { border-color: %ACCENT%; color: %ACCENT%; }
+QPushButton#shellBack:pressed { background: %ACCENT_SUBTLE%; }
+QPushButton#shellThemeToggle {
+    background: transparent; border: 0; border-radius: %R_CTRL%; padding: 0; outline: 0; color: %TEXT2%;
+}
+QPushButton#shellThemeToggle:hover { background: %SURFACE3%; color: %ACCENT_DEEP%; }
+QPushButton#welcomeSkip {
+    background: transparent; border: 0; border-radius: %R_CTRL%; padding: 6px 12px;
+    color: %TEXT2%; font-size: 12.5px;
+}
+QPushButton#welcomeSkip:hover { background: %SURFACE3%; color: %TEXT%; }
+
+/* ═══════════ 菜单 ═══════════ */
+QMenu {
+    background: %SURFACE%; color: %TEXT%; border: 1px solid %LINE%;
+    border-radius: %R_CTRL%; padding: 6px;
+}
+QMenu::item { padding: 7px 28px 7px 12px; border-radius: 6px; }
+QMenu::item:selected { background: %ACCENT_SUBTLE%; color: %ACCENT_DEEP%; }
+QMenu::item:disabled { color: %TEXT_DISABLED%; }
+QMenu::separator { height: 1px; background: %LINE_SOFT%; margin: 5px 8px; }
+QMenu#rebootMenu::item { padding: 9px 30px 9px 14px; }
+
+/* ═══════════ 勾选 / 单选 ═══════════
+   2026-11 重设计：不再用 16px PNG（在 100% 缩放下边缘发虚，且写死颜色不跟强调色）。
+   改为纯 QSS 自绘：未选中 = 浅底 + 1.5px 描边；选中 = 强调色实心 + 内圈浅色勾位。
+   🔴 QSS 画不出「勾」这个字形（无矢量支持），所以选中态靠**实心填充 + 画一个小
+      内嵌方点**表达。实测在 16px 下比原来的模糊 PNG 可辨识得多。 */
+QCheckBox { spacing: 8px; color: %TEXT%; }
+QCheckBox::indicator {
+    width: 16px; height: 16px;
+    border: 1px solid %LINE3%; border-radius: 5px;
+    background: %CONTROL%;
+}
+QCheckBox::indicator:hover { border-color: %ACCENT%; }
+QCheckBox::indicator:checked {
+    background: %ACCENT%; border: 1px solid %ACCENT%;
+    image: none;
+}
+QCheckBox::indicator:checked:hover { background: %ACCENT2%; border-color: %ACCENT2%; }
+QCheckBox::indicator:indeterminate { background: %ACCENT_SUBTLE%; border-color: %ACCENT%; }
+QCheckBox::indicator:disabled { background: %SURFACE3%; border-color: %LINE%; }
+QCheckBox::indicator:checked:disabled { background: %TEXT_DISABLED%; border-color: %TEXT_DISABLED%; }
+QCheckBox:hover { color: %TEXT%; }
+QCheckBox:disabled { color: %TEXT_DISABLED%; }
+QRadioButton { color: %TEXT%; spacing: 8px; }
+QRadioButton::indicator {
+    width: 16px; height: 16px; border-radius: 8px;
+    border: 1px solid %LINE3%; background: %CONTROL%;
+}
+QRadioButton::indicator:hover { border-color: %ACCENT%; }
+QRadioButton::indicator:checked { border: 5px solid %ACCENT%; background: %SURFACE%; }
+QRadioButton:hover { color: %TEXT%; }
+QRadioButton:disabled { color: %TEXT_DISABLED%; }
+
+/* ═══════════ 表格 ═══════════ */
+QTableWidget, QTableView {
+    background: %SURFACE%;
+    alternate-background-color: %SURFACE2%;
+    border: 1px solid %LINE%; border-radius: %R_CTRL%; gridline-color: %GRID%;
+    selection-background-color: %ACCENT_SUBTLE%; selection-color: %TEXT%; outline: 0;
+}
+QTableWidget::item, QTableView::item { padding: 3px 6px; }
+QTableWidget::item:selected, QTableView::item:selected {
+    background: %ACCENT_SUBTLE%; color: %TEXT%;
+}
+QHeaderView::section {
+    background: %SURFACE2%;
+    color: %TEXT2%; border: 0; border-right: 1px solid %GRID_SOFT%;
+    border-bottom: 1px solid %LINE%; padding: 7px 8px; font-weight: 600;
+}
+QHeaderView::section:hover { background: %SURFACE3%; }
+QHeaderView::section:first { border-top-left-radius: 7px; }
+QHeaderView::section:last  { border-top-right-radius: 7px; }
+QTableCornerButton::section {
+    background: %SURFACE2%; border: 0; border-right: 1px solid %GRID_SOFT%;
+    border-bottom: 1px solid %LINE%;
+}
+QTableView#partitionTable, QTableWidget#partitionTable { background: %SURFACE%; gridline-color: %GRID%; }
+QTableWidget#y700DownloadTable {
+    background: %SURFACE%; border: 1px solid %LINE%; border-radius: %R_CTRL%; gridline-color: %GRID%;
+}
+
+/* 列表 / 树：行内留白 + hover，避免整行贴边 */
+QListWidget, QTreeWidget {
+    background: %SURFACE%; border: 1px solid %LINE%; border-radius: %R_CTRL%;
+    padding: 4px; outline: 0;
+}
+QListWidget::item, QTreeWidget::item {
+    color: %TEXT%; padding: 5px 8px; border-radius: 6px;
+}
+QListWidget::item:hover, QTreeWidget::item:hover { background: %SURFACE3%; }
+QListWidget::item:selected, QTreeWidget::item:selected {
+    background: %ACCENT_SUBTLE%; color: %TEXT%;
+}
+QLabel#dropZone {
+    background: %SURFACE2%;
+    border: 1px dashed %LINE3%; border-radius: %R_CTRL%; color: %TEXT2%;
+}
+QFrame#dropZone { background: %SURFACE2%; border: 1px dashed %LINE3%; border-radius: %R_CARD%; }
+QFrame#dropZone[dragActive="true"] { background: %ACCENT_SUBTLE%; border-color: %ACCENT%; }
+
+/* ═══════════ 进度 / 滚动条 ═══════════ */
+QProgressBar {
+    background: %GRID%; border: 0; border-radius: 5px;
+    min-height: 10px; text-align: center; color: %TEXT%; font-size: 11px;
+}
+QProgressBar::chunk { background: %ACCENT%; border-radius: 5px; }
+QProgressBar#preloadBar { min-height: 8px; max-height: 8px; border-radius: 4px; }
+QWidget#progressOverlay {
+    background: %OVERLAY%;
+    border: 1px solid %LINE%;
+    border-radius: %R_CARD%;
+}
+
+QScrollBar:vertical { background: transparent; width: 10px; margin: 2px; }
+QScrollBar::handle:vertical {
+    background: %SCROLL_HANDLE%; min-height: 32px; border-radius: 3px;
+}
+QScrollBar::handle:vertical:hover { background: %SCROLL_HANDLE_HOVER%; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar:horizontal { background: transparent; height: 10px; margin: 2px; }
+QScrollBar::handle:horizontal {
+    background: %SCROLL_HANDLE%; min-width: 80px; border-radius: 3px;
+}
+QScrollBar::handle:horizontal:hover { background: %SCROLL_HANDLE_HOVER%; }
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+QAbstractScrollArea::corner { background: transparent; }
+QSplitter::handle { background: transparent; width: 8px; }
+QSplitter::handle:hover { background: %LINE%; }
+
+/* ═══════════ 旧页面底 / 快捷条 ═══════════ */
+QStackedWidget#pageStack QFrame#root, QStackedWidget#pageStack QWidget#root,
+QStackedWidget#pageStack QFrame#panel, QStackedWidget#pageStack QWidget#pageRoot {
+    background: transparent; border: none;
+}
+QFrame#quickBar, QWidget#quickBar {
+    background: %SURFACE%; border: 1px solid %LINE%; border-radius: %R_CARD%;
+}
+QFrame#statusProgressRow QLabel, QFrame#statusInfoRow QLabel { background: transparent; }
+
+/* ═══════════ 标签页 / 分组框 ═══════════ */
+QTabWidget::pane, QTabWidget#cardTabs::pane {
+    border: 1px solid %LINE%; border-radius: %R_CTRL%; background: %SURFACE%; top: -1px;
+}
+QTabBar::tab {
+    background: %SURFACE3%; color: %TEXT2%;
+    border: 1px solid %LINE%; border-bottom: none;
+    padding: 6px 12px; margin-right: 2px;
+    border-top-left-radius: 8px; border-top-right-radius: 8px;
+}
+QTabBar::tab:hover:!selected { background: %GRID%; }
+QTabBar::tab:selected {
+    background: %SURFACE%; color: %TEXT%; font-weight: 600;
+    border-bottom-color: %SURFACE%;
+}
+QTabBar::tab:disabled { color: %TEXT_DISABLED%; background: %SURFACE2%; }
+QGroupBox {
+    border: 1px solid %LINE%; border-radius: %R_CTRL%;
+    margin-top: 10px; padding-top: 10px;
+    color: %TEXT%; font-weight: 600; background: transparent;
+}
+QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 4px; }
+QStatusBar { background: transparent; }
+QToolButton {
+    background: %SURFACE%; border: 1px solid %LINE%; border-radius: %R_CTRL%;
+    padding: 4px 8px; color: %TEXT%;
+}
+QToolButton:hover { background: %SURFACE2%; border-color: %LINE3%; }
+QToolButton:checked, QToolButton[active="true"] {
+    background: %ACCENT_SUBTLE%; border-color: %ACCENT%; color: %ACCENT_DEEP%; }
+QToolButton:disabled { color: %TEXT_DISABLED%; background: %SURFACE2%; border-color: %LINE%; }
+
+/* ═══════════ 登录窗口（LoginDialog）═══════════ */
+QFrame#loginRoot { background: %SURFACE%; border: 1px solid %LINE%; border-radius: %R_DLG%; }
+QFrame#loginTitleBar { background: transparent; border-bottom: 1px solid %LINE_SOFT%; }
+QLabel#loginTitleBrand { color: %TEXT2%; font-size: 12px; font-weight: 700; }
+QPushButton#loginCloseButton {
+    background: transparent; border: 0; border-radius: %R_CTRL%;
+    padding: 2px 9px; min-height: 0; color: %TEXT2%; font-size: 13px;
+}
+QPushButton#loginCloseButton:hover { background: %DANGER_SOLID%; color: %SURFACE%; }
+QLabel#loginTitle { color: %TEXT%; font-size: 15px; font-weight: 600; }
+QLabel#loginSubtitle { color: %TEXT2%; font-size: 11.5px; }
+QLabel#loginFieldLabel { color: %TEXT2%; font-size: 11px; }
+QLabel#loginHint { color: %TEXT2%; font-size: 11px; }
+QLabel#loginFooter { color: %TEXT3%; font-size: 10.5px; }
+QFrame#loginTabBar { background: transparent; border-bottom: 1px solid %LINE_SOFT%; }
+QPushButton#loginTab {
+    background: transparent; border: 0; border-bottom: 2px solid transparent;
+    border-radius: 0; padding: 6px 0; min-height: 0; color: %TEXT2%; font-size: 12px;
+}
+QPushButton#loginTab:hover { color: %TEXT%; }
+QPushButton#loginTab:checked { color: %TEXT%; font-weight: 700; border-bottom: 2px solid %ACCENT%; }
+QWidget#loginStatus { border-radius: %R_CTRL%; }
+QWidget#loginStatus[state="error"] { background: %DANGER_BG%; border: 1px solid %DANGER_BORDER%; }
+QWidget#loginStatus[state="ok"]    { background: %OK_BG%; border: 1px solid %OK_DISABLED%; }
+QLabel#loginStatusIcon { font-size: 13px; }
+QLabel#loginStatusText { font-size: 11.5px; }
+QWidget#loginStatus[state="error"] QLabel#loginStatusIcon { color: %DANGER%; }
+QWidget#loginStatus[state="error"] QLabel#loginStatusText { color: %DANGER%; }
+QWidget#loginStatus[state="ok"] QLabel#loginStatusIcon { color: %OK%; }
+QWidget#loginStatus[state="ok"] QLabel#loginStatusText { color: %OK%; }
+QPushButton#loginAction {
+    background: %ACCENT%; border: 0; border-radius: %R_CTRL%;
+    padding: 8px 16px; min-height: 20px; color: %SURFACE%; font-size: 12.5px; font-weight: 600;
+}
+QPushButton#loginAction:hover { background: %ACCENT2%; }
+QPushButton#loginAction:pressed { background: %ACCENT_PRESSED%; }
+QPushButton#loginAction:disabled { background: rgba(%ACCENT_R%, %ACCENT_G%, %ACCENT_B%, 0.45); color: %ON_ACCENT_85%; }
+QPushButton#loginAction[variant="success"] { background: %OK%; border: 0; color: %SURFACE%; }
+QPushButton#loginAction[variant="success"]:hover { background: %OK_HOVER%; }
+QPushButton#loginAction[variant="success"]:disabled { background: %OK_DISABLED%; color: %OK_BG%; }
+QPushButton#loginSendCode {
+    background: %SURFACE%; border: 1px solid %ACCENT%; border-radius: %R_CTRL%;
+    padding: 7px 14px; min-height: 0; color: %ACCENT_DEEP%; font-size: 11.5px;
+}
+QPushButton#loginSendCode:hover { background: %ACCENT_TINT%; border-color: %ACCENT%; color: %ACCENT_ON%; }
+QPushButton#loginSendCode:disabled { background: %SURFACE3%; border-color: %LINE%; color: %TEXT_DISABLED%; }
+QPushButton#loginBackLink {
+    background: transparent; border: 0; border-radius: 6px;
+    padding: 4px 0; min-height: 0; color: %TEXT2%; font-size: 12px;
+    text-decoration: underline;
+}
+QPushButton#loginBackLink:hover { color: %TEXT%; }
+QPushButton#loginBackLink:disabled { color: %TEXT_DISABLED%; }
+
+/* ═══════════ 统一消息弹窗（ThemedMessageBox）═══════════ */
+QFrame#msgRoot { background: %SURFACE%; border: 1px solid %LINE%; border-radius: %R_DLG%; }
+QFrame#msgTitleBar { background: transparent; border-bottom: 1px solid %LINE_SOFT%; }
+QLabel#msgTitle { color: %TEXT%; font-size: 13px; font-weight: 600; }
+QPushButton#msgClose {
+    background: transparent; border: 0; border-radius: %R_CTRL%;
+    padding: 2px 9px; min-height: 0; color: %TEXT2%; font-size: 13px;
+}
+QPushButton#msgClose:hover { background: %DANGER_SOLID%; color: %SURFACE%; }
+QFrame#msgBody { background: transparent; }
+/* 消息框图标块：30×30（kBadgeSize）正圆。半径必须 ≤ 边长÷2。 */
+QLabel#msgIcon { border-radius: 15px; font-size: 15px; font-weight: 700; }
+QLabel#msgIcon[variant="info"]     { background: %ACCENT_SUBTLE%; color: %ACCENT_DEEP%; border: 1px solid %ACCENT%; }
+QLabel#msgIcon[variant="warning"]  { background: %WARN_BG%; color: %WARN%; border: 1px solid %WARN_BORDER%; }
+QLabel#msgIcon[variant="critical"] { background: %DANGER_BG%; color: %DANGER%; border: 1px solid %DANGER_BORDER%; }
+QLabel#msgIcon[variant="question"] { background: %ACCENT_SUBTLE%; color: %ACCENT_DEEP%; border: 1px solid %ACCENT%; }
+QLabel#msgText { color: %TEXT%; font-size: 12.5px; }
+QFrame#msgButtonRow { background: transparent; }
+QPushButton#msgButton {
+    background: %SURFACE%; border: 1px solid %LINE2%; border-radius: %R_CTRL%;
+    padding: 7px 18px; min-height: 20px; color: %TEXT%; font-size: 12px; font-weight: 600;
+}
+QPushButton#msgButton:hover { background: %SURFACE2%; border-color: %LINE3%; color: %TEXT%; }
+QPushButton#msgButton:pressed { background: %SURFACE3%; }
+QPushButton#msgButton:disabled { color: %TEXT_DISABLED%; background: %SURFACE3%; border-color: %LINE%; }
+QPushButton#msgButton[variant="primary"] {
+    background: %ACCENT%; border: 1px solid %ACCENT%; color: %SURFACE%;
+}
+QPushButton#msgButton[variant="primary"]:hover { background: %ACCENT2%; border-color: %ACCENT2%; }
+QPushButton#msgButton[variant="primary"]:pressed { background: %ACCENT_PRESSED%; border-color: %ACCENT_PRESSED%; }
+QPushButton#msgButton[variant="primary"]:disabled { background: rgba(%ACCENT_R%, %ACCENT_G%, %ACCENT_B%, 0.45); border-color: rgba(%ACCENT_R%, %ACCENT_G%, %ACCENT_B%, 0.45); color: %ON_ACCENT_85%; }
+QScrollArea#msgScroll { background: transparent; border: 0; }
+QScrollArea#msgScroll QWidget { background: transparent; }
+
+/* 擦除分区确认弹窗的分区列表 */
+QListWidget#partitionList {
+    background: %SURFACE2%; border: 1px solid %LINE_SOFT%; border-radius: %R_CTRL%;
+    padding: 5px; outline: 0;
+}
+QListWidget#partitionList::item { color: %TEXT%; padding: 4px 9px; border-radius: 6px; }
+QListWidget#partitionList::item:hover { background: %SURFACE3%; }
+QListWidget#partitionList::item:selected { background: %ACCENT_SUBTLE%; color: %ACCENT_DEEP%; }
+QListWidget#partitionList::item:alternate { background: %SURFACE3%; }
+
+/* ═══════════ FDL Auth 窗 ═══════════ */
+QLabel#fdlLabel { color: %TEXT%; font-size: 12px; font-weight: 600; }
+QLabel#fdlHint { color: %TEXT2%; font-size: 11.5px; }
+QLabel#fdlHint[error="true"] { color: %DANGER%; }
+QLabel#moduleRow { color: %TEXT%; font-size: 12px; }
+QLabel#moduleRow[included="false"] { color: %TEXT2%; }
+QPlainTextEdit#fdlBlob, QPlainTextEdit#fdlSig {
+    background: %SURFACE2%; border: 1px solid %LINE_SOFT%; border-radius: %R_CTRL%;
+    padding: 8px 10px; color: %TEXT%; font-size: 12px;
+    selection-background-color: rgba(%ACCENT_R%, %ACCENT_G%, %ACCENT_B%, 0.15); selection-color: %TEXT%;
+}
+QPlainTextEdit#fdlBlob { color: %TEXT2%; }
+QPlainTextEdit#fdlBlob:focus, QPlainTextEdit#fdlSig:focus { border-color: %LINE3%; }
+QPushButton#fdlMiniButton {
+    background: %SURFACE%; border: 1px solid %LINE2%; border-radius: %R_CTRL%;
+    padding: 3px 12px; min-height: 0; color: %TEXT%; font-size: 11.5px; font-weight: 600;
+}
+QPushButton#fdlMiniButton:hover { background: %SURFACE2%; border-color: %LINE3%; color: %TEXT%; }
+QPushButton#fdlMiniButton:pressed { background: %SURFACE3%; }
+QPushButton#fdlMiniButton:disabled { color: %TEXT_DISABLED%; background: %SURFACE3%; }
+
+/* ═══════════ 启动预载窗（StartupPreload）═══════════ */
+QLabel#preloadBrand { color: %TEXT2%; font-size: 12px; font-weight: 700; }
+QLabel#preloadTitle { color: %TEXT%; font-size: 15px; font-weight: 700; }
+QLabel#preloadSubtitle { color: %TEXT2%; font-size: 11.5px; }
+QFrame#preloadSteps { background: %SURFACE2%; border: 1px solid %LINE_SOFT%; border-radius: %R_CTRL%; }
+QFrame#preloadStep { background: transparent; border: 0; border-bottom: 1px solid %LINE_SOFT%; }
+QFrame#preloadStep[last="true"] { border-bottom: 0; }
+QFrame#preloadStep[state="active"] { background: rgba(%ACCENT_R%, %ACCENT_G%, %ACCENT_B%, .06); }
+QLabel#preloadStepIcon { font-size: 12px; }
+QLabel#preloadStepName { color: %TEXT2%; font-size: 12.5px; font-weight: 600; }
+QLabel#preloadStepState { font-size: 11.5px; }
+QLabel#preloadStepIcon[state="pending"],
+QLabel#preloadStepState[state="pending"] { color: %TEXT_DISABLED%; }
+QLabel#preloadStepIcon[state="active"],
+QLabel#preloadStepState[state="active"] { color: %ACCENT_DEEP%; }
+QLabel#preloadStepIcon[state="done"],
+QLabel#preloadStepState[state="done"] { color: %OK%; }
+QLabel#preloadStepIcon[state="failed"],
+QLabel#preloadStepState[state="failed"] { color: %WARN%; }
+QFrame#preloadPercentRow { background: transparent; }
+QLabel#preloadPercent { color: %ACCENT_DEEP%; font-size: 12px; font-weight: 700; }
+
+/* ═══════════ 弹窗底色兜底 ═══════════ */
+QDialog { background: %BG%; }
+QDialog#disclaimerDialog { background: %BG%; }
+QFrame#legalHeader { background: transparent; border-bottom: 1px solid %LINE%; }
+QLabel#legalTitle { color: %TEXT%; font-size: 18px; font-weight: 700; }
+QLabel#legalSubtitle { color: %TEXT2%; font-size: 12px; }
+QLabel#legalVersionPill {
+    background: rgba(%ACCENT_R%, %ACCENT_G%, %ACCENT_B%, 0.12);
+    border: 1px solid rgba(%ACCENT_R%, %ACCENT_G%, %ACCENT_B%, 0.26);
+    border-radius: %R_CARD%; padding: 3px 9px; color: %ACCENT_DEEP%;
+    font-size: 11px; font-weight: 700;
+}
+QFrame#legalSummary {
+    background: %WARN_BG%;
+    border: 1px solid %WARN_BORDER%;
+    border-left: 3px solid %WARN_STRONG%;
+    border-radius: %R_CTRL%;
+}
+QLabel#legalSummaryText { color: %TEXT2%; font-size: 12px; }
+QLabel#legalSectionTitle { color: %ACCENT_DEEP%; font-size: 13px; font-weight: 700; }
+QLabel#legalBody { color: %TEXT2%; font-size: 12px; }
+QLabel#dialogFooter, QLabel#dialogHint { color: %TEXT2%; font-size: 11px; }
+QFrame#legalFooter { background: %OVERLAY%; border-top: 1px solid %LINE%; }
+QCheckBox#legalAgree { color: %TEXT2%; font-size: 12px; }
+QScrollArea#legalScroll, QWidget#legalHost { background: transparent; }
+QScrollArea#legalScroll > QWidget > QWidget { background: transparent; }
+
+QToolTip {
+    background: %SURFACE%; color: %TEXT%; border: 1px solid %LINE2%;
+    border-radius: 6px; padding: 6px 10px; font-size: 12px;
+}
+
+/* ═══════════ 首次欢迎 / 引导弹窗 ═══════════ */
+QStackedWidget#welcomeStack { background: transparent; }
+QLabel#welcomeTitle { color: %TEXT%; font-size: 22px; font-weight: 700; }
+QLabel#welcomeBody { color: %TEXT2%; font-size: 13px; }
+
+QPushButton#accentChip { border-radius: 13px; min-width: 26px; min-height: 26px; border: 2px solid transparent; }
+QPushButton#accentChip:checked { border-color: %ACCENT_ON%; }
+QPushButton#accentChip:hover { border-color: %ACCENT_CHIP_HOVER%; }
+QPushButton#accentChip:focus { border-color: %ACCENT%; }
+QFrame#toolDialogRoot { background: %SURFACE%; border: 1px solid %LINE%; border-radius: %R_DLG%; }
+QLabel#toolDialogTitle { color: %TEXT%; font-size: 14px; font-weight: 700; }
+
+/* ============================================================================
+   产品风组件层（2026-11 重设计新增）
+   ----------------------------------------------------------------------------
+   下面这些 objectName 由 ui/widgets/ 里的新组件与外壳使用。旧选择器继续保留在
+   上面，供尚未重排的页面使用 —— 两套并存期间视觉取向以本节为准。
+   ============================================================================ */
+
+/* ═══════════ 页面头（PageHeaderBar / 新外壳）═══════════
+   每页必须有一条：左边标题 + 副标题，右边动作区。
+   为什么必须：旧外壳只调 page->setTitle() 从未渲染，页面看上去「没有名字」，
+   用户不知道自己在哪一页、这页的主操作是什么。 */
+QWidget#pageHeaderBar { background: transparent; border: 0; }
+QLabel#pageTitle {
+    color: %TEXT%; font-size: 20px; font-weight: 650; letter-spacing: -0.2px;
+}
+QLabel#pageSubtitle { color: %TEXT2%; font-size: 13px; }
+QLabel#pageEyebrow {
+    color: %TEXT3%; font-size: 11px; font-weight: 600;
+    letter-spacing: 0.8px; text-transform: uppercase;
+}
+QFrame#pageHeaderSeparator { background: %LINE%; border: 0; max-height: 1px; }
+
+/* ═══════════ 卡片（Card 组件 / 旧 #card）═══════════ */
+QFrame#card, QFrame#heroCard, QFrame#settingsCard, QFrame#aboutCard,
+QFrame#quickCard, QFrame#logCard, QFrame#summaryCard, QFrame#actionCard,
+QFrame#infoCard, QFrame#toolCard, QFrame#sectionCard, QFrame#statCard {
+    background: %SURFACE%;
+    border: 1px solid %LINE%;
+    border-radius: %R_CARD%;
+}
+QFrame#card[hint="true"] { border-color: %LINE2%; }
+QLabel#cardTitle { color: %TEXT%; font-size: 14px; font-weight: 650; }
+QLabel#cardSubtitle { color: %TEXT2%; font-size: 12px; }
+QLabel#cardHint { color: %TEXT3%; font-size: 11.5px; }
+QLabel#sectionEyebrow {
+    color: %TEXT3%; font-size: 11px; font-weight: 600; letter-spacing: 0.6px;
+}
+QFrame#cardHeaderSep { background: %LINE_SOFT%; border: 0; max-height: 1px; }
+QFrame#cardFooter {
+    background: %SURFACE2%; border: 0;
+    border-top: 1px solid %LINE%;
+}
+QLabel#cardFooterText { color: %TEXT3%; font-size: 11.5px; }
+
+/* ═══════════ 字段行（FieldRow）═══════════
+   左标签固定宽 + 右控件。旧实现每页各写一遍 makeRow(label, ctrl, 150)，
+   标签宽度 96/120/150 混用，同一屏里对不齐。 */
+QWidget#fieldRow { background: transparent; }
+QLabel#fieldLabel { color: %TEXT2%; font-size: 12.5px; }
+QLabel#fieldValue { color: %TEXT%; font-size: 12.5px; font-weight: 600; }
+QLabel#fieldHint { color: %TEXT3%; font-size: 11.5px; }
+QLabel#fieldUnit { color: %TEXT3%; font-size: 11.5px; }
+
+/* ═══════════ 按钮角色 ═══════════
+   primary = 强调色实心；secondary = 白底描边；ghost = 无底；danger = 红描边红字。
+   🔴 禁止再拿输入框样式当按钮用（旧设置页把整条 QLineEdit 外观套在 QPushButton 上）。 */
+QPushButton#btnPrimary {
+    background: %ACCENT%; border: 1px solid %ACCENT%; color: %ON_ACCENT%;
+    border-radius: %R_CTRL%; padding: 7px 16px; font-weight: 600; min-height: 20px;
+}
+QPushButton#btnPrimary:hover { background: %ACCENT2%; border-color: %ACCENT2%; }
+QPushButton#btnPrimary:pressed { background: %ACCENT_PRESSED%; border-color: %ACCENT_PRESSED%; }
+QPushButton#btnPrimary:disabled {
+    background: %SURFACE3%; border-color: %LINE%; color: %TEXT_DISABLED%;
+}
+QPushButton#btnSecondary {
+    background: %SURFACE%; border: 1px solid %LINE2%; color: %TEXT%;
+    border-radius: %R_CTRL%; padding: 7px 16px; font-weight: 550; min-height: 20px;
+}
+QPushButton#btnSecondary:hover { background: %SURFACE2%; border-color: %LINE3%; }
+QPushButton#btnSecondary:pressed { background: %SURFACE3%; }
+QPushButton#btnSecondary:disabled {
+    background: %SURFACE3%; border-color: %LINE%; color: %TEXT_DISABLED%;
+}
+QPushButton#btnGhost {
+    background: transparent; border: 1px solid transparent; color: %TEXT2%;
+    border-radius: %R_CTRL%; padding: 7px 12px; font-weight: 500; min-height: 20px;
+}
+QPushButton#btnGhost:hover { background: %SURFACE2%; color: %TEXT%; }
+QPushButton#btnGhost:pressed { background: %SURFACE3%; }
+QPushButton#btnGhost:disabled { color: %TEXT_DISABLED%; }
+QPushButton#btnDanger {
+    background: transparent; border: 1px solid %DANGER_BORDER%; color: %DANGER%;
+    border-radius: %R_CTRL%; padding: 7px 16px; font-weight: 600; min-height: 20px;
+}
+QPushButton#btnDanger:hover { background: %DANGER_BG%; border-color: %DANGER%; }
+QPushButton#btnDanger:pressed { background: %DANGER_BG%; border-color: %DANGER_PRESSED%; }
+QPushButton#btnDanger:disabled { color: %DANGER_DISABLED%; border-color: %LINE%; }
+QPushButton#btnDangerSolid {
+    background: %DANGER_SOLID%; border: 1px solid %DANGER_SOLID%; color: %ON_ACCENT%;
+    border-radius: %R_CTRL%; padding: 7px 16px; font-weight: 600; min-height: 20px;
+}
+QPushButton#btnDangerSolid:hover { background: %DANGER_HOVER%; border-color: %DANGER_HOVER%; }
+QPushButton#btnDangerSolid:pressed { background: %DANGER_PRESSED%; border-color: %DANGER_PRESSED%; }
+QPushButton#btnDangerSolid:disabled {
+    background: %DANGER_DISABLED%; border-color: %DANGER_DISABLED%; color: %ON_ACCENT_85%;
+}
+/* 小号：表格行内、卡片头右侧 */
+QPushButton[btnSize="sm"] { padding: 4px 10px; font-size: 12px; min-height: 16px; }
+
+/* ═══════════ 状态药丸（StatusPill）═══════════ */
+QLabel#statusPill {
+    border-radius: 11px; padding: 3px 10px;
+    font-size: 11.5px; font-weight: 600;
+    background: %SURFACE3%; color: %TEXT2%; border: 1px solid %LINE%;
+}
+QLabel#statusPill[tone="ok"] { background: %OK_BG%; color: %OK%; border-color: %OK_BG%; }
+QLabel#statusPill[tone="warn"] { background: %WARN_BG%; color: %WARN%; border-color: %WARN_BG%; }
+QLabel#statusPill[tone="danger"] { background: %DANGER_BG%; color: %DANGER%; border-color: %DANGER_BG%; }
+QLabel#statusPill[tone="accent"] { background: %ACCENT_SUBTLE%; color: %ACCENT_DEEP%; border-color: %ACCENT_SUBTLE%; }
+QLabel#statusPill[tone="idle"] { background: %SURFACE3%; color: %TEXT3%; border-color: %LINE%; }
+QLabel#statusDotLabel { color: %TEXT3%; font-size: 14px; }
+QLabel#statusDotLabel[tone="ok"] { color: %OK%; }
+QLabel#statusDotLabel[tone="warn"] { color: %WARN%; }
+QLabel#statusDotLabel[tone="danger"] { color: %DANGER%; }
+
+/* ═══════════ 读数砖（StatTile）═══════════ */
+QWidget#statTile { background: transparent; }
+QLabel#statLabel {
+    color: %TEXT3%; font-size: 11px; font-weight: 600; letter-spacing: 0.4px;
+}
+QLabel#statValue { color: %TEXT%; font-size: 26px; font-weight: 650; }
+QLabel#statValue[tone="ok"] { color: %OK%; }
+QLabel#statValue[tone="warn"] { color: %WARN%; }
+QLabel#statValue[tone="danger"] { color: %DANGER%; }
+QLabel#statValue[tone="accent"] { color: %ACCENT_DEEP%; }
+QLabel#statUnit { color: %TEXT3%; font-size: 12px; }
+QLabel#statHint { color: %TEXT3%; font-size: 11.5px; }
+QFrame#statDivider { background: %LINE_SOFT%; border: 0; max-width: 1px; }
+
+/* ═══════════ 空态（EmptyState）═══════════ */
+QWidget#emptyState { background: transparent; }
+QLabel#emptyStateIcon { color: %TEXT_DISABLED%; }
+QLabel#emptyStateTitle { color: %TEXT%; font-size: 13.5px; font-weight: 600; }
+QLabel#emptyStateText { color: %TEXT3%; font-size: 12px; }
+
+/* ═══════════ 外壳：顶栏 / 侧栏 / 状态栏 ═══════════ */
+QFrame#shellTopBar {
+    background: %BG%; border: 0; border-bottom: 1px solid %LINE%;
+}
+QLabel#shellCrumb { color: %TEXT3%; font-size: 12px; }
+QLabel#shellCrumbCurrent { color: %TEXT%; font-size: 12px; font-weight: 600; }
+QLabel#shellCrumbSep { color: %TEXT_DISABLED%; font-size: 12px; }
+QFrame#deviceChip {
+    background: %SURFACE%; border: 1px solid %LINE%; border-radius: 14px;
+}
+QFrame#deviceChip:hover { border-color: %LINE3%; background: %SURFACE2%; }
+QLabel#deviceChipMode {
+    color: %TEXT3%; font-size: 10.5px; font-weight: 600; letter-spacing: 0.6px;
+}
+QLabel#deviceChipId { color: %TEXT2%; font-size: 11.5px; }
+QFrame#deviceChipSep { background: %LINE%; border: 0; max-width: 1px; }
+
+QFrame#navPane, QFrame#navRail {
+    background: %SURFACE2%; border: 0; border-right: 1px solid %LINE%;
+}
+QToolButton#navItem, QPushButton#navItem {
+    background: transparent; border: 0; border-radius: %R_CTRL%;
+    padding: 7px 10px; text-align: left; color: %TEXT2%; font-size: 13px;
+}
+QToolButton#navItem:hover, QPushButton#navItem:hover {
+    background: %SURFACE3%; color: %TEXT%;
+}
+QToolButton#navItem:checked, QPushButton#navItem[active="true"],
+QToolButton#navItem:checked:hover, QPushButton#navItem[active="true"]:hover {
+    background: %ACCENT_SUBTLE%; color: %ACCENT_DEEP%; font-weight: 600;
+}
+QToolButton#navItem:disabled, QPushButton#navItem:disabled { color: %TEXT_DISABLED%; }
+QPushButton#navCollapseBtn {
+    background: transparent; border: 1px solid %LINE%; border-radius: %R_CTRL%;
+    color: %TEXT3%; padding: 5px 8px; font-size: 12px;
+}
+QPushButton#navCollapseBtn:hover { background: %SURFACE3%; color: %TEXT%; }
+
+QFrame#shellStatusBar { background: %SURFACE2%; border: 0; border-top: 1px solid %LINE%; }
+QLabel#statusKey { color: %TEXT3%; font-size: 11px; }
+QLabel#statusValue { color: %TEXT%; font-size: 12px; font-weight: 600; }
+QLabel#statusValue[tone="ok"] { color: %OK%; }
+QLabel#statusValue[tone="warn"] { color: %WARN%; }
+QLabel#statusValue[tone="danger"] { color: %DANGER%; }
+QLabel#statusMono { color: %TEXT%; font-size: 12px; font-weight: 600; }
+QFrame#statusGroupSep { background: %LINE%; border: 0; max-width: 1px; }
+QFrame#statusProgressRow { background: transparent; }
+QFrame#statusProgressRow QLabel { color: %TEXT3%; font-size: 11px; }
+
+/* ═══════════ 粘底操作行（PageFooter）═══════════ */
+QFrame#pageFooter {
+    background: %SURFACE%; border: 0; border-top: 1px solid %LINE%;
+}
+QLabel#pageFooterHint { color: %TEXT3%; font-size: 11.5px; }
+
+/* ═══════════ 命令面板（Ctrl+K）═══════════
+   2026-11 收尾：面板已迁到 GlassDialog 统一骨架 —— 外框（底 / 描边 / 圆角）由
+   GlassDialog 的 QDialog#glassDialog 窗口级令牌提供，这里只保留内容两项。 */
+QLineEdit#commandSearch {
+    background: %SURFACE2%; border: 1px solid %LINE2%; border-radius: %R_CTRL%;
+    padding: 10px 12px; font-size: 14px;
+}
+QListWidget#commandList { background: transparent; border: 0; padding: 4px; }
+QListWidget#commandList::item {
+    color: %TEXT%; padding: 8px 10px; border-radius: %R_SM%;
+}
+QListWidget#commandList::item:hover { background: %SURFACE3%; }
+QListWidget#commandList::item:selected { background: %ACCENT_SUBTLE%; color: %ACCENT_DEEP%; }
+
+/* ═══════════ 列表行（分组卡片里的行）═══════════ */
+QWidget#settingsRow { background: transparent; }
+QWidget#settingsRow:hover { background: %SURFACE2%; }
+QFrame#settingsRowSep { background: %LINE_SOFT%; border: 0; max-height: 1px; }
+
+/* ═══════════ 订阅中心（SubscriptionPage / CheckoutDialog / Upsell）═══════════
+   2026-11 订阅体系：状态卡 / 套餐卡 / 订单行 / 支付窗 / 闸门引导。
+   全部走主题令牌，深色主题不另写一份；卡片与药丸的尺寸沿用产品风组件层。 */
+
+/* 状态栏右下角「订阅剩余时间」（2026-11 用户要求：删订阅页、剩余时间常驻右下角）
+   这里不再是一个大胶囊：它和左边的「速度 / 总量 / 百分比」是同一排读数，
+   所以去掉底色与边框用纯文字，只靠药丸区分状态色；hover 才给一点反馈提示可点。 */
+QFrame#subChip {
+    background: transparent; border: 1px solid transparent; border-radius: 6px;
+}
+QFrame#subChip:hover { background: %SURFACE2%; border-color: %LINE%; }
+QLabel#subChipText { color: %TEXT%; font-size: 12px; font-weight: 600; }
+
+/* 状态卡：Card 的 objectName 被换成 subStatusCard，这里必须补全卡片外观 */
+QFrame#subStatusCard {
+    background: %SURFACE%; border: 1px solid %LINE%; border-radius: %R_CARD%;
+}
+QLabel#subStateTitle { color: %TEXT%; font-size: 16px; font-weight: 650; }
+QLabel#subStateText { color: %TEXT2%; font-size: 12px; }
+QLabel#subStateText[tone="ok"] { color: %OK%; }
+QLabel#subStateText[tone="warn"] { color: %WARN%; }
+QLabel#subStateText[tone="danger"] { color: %DANGER%; }
+QLabel#subStateText[tone="accent"] { color: %ACCENT_DEEP%; }
+
+/* 套餐卡：featured = 服务端给的推荐套餐（年付），描边用强调色 */
+QFrame#subPlanCard {
+    background: %SURFACE%; border: 1px solid %LINE%; border-radius: %R_CARD%;
+}
+QFrame#subPlanCard:hover { border-color: %LINE3%; }
+QFrame#subPlanCard[featured="true"] {
+    background: %ACCENT_TINT%; border: 1px solid %ACCENT%;
+}
+QFrame#subPlanCard[featured="true"]:hover { border-color: %ACCENT2%; }
+QLabel#subPlanName { color: %TEXT%; font-size: 14px; font-weight: 650; }
+QLabel#subPlanPrice { color: %TEXT%; font-size: 26px; font-weight: 650; }
+QLabel#subPlanDuration { color: %TEXT3%; font-size: 12px; }
+QLabel#subPlanHint { color: %TEXT2%; font-size: 11.5px; }
+QLabel#subPlanBadge {
+    background: %ACCENT_SUBTLE%; color: %ACCENT_DEEP%;
+    border: 1px solid %ACCENT_SUBTLE%; border-radius: %R_SM%;
+    padding: 2px 8px; font-size: 10.5px; font-weight: 700;
+}
+QLabel#subPlanSave {
+    background: %OK_BG%; color: %OK%;
+    border: 1px solid %OK_BG%; border-radius: %R_SM%;
+    padding: 2px 8px; font-size: 10.5px; font-weight: 700;
+}
+QLabel#subPlanFeature { color: %TEXT2%; font-size: 12px; }
+
+/* 兑换码 / 试用 / 订单内的内联状态 */
+QLabel#subRedeemStatus { color: %TEXT3%; font-size: 11.5px; }
+QLabel#subRedeemStatus[state="ok"] { color: %OK%; font-weight: 600; }
+QLabel#subRedeemStatus[state="error"] { color: %DANGER%; }
+QLabel#subEmptyHint { color: %TEXT3%; font-size: 12px; }
+QLabel#subNoteText { color: %TEXT2%; font-size: 12px; }
+
+/* 订单行：时间/金额/订单号一屏对齐；行间用一条淡分隔线，不每行套一张卡 */
+QWidget#subOrderRow {
+    background: transparent; border: 0; border-bottom: 1px solid %LINE_SOFT%;
+}
+QWidget#subOrderRow:hover { background: %SURFACE2%; }
+QLabel#subOrderPlan { color: %TEXT%; font-size: 12.5px; font-weight: 600; }
+QLabel#subOrderMeta {
+    color: %TEXT3%; font-size: 11px;
+    font-family: "Cascadia Mono", "Consolas", "JetBrains Mono", monospace;
+}
+QLabel#subOrderAmount { color: %TEXT%; font-size: 12.5px; font-weight: 650; }
+
+/* 支付窗（CheckoutDialog）：订单摘要 + 支付链接 + 状态文案 */
+QWidget#checkoutSummary {
+    background: %SURFACE2%; border: 1px solid %LINE_SOFT%; border-radius: %R_CTRL%;
+}
+QLabel#checkoutState { color: %TEXT2%; font-size: 12.5px; }
+QLabel#checkoutPayUrl { color: %ACCENT_DEEP%; font-size: 11px; }
+QLabel#checkoutHint { color: %TEXT3%; font-size: 11.5px; }
+
+/* 订阅引导（SubscriptionUpsellDialog） */
+QLabel#upsellReason { color: %TEXT%; font-size: 13px; }
+QLabel#upsellStep { color: %TEXT3%; font-size: 11.5px; }

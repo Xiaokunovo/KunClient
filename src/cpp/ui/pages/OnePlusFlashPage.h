@@ -27,6 +27,7 @@
 #include "ui/pages/BasePage.h"
 
 #include <QAtomicInt>
+#include <QPointer>
 #include <memory>
 
 class QLabel;
@@ -48,6 +49,12 @@ class OnePlusFlashPage : public BasePage {
 public:
     explicit OnePlusFlashPage(QWidget* parent = nullptr);
     ~OnePlusFlashPage() override;
+
+    /// 第二轮版式（2026-11）：主操作「一键刷写」提到页面头右侧。
+    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 自动置空，
+    /// 新按钮每次重新挂进 m_busyButtons，忙碌闸门照常作用到页头按钮。
+    ///（一键刷写直接由 setBusy 用 m_startButton 管，不进向量。）
+    void contributeHeaderActions(QHBoxLayout* actions) override;
 
 private:
     void buildUi();
@@ -74,11 +81,14 @@ private:
     ToolProgressBar* m_progress = nullptr;
     QLabel* m_progressLabel = nullptr;
     QPushButton* m_browseButton = nullptr;
-    QPushButton* m_startButton = nullptr;
+    /// 一键刷写（页头主操作）。QPointer：外壳切页回收按钮后自动置空，
+    /// 重建见 contributeHeaderActions()。
+    QPointer<QPushButton> m_startButton;
     QPushButton* m_stopButton = nullptr;
     QPushButton* m_fastbootDButton = nullptr;
     QPushButton* m_formatDataButton = nullptr;
     QPushButton* m_extractButton = nullptr;
+    /// 忙碌时禁用的按钮。
     QVector<QPushButton*> m_busyButtons;
 
     QAtomicInt m_flashCancel{0};                    // 逐分区刷写取消旗标

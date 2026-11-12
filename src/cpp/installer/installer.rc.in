@@ -1,0 +1,67 @@
+// ─────────────────────────────────────────────────────────────────────────────
+//  installer.rc.in —— 安装器 exe 的图标 + 版本信息 + 应用程序清单（CMake 模板）
+//
+//  📌 为什么用模板而不是给 windres 传 -D：
+//     实测（binutils 2.47）`windres -DKCV='"2.3.1"'` 一律报 `syntax error`，
+//     引号在 windres 自己的预处理器那一层无法安全地传成字符串字面量。
+//     CMake 的 configure_file 在**配置期**展开成真正的 .rc，绕开这个坑，
+//     也是 CMake 里给 Windows 资源注入版本号的标准做法。
+//
+//  📌 为什么不复用 resources/app.rc：那份的 FILEVERSION 是手填死的
+//     （2,0,8,0），从来没跟过 kc/version.h —— 资源管理器里右键看属性会显示
+//     过期版本。安装器这边由 CMake 注入，天然不会漂。
+//
+//  图标复用 resources/logo.ico（同一个品牌标识，不多存一份二进制）。
+//  图标 ID 101 = installer_main.cpp 里 LoadImageW(MAKEINTRESOURCEW(101)) 要的号。
+// ─────────────────────────────────────────────────────────────────────────────
+
+#include <windows.h>
+
+101 ICON "logo.ico"
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  应用程序清单（RT_MANIFEST）
+//
+//  🔴 这一段是「安装器看起来像不像现代程序」的关键。
+//     没有它，Windows 会按 **comctl32 v5** 加载公共控件，按钮 / 复选框 / 进度条
+//     全是 Windows 2000 的直角灰色样式；加上它才会走 v6，跟随系统主题
+//     （圆角、强调色、正确的悬停反馈），同一份代码的观感差一个年代。
+//
+//  dpiAware：Win10/11 上按系统 DPI 渲染，避免 150%/200% 缩放下整体发糊。
+//  刻意**不申请** requestedExecutionLevel=requireAdministrator —— 本安装器只写
+//  HKCU 和用户目录，提权没有必要，反而会多一次 UAC 弹窗吓到人。
+// ─────────────────────────────────────────────────────────────────────────────
+//  ⚠️ 路径写成 `installer/installer.manifest` 而不是裸文件名：生成的 .rc 落在
+//     **构建目录**里，windres 解析资源路径是相对 .rc 所在目录的；裸文件名会
+//     报 "can't open file `installer.manifest'"。带 `installer/` 前缀后能通过
+//     target_include_directories 里的 `${CMAKE_CURRENT_SOURCE_DIR}` 找到源文件。
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "installer/installer.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION @KC_SETUP_VERSION_NUM@
+ PRODUCTVERSION @KC_SETUP_VERSION_NUM@
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName", "KunAwa"
+            VALUE "FileDescription", "KunClient 安装程序"
+            VALUE "FileVersion", "@KC_SETUP_VERSION_STR@"
+            VALUE "InternalName", "KunClient-Setup"
+            VALUE "OriginalFilename", "KunClient-Setup.exe"
+            VALUE "ProductName", "KunClient"
+            VALUE "ProductVersion", "@KC_SETUP_VERSION_STR@"
+            VALUE "LegalCopyright", "Copyright (C) 2026 KunAwa. All rights reserved."
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

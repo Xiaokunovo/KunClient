@@ -57,7 +57,8 @@ class EdlWorker;
 ///
 /// ## 退出码
 ///
-/// 只表达「CLI 自身」是否正常：0 = 正常收尾，2 = 参数/启动问题。
+/// 只表达「CLI 自身」是否正常：0 = 正常收尾，2 = 参数/启动问题，
+/// 3 = 权益不足（输出 `LICENSE_REQUIRED` 后退出；**不是**刷机失败）。
 /// **刷机失败不是 CLI 崩溃**，一律走 `{"event":"finished","success":false}`。
 class HeadlessController final : public QObject {
     Q_OBJECT
@@ -84,6 +85,16 @@ private:
     void emitJson(const QJsonObject& obj);
     void fail(const QString& message);
     void errorEvent(const QString& message);
+
+    /// 业务指令的本地权益闸门（无网络，读 SubscriptionGate 快照）。
+    /// 失败时输出 LICENSE_REQUIRED 事件并退出，返回 false 让 handleLine 不再派发。
+    bool ensureLicensed(const QString& action);
+    /// 权益失败：输出 `{"ok":false,"code":"LICENSE_REQUIRED","message":"需要订阅"}`
+    /// 并以 kLicenseExitCode 退出（外部进程据此拿到非 0）。
+    void licenseRequired();
+
+    /// 权益不足时的进程退出码（0/2 已分别表示正常与启动问题）。
+    static constexpr int kLicenseExitCode = 3;
 
     /// 把 `QVector<PartitionInfo>` 转成事件里的 items 数组。
     static QJsonArray partitionsToJson(const QVector<PartitionInfo>& partitions);

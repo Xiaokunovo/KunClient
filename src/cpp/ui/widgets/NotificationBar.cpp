@@ -33,6 +33,11 @@ NotificationBar::NotificationBar(QWidget* parent, NotifyLevel level)
     : QWidget(parent), m_level(level) {
     buildUi();
     applyTheme();
+    // 🔴 构造即隐藏。旧实现不隐藏，页面构造时 addWidget 进来的通知条会以
+    //    「一条只有图标 i、没有文字」的怪条形式常驻页面顶部 —— 设置页实测就是这么
+    //    露出来的（它是全项目唯一没在构造后调 hide() 的页面）。
+    //    通知条的生命周期是「有内容才出现」：先藏起来，notify() 里再淡入。
+    hide();
     // 主题切换后重取令牌色（否则深色主题下留着浅色主题算出来的那一支）。
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this,
             [this](bool) { applyTheme(); });

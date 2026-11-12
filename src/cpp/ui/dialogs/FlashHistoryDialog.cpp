@@ -200,12 +200,11 @@ void FlashHistoryDialog::reload()
         for (int column = 0; column < cells.size(); ++column) {
             auto* item = new QTableWidgetItem(cells.at(column));
             if (column == 5) {
-                // 结果列着色：与 EDL 分区表状态列同一套色（深色用亮青绿 / 亮黄，
-                // 浅色用深一档，保证在浅色玻璃上也有对比度）。
-                const bool dark = ThemeManager::instance().isDark();
-                item->setForeground(QColor(record.success
-                    ? (dark ? QStringLiteral("#3ddc97") : QStringLiteral("#138451"))
-                    : (dark ? QStringLiteral("#ff7b72") : QStringLiteral("#c0392b"))));
+                // 结果列着色：走语义色令牌（Ok / Danger），两套主题与自定义强调色
+                // 自动跟随。原来按 isDark() 写死四组 hex，改配色时这列不跟着变。
+                const auto& tm = ThemeManager::instance();
+                item->setForeground(tm.color(record.success ? ColorToken::Ok
+                                                            : ColorToken::Danger));
             }
             // 完整原始消息不占列宽：悬停能看到 worker 的原话，排查时有用。
             item->setToolTip(record.message.isEmpty()

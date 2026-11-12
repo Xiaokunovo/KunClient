@@ -1,15 +1,18 @@
 #pragma once
 
 // ─────────────────────────────────────────────────────────────────────────────
-//  LoginDialog —— 启动登录闸门（2026-11-02 恢复云端功能）
+//  LoginDialog —— 登录窗口（2026-11-08 起改为「设置页里的可选入口」）
 //
-//  2.0.6「停更离线版」把登录整块删掉了（当时服务器要关停）。现在服务器回来了，
-//  账号态是会员 / 云驱动 / 云端更新 / 反馈的前提，所以登录重新成为**启动必经**：
-//  main.cpp 里 `LoginDialog login; if (login.exec() != QDialog::Accepted) return 0;`。
+//  2.0.6「停更离线版」把登录整块删掉了（当时服务器要关停）。2.2.0 服务器恢复后
+//  登录曾作为**启动必经**闸门恢复；2026-11-08 按用户要求改为：
+//    · 启动不再强制登录（main.cpp 不弹本窗，刷机/工具等离线功能直接用）；
+//    · 需要在设置页里用云端功能（云端更新 / 云端驱动等）时，点「登录」再弹本窗；
+//    · 「注册」页签已彻底移除（服务端注册通道关闭，留着只会让人点了报错）；
+//    · 保留的三页签：密码登录 / 密钥登录 / 邮箱验证码登录，全部真实可用。
 //
 //  ── 界面来源 ──────────────────────────────────────────────────────────────
 //  结构与文案逐条对齐 C# 原版 tests/src/KunClient.App/Dialogs/LoginDialog.xaml：
-//  品牌头 → 标题/副标题 → 下划线页签（密码 / 密钥 / 邮箱 / 注册）→ 状态横幅 →
+//  品牌头 → 标题/副标题 → 下划线页签（密码 / 密钥 / 邮箱）→ 状态横幅 →
 //  表单 → 记住登录状态 → 主按钮 → 页脚（版本 · 署名 · 时钟）。
 //  与 C# 版的两处差异，都是为本项目现状做的取舍：
 //    · 服务器地址设置从 C# 的托盘菜单挪到卡片底部一行（本版没有托盘菜单）；
@@ -19,7 +22,7 @@
 //  AuthSession / 各 API 客户端由别的模块负责（并行开发，头文件可能还没生成）。
 //  这里只做三件事：
 //    1. 校验输入（空值 / 用户名规则 / 两次密码 / 法务勾选）——即时反馈，不是门槛；
-//    2. 用信号把「用户想干什么」抛给宿主：loginRequested / registerSubmitted / …；
+//    2. 用信号把「用户想干什么」抛给宿主：loginRequested / keyLoginRequested / …；
 //    3. 进入「登录中」状态并等宿主回话：reportLoginSuccess() / reportLoginFailure()。
 //  这样单测可以只建窗、只点按钮，不需要任何服务端。
 //
@@ -54,8 +57,8 @@ class LoginDialog : public AnimatedDialog
     Q_OBJECT
 
 public:
-    /// 四个页签。数值就是 QButtonGroup 的 id，别随便改顺序。
-    enum class Mode { Password = 0, Key = 1, Email = 2, Register = 3 };
+    /// 三个页签。数值就是 QButtonGroup 的 id，别随便改顺序。
+    enum class Mode { Password = 0, Key = 1, Email = 2 };
     Q_ENUM(Mode)
 
     explicit LoginDialog(QWidget* parent = nullptr);
@@ -63,24 +66,22 @@ public:
 
     Mode mode() const { return m_mode; }
     /// 切页签（与用户点页签同一条路径，含标题 / 按钮 / 高度联动）。
-    /// 程序化切换**不**发 registerRequested（那个只在用户真的点了注册页签时发）。
     void setMode(Mode mode);
 
-    /// 当前用户名输入框的内容（去掉首尾空白）。注册页返回注册用户名。
+    /// 当前用户名输入框的内容（去掉首尾空白）。
     QString username() const;
     /// 「记住登录状态」是否勾选 —— 宿主据此决定要不要把 token 落盘。
     bool rememberChecked() const;
     /// 「下次自动登录」是否勾选（仅在记住登录状态勾选时才有意义）。
     bool autoLoginChecked() const;
 
-    /// 注册时随请求上报的条款版本（同意凭证）。与 DisclaimerDialog::LegalVersion 同源 ——
-    /// 服务端写进 users.legal_version，四个拷贝（本类 / DisclaimerDialog / server.js /
-    /// 控制台）条款有实质变更必须一起 +1。
+    /// 法务条款版本（与 DisclaimerDialog::LegalVersion 同源）。注册页已移除，
+    /// 这个访问器保留给「客户端版本 / 法务口径需要同一真源」的旧调用点。
     static int legalVersion();
 
     // ── 宿主回话（AuthSession 的登录结果从这里灌回来）──────────────────────
     /// 登录成功：退出忙碌态 → 落 UI 偏好 → 发 loggedIn → accept()。
-    /// accept() 会让 main.cpp 的 `exec() == Accepted` 成立，从而进主界面。
+    /// 设置页用 exec() == Accepted 判断是否刷新账号行。
     void reportLoginSuccess(const QString& username);
     /// 登录失败：退出忙碌态 + 内联红字（**不弹 QMessageBox**，见类注释）。
     void reportLoginFailure(const QString& message);
@@ -105,17 +106,10 @@ signals:
     void loginRequested(const QString& username, const QString& password, bool remember);
     /// 登录成功（宿主调 reportLoginSuccess 之后发）。
     void loggedIn(const QString& username);
-    /// 用户主动切到「注册」页签（宿主可据此做埋点 / 打开网页注册）。
-    void registerRequested();
-    /// 注册表单提交。
-    /// 🔴 条款版本**不进参数**：它是常量（DisclaimerDialog::LegalVersion），
-    ///    不是每次提交的变量。宿主用 legalVersion() 取，接的是同一条真源。
-    void registerSubmitted(const QString& email, const QString& code, const QString& username,
-                           const QString& password);
     void keyLoginRequested(const QString& key, bool remember);
     void emailLoginRequested(const QString& email, const QString& code, bool remember);
-    /// 「发送验证码」。forRegister = true 表示注册页那一个按钮。
-    void sendCodeRequested(const QString& email, bool forRegister);
+    /// 「发送验证码」（邮箱登录页）。本客户端只发登录验证码（type=login）。
+    void sendCodeRequested(const QString& email);
     /// 「忘记密码？」—— 本版只给内联提示，信号留给宿主接浏览器 / 网页。
     void forgotPasswordRequested(const QString& username);
     /// 账号被封，宿主可弹申诉窗。
@@ -136,7 +130,6 @@ private:
     QWidget* buildPasswordPage();
     QWidget* buildKeyPage();
     QWidget* buildEmailPage();
-    QWidget* buildRegisterPage();
     void buildStatusBanner(QVBoxLayout* cardLayout);
     void buildRememberRow(QVBoxLayout* cardLayout);
     void buildActionAndFooter(QVBoxLayout* cardLayout);
@@ -192,7 +185,6 @@ private:
     QWidget* m_passwordPage = nullptr;
     QWidget* m_keyPage = nullptr;
     QWidget* m_emailPage = nullptr;
-    QWidget* m_registerPage = nullptr;
 
     QLineEdit* m_username = nullptr;
     QLineEdit* m_password = nullptr;
@@ -203,14 +195,6 @@ private:
     QLineEdit* m_email = nullptr;
     QLineEdit* m_code = nullptr;
     QPushButton* m_sendCode = nullptr;
-
-    QLineEdit* m_regEmail = nullptr;
-    QLineEdit* m_regCode = nullptr;
-    QPushButton* m_regSendCode = nullptr;
-    QLineEdit* m_regUsername = nullptr;
-    QLineEdit* m_regPassword = nullptr;
-    QLineEdit* m_regConfirm = nullptr;
-    QCheckBox* m_regAgree = nullptr;
 
     QWidget* m_rememberRow = nullptr;
     QCheckBox* m_remember = nullptr;

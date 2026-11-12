@@ -5,6 +5,7 @@
 #include "ui/ShellStatus.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/UiKit.h"
 
 #include <QComboBox>
 #include <QDateTime>
@@ -12,6 +13,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -23,6 +25,7 @@
 #include <QPushButton>
 #include <QRunnable>
 #include <QThreadPool>
+#include <QScrollArea>
 #include <QVBoxLayout>
 
 #include <functional>
@@ -82,125 +85,151 @@ XiaomiFastbootPage::XiaomiFastbootPage(QWidget* parent)
 
 void XiaomiFastbootPage::buildUi()
 {
+    // 2026-11 产品风重排：
+    //   旧版把三张手写卡塞在 QScrollArea 里、日志裸挂在最下面 —— 内容只有三行
+    //   配置，滚动区永远滚不动，反而把日志压到屏幕外。现在三张卡直接铺满，
+    //   日志吃剩余高度；每张卡统一用 UiKit::Card（20px 内边距 / 16px 圆角）。
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(10);
+    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);
     m_notify->hide();
     registerNotifyBar(m_notify);
     layout->addWidget(m_notify);
 
-    // 2026-10-13：本页此前是「ROM 行 → 设备行 → 刷写方式 → 进度行」的裸行平铺，
-    // 全部挤在同一条 10px 行距的竖流里。按功能收进卡片，对齐 FastbootFlashPage
-    // 的 addCard 套路（QFrame#card + StyledPanel + #groupHeader 抬头，不造新类名）。
-    auto addCard = [&](const QString& title) -> QVBoxLayout* {
-        auto* card = new QFrame(this);
-        card->setObjectName(QStringLiteral("card"));
-        card->setFrameShape(QFrame::StyledPanel);
-        auto* cardLayout = new QVBoxLayout(card);
-        cardLayout->setContentsMargins(14, 12, 14, 12);
-        cardLayout->setSpacing(8);
-
-        auto* header = new QLabel(title, card);
-        header->setObjectName(QStringLiteral("groupHeader"));
-        cardLayout->addWidget(header);
-
-        auto* body = new QVBoxLayout;
-        body->setSpacing(8);
-        cardLayout->addLayout(body);
-        layout->addWidget(card);
-        return body;
-    };
-
     // ── 卡 1：线刷包 ────────────────────────────────────────────────────
-    QVBoxLayout* romCard = addCard(QStringLiteral("线刷包"));
-    auto* romRow = new QHBoxLayout;
-    romRow->setSpacing(8);
-    m_romPathEdit = new QLineEdit(this);
+    auto* romCard = new Card(QStringLiteral("线刷包"), this);
+    romCard->setSubtitle(QStringLiteral("解压后的目录（含 flash_all.bat）或官方 .tgz"));
+    auto* romBody = romCard->bodyLayout();
+    m_romPathEdit = new QLineEdit(romCard);
     m_romPathEdit->setPlaceholderText(
         QStringLiteral("线刷包目录（根目录需含 flash_all.bat），或直接选官方 .tgz 自动解压"));
     connect(m_romPathEdit, &QLineEdit::textChanged, this,
             [this](const QString&) { detectRom(); });
+
+    auto* romHost = new QWidget(romCard);
+    auto* romRow = new QHBoxLayout(romHost);
+    romRow->setContentsMargins(0, 0, 0, 0);
+    romRow->setSpacing(8);
     romRow->addWidget(m_romPathEdit, 1);
 
-    m_browseFolderButton = new QPushButton(QStringLiteral("浏览目录"), this);
-    m_browseTgzButton = new QPushButton(QStringLiteral("选择 .tgz"), this);
-    m_rescanButton = new QPushButton(QStringLiteral("重新扫描"), this);
+    m_browseFolderButton = new QPushButton(QStringLiteral("浏览目录"), romHost);
+    m_browseTgzButton = new QPushButton(QStringLiteral("选择 .tgz"), romHost);
+    m_rescanButton = new QPushButton(QStringLiteral("重新扫描"), romHost);
+    setButtonRole(m_browseFolderButton, ButtonRole::Secondary);
+    setButtonRole(m_browseTgzButton, ButtonRole::Secondary);
+    setButtonRole(m_rescanButton, ButtonRole::Ghost);
     for (QPushButton* b : { m_browseFolderButton, m_browseTgzButton, m_rescanButton }) {
-        b->setCursor(Qt::PointingHandCursor);
         m_busyButtons.append(b);
         romRow->addWidget(b);
     }
     connect(m_browseFolderButton, &QPushButton::clicked, this, [this] { browseFolder(); });
     connect(m_browseTgzButton, &QPushButton::clicked, this, [this] { browseTgz(); });
     connect(m_rescanButton, &QPushButton::clicked, this, [this] { detectRom(); });
-    romCard->addLayout(romRow);
+    romBody->addWidget(new FieldRow(QStringLiteral("线刷包"), romHost, romCard));
 
     m_romInfoLabel = new QLabel(
         QStringLiteral("请选择解压后的线刷包目录（根目录需含 flash_all.bat），或直接选择官方 .tgz 线刷包自动解压"),
-        this);
-    m_romInfoLabel->setObjectName(QStringLiteral("statusLabel"));
+        romCard);
+    m_romInfoLabel->setObjectName(QStringLiteral("cardHint"));
     m_romInfoLabel->setWordWrap(true);
-    romCard->addWidget(m_romInfoLabel);
+    romBody->addWidget(m_romInfoLabel);
+    layout->addWidget(romCard);
 
     // ── 卡 2：设备 ──────────────────────────────────────────────────────
-    QVBoxLayout* deviceCard = addCard(QStringLiteral("设备"));
+    auto* deviceCard = new Card(QStringLiteral("设备"), this);
+    deviceCard->setSubtitle(QStringLiteral("Fastboot 模式下检测"));
+    auto* deviceBody = deviceCard->bodyLayout();
     auto* deviceRow = new QHBoxLayout;
-    deviceRow->setSpacing(8);
+    deviceRow->setSpacing(10);
     m_deviceInfoLabel = new QLabel(
-        QStringLiteral("未检测 · 请确认设备已进入 Fastboot 模式并安装驱动"), this);
+        QStringLiteral("未检测 · 请确认设备已进入 Fastboot 模式并安装驱动"), deviceCard);
+    m_deviceInfoLabel->setObjectName(QStringLiteral("fieldValue"));
     m_deviceInfoLabel->setWordWrap(true);
-    m_detectButton = new QPushButton(QStringLiteral("检测设备"), this);
-    m_detectButton->setObjectName(QStringLiteral("primaryButton"));
-    m_detectButton->setCursor(Qt::PointingHandCursor);
+    m_detectButton = new QPushButton(QStringLiteral("检测设备"), deviceCard);
+    // 主操作是「开始刷写」，检测设备是前置动作 → 描边次级。
+    setButtonRole(m_detectButton, ButtonRole::Secondary);
     m_busyButtons.append(m_detectButton);
     connect(m_detectButton, &QPushButton::clicked, this, [this] { detectDevice(); });
     deviceRow->addWidget(m_deviceInfoLabel, 1);
     deviceRow->addWidget(m_detectButton);
-    deviceCard->addLayout(deviceRow);
+    deviceBody->addLayout(deviceRow);
+    layout->addWidget(deviceCard);
 
     // ── 卡 3：刷写（方式 + 进度）────────────────────────────────────────
-    QVBoxLayout* flashCard = addCard(QStringLiteral("刷写"));
+    auto* flashCard = new Card(QStringLiteral("刷写"), this);
+    flashCard->setSubtitle(QStringLiteral("执行官方 flash_all 脚本"));
+    auto* flashBody = flashCard->bodyLayout();
     auto* actionRow = new QHBoxLayout;
-    actionRow->setSpacing(8);
-    m_scriptCombo = new QComboBox(this);
+    actionRow->setSpacing(10);
+    auto* modeKey = new QLabel(QStringLiteral("刷写方式"), flashCard);
+    modeKey->setObjectName(QStringLiteral("fieldLabel"));
+    actionRow->addWidget(modeKey);
+    m_scriptCombo = new QComboBox(flashCard);
+    m_scriptCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_scriptCombo->setMinimumContentsLength(10);
     for (const auto& s : scriptFiles()) m_scriptCombo->addItem(s.first);
-    actionRow->addWidget(new QLabel(QStringLiteral("刷写方式:"), this));
     actionRow->addWidget(m_scriptCombo);
+    actionRow->addSpacing(12);
 
-    m_startButton = new QPushButton(QStringLiteral("开始刷写"), this);
-    m_startButton->setObjectName(QStringLiteral("primaryButton"));
-    m_stopButton = new QPushButton(QStringLiteral("停止"), this);
+    m_stopButton = new QPushButton(QStringLiteral("停止"), flashCard);
+    setButtonRole(m_stopButton, ButtonRole::Danger);
     m_stopButton->setEnabled(false);
-    for (QPushButton* b : { m_startButton, m_stopButton }) {
-        b->setCursor(Qt::PointingHandCursor);
-        actionRow->addWidget(b);
-    }
-    m_busyButtons.append(m_startButton);
+    // 主操作「开始刷写」不在这里 —— 第二轮版式把它提到页面头右侧
+    //（contributeHeaderActions），并每次重新挂进 m_busyButtons。
+    actionRow->addWidget(m_stopButton);
     actionRow->addStretch();
-    connect(m_startButton, &QPushButton::clicked, this, [this] { startFlash(); });
     connect(m_stopButton, &QPushButton::clicked, this, [this] { stopFlash(); });
-    flashCard->addLayout(actionRow);
+    flashBody->addLayout(actionRow);
 
     auto* progressRow = new QHBoxLayout;
-    progressRow->setSpacing(8);
-    m_stageLabel = new QLabel(QStringLiteral("空闲"), this);
-    m_stageLabel->setObjectName(QStringLiteral("deviceModeLabel"));
-    m_progress = new QProgressBar(this);
+    progressRow->setSpacing(10);
+    m_stageLabel = new QLabel(QStringLiteral("空闲"), flashCard);
+    m_stageLabel->setObjectName(QStringLiteral("fieldValue"));
+    m_progress = new QProgressBar(flashCard);
     m_progress->setRange(0, 100);
     m_progress->setValue(0);
-    m_pctLabel = new QLabel(QStringLiteral("0%"), this);
-    m_pctLabel->setFixedWidth(40);
+    m_pctLabel = new QLabel(QStringLiteral("0%"), flashCard);
+    m_pctLabel->setObjectName(QStringLiteral("fieldValue"));
+    m_pctLabel->setFixedWidth(48);
+    m_pctLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    // 百分比是数字读数：等宽字体让它不随数字宽度左右跳。
+    {
+        QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+        mono.setPointSizeF(m_pctLabel->font().pointSizeF());
+        m_pctLabel->setFont(mono);
+    }
     progressRow->addWidget(m_stageLabel);
     progressRow->addWidget(m_progress, 1);
     progressRow->addWidget(m_pctLabel);
-    flashCard->addLayout(progressRow);
+    flashBody->addLayout(progressRow);
+    layout->addWidget(flashCard);
 
-    // ── 日志 ────────────────────────────────────────────────────────────
-    auto* log = new LogView(this);
+    // ── 卡 4：日志（吃剩余高度）─────────────────────────────────────────
+    auto* logCard = new Card(QStringLiteral("运行日志"), this);
+    auto* log = new LogView(logCard);
+    log->setMinimumHeight(120);
+    logCard->bodyLayout()->addWidget(log, 1);
     registerLogView(log);
-    layout->addWidget(log, 2);
+    // 第二轮版式：日志吃剩余高度，收起后把空间还给上面的进度卡。
+    logCard->setCollapsible();
+    layout->addWidget(logCard, 1);
+}
+
+void XiaomiFastbootPage::contributeHeaderActions(QHBoxLayout* actions)
+{
+    if (!actions) return;
+    // 主操作提到页面头右侧（2026-11 第二轮版式）。外壳切页会 deleteLater
+    // 旧按钮 → 每次新建；状态当场恢复：忙碌态取 m_busy，且新按钮重新挂进
+    // m_busyButtons（旧的已置空），setBusy 继续统一管它。
+    auto* btn = new QPushButton(QStringLiteral("开始刷写"), this);
+    m_startButton = QPointer<QPushButton>(btn);
+    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
+    btn->setToolTip(QStringLiteral("按当前刷写方式执行官方脚本（切回本页会恢复忙碌态）"));
+    btn->setEnabled(m_busy.loadAcquire() == 0);
+    connect(btn, &QPushButton::clicked, this, [this] { startFlash(); });
+    actions->addWidget(btn);
 }
 
 void XiaomiFastbootPage::onActivated()
@@ -218,6 +247,7 @@ void XiaomiFastbootPage::setBusy(bool busy)
     for (QPushButton* b : m_busyButtons) {
         if (b) b->setEnabled(!busy);
     }
+    if (m_startButton) m_startButton->setEnabled(!busy);
     m_stopButton->setEnabled(busy);
     m_scriptCombo->setEnabled(!busy);
     m_romPathEdit->setEnabled(!busy);

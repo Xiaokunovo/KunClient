@@ -77,7 +77,7 @@ export function Pillars() {
             <h2 className="sec-title">三块模块，覆盖全部功能</h2>
             <p className="sec-desc">
               {titles} —— 客户端十七个页面按这三块组织，
-              会员授权也按这三块开通，官网、控制台与程序里看到的分类是同一套。
+              订阅后即时解锁全部功能，无需会员或卡密，官网、控制台与程序里看到的分类是同一套。
             </p>
           </div>
         </Reveal>

@@ -44,21 +44,52 @@ enum class ColorToken {
     BtnBorder, BtnText, BtnHoverBg, GroupHeader,
     GlassEdgeTop, GlassEdgeBottom, GlassSolid,
     ShadowColor, RowHover, RowSelected,
+
+    // ── 2026-11 产品风重设计新增（只增不改：旧令牌沿用，语义细化）───────────
+    /// 禁用态文字（≥3:1 但不抢眼）。旧代码用 #AAB2BD 只有 2.14:1。
+    TextDisabled,
+    /// 次级面 / 三级面：表头与只读框（Surface2）→ 悬停与禁用底（Surface3）。
+    Surface2, Surface3,
+    /// 输入框 / 按钮的描边（比卡片描边重一档，才看得出「这里可以点」）。
+    LineStrong,
+    /// 悬停描边。
+    LineHover,
+    /// 卡片内部的细线（比 Line 更淡，用于分组内的分隔）。
+    LineSoft,
+    /// 表格网格线。
+    Grid,
+    GridSoft,
+    /// 控制层：输入框底 / 进度轨道。
+    Control, Track,
+    /// 危险色的实心/悬停/按下/禁用/描边五档（按钮与状态条共用）。
+    DangerSolid, DangerHover, DangerPressed, DangerDisabled, DangerBorder,
+    OkHover, OkDisabled,
+    WarnBorder, WarnStrong,
+    /// 强调色的极淡衬底（比 AccentSubtle 更淡，用于 hover 白底微染）。
+    AccentTint,
+    /// 强调色圆点的悬停描边。
+    AccentChipHover,
+    /// 半透明遮罩（压在半透明底上的浮层）。
+    Overlay,
+    /// 滚动条把手（常态 / 悬停）。
+    ScrollHandle, ScrollHandleHover,
 };
 
 /// 设计令牌：圆角。ColorOS 17 设计语言（2026-10-14 起取代旧 4/8 两档）：
 /// 大圆角是「流体云」卡片语言的骨架，按控件体量分五档取用。
+/// 2026-11 产品风重设计：四档收到 8 / 10 / 16 / 20 / 24，
+/// 卡片更大、控件略收 —— 小控件用 12 会显得「胖」，按钮一行排列时尤其明显。
 enum class RadiusToken {
     /// 8px —— 小控件 / 徽标 / 进度条 / 标签胶囊。
     Small = 8,
-    /// 12px —— 按钮 / 输入框 / 导航项 / 列表行。
-    Medium = 12,
+    /// 10px —— 按钮 / 输入框 / 下拉 / 列表行。
+    Medium = 10,
     /// 16px —— 卡片 / 面板容器。
     Large = 16,
-    /// 22px —— 大卡 / 弹窗。
-    XLarge = 22,
-    /// 28px —— 英雄卡 / 页面根容器。
-    XXLarge = 28,
+    /// 20px —— 弹窗 / 浮层。
+    XLarge = 20,
+    /// 24px —— 英雄卡 / 页面根容器。
+    XXLarge = 24,
 };
 
 /// 设计令牌：间距刻度（8 的倍数，工具版面用）。
@@ -110,13 +141,14 @@ public:
     void setAccent(const QColor& accent);
     QColor accent() const { return m_accent; }
 
-    /// 按当前主题加载 :/styles/dark.qss 或 :/styles/light.qss 并 apply 到 app。
+    /// 按当前主题令牌展开 :/styles/app.qss 并 apply 到 app。
     /// 加载失败时静默保留既有样式（不抛）。
+    /// 🔴 2026-11：原来的 dark.qss / light.qss 两份文件合并成单一模板 app.qss，
+    ///    深色不再复制一份规则，只换令牌值（见 kDarkTokens / kLightTokens）。
     void apply(QApplication& app);
 
-    /// 重新套用当前样式表 —— 「卡片不透明度 / 界面透明」改动后必须调：
-    /// 那两个值是以 alpha 形式替换进 QSS 文本的（Qt QSS 没有 CSS 变量），
-    /// 不重放样式表就还是旧值 = 滑条看着动了、界面没变。
+    /// 重新套用当前样式表 —— 强调色改动后必须调（占位符是替换进 QSS 文本的，
+    /// 不重放就还是旧值）。
     void refreshStyleSheet();
 
     // ── 令牌访问器 ────────────────────────────────────────────────────────
@@ -140,6 +172,10 @@ public:
     /// 强调色/危险色文字压在底色上的对比文字色（AccentText）。
     QColor onAccent() const { return color(ColorToken::AccentText); }
 
+    /// 把样式模板里的 %TOKEN% 全部替换成当前主题的具体颜色。
+    /// apply() 内部调用；单独暴露是为了让单测能直接断言「模板里不许残留占位符」。
+    QString expandTokens(const QString& qss) const;
+
 signals:
     /// 主题切换后发出（dark = 新主题是否深色）。
     void themeChanged(bool dark);
@@ -156,17 +192,14 @@ private:
     /// 「深一档」和深色主题的「亮一档」方向相反），必须重算。
     void applyAccentOverride();
 
-    /// 把 QSS 里的强调色占位符换成当前值。
-    QString expandAccent(const QString& qss) const;
-
-    /// 把 QSS 里的 %GLASS_PAGE% / %GLASS_CARD% / %GLASS_PANEL% 换成实际 alpha。
-    QString expandGlassAlpha(const QString& qss) const;
+    /// 把 QSS 里的令牌占位符换成当前值（已并入 expandTokens，旧入口移除）。
 
     bool m_dark = false;
     /// 用户自定义的强调色。无效 = 用主题内置的 #0A84FF。
     QColor m_accent;
     // 逐 token 一张查表：索引 = static_cast<int>(ColorToken)。
-    QColor m_colors[static_cast<int>(ColorToken::RowSelected) + 1];
+    // 🔴 数组上界必须跟着枚举的**最后一个**取值走；漏改会在运行期越界写。
+    QColor m_colors[static_cast<int>(ColorToken::ScrollHandleHover) + 1];
     // 字符串键 → 颜色（供 colorByKey 用）。
     QHash<QString, QColor> m_byKey;
 };

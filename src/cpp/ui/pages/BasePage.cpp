@@ -126,23 +126,9 @@ void BasePage::logDetail(const QString& message)
     runOnUi([this, message] { if (m_logView) m_logView->appendDetail(message); });
 }
 
-void BasePage::setGlassSheet(bool on)
+void BasePage::setGlassSheet(bool /*on*/)
 {
-    if (m_glassSheet == on) return;
-    m_glassSheet = on;
-
-    // 🔴 QWidget 的**子类**默认不画 QSS 背景 —— 必须显式打开 WA_StyledBackground，
-    //    否则 `QWidget#basePage[glass="true"]` 这条规则会被静默忽略（实测：加了
-    //    属性 + repolish 仍然一点底都没有，因为 QWidget::paintEvent 根本不走样式表）。
-    //    这是 Qt 的老规矩：只有 QFrame / QAbstractButton 这些自带样式绘制的类才免检。
-    setAttribute(Qt::WA_StyledBackground, on);
-
-    // 属性 + re-polish：QSS 的 [glass="true"] 分支只认**属性变更时**的重新解析。
-    // （见记忆里的红线：改属性不 repolish，样式表当没这回事。）
-    setProperty("glass", on ? QStringLiteral("true") : QString());
-    style()->unpolish(this);
-    style()->polish(this);
-    update();
+    // 新 UI 已移除玻璃材质；保留空实现维持调用方兼容。
 }
 
 void BasePage::searchToggle(QPushButton* button){

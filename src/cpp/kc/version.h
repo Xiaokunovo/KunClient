@@ -14,13 +14,13 @@ namespace kc {
 
 inline constexpr int kVersionMajor = 2;
 inline constexpr int kVersionMinor = 3;
-inline constexpr int kVersionPatch = 1;
+inline constexpr int kVersionPatch = 6;
 inline constexpr int kVersionBuild = 0;
 
-inline constexpr const char* kVersionString = "2.3.1";
+inline constexpr const char* kVersionString = "2.3.6";
 
 // User-Agent 头值，服务端版本硬闸门按此识别客户端版本。
-inline constexpr const char* kUserAgent = "KunClient/2.3.1";
+inline constexpr const char* kUserAgent = "KunClient/2.3.6";
 
 // SWT-EDL 引擎版本（仅展示用，不影响功能）
 inline constexpr const char* kEdlEngineVersion = "0.11.0";

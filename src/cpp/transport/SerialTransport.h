@@ -24,6 +24,17 @@ public:
 
     void clear();
     virtual bool writeAll(QByteArrayView data, int timeoutMs, QString* error);
+    /// 已收到但尚未交付给调用方的字节数。
+    /// 连接探测用：peek 等 8 字节超时后，若这里 > 0 说明 BootROM 的 HELLO
+    /// 正在到达（只是被 USB 帧切开了），不能再当「设备不在 Sahara」处理。
+    [[nodiscard]] qsizetype bufferedBytes() const { return buffered(); }
+    /// 已收到但尚未交付内容的前缀副本（不消费）。
+    /// 连接期用它校验「部分帧」的命令字，避免把任意残留字节当成 Sahara。
+    [[nodiscard]] QByteArray bufferedPreview(qsizetype maxBytes) const
+    {
+        if (maxBytes <= 0) return {};
+        return QByteArray(bufferedData(), qMin(buffered(), maxBytes));
+    }
     bool peekExactly(qsizetype size, QByteArray* output, int timeoutMs, QString* error);
     virtual bool readExactly(qsizetype size, QByteArray* output, int timeoutMs, QString* error);
     virtual bool readUntil(QByteArrayView marker, QByteArray* output, qsizetype maximumSize,

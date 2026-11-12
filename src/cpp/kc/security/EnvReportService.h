@@ -108,6 +108,14 @@ public:
     /// 返回的 key 全部在 knownSignals() 白名单里。
     QList<EnvSignal> collect() const;
 
+    /// 与 collect() 完全同一份实现，但**不依赖任何对象状态**（static）。
+    ///
+    /// 存在的唯一理由：把采集丢到线程池时，worker **绝不能碰 QObject**
+    /// （QPointer 跨线程读本身也不是线程安全的）。有了它，worker 里只需要
+    /// 调一个纯函数，主对象随时可以在 UI 线程被销毁而不影响正在跑的采集。
+    /// collect() 在有测试注入时走注入的 collector，否则就转发到这里。
+    static QList<EnvSignal> collectEnvironment();
+
     /// 客户端认可的信号名白名单（与服务端 ENV_SIGNAL_LEVEL 的键同步）。
     /// 用途：拼错的键在客户端就拦下，不发上去被服务端降级成 low（静默失效）。
     static QStringList knownSignals();
@@ -124,7 +132,23 @@ public:
     /// 失败**一律静默**：网络不通、服务端是旧版没有这个接口、限流 429 ——
     /// 都只写进 result.skipReason，不弹窗、不重试、不影响调用方。
     /// 回调在 UI 线程执行，且**恰好调用一次**。
+    ///
+    /// 等价于 `reportSignals(collect(), done)`。
     void reportAnonymous(std::function<void(const EnvReportResult&)> done);
+
+    /// 用**已经采集好的**信号上报一次（把「采集」与「上报」两段拆开）。
+    ///
+    /// 为什么需要这个入口：collect() 是**阻塞**的（进程快照 + 注册表 + 证书库枚举），
+    /// 而 reportSignals() 必须在 **UI 线程**跑（内部 ApiClient 的 QNAM 有线程亲和性）。
+    /// 上层要把这两段分别放到线程池 / 回到 UI 线程时，只有 reportAnonymous() 这一条
+    /// 合并入口是做不到的 —— 只能在 worker 上替它挡掉所有异常，或者拿
+    /// setCollectorForTest() 这个**单测钩子**去改生产行为（都不该）。
+    ///
+    /// 语义与 reportAnonymous() 逐条一致：没有值得上报的信号就**不发请求**；
+    /// 失败一律静默；回调在 UI 线程**恰好一次**；与 reportAnonymous() 共用同一个
+    /// 「上一轮还在飞行中」闸门（复检与手动检测撞车时返回 skipReason）。
+    void reportSignals(const QList<EnvSignal>& list,
+                       std::function<void(const EnvReportResult&)> done);
 
     // ── 协议层（公开给单测，也是「逐字段对齐」的唯一出处）──────────────
 
@@ -153,6 +177,19 @@ private:
     /// ① 取 nonce + puzzle → ② 解答案 → ③ 拼 payload + 签名 → ④ 发送。
     void sendReport(const QList<EnvSignal>& list,
                     std::function<void(const EnvReportResult&)> done);
+
+    /// 确保签名会话可用后再执行 next。**复用有效会话**，不每次都握手。
+    ///
+    /// 为什么必须复用：服务端 handshake 限流 **30 次/小时/IP**（server.js:759
+    /// `makeLimiter(30, 60 * 60 * 1000)`），而握手会话本身有有效期
+    /// （server.js:592 `SIG_SESSION_TTL`）。复检每 10 分钟一次 = 6 次/小时，
+    /// 若每次都重握，光复检就吃掉五分之一的额度；用户再打开几个云功能页面
+    /// （它们各有自己的 ApiClient，也各握一次手）就会把整机打到 429 ——
+    /// 那时**所有**云端功能一起失败，而用户看到的只是「网络错误」。
+    /// 所以：会话还新鲜（ApiClient::hasFreshSession()，含 5 分钟安全余量）就直接用，
+    /// 过期/被服务端判失效才重握。有效期以 ApiClient 记录的真实时刻为准，
+    /// 本类不再另记一份（服务端重启后 sid 全部失效，本地记的过期时间推断不到）。
+    void withSignatureSession(std::function<void(bool ok)> next);
 
     kc::net::ApiClient* m_api = nullptr;
     QString m_base;

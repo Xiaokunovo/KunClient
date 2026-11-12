@@ -200,11 +200,22 @@ QString AuthSession::entitlementReason() const
     return jsonStr(m_entitlement, "reason");
 }
 
+void AuthSession::updateEntitlement(const QJsonObject& entitlement, bool persist)
+{
+    // 只替换权益对象。token / 用户名 / 角色 / 到期时间都由登录流程与 logout()
+    // 管理，这里不碰 —— 否则一次订阅刷新就可能把登录态写成半截。
+    m_entitlement = entitlement;
+
+    // 没有 token 时 saveToDisk() 本来就会拒绝写入（防止半截登录态落盘），
+    // 这里不用重复判断；persist=false 是「登录响应里的权益只需进内存」的场景。
+    if (persist) saveToDisk();
+}
+
 // ── 登录 ─────────────────────────────────────────────────────────────────────
 
 void AuthSession::login(const QString& username, const QString& password, LoginCallback done)
 {
-    // 默认记住登录态：main.cpp 的启动闸门依赖它（否则每次启动都要重新输密码）。
+    // 默认记住登录态：设置页的「登录」入口依赖它（否则每次重启都要重新输密码）。
     // 登录框的「记住登录状态」未勾选时会走三参重载传 false。
     login(username, password, true, std::move(done));
 }
@@ -229,6 +240,12 @@ void AuthSession::login(const QString& username, const QString& password, bool r
     // 🔴 但 in-flight 标志必须能自己解开：网络卡死 / 服务端不回包时回调可能永远不来，
     //    没有超时的话这个标志会把**本次进程内所有后续登录**全挡掉，症状是
     //    「第一次登录转圈后再也点不动」。所以超过上限就当作上一次已死、放行这次。
+    //
+    //    ⚠️ 放行之后**必须**让旧请求的回调作废：光解开标志是不够的，旧请求的回调
+    //    仍可能在几秒后到达，那时它会 applyLogin(旧账号) 并把 m_loginInFlight 置回
+    //    false —— 结果是「新登录还在跑，界面却已经变成上一个账号」。
+    //    所以每次真正发起登录都把 m_loginGeneration +1，回调里比对代次，
+    //    过气的尝试整份丢弃（见 sendAuthRequest）。
     if (m_loginInFlight && (nowMs() - m_loginStartedMs) < kLoginInFlightTimeoutMs) {
         LoginResult r;
         r.outcome = LoginOutcome::Invalid;
@@ -253,42 +270,190 @@ void AuthSession::login(const QString& username, const QString& password, bool r
 
     m_loginInFlight = true;
     m_loginStartedMs = nowMs();
+    const quint64 gen = ++m_loginGeneration;
 
     // 服务器地址可能在登录框里被改过（写进用户级软配置），每次登录都重读一遍，
     // 免得用户改完地址还得重启程序才生效。
     m_api->setBaseUrl(ClientConfig::ServerUrl());
 
-    sendLoginRequest(user, password, remember, std::move(done), /*retried=*/false);
+    // 密码登录的请求体。app=client 让服务端把登录记成「客户端」而不是官网控制台，
+    // 也用于登录通知邮件（密钥 / 邮箱登录同款字段）。
+    const QJsonObject body{
+        { QStringLiteral("username"), user },
+        { QStringLiteral("password"), password },
+        { QStringLiteral("app"), QStringLiteral("client") },
+    };
+    sendAuthRequest(QStringLiteral("/api/v2/login"), body, remember, std::move(done), gen);
 }
 
-void AuthSession::sendLoginRequest(const QString& username, const QString& password,
-                                   bool remember, LoginCallback done, bool retried)
+void AuthSession::loginWithKey(const QString& key, bool remember, LoginCallback done)
 {
-    // 先握手再登录：/api/v2/login 在服务端 SIG_REQUIRED_PATHS 里，没有签名会话
+    const QString normalized = key.trimmed();
+    if (normalized.isEmpty()) {
+        LoginResult r;
+        r.outcome = LoginOutcome::Invalid;
+        r.message = QString::fromUtf8("请输入密钥");
+        if (done) done(r);
+        return;
+    }
+
+    // 与密码登录共用同一套「防重复提交 + 代次」闸门：密钥登录同样会消耗服务端的
+    // 登录限流额度，连点两下没有意义。
+    if (m_loginInFlight && (nowMs() - m_loginStartedMs) < kLoginInFlightTimeoutMs) {
+        LoginResult r;
+        r.outcome = LoginOutcome::Invalid;
+        r.message = QString::fromUtf8("正在登录，请稍候");
+        if (done) done(r);
+        return;
+    }
+
+    QThread* uiThread = qApp ? qApp->thread() : QThread::currentThread();
+    if (QThread::currentThread() != uiThread) {
+        QMetaObject::invokeMethod(
+            qApp,
+            [this, normalized, remember, done = std::move(done)]() mutable {
+                loginWithKey(normalized, remember, std::move(done));
+            },
+            Qt::QueuedConnection);
+        return;
+    }
+
+    m_loginInFlight = true;
+    m_loginStartedMs = nowMs();
+    const quint64 gen = ++m_loginGeneration;
+    m_api->setBaseUrl(ClientConfig::ServerUrl());
+
+    const QJsonObject body{
+        { QStringLiteral("key"), normalized },
+        { QStringLiteral("app"), QStringLiteral("client") },
+    };
+    sendAuthRequest(QStringLiteral("/api/v2/auth/key-login"), body, remember, std::move(done), gen);
+}
+
+void AuthSession::loginWithEmailCode(const QString& email, const QString& code, bool remember,
+                                     LoginCallback done)
+{
+    const QString mail = email.trimmed();
+    const QString codeText = code.trimmed();
+    if (mail.isEmpty() || codeText.isEmpty()) {
+        LoginResult r;
+        r.outcome = LoginOutcome::Invalid;
+        r.message = QString::fromUtf8("请输入邮箱和验证码");
+        if (done) done(r);
+        return;
+    }
+
+    if (m_loginInFlight && (nowMs() - m_loginStartedMs) < kLoginInFlightTimeoutMs) {
+        LoginResult r;
+        r.outcome = LoginOutcome::Invalid;
+        r.message = QString::fromUtf8("正在登录，请稍候");
+        if (done) done(r);
+        return;
+    }
+
+    QThread* uiThread = qApp ? qApp->thread() : QThread::currentThread();
+    if (QThread::currentThread() != uiThread) {
+        QMetaObject::invokeMethod(
+            qApp,
+            [this, mail, codeText, remember, done = std::move(done)]() mutable {
+                loginWithEmailCode(mail, codeText, remember, std::move(done));
+            },
+            Qt::QueuedConnection);
+        return;
+    }
+
+    m_loginInFlight = true;
+    m_loginStartedMs = nowMs();
+    const quint64 gen = ++m_loginGeneration;
+    m_api->setBaseUrl(ClientConfig::ServerUrl());
+
+    const QJsonObject body{
+        { QStringLiteral("email"), mail },
+        { QStringLiteral("code"), codeText },
+        { QStringLiteral("app"), QStringLiteral("client") },
+    };
+    sendAuthRequest(QStringLiteral("/api/v2/auth/code-login"), body, remember, std::move(done),
+                    gen);
+}
+
+void AuthSession::requestEmailCode(const QString& email, CodeCallback done)
+{
+    const QString mail = email.trimmed();
+    if (mail.isEmpty()) {
+        if (done) done(false, QString::fromUtf8("请输入邮箱"));
+        return;
+    }
+
+    QThread* uiThread = qApp ? qApp->thread() : QThread::currentThread();
+    if (QThread::currentThread() != uiThread) {
+        QMetaObject::invokeMethod(
+            qApp,
+            [this, mail, done = std::move(done)]() mutable {
+                requestEmailCode(mail, std::move(done));
+            },
+            Qt::QueuedConnection);
+        return;
+    }
+
+    m_api->setBaseUrl(ClientConfig::ServerUrl());
+    // /api/v2/auth/send-code 也在服务端 SIG_REQUIRED_PATHS 里：先握手再发码。
+    m_api->handshake([this, mail, done = std::move(done)](bool hsOk, const QString& hsErr) mutable {
+        if (!hsOk) {
+            if (done) {
+                done(false, hsErr.isEmpty() ? QString::fromUtf8("无法连接服务器") : hsErr);
+            }
+            return;
+        }
+        const QJsonObject body{
+            { QStringLiteral("email"), mail },
+            // 本客户端只发「登录验证码」；注册页已按用户要求移除，不再传 register。
+            { QStringLiteral("type"), QStringLiteral("login") },
+            { QStringLiteral("app"), QStringLiteral("client") },
+        };
+        m_api->post(QStringLiteral("/api/v2/auth/send-code"),
+                    QJsonDocument(body).toJson(QJsonDocument::Compact),
+                    [done = std::move(done)](const net::ApiResult& res) mutable {
+            if (!done) return;
+            if (res.ok) {
+                done(true, QString());
+                return;
+            }
+            done(false, res.error.isEmpty()
+                            ? QString::fromUtf8("验证码发送失败，请稍后重试")
+                            : res.error);
+        });
+    });
+}
+
+void AuthSession::sendAuthRequest(const QString& path, const QJsonObject& body, bool remember,
+                                  LoginCallback done, quint64 gen, bool retried)
+{
+    // 这次尝试是否已经过气（用户超时后重试 / 主动登出 / 被服务端踢下线）。
+    // 过气就什么都不做：不写内存态、不落盘、不回调。
+    const auto stale = [this, gen] { return gen != m_loginGeneration; };
+
+    // 先握手再登录：这些端点在服务端 SIG_REQUIRED_PATHS 里，没有签名会话
     // 一律 401 SIG_REQUIRED（看起来像「客户端版本过旧」，实际是没握手）。
-    m_api->handshake([this, username, password, remember, done = std::move(done),
-                      retried](bool hsOk, const QString& hsErr) mutable {
+    m_api->handshake([this, path, body, remember, done = std::move(done),
+                      stale, gen, retried](bool hsOk, const QString& hsErr) mutable {
+        if (stale()) return;
         if (!hsOk) {
             m_loginInFlight = false;
             LoginResult r;
             r.outcome = LoginOutcome::Network;
-            // 握手失败原因可能是「服务器地址为空」「请求太频繁」「连不上」——
-            // ApiClient 给的已经是中文，直接用；只在它空着时兜底。
+            // 握手失败原因可能是「服务器地址为空」「请求太频繁」—— ApiClient 给的
+            // 已经是中文（429 还带了要等多久），直接用；只在它空着时兜底。
             r.message = hsErr.isEmpty() ? QString::fromUtf8("无法连接服务器") : hsErr;
             if (done) done(r);
             return;
         }
 
-        const QJsonObject body{
-            { QStringLiteral("username"), username },
-            { QStringLiteral("password"), password },
-            // 服务端据此把登录记成「客户端」而不是「官网控制台」，也用于登录通知邮件。
-            { QStringLiteral("app"), QStringLiteral("client") },
-        };
+        m_api->post(path, QJsonDocument(body).toJson(QJsonDocument::Compact),
+                    [this, path, body, remember, done = std::move(done), stale,
+                     gen, retried](const net::ApiResult& res) mutable {
+            // 🔴 代次检查放最前面：这是「旧回调覆盖新登录」的唯一防线。
+            if (stale()) return;
 
-        m_api->post(QStringLiteral("/api/v2/login"), QJsonDocument(body).toJson(QJsonDocument::Compact),
-                    [this, username, password, remember, done = std::move(done),
-                     retried](const net::ApiResult& res) mutable {
             if (res.ok) {
                 QJsonObject data;
                 LoginResult r = parseSuccessBody(res.body, &data);
@@ -304,13 +469,36 @@ void AuthSession::sendLoginRequest(const QString& username, const QString& passw
                 return;
             }
 
-            // 签名会话过期：ApiClient 的 secret 有时效（服务端 24h，但可能因重启失效），
-            // 重新握手一次再试。**只重试一次**，否则遇到持续 SIG 错误会无限循环。
-            // 注意这跟「密码错」是两回事：不重试的话用户会看到莫名其妙的失败。
-            if (!retried && (res.errorCode == QLatin1String("SIG_SESSION_EXPIRED")
-                             || res.errorCode == QLatin1String("SIG_REQUIRED")
-                             || res.errorCode == QLatin1String("SIG_EXPIRED"))) {
-                sendLoginRequest(username, password, remember, std::move(done), /*retried=*/true);
+            // ── 签名会话问题：重握手一次再试 ─────────────────────────────────
+            // 服务端重启 / 会话过期后，用户点登录只会看到一次 SIG_* 失败，而且
+            // **每次重试都一样**，因为下一次登录复用的还是同一个已死的 m_sid。
+            //
+            // 只重试一次：SIG_INVALID / SIG_REPLAY 这类是协议实现问题，重握手也
+            // 救不回来，无限重试只会把 30 次/小时的握手额度烧光。而 SIG_REQUIRED /
+            // SIG_SESSION_EXPIRED / SIG_EXPIRED 是典型的「会话没了」，换个新会话就能过。
+            if (!retried
+                && (res.errorCode == QLatin1String("SIG_SESSION_EXPIRED")
+                    || res.errorCode == QLatin1String("SIG_REQUIRED")
+                    || res.errorCode == QLatin1String("SIG_EXPIRED"))) {
+                // done 已经 move 进来，转交给重试分支；回调里仍用同一个 gen，
+                // 所以这期间若用户重试/登出，重试结果同样会被判为过气而丢弃。
+                sendAuthRequest(path, body, remember, std::move(done), gen, /*retried=*/true);
+                return;
+            }
+
+            // ── 传输层瞬时失败：原样再发一次 ─────────────────────────────────
+            // httpStatus <= 0 表示请求根本没拿到 HTTP 响应 —— 典型是用户报的
+            // 「Connection closed」：TLS 建好之后对端/中间设备把连接掐了，或者
+            // 弱网超时。这类失败**下一次几乎都会成功**，重试一次远比直接甩一句
+            // 错误给用户好；也避免用户手动重试时又把 20 次/10 分钟 的额度烧一格。
+            //
+            // 🔴 只重试一次，且必须有「不重试」的边界：
+            //    · 已经有 HTTP 状态码（4xx/5xx）⇒ 服务端明确表态，重试无意义；
+            //    · 地址为空 / 域名解析失败 ⇒ 重试也还是失败，不如立刻报错。
+            if (!retried && res.httpStatus <= 0 && !res.error.isEmpty()
+                && !res.error.contains(QStringLiteral("找不到服务器"))
+                && !res.error.contains(QStringLiteral("地址为空"))) {
+                sendAuthRequest(path, body, remember, std::move(done), gen, /*retried=*/true);
                 return;
             }
 
@@ -319,7 +507,8 @@ void AuthSession::sendLoginRequest(const QString& username, const QString& passw
             // 服务端 401 明确说这枚 token 死了：把本地残留清掉，避免「界面已登录、
             // 请求全 401」的死循环（C# 时代踩过，见 AuthSession.Drop 的长注释）。
             if (res.errorCode == QLatin1String("TOKEN_INVALID")
-                || res.errorCode == QLatin1String("ACCOUNT_GONE")) {
+                || res.errorCode == QLatin1String("ACCOUNT_GONE")
+                || res.errorCode == QLatin1String("NO_TOKEN")) {
                 invalidate(res.errorCode);
             }
             if (done) done(r);
@@ -388,7 +577,12 @@ LoginResult AuthSession::classifyFailure(const net::ApiResult& res)
     // ── 传输层：连不上 / 超时 / DNS 失败。此时 httpStatus 通常是 0 ────────────
     if (status <= 0) {
         r.outcome = LoginOutcome::Network;
-        r.message = QString::fromUtf8("无法连接服务器，请检查网络后重试");
+        // res.error 到这里已经是 ApiClient 翻好的中文（RemoteHostClosed →
+        // 「连接被服务器或网络设备中断」等）。以前这里硬写一句固定文案，
+        // 把「超时」和「连接被掐」混成同一句，用户和客服都无法据此判断。
+        r.message = serverMsg.isEmpty()
+                        ? QString::fromUtf8("无法连接服务器，请检查网络后重试")
+                        : serverMsg;
         return r;
     }
 
@@ -656,6 +850,9 @@ void AuthSession::logout()
     m_entitlement = QJsonObject();
     m_expiresAt = QDateTime();
     m_loginInFlight = false;
+    // 让还在途中的登录回调作废：登出之后才回来的「登录成功」不该把状态又写回去
+    // （否则用户点了退出，界面却过两秒自己变成已登录）。
+    ++m_loginGeneration;
 
     removeAllFiles();
 }

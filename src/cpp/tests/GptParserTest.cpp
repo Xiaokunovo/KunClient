@@ -29,6 +29,15 @@ void writeLe(QByteArray& data, qsizetype offset, T value)
 
 } // namespace
 
+static bool ensureTempDir(QTemporaryDir& dir, const QString& fallbackBase)
+{
+    if (dir.isValid()) return true;
+    // fallback for environments where default temp path is unavailable
+    QDir().mkpath(fallbackBase);
+    dir = QTemporaryDir(fallbackBase + QStringLiteral("/kc-XXXXXX"));
+    return dir.isValid();
+}
+
 int main(int argc, char* argv[])
 {
     if (argc == 3 && QString::fromLatin1(argv[1]) == QStringLiteral("--detect-chip")) {
@@ -114,7 +123,7 @@ int main(int argc, char* argv[])
         return 40;
     }
     QTemporaryDir identityFixture;
-    if (!identityFixture.isValid()) return 41;
+    if (!ensureTempDir(identityFixture, QDir::currentPath() + QStringLiteral("/_kc_test_tmp"))) return 41;
     const QString identityProgrammer =
         QDir(identityFixture.path()).filePath(QStringLiteral("DevprgProgrammer.melf"));
     QFile identityFile(identityProgrammer);
@@ -134,7 +143,7 @@ int main(int argc, char* argv[])
     }
 
     QTemporaryDir vipFixture;
-    if (!vipFixture.isValid()) return 4;
+    if (!ensureTempDir(vipFixture, QDir::currentPath() + QStringLiteral("/_kc_test_tmp"))) return 4;
     QDir().mkpath(QDir(vipFixture.path()).filePath(QStringLiteral("nested")));
     const QStringList vipFiles{
         QStringLiteral("nested/DevprgProgrammer2.melf"),
@@ -200,7 +209,7 @@ int main(int argc, char* argv[])
     }
 
     QTemporaryDir xmlFixture;
-    if (!xmlFixture.isValid()) return 8;
+    if (!ensureTempDir(xmlFixture, QDir::currentPath() + QStringLiteral("/_kc_test_tmp"))) return 8;
     for (const QString& filename : {QStringLiteral("super.0.img"),
                                     QStringLiteral("super.1.img")}) {
         QFile image(QDir(xmlFixture.path()).filePath(filename));
@@ -398,7 +407,7 @@ int main(int argc, char* argv[])
     }
 
     QTemporaryDir backupFixture;
-    if (!backupFixture.isValid()) return 32;
+    if (!ensureTempDir(backupFixture, QDir::currentPath() + QStringLiteral("/_kc_test_tmp"))) return 32;
     const QStringList backupNames{QStringLiteral("boot.img"), QStringLiteral("persist.img")};
     for (const QString& imageName : backupNames) {
         QFile image(QDir(backupFixture.path()).filePath(imageName));
@@ -438,7 +447,7 @@ int main(int argc, char* argv[])
     // 执行 erase 的链路，只能跳过。但静默跳过会让用户以为「XML 刷机完成」包含了
     // 擦除，实际那些分区一个字节都没动 —— 这就是「假擦除」的另一种形态。
     QTemporaryDir eraseFixture;
-    if (!eraseFixture.isValid()) return 39;
+    if (!ensureTempDir(eraseFixture, QDir::currentPath() + QStringLiteral("/_kc_test_tmp"))) return 39;
     {
         QFile image(QDir(eraseFixture.path()).filePath(QStringLiteral("boot.img")));
         if (!image.open(QIODevice::WriteOnly) || image.write(QByteArray(8192, '\x11')) != 8192) {
@@ -773,8 +782,12 @@ int main(int argc, char* argv[])
         };
 
         QTemporaryDir packageDir;
+        if (!ensureTempDir(packageDir, QDir::currentPath() + QStringLiteral("/_kc_test_tmp"))) {
+            std::cerr << "discover: package fixture could not be created\n";
+            return 39;
+        }
         QDir root(packageDir.path());
-        if (!packageDir.isValid() || !root.mkpath(QStringLiteral("IMAGES"))) {
+        if (!root.mkpath(QStringLiteral("IMAGES"))) {
             std::cerr << "discover: package fixture could not be created\n";
             return 39;
         }
@@ -825,6 +838,7 @@ int main(int argc, char* argv[])
 
         // 空目录 / 不存在的目录：返回空并给出可展示的原因。
         QTemporaryDir emptyDir;
+        ensureTempDir(emptyDir, QDir::currentPath() + QStringLiteral("/_kc_test_tmp"));
         if (!swt::edl::RawProgramParser::discover(emptyDir.path(), nullptr, &discoverError).isEmpty() ||
             discoverError.isEmpty()) {
             std::cerr << "discover: empty directory must report an error\n";

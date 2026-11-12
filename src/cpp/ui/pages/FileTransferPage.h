@@ -21,6 +21,8 @@
 //  控件更新过 runOnUi。忙碌闸门：任一传输进行中禁用全部动作按钮。
 // ─────────────────────────────────────────────────────────────────────────────
 
+#include <functional>
+
 #include "ui/pages/BasePage.h"
 
 #include <QAtomicInt>
@@ -33,16 +35,19 @@ class QLineEdit;
 class QProgressBar;
 class QPushButton;
 class QListWidget;
+class QStackedWidget;
 
 namespace kc::ui {
 
 class NotificationBar;
+class EmptyState;
 
 class FileTransferPage : public BasePage {
     Q_OBJECT
 
 public:
     explicit FileTransferPage(QWidget* parent = nullptr);
+    ~FileTransferPage() override;
 
     void onActivated() override;
 
@@ -76,12 +81,18 @@ private:
     QLineEdit* m_batchDir = nullptr;
     QLineEdit* m_devicePath = nullptr;
     QListWidget* m_deviceFiles = nullptr;
-    /// 设备文件列表的空态提示（浮在列表 viewport 上，不参与布局）。
-    QLabel* m_deviceFilesEmpty = nullptr;
+    QStackedWidget* m_filesStack = nullptr;
+    EmptyState* m_filesEmpty = nullptr;
     QProgressBar* m_progressBar = nullptr;
     QLabel* m_progressText = nullptr;
     QLabel* m_storageValue = nullptr;
     QLabel* m_dropZone = nullptr;
+
+    /// 「列表内容变化 → 空态/列表互斥」回调。
+    /// 🔴 存成成员是为了在析构里先置空：QListWidget 析构时内部 model 会发
+    ///    modelReset，而回调若还在就会被调到半销毁的 QStackedWidget 上
+    ///    （QStackedLayout::currentWidget 访问已释放内存 → 退出必崩）。
+    std::function<void()> m_syncFilesEmpty;
 
     QVector<QPushButton*> m_busyButtons;
     QAtomicInt m_busy{0};

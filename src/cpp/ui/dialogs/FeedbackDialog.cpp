@@ -399,8 +399,9 @@ void FeedbackDialog::submit()
 
     // 🔴 没登录就别发：服务端会回 401 NO_TOKEN，但那样用户要等一个来回才知道。
     //    而且这条接口**必须**带 token，本地判断是零成本的。
-    const QString auth = kc::auth::AuthSession::instance().authorizationHeader();
-    if (auth.isEmpty()) {
+    //    注意这里只做「点下去立刻给反馈」的预检；真正发请求前会在握手回调里
+    //    再取一次（见下），因为这段时间登录态可能已经变了。
+    if (kc::auth::AuthSession::instance().authorizationHeader().isEmpty()) {
         showStatus(QStringLiteral("请先登录再提交反馈"), true);
         return;
     }
@@ -420,7 +421,7 @@ void FeedbackDialog::submit()
 
     // 两道守卫都要过：先握手拿签名会话，再带 token 发。
     // 🔴 握手放这里而不是构造函数：开窗不联网（项目红线），也省一次限流额度。
-    m_api->handshake([guard, auth, payload](bool hsOk, const QString& hsErr) {
+    m_api->handshake([guard, payload](bool hsOk, const QString& hsErr) {
         if (guard.isNull()) return;
         if (!hsOk) {
             guard->setBusy(false);
@@ -431,9 +432,18 @@ void FeedbackDialog::submit()
             return;
         }
 
-        // 登录态在开窗到握手之间可能已经变了（用户被强制下线 / token 过期）：
-        // 用**发起时**那串 token 会掩盖真实原因，所以重新取一次。
-        guard->m_api->setAuthToken(auth);
+        // 🔴 登录态在「点提交 → 握手返回」这段时间里可能已经变了（token 到期、
+        //    被管理员强制下线、用户在别处重新登录）。必须**在这里重取**，
+        //    而不是沿用提交那一刻的旧串 —— 旧串只会把「登录已失效」的真实原因
+        //    伪装成一次莫名其妙的 401，用户重新登录后也未必好转。
+        //    （原先这里传的是外层捕获的 auth，与这段注释自相矛盾。）
+        const QString fresh = kc::auth::AuthSession::instance().authorizationHeader();
+        if (fresh.isEmpty()) {
+            guard->setBusy(false);
+            guard->showStatus(QStringLiteral("登录状态已失效，请重新登录后再提交"), true);
+            return;
+        }
+        guard->m_api->setAuthToken(fresh);
 
         guard->m_api->post(
             QStringLiteral("/api/v2/feedback"),

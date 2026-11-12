@@ -23,6 +23,7 @@
 #include "ui/pages/BasePage.h"
 
 #include <QAtomicInt>
+#include <QPointer>
 
 class QComboBox;
 class QLabel;
@@ -44,6 +45,10 @@ public:
     explicit VisualFlashPage(QWidget* parent = nullptr);
 
     void onActivated() override;
+
+    /// 第二轮版式（2026-11）：主操作「写入」提到页面头右侧。
+    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 自动置空。
+    void contributeHeaderActions(QHBoxLayout* actions) override;
 
 private slots:
     void readPartTable();
@@ -76,7 +81,9 @@ private:
     QPushButton* m_refreshButton = nullptr;
     QLineEdit* m_imageEdit = nullptr;
     QLineEdit* m_targetEdit = nullptr;
-    QPushButton* m_writeButton = nullptr;
+    /// 写入（页头主操作）。QPointer：外壳切页回收按钮后自动置空，
+    /// 重建见 contributeHeaderActions()。
+    QPointer<QPushButton> m_writeButton;
     QPushButton* m_backupGptButton = nullptr;
     QPushButton* m_restoreGptButton = nullptr;
     QPushButton* m_rawprogramButton = nullptr;

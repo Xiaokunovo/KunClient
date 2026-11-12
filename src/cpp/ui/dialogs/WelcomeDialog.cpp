@@ -230,7 +230,7 @@ void WelcomeDialog::buildUi()
     row->addStretch(1);
 
     m_next = new QPushButton(QStringLiteral("下一步"), footer);
-    m_next->setObjectName(QStringLiteral("primaryButton"));
+    m_next->setObjectName(QStringLiteral("btnPrimary"));
     m_next->setCursor(Qt::PointingHandCursor);
     m_next->setMinimumWidth(112);
     connect(m_next, &QPushButton::clicked, this, [this] {

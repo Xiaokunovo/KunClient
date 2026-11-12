@@ -42,6 +42,7 @@
 #include "ui/pages/BasePage.h"
 
 #include <QByteArray>
+#include <QPointer>
 #include <QVector>
 
 class QCheckBox;
@@ -74,6 +75,11 @@ public:
     ~MtkFlashPage() override;
 
     void onActivated() override;
+
+    /// 第二轮版式（2026-11）：主操作「写入」提到页面头右侧。
+    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 自动置空，
+    /// 新按钮每次重新挂进 m_busyButtons，忙碌闸门照常作用到页头按钮。
+    void contributeHeaderActions(QHBoxLayout* actions) override;
 
     /// 探针 / 自动化：直接加载一个 scatter 文件（等价于「浏览…」选中它）。
     /// 内部已切 UI 线程（探针可能在跳页后立刻调用）。
@@ -168,6 +174,9 @@ private:
     void rebootToSystem();
     bool confirmProtected(const QVector<int>& rows, const QString& verb);
     bool confirmGuard(const QString& title, const QString& text);
+    /// 功能闸门：统一模块名「MTK 刷写」，action 用稳定英文键。
+    /// 无网络、线程安全的本地判断；绝不在这里弹窗/发请求。
+    bool ensureLicensed(const QString& action);
 
     // ── 写入后校验（2026-11-05 接通）──────────────────────────────────────
     /// 「写入后校验」复选框此前只写 QSettings、**没有任何代码读它** —— 用户勾了
@@ -257,7 +266,9 @@ private:
     /// 数据源筛选下拉：「全部来源 / LUN0 / LUN1 / … / scatter」。
     /// 多 LUN 合并之后，一张表里会同时有几百个分区，按来源收窄是必需的。
     QComboBox* m_sourceCombo = nullptr;
-    QPushButton* m_downloadButton = nullptr;
+    /// 写入（页头主操作）。QPointer：外壳切页回收按钮后自动置空，
+    /// 重建见 contributeHeaderActions()。
+    QPointer<QPushButton> m_downloadButton;
     QPushButton* m_readbackButton = nullptr;
     QPushButton* m_eraseButton = nullptr;
     QPushButton* m_selectAllButton = nullptr;
@@ -304,6 +315,7 @@ private:
     QPushButton* m_rebootButton = nullptr;
     QPushButton* m_stopButton = nullptr;
 
+    /// 忙碌时统一禁用的动作按钮
     QVector<QPushButton*> m_busyButtons;
 
     // ── 状态 ────────────────────────────────────────────────────────────

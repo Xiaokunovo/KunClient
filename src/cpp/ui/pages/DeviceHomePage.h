@@ -35,6 +35,8 @@
 class QGridLayout;
 class QLabel;
 class QPushButton;
+class QStackedWidget;
+class QTableWidget;
 class QTimer;
 
 namespace kc {
@@ -44,6 +46,9 @@ class DeviceWatcher;
 namespace kc::ui {
 
 class NotificationBar;
+class StatusPill;
+class StatTile;
+class EmptyState;
 
 class DeviceHomePage : public BasePage {
     Q_OBJECT
@@ -59,6 +64,9 @@ public:
 
     void onActivated() override;
     void onDeactivated() override;
+
+    /// 页头动作：命令行跳转（外壳每次切页都会清空后重建，实现必须可重建）。
+    void contributeHeaderActions(QHBoxLayout* actions) override;
 
 private:
     enum class Mode { None, Adb, Recovery, Fastboot, Edl };
@@ -79,6 +87,13 @@ private:
     /// 设备读数区（2026-10-16 重做：QTableWidget → 三列键值网格，收进一张卡）。
     /// 返回该卡的容器控件；父级布局把它当普通 widget 挂上。
     QWidget* buildInfoCard();
+    /// 就绪检查：平台工具 / scrcpy / Y700 资源 / 7z（后台线程探测，回 UI 线程着色）。
+    void refreshReadinessAsync();
+    void applyReadiness(bool toolsOk, bool scrcpyOk, bool y700Ok, bool sevenZipOk,
+                        const QString& toolsHint, const QString& scrcpyHint,
+                        const QString& y700Hint, const QString& sevenZipHint, int y700Entries);
+    /// 最近刷机：FlashHistory 前 5 条（空表显示 EmptyState）。
+    void refreshHistory();
     void refreshAsync();                      // 触发一轮检测（带去抖闸门）
     void detect();                            // 线程池执行体
     void applyInfo(const QHash<QString, QString>& values);   // UI 线程：回填读数
@@ -114,11 +129,34 @@ private:
     QLabel* m_modeLabel = nullptr;
     QLabel* m_hintLabel = nullptr;
     QLabel* m_dot = nullptr;
+    /// 连接态药丸（已连接 / 未连接 / 检测中）。
+    StatusPill* m_connPill = nullptr;
+    /// Hero 右侧读数砖：型号 / Android 版本。
+    StatTile* m_modelTile = nullptr;
+    StatTile* m_androidTile = nullptr;
     /// 快捷操作卡右上角的提示：当前会走哪条通道（applyMode 里刷新）。
     QLabel* m_modeNote = nullptr;
     QGridLayout* m_infoGrid = nullptr;
     QPushButton* m_refreshButton = nullptr;
     QPushButton* m_autoRefreshButton = nullptr;
+
+    // ── 就绪检查 ──────────────────────────────────────────────────────────
+    QPushButton* m_readinessButton = nullptr;
+    StatusPill* m_toolsPill = nullptr;
+    StatusPill* m_scrcpyPill = nullptr;
+    StatusPill* m_y700Pill = nullptr;
+    StatusPill* m_sevenZipPill = nullptr;
+    QLabel* m_toolsHint = nullptr;
+    QLabel* m_scrcpyHint = nullptr;
+    QLabel* m_y700Hint = nullptr;
+    QLabel* m_sevenZipHint = nullptr;
+    bool m_readinessRunning = false;
+
+    // ── 最近刷机 ──────────────────────────────────────────────────────────
+    QStackedWidget* m_historyStack = nullptr;
+    QTableWidget* m_historyTable = nullptr;
+    EmptyState* m_historyEmpty = nullptr;
+
     QTimer* m_usbDebounce = nullptr;
     QTimer* m_autoRefresh = nullptr;
 

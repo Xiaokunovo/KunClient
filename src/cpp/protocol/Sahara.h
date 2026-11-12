@@ -15,6 +15,31 @@ namespace swt::edl {
 
 class SerialTransport;
 
+/// Sahara READ_DATA 请求流保护。
+///
+/// 异常/恶意的 BootROM 可以反复请求同一个 offset（例如永远 offset=0），让主机
+/// 无限往串口写数据。这里只在「请求没有前进」时计一次异常：
+///   · 同一 offset 连续重复 3 次 → 拒绝（正常设备偶发重发一次不算）；
+///   · offset 倒退累计 3 次 → 拒绝（设备重启传输时允许少量回退）。
+/// 只要 offset 正常前进，计数清零。
+class SaharaTransferGuard final {
+public:
+    /// 记录一次设备请求的 [offset, length)。返回 false 表示应中止传输。
+    bool accept(quint64 offset, quint64 length);
+
+    /// 传输总超时：120s 基线 + 每 MiB 额外 2s（大 Programmer / 慢链路留余量）。
+    static int totalTimeoutMs(quint64 bytes);
+    /// 允许的异常请求次数上限（超过即判死）。
+    static constexpr int kAnomalyLimit = 3;
+
+private:
+    quint64 m_maxOffset = 0;
+    quint64 m_lastOffset = 0;
+    bool m_hasOffset = false;
+    int m_sameOffsetRepeats = 0;
+    int m_backwardCount = 0;
+};
+
 class SaharaClient final {
 public:
     SaharaClient(SerialTransport& transport, std::atomic_bool& cancelled,
