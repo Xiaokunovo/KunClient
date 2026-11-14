@@ -176,10 +176,16 @@ void XiaomiFastbootPage::buildUi()
     m_stopButton = new QPushButton(QStringLiteral("停止"), flashCard);
     setButtonRole(m_stopButton, ButtonRole::Danger);
     m_stopButton->setEnabled(false);
-    // 主操作「开始刷写」不在这里 —— 第二轮版式把它提到页面头右侧
-    //（contributeHeaderActions），并每次重新挂进 m_busyButtons。
+    // 2.3.6：页头（标题 + 主操作）按用户反馈整体删除后，「开始刷写」随页头消失 ——
+    // 补回主操作按钮（Primary，动作行最右，与 EDL / MTK 页同一节奏）。
     actionRow->addWidget(m_stopButton);
     actionRow->addStretch();
+    m_startButton = new QPushButton(QStringLiteral("开始刷写"), flashCard);
+    setButtonRole(m_startButton.data(), ButtonRole::Primary);
+    m_startButton->setToolTip(QStringLiteral("按当前刷写方式执行官方脚本（切回本页会恢复忙碌态）"));
+    m_startButton->setEnabled(m_busy.loadAcquire() == 0);
+    actionRow->addWidget(m_startButton.data());
+    connect(m_startButton, &QPushButton::clicked, this, [this] { startFlash(); });
     connect(m_stopButton, &QPushButton::clicked, this, [this] { stopFlash(); });
     flashBody->addLayout(actionRow);
 
@@ -219,17 +225,10 @@ void XiaomiFastbootPage::buildUi()
 
 void XiaomiFastbootPage::contributeHeaderActions(QHBoxLayout* actions)
 {
-    if (!actions) return;
-    // 主操作提到页面头右侧（2026-11 第二轮版式）。外壳切页会 deleteLater
-    // 旧按钮 → 每次新建；状态当场恢复：忙碌态取 m_busy，且新按钮重新挂进
-    // m_busyButtons（旧的已置空），setBusy 继续统一管它。
-    auto* btn = new QPushButton(QStringLiteral("开始刷写"), this);
-    m_startButton = QPointer<QPushButton>(btn);
-    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
-    btn->setToolTip(QStringLiteral("按当前刷写方式执行官方脚本（切回本页会恢复忙碌态）"));
-    btn->setEnabled(m_busy.loadAcquire() == 0);
-    connect(btn, &QPushButton::clicked, this, [this] { startFlash(); });
-    actions->addWidget(btn);
+    // 页头已按用户反馈整体删除（MainShell::refreshPageHeader 是空实现），
+    // 「开始刷写」已归位回刷写卡动作行（buildUi）。保留空实现维持契约；
+    // 不要在这里再创建第二个「开始刷写」。
+    Q_UNUSED(actions);
 }
 
 void XiaomiFastbootPage::onActivated()

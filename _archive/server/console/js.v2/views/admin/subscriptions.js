@@ -3,6 +3,8 @@
    约定：金额服务端以「分」返回，页面只在展示/录入时做 分 ↔ 元 转换。 */
 import { api } from '../../core/api.js';
 import { registerActions } from '../../core/actions.js';
+import { myRank } from '../../core/state.js';
+import { renderUserSubscriptionBlock } from './userSubscription.js';
 import {
   icon, esc, fmtDate, toast, busy, empty, loading, statCell,
   confirmDialog, openModal, copyText,
@@ -340,6 +342,19 @@ export default {
       }) +
       `<div class="stats" id="subStats">${statCell('订阅统计', '加载中…', { cls: 'sm' })}</div>` +
 
+      (myRank() >= 3
+        ? `<div class="mt-16">${card({
+            title: '用户订阅查询（开发者）',
+            desc: '按用户 ID 或用户名查询任意用户的订阅状态，并可直接修改到期时间（+N 天 / 设为 N 天 / 设到期日 / 永久）。仅开发者（rank 3）可见可用。',
+            body:
+              `<div class="row nowrap">` +
+                `<input class="input grow" id="devSubQuery" placeholder="用户 ID 或用户名…">` +
+                `<button class="btn pri" data-act="as.devSubQuery" style="flex:0 0 auto">查询</button>` +
+              `</div>` +
+              `<div id="devSubResult" class="mt-8"></div>`,
+          })}</div>`
+        : '') +
+
       `<div class="mt-16">${card({
         title: '订单检索',
         desc: '按订单号 / 用户名 / 用户 ID 搜索，或按状态筛选。金额为服务端计算的实付金额。',
@@ -428,6 +443,14 @@ export default {
 registerActions({
   'as.reload': () => { loadStats(); loadPlans(); loadOrders(); loadCodes(); },
   'as.filter': () => loadOrders(),
+
+  /* ── 开发者：任意用户订阅查询与修改 ── */
+  'as.devSubQuery': async () => {
+    const input = $('devSubQuery');
+    const box = $('devSubResult');
+    if (!input || !box) return;
+    await renderUserSubscriptionBlock(box, input.value, () => loadStats());
+  },
 
   /* ── 人工开通 / 撤销 ── */
   'as.grant': async (btn) => {

@@ -71,7 +71,7 @@ function subView() {
 
   let pill = '<span class="dot"></span>未订阅';
   let pillKind = '';
-  if (isStaff) { pill = '<span class="dot"></span>作者账号'; pillKind = 'info'; }
+  if (isStaff) { pill = '<span class="dot"></span>免订阅'; pillKind = 'info'; }
   else if (licensed && trialing) { pill = '<span class="dot"></span>试用中'; pillKind = 'warn'; }
   else if (licensed && active) { pill = '<span class="dot"></span>已订阅'; pillKind = 'ok'; }
   else if (expired) { pill = '<span class="dot"></span>已过期'; pillKind = 'bad'; }
@@ -80,7 +80,7 @@ function subView() {
   const periodEnd = sub ? pick(sub, ['periodEnd', 'period_end'], '') : '';
   const planName = sub ? String(pick(sub, ['planName', 'plan_name'], '') || '') : '';
   const note = (() => {
-    if (isStaff) return '管理员/开发者不受订阅限制，可正常使用全部功能。';
+    if (isStaff) return '免订阅，全部功能可用，无需领取试用或兑换。';
     if (!licensed && expired) return '订阅已过期。续费后立即恢复全部功能，剩余天数不会清零；从当前时间继续计算。';
     if (!licensed) return '尚未订阅。开通后解锁设备与工具的全部功能；也可以先领取试用。';
     if (trialing) return '试用期剩余 ' + daysLeft + ' 天。现在订阅不会浪费试用：续期从试用结束日开始叠加。';
@@ -111,7 +111,7 @@ function subView() {
   return `<div class="card sub-hero ${active ? 'on' : (expired ? 'bad' : '')}">` +
     `<div class="sub-hero-main">` +
       `<span class="badge ${pillKind} sub-pill">${pill}</span>` +
-      `<h2 class="sub-title">${esc(isStaff ? '作者账号免订阅' : (planName || (trialing ? '免费试用' : '尚未订阅')))}</h2>` +
+      `<h2 class="sub-title">${esc(isStaff ? '免订阅' : (planName || (trialing ? '免费试用' : '尚未订阅')))}</h2>` +
       (meta ? `<div class="sub-meta">${esc(meta)}</div>` : '') +
       `<div class="sub-note">${esc(note)}</div>` +
       `<div class="sub-actions">${actions}</div>` +
@@ -270,7 +270,7 @@ function renderTrialCard() {
   let body;
   if (isStaff || active) {
     body = `<div class="notice">${isStaff
-      ? '作者账号不受订阅限制，无需领取试用。'
+      ? '免订阅，无需领取试用。'
       : '当前已有有效订阅，试用名额会保留给真正需要的场景，无需领取。'}</div>`;
   } else if (t.enabled === false) {
     body = `<div class="notice">服务端未开放试用。可先选择套餐开通，或使用兑换码。</div>`;

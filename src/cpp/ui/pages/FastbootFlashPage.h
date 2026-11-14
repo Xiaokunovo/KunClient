@@ -51,9 +51,9 @@ public:
 
     void onActivated() override;
 
-    /// 第二轮版式（2026-11）：主操作「写入选中」提到页面头右侧。
-    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 自动置空，
-    /// 新按钮每次重新挂进 m_busyButtons，忙碌闸门照常作用到页头按钮。
+    /// 页头已按用户反馈整体删除（MainShell::refreshPageHeader 为空实现），
+    /// 主操作「写入选中」归位回分区表卡的动作区（buildUi）。此处保留空实现维持
+    /// BasePage 契约，勿复生页头挂点 —— 再开一个创建「写入选中」的地方就会两处并存。
     void contributeHeaderActions(QHBoxLayout* actions) override;
 
 private:
@@ -117,7 +117,7 @@ private:
     QCheckBox* m_adbMode = nullptr;        // ADB 模式（push + dd），需要 root / Fastbootd
 
     QVector<Row> m_rows;
-    /// 写入选中（页头主操作）。QPointer：外壳切页回收按钮后自动置空。
+    /// 写入选中（主操作，分区表卡动作区 · Primary）。页头删除后归位于此。
     QPointer<QPushButton> m_flashButton;
     /// 忙碌时统一禁用的动作按钮
     QVector<QPushButton*> m_busyButtons;

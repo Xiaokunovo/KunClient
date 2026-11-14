@@ -3177,6 +3177,7 @@ function subModule() {
       rateLimited,
       authMiddleware,
       adminMiddleware,
+      developerMiddleware,
       isStaff,
       isVipActive,
       isVipForever,
@@ -4342,6 +4343,29 @@ async function start() {
         (modByUser[r.user_id] = modByUser[r.user_id] || []).push(r.module_id);
       });
     } catch (e) { /* 极老库没有这张表：不影响用户列表本身 */ }
+
+    // ── 订阅读数概要（2026-11；仅 developer 下发，普通管理员拿不到）──────────
+    // 一次查全表再内存归并，不在循环里逐用户查库（同 user_modules 的做法）。
+    if (req.actorRole === 'developer') {
+      const subByUser = {};
+      try {
+        rowsToArr(db.exec("SELECT user_id, plan_code, status, period_end FROM subscriptions WHERE status IN ('active','trialing') ORDER BY datetime(period_end) DESC, id DESC"))
+          .forEach(r => { const uid = Number(r.user_id); if (!subByUser[uid]) subByUser[uid] = r; });
+      } catch (e) { /* 极老库没有 subscriptions 表：静默跳过 */ }
+      users.forEach(u => {
+        const s = subByUser[Number(u.id)] || null;
+        if (!s) { u.subscription = null; return; }
+        const raw = String(s.period_end || '');
+        const d = new Date(raw.includes('T') || raw.includes('Z') ? raw : raw.replace(' ', 'T') + 'Z');
+        const daysLeft = isNaN(d.getTime()) ? 0 : Math.max(0, Math.ceil((d.getTime() - Date.now()) / (24 * 60 * 60 * 1000)));
+        u.subscription = {
+          planCode: s.plan_code,
+          periodEnd: isNaN(d.getTime()) ? null : d.toISOString(),
+          daysLeft,
+          permanent: d.getTime() >= new Date('9999-12-30T00:00:00.000Z').getTime(),
+        };
+      });
+    }
 
     // 在线状态来源是内存里的 LAST_SEEN（见 authMiddleware）。顺手剪掉 1 小时没动静的记录，
     // 免得长跑的服务把 Map 越撑越大（上界本来就只是账号数，剪一下更省心）。

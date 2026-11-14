@@ -199,14 +199,10 @@ DeviceHomePage::~DeviceHomePage()
 
 void DeviceHomePage::contributeHeaderActions(QHBoxLayout* actions)
 {
-    if (!actions) return;
-    // 外壳每次切页都会清空动作区再调本函数 —— 每次新建按钮，不缓存指针。
-    auto* console = new QPushButton(QStringLiteral("命令行  ›"), this);
-    setButtonRole(console, ButtonRole::Ghost, /*small=*/true);
-    console->setToolTip(QStringLiteral("跳到命令控制台"));
-    connect(console, &QPushButton::clicked, this,
-            [this] { emit navigationRequested(QStringLiteral("CommandConsole")); });
-    actions->addWidget(console);
+    // 页头已按用户反馈整体删除（MainShell::refreshPageHeader 是空实现），
+    // 「命令行 ›」已归位回 Hero 卡动作区（buildUi）。保留空实现维持契约；
+    // 不要在这里再创建第二个「命令行 ›」。
+    Q_UNUSED(actions);
 }
 
 void DeviceHomePage::buildUi()
@@ -259,8 +255,16 @@ void DeviceHomePage::buildUi()
     m_autoRefreshButton->setToolTip(QStringLiteral("每 5 秒重新检测一次设备"));
     setButtonRole(m_autoRefreshButton, ButtonRole::Secondary, /*small=*/true);
     connect(m_autoRefreshButton, &QPushButton::clicked, this, [this] { toggleAutoRefresh(); });
+    // 2.3.6：页头（含页头导航按钮）按用户反馈整体删除后，原来挂在页头的
+    // 「命令行 ›」入口随之消失 —— 归位回 Hero 卡动作区（Ghost 小按钮）。
+    m_consoleButton = new QPushButton(QStringLiteral("命令行  ›"), hero);
+    m_consoleButton->setToolTip(QStringLiteral("跳到命令控制台"));
+    setButtonRole(m_consoleButton, ButtonRole::Ghost, /*small=*/true);
+    connect(m_consoleButton, &QPushButton::clicked, this,
+            [this] { emit navigationRequested(QStringLiteral("CommandConsole")); });
     hero->actionLayout()->addWidget(m_refreshButton);
     hero->actionLayout()->addWidget(m_autoRefreshButton);
+    hero->actionLayout()->addWidget(m_consoleButton);
 
     auto* heroBody = new QHBoxLayout;
     heroBody->setSpacing(24);

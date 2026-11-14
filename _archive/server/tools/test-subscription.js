@@ -33,6 +33,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // DEVELOPER_USER/PASS 显式传空串 = 关闭开发者播种（见 config.js 的 env 处理）。
 const ADMIN_USER = 'subtest_admin';
 const ADMIN_PASS = 'SubTest#' + crypto.randomBytes(3).toString('hex');
+const DEV_USER = 'subtest_dev';
+const DEV_PASS = 'DevTest#' + crypto.randomBytes(3).toString('hex');
 const JWT_SECRET = crypto.randomBytes(32).toString('hex');
 const SUFFIX = Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -213,8 +215,8 @@ class TestServer {
       ADMIN_USER,
       ADMIN_PASS,
       ADMIN_EMAIL: 'subtest@example.com',
-      DEVELOPER_USER: '',
-      DEVELOPER_PASS: '',
+      DEVELOPER_USER: DEV_USER,
+      DEVELOPER_PASS: DEV_PASS,
       PUBLIC_URL: `http://127.0.0.1:${port}`,
       NODE_ENV: 'development',
       // 测试隔离：config.local.json 可能配置了生产支付开关（sandbox=false / afdian=true），
@@ -502,6 +504,63 @@ async function phase1() {
   // 清理：撤销永久，避免影响后续阶段。
   r = await api('/api/admin/subscription/revoke', { method: 'POST', token: adminToken, body: { userId: idB, reason: 'e2e 清理永久' } });
   check('清理永久订阅', r.status === 200 && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+
+  // ── 开发者专用：任意用户订阅查询 / 修改到期时间 ──────────────────────────
+  // 专用测试账号：不碰 userA（后续阶段要 licensed=true）、不碰 userC（阶段二会置为过期）。
+  section('8-3) 开发者专用：查询与修改任意用户订阅');
+  const devTok = await login(DEV_USER, DEV_PASS);
+  const userD = 'subd_' + SUFFIX;
+  const tokenD = await register(userD);
+  const idD = (await profile(tokenD)).id;
+  r = await api('/api/admin/subscription/user?ref=' + encodeURIComponent(userD), { token: adminToken });
+  eq('管理员（rank 2）访问开发者接口 → 403', r.status, 403);
+  r = await api('/api/admin/subscription/user?ref=' + encodeURIComponent(userD), { token: tokenD });
+  eq('普通用户访问开发者接口 → 403', r.status, 403);
+  r = await api('/api/admin/subscription/user?ref=' + encodeURIComponent(userD), { token: devTok });
+  check('开发者查询任意用户成功', r.status === 200 && r.json && r.json.success === true,
+        `${r.status} ${r.text.slice(0, 120)}`);
+  eq('开发者查询：普通用户 isStaff=false', r.json && r.json.data && r.json.data.isStaff, false);
+  eq('开发者查询：新用户 subscription=null', r.json && r.json.data && r.json.data.subscription, null);
+  r = await api('/api/admin/subscription/user?ref=no_such_user_xyz_123', { token: devTok });
+  eq('不存在的用户 → 404', r.status, 404);
+  r = await api('/api/admin/subscription/set-period', { method: 'POST', token: devTok,
+        body: { ref: userD, addDays: 30, note: 'e2e 加 30 天' } });
+  check('开发者设 +30 天', r.status === 200 && r.json && r.json.success === true,
+        `${r.status} ${r.text.slice(0, 150)}`);
+  const meD1 = await me(tokenD);
+  eq('加 30 天后 licensed=true', meD1.licensed, true);
+  inRange('加 30 天后 daysLeft ≈ 30', meD1.subscription ? meD1.subscription.daysLeft : 99, 28, 31);
+  r = await api('/api/admin/subscription/set-period', { method: 'POST', token: devTok,
+        body: { ref: userD, setDays: 5 } });
+  check('开发者设为 5 天（覆盖式）', r.status === 200 && r.json && r.json.success === true,
+        `${r.status} ${r.text.slice(0, 150)}`);
+  const meD2 = await me(tokenD);
+  inRange('覆盖式剩余 ≈ 5', meD2.subscription ? meD2.subscription.daysLeft : 99, 4, 6);
+  r = await api('/api/admin/subscription/set-period', { method: 'POST', token: devTok,
+        body: { ref: userD, periodEnd: new Date(Date.now() + 40 * DAY_MS).toISOString().slice(0, 10) } });
+  check('开发者设到期日（绝对日期）', r.status === 200 && r.json && r.json.success === true,
+        `${r.status} ${r.text.slice(0, 150)}`);
+  const meD3 = await me(tokenD);
+  inRange('设到期日剩余 ≈ 40', meD3.subscription ? meD3.subscription.daysLeft : 99, 38, 41);
+  r = await api('/api/admin/subscription/set-period', { method: 'POST', token: devTok,
+        body: { ref: userD, permanent: true } });
+  check('开发者设为永久', r.status === 200 && r.json && r.json.success === true,
+        `${r.status} ${r.text.slice(0, 150)}`);
+  const meD4 = await me(tokenD);
+  eq('开发者设置永久 permanent=true', meD4.subscription && meD4.subscription.permanent, true);
+  r = await api('/api/admin/subscription/set-period', { method: 'POST', token: devTok,
+        body: { ref: userD, addDays: 5, permanent: true } });
+  eq('两种方式同时给 → 400', r.status, 400);
+  r = await api('/api/admin/subscription/set-period', { method: 'POST', token: devTok,
+        body: { ref: userD } });
+  eq('缺参数 → 400', r.status, 400);
+  r = await api('/api/admin/subscription/set-period', { method: 'POST', token: adminToken,
+        body: { ref: userD, addDays: 7 } });
+  eq('管理员调用开发者接口 → 403', r.status, 403);
+  // 清理：撤销，保持统计口径干净。
+  r = await api('/api/admin/subscription/revoke', { method: 'POST', token: adminToken,
+        body: { userId: idD, reason: 'e2e 清理开发者设置' } });
+  check('清理测试账号订阅', r.status === 200 && r.json.success === true, `${r.status} ${r.text.slice(0, 80)}`);
 
   // ⑨ 后台设置：紧急回滚总闸立即生效
   section('9) 后台设置（subscription_enforced 立即生效）');

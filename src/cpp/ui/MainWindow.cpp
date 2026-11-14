@@ -1107,7 +1107,9 @@ QWidget* MainWindow::buildLeftCard()
 
     auto* body = new QWidget(card);
     auto* bodyLayout = new QVBoxLayout(body);
-    bodyLayout->setContentsMargins(10, 3, 10, 0);
+    // 小屏适配：横向边距 10 -> 6。内嵌窗在 1152 窗口（内容区 ~880）下左卡只分到
+    // ~424px，body 最小宽 465 会把 edlBodyScroll 顶出横向滚动条（布局冒烟实测）。
+    bodyLayout->setContentsMargins(6, 3, 6, 0);
     bodyLayout->setSpacing(8);
 
     auto* connectionRow = new QHBoxLayout;
@@ -1341,7 +1343,7 @@ QWidget* MainWindow::buildLeftCard()
             &MainWindow::chooseVipPackage);
 
     auto* optionsRow = new QHBoxLayout;
-    optionsRow->setSpacing(6);   // 小屏适配：10 -> 6
+    optionsRow->setSpacing(4);   // 小屏适配（横向滚动条防线；改这里前先量 optionsRow 最小宽）
     m_autoRebootCheck = new QCheckBox(QStringLiteral("自动重启"), card);
     m_autoRebootCheck->setToolTip(QStringLiteral(
         "读取/写入/刷机任务完成后自动重启到系统；\n擦除任务完成后自动重启回 9008，便于继续下发引导"));
@@ -1360,9 +1362,9 @@ QWidget* MainWindow::buildLeftCard()
     connect(m_generateXmlCheck, &QCheckBox::toggled, this, [](bool checked) {
         QSettings().setValue(QStringLiteral("backup/generateXml"), checked);
     });
-    m_protectPartitionsCheck = new QCheckBox(QStringLiteral("保护分区"), card);
+    m_protectPartitionsCheck = new QCheckBox(QStringLiteral("保护"), card);
     m_protectPartitionsCheck->setToolTip(
-        QStringLiteral("保护校准、基带指纹及 OPLUS NV 分区；写入和擦除时默认跳过"));
+        QStringLiteral("保护分区：保护校准、基带指纹及 OPLUS NV 分区；写入和擦除时默认跳过"));
     connect(m_protectPartitionsCheck, &QCheckBox::toggled, this, [this](bool checked) {
         QSettings().setValue(QStringLiteral("operation/protectPartitions"), checked);
         for (int row = 0; row < m_partitions.size(); ++row) refreshPartitionRowStatus(row);

@@ -65,7 +65,8 @@ public:
     void onActivated() override;
     void onDeactivated() override;
 
-    /// 页头动作：命令行跳转（外壳每次切页都会清空后重建，实现必须可重建）。
+    /// 页头已按用户反馈整体删除（MainShell::refreshPageHeader 为空实现），
+    /// 「命令行 ›」归位回 Hero 卡动作区（buildUi）。此处保留空实现维持契约。
     void contributeHeaderActions(QHBoxLayout* actions) override;
 
 private:
@@ -139,6 +140,8 @@ private:
     QGridLayout* m_infoGrid = nullptr;
     QPushButton* m_refreshButton = nullptr;
     QPushButton* m_autoRefreshButton = nullptr;
+    /// 「命令行  ›」导航（Hero 卡动作区 · Ghost）。页头删除后归位于此。
+    QPushButton* m_consoleButton = nullptr;
 
     // ── 就绪检查 ──────────────────────────────────────────────────────────
     QPushButton* m_readinessButton = nullptr;

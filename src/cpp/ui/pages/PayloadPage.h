@@ -41,8 +41,9 @@ class PayloadPage : public BasePage {
 public:
     explicit PayloadPage(QWidget* parent = nullptr);
 
-    /// 第二轮版式（2026-11）：主操作「提取选中」提到页面头右侧。
-    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 自动置空。
+    /// 页头已按用户反馈整体删除（MainShell::refreshPageHeader 为空实现），
+    /// 主操作「提取选中」归位回分区表动作区（buildUi）。此处保留空实现维持
+    /// BasePage 契约，勿复生页头挂点 —— 再开一个创建「提取选中」的地方就会两处并存。
     void contributeHeaderActions(QHBoxLayout* actions) override;
 
 private:
@@ -84,8 +85,7 @@ private:
     ToolProgressBar* m_progress = nullptr;
     QLabel* m_progressLabel = nullptr;
     QPushButton* m_parseButton = nullptr;
-    /// 提取选中（页头主操作）。QPointer：外壳切页回收按钮后自动置空，
-    /// 重建见 contributeHeaderActions()。
+    /// 提取选中（主操作，分区表动作区 · Primary）。页头删除后归位于此。
     QPointer<QPushButton> m_extractSelectedButton;
     QPushButton* m_extractAllButton = nullptr;
     QPushButton* m_selectAllButton = nullptr;

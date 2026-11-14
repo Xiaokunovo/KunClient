@@ -93,7 +93,7 @@ async function loadData() {
       statCell('有效密钥', active, { cls: active ? 'ok' : '' }),
       statCell('注册时间', fmtDate(u.created_at), { cls: 'sm' }),
     ].join('') + (ent ? [
-      statCell('有效订阅', licensed ? (ent.isStaff ? '作者免订阅' : '是') : '否', { cls: licensed ? 'ok' : 'sm' }),
+      statCell('有效订阅', licensed ? (ent.isStaff ? '免订阅' : '是') : '否', { cls: licensed ? 'ok' : 'sm' }),
       statCell('7 天内到期', expiringSoon ? '是' : '否', { cls: expiringSoon ? 'bad' : 'sm' }),
     ].join('') : '');
 

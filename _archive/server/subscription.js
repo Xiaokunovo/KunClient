@@ -60,7 +60,7 @@ function create(deps) {
   const {
     getDb, saveDb, cfg, getSetting, setSetting,
     rowToObj, rowsToArr, clientIpOf, makeLimiter, rateLimited,
-    authMiddleware, adminMiddleware, isStaff,
+    authMiddleware, adminMiddleware, developerMiddleware, isStaff,
     isVipActive, isVipForever, daysLeftOf, effectiveVipLevel, VIP_LEVEL_LABEL,
   } = deps;
 
@@ -1135,6 +1135,127 @@ function create(deps) {
           ? `已为 ${user.username} 开通永久订阅`
           : `已为 ${user.username} 开通 ${days} 天订阅`,
         data: { user: { id: user.id, username: user.username }, days, order: orderRow ? orderPublic(orderRow) : null, ...activation, entitlement: entitlementOf(fresh) },
+      });
+    });
+
+    // ── 开发者（rank 3）专用：查询任意用户的订阅详情 ─────────────────────
+    // 与 isStaff（管理员也算）区分开：改别人的订阅是最高权，只给开发者。
+    app.get('/api/v2/admin/subscription/user', authMiddleware, developerMiddleware, (req, res) => {
+      const ref = String(req.query.ref || '').trim();
+      if (!ref) {
+        return res.status(400).json({ success: false, code: 'INVALID_PARAM', message: '请提供用户 ID 或用户名（ref）' });
+      }
+      const user = /^\d+$/.test(ref)
+        ? one("SELECT * FROM users WHERE id = ?", [toInt(ref, 0)])
+        : one("SELECT * FROM users WHERE username = ?", [ref]);
+      if (!user) {
+        return res.status(404).json({ success: false, code: 'USER_NOT_FOUND', message: '用户不存在' });
+      }
+      const ent = entitlementOf(user);
+      res.json({
+        success: true,
+        data: {
+          user: { id: user.id, username: user.username, role: user.role, status: user.status },
+          isStaff: !!ent.isStaff,
+          licensed: !!ent.licensed,
+          enforced: !!ent.enforced,
+          subscription: ent.subscription || null,
+          trial: ent.trial,
+        },
+      });
+    });
+
+    // ── 开发者专用：直接修改任意用户的订阅到期时间 ───────────────────────
+    // 四种方式且只能选一种：
+    //   addDays     在当前到期日（未到期则从现在）基础上增加 N 天
+    //   setDays     把到期日设为「从现在起 N 天」（覆盖式，可缩短）
+    //   periodEnd   把到期日设为绝对时间（ISO / 'YYYY-MM-DD'）
+    //   permanent   永久（9999-12-31）
+    // 本端点**不**处理撤销 —— 撤销走已有的 /revoke（rank≥2 也可用）。
+    app.post('/api/v2/admin/subscription/set-period', authMiddleware, developerMiddleware, (req, res) => {
+      const body = req.body || {};
+      const ref = String(body.ref || body.userId || body.username || '').trim();
+      if (!ref) {
+        return res.status(400).json({ success: false, code: 'INVALID_PARAM', message: '请提供用户 ID 或用户名（ref）' });
+      }
+      const user = /^\d+$/.test(ref)
+        ? one("SELECT * FROM users WHERE id = ?", [toInt(ref, 0)])
+        : one("SELECT * FROM users WHERE username = ?", [ref]);
+      if (!user) {
+        return res.status(404).json({ success: false, code: 'USER_NOT_FOUND', message: '用户不存在' });
+      }
+      const note = String(body.note || '').slice(0, 200);
+      const addDays = toInt(body.addDays, 0);
+      const setDays = toInt(body.setDays, 0);
+      const periodEndRaw = String(body.periodEnd || body.setPeriodEnd || '').trim();
+      const permanent = body.permanent === true || String(body.permanent) === 'true';
+      const modes = [addDays > 0, setDays > 0, !!periodEndRaw, permanent].filter(Boolean).length;
+      if (modes !== 1) {
+        return res.status(400).json({
+          success: false, code: 'INVALID_PARAM',
+          message: '请只选一种方式：增加天数 / 设为 N 天 / 设为指定到期日 / 永久',
+        });
+      }
+      const current = activeSubRow(user.id);
+      const ts = nowIso();
+      let endIso = null;
+      let mode = '';
+      if (permanent) {
+        endIso = FOREVER_END_ISO;
+        mode = 'permanent';
+      } else if (addDays > 0) {
+        if (addDays > FOREVER_DAYS) return res.status(400).json({ success: false, code: 'INVALID_PARAM', message: '天数超出上限' });
+        const base = current ? toDate(current.period_end) : null;
+        const start = base && base.getTime() > Date.now() ? base : new Date();
+        endIso = new Date(start.getTime() + addDays * DAY_MS).toISOString();
+        mode = 'addDays';
+      } else if (setDays > 0) {
+        if (setDays > FOREVER_DAYS) return res.status(400).json({ success: false, code: 'INVALID_PARAM', message: '天数超出上限' });
+        endIso = new Date(Date.now() + setDays * DAY_MS).toISOString();
+        mode = 'setDays';
+      } else {
+        const d = toDate(periodEndRaw);
+        if (!d || isNaN(d.getTime())) {
+          return res.status(400).json({ success: false, code: 'INVALID_PARAM', message: '到期日无法解析（请用 ISO 或 YYYY-MM-DD）' });
+        }
+        if (d.getTime() <= Date.now()) {
+          return res.status(400).json({ success: false, code: 'INVALID_PARAM', message: '到期日必须晚于现在（如需让它立刻过期，用「撤销」）' });
+        }
+        endIso = d.toISOString();
+        mode = 'periodEnd';
+      }
+      const planCode = permanent ? PERMANENT_PLAN_CODE : 'admin';
+      if (current) {
+        run(
+          "UPDATE subscriptions SET plan_code = ?, status = 'active', period_end = ?, source = 'admin', source_id = NULL, note = ?, updated_at = ? WHERE id = ?",
+          [planCode, endIso, note, ts, current.id]
+        );
+      } else {
+        run(
+          "INSERT INTO subscriptions (user_id, plan_code, status, period_start, period_end, auto_renew, source, source_id, note, created_at, updated_at) VALUES (?, ?, 'active', ?, ?, 0, 'admin', NULL, ?, ?, ?)",
+          [user.id, planCode, ts, endIso, note, ts, ts]
+        );
+      }
+      // 开发者是精确改到期日，无条件覆盖旧字段（与 activate「只延长不缩短」不同）。
+      run(
+        "UPDATE users SET vip_expire_at = ?, vip_level = (CASE WHEN vip_level = 'normal' OR vip_level IS NULL THEN 'vip' ELSE vip_level END) WHERE id = ?",
+        [endIso, user.id]
+      );
+      addEvent(user.id, req.user.userId, 'dev_set_period', { mode, periodEnd: endIso, note });
+      saveDb();
+      const fresh = one("SELECT * FROM users WHERE id = ?", [user.id]);
+      res.json({
+        success: true,
+        message: permanent
+          ? `已为 ${fresh.username} 设置永久订阅`
+          : `已将 ${fresh.username} 的订阅到期日改为 ${endIso.slice(0, 10)}`,
+        data: {
+          user: { id: fresh.id, username: fresh.username, role: fresh.role, status: fresh.status },
+          isStaff: !!isStaff(fresh.role),
+          licensed: true,
+          enforced: !!subscriptionEnforced(),
+          subscription: entitlementOf(fresh).subscription || null,
+        },
       });
     });
 

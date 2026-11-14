@@ -1,37 +1,40 @@
-// EdlFlashPageUiTest —— 新版 EDL 刷写页的 UI 结构与状态机回归
+// EdlFlashPageUiTest —— EDL 刷写页（内嵌经典窗）UI 结构与 fail-closed 回归
 //
-// 移植自 MainWindowLogTest / FlashHistoryUiTest / EdlMaintenanceUiTest（2026-10 批次，
-// 全部以旧 swt::edl::MainWindow 为夹具，随简化重写一并删除）。
-// 旧断言按新页面的真实 API 逐条重对齐；不测被产品删除的功能（LUN 下拉 / cardTab /
-// 高级功能弹窗 / 日志头按钮），不依赖 show() 与真实串口。
+// 2.3.6：EDL 页按用户反馈改回「内嵌 swt-edl 经典窗」布局，本文件整体重写。
+// 旧断言守的是 2026-10「EDL 页重设计版」的 API，那一版已删除；现在覆盖的是
+// 当前页面的真实结构：页壳快捷条 / 内嵌窗控件在位 / fail-closed / 高级功能下拉口径。
 //
-// 覆盖：
 //   ① ThemedMessageBox::custom 返回值契约（第一个按钮返回 1，关窗返回 0）；
-//   ② 页面构造：关键控件在位；未连接时操作按钮 fail-closed（禁用）；
-//   ③ 「高级功能」下拉：占位项、本地项（report/diff/replay）离线可用、维护项离线置灰；
-//   ④ 「重启设备」下拉：系统 / EDL / Recovery / FastbootD / FDL 全在；
-//   ⑤ 状态机反射：setConnectedForTest 放开/收回操作按钮；
-//   ⑥ onWorkerFinished 的过程动作（连接成功）不落刷机历史；
-//   ⑦ onWorkerPartitions 填表；空盘标记 + 空列表走「空盘模式」而不是空分区成功
-//   ⑧ LogView 操作行：beginOperation → .... → appendOperation 原地补 OK / Error，只占一行；
-//   ⑨ FlashHistory：append / records / recordsToCsv / clear 的落盘口径；
-//   ⑩ ThemeManager：apply() 真的换了样式表（深/浅切换）。
+//   ② 页壳：快捷条在位（「FDL 进入 EDL」）；内嵌经典窗在首次 show 时构建；
+//   ③ 内嵌窗结构：LUN 下拉（6 项）、高级功能下拉（占位 + 分组标题不可选）、
+//      分区表（CustomContextMenu）、五个操作按钮（edlRole 属性齐备）；
+//   ④ fail-closed（未连接）：擦除 / 写入 / 备份 / 重启设备 / LUN 全部禁用；
+//   ⑤ 高级功能下拉口径：占位项在 idx 0；分组标题项不可选；
+//      刷机记录（flashHistory）常驻可用；「恢复出厂」等维护项未连接禁用；
+//   ⑥ 重启设备菜单（rebootMenu）：重启到系统 / 9008 / Recovery / FastbootD 全在；
+//   ⑦ LogView「操作行」：beginOperation → .... → appendOperation 原地补 OK / Error，只占一行；
+//   ⑧ FlashHistory：append / records / recordsToCsv / clear 的落盘口径；
+//   ⑨ ThemeManager：apply() 真的换了样式表（深/浅切换）；
+//   ⑩ 设置页：EDL 校验/擦除等待控件已接线（此前只能改 settings.json）。
 //
-// 不依赖真实设备；kc-edl-flash-ui-tests 由 ctest 用 offscreen 平台跑。
+// 不依赖真实设备；由 ctest 用 offscreen 平台跑。
+// 内嵌窗构造 ~2s（Qt 首次初始化 item view + Windows 无障碍桥），耐心等 showEvent。
 
 #include "kc/config/AppSettings.h"
 #include "kc/diag/FlashHistory.h"
 #include "ui/dialogs/ThemedMessageBox.h"
+#include "ui/MainWindow.h"
 #include "ui/pages/EdlFlashPage.h"
 #include "ui/pages/SettingsPage.h"
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/LogView.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QComboBox>
-#include <QDir>
+#include <QDateTime>
 #include <QFile>
-#include <QMetaObject>
+#include <QMenu>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QStandardItemModel>
@@ -64,6 +67,24 @@ QPushButton* findButtonByText(const QWidget& root, const QString& text)
     return nullptr;
 }
 
+QPushButton* findButtonByPrefix(const QWidget& root, const QString& prefix)
+{
+    for (QPushButton* button : root.findChildren<QPushButton*>()) {
+        if (button->text().startsWith(prefix)) return button;
+    }
+    return nullptr;
+}
+
+/// 按 edlRole 动态属性找内嵌窗的操作按钮（readGpt / readVersion / readPartition /
+/// erase / write）—— 这是 2026-10-31 定的自动化挂钩，不随按钮文案国际化漂移。
+QPushButton* findByEdlRole(const QWidget& root, const QString& role)
+{
+    for (QPushButton* button : root.findChildren<QPushButton*>()) {
+        if (button->property("edlRole").toString() == role) return button;
+    }
+    return nullptr;
+}
+
 /// 按 itemData 找下拉里的条目下标；找不到返回 -1。
 int indexOfData(const QComboBox& combo, const QString& data)
 {
@@ -71,25 +92,6 @@ int indexOfData(const QComboBox& combo, const QString& data)
         if (combo.itemData(i).toString() == data) return i;
     }
     return -1;
-}
-
-/// 按占位项特征（"高级功能" 开头）找高级功能下拉；找不到返回 nullptr。
-QComboBox* findAdvancedCombo(const QWidget& root)
-{
-    for (QComboBox* combo : root.findChildren<QComboBox*>()) {
-        if (combo->count() > 0 && combo->itemText(0).startsWith(QStringLiteral("高级功能")))
-            return combo;
-    }
-    return nullptr;
-}
-
-/// 「重启设备」下拉（itemData 含 sys/edl/recovery/fastbootd 之一的那个）。
-QComboBox* findRebootCombo(const QWidget& root)
-{
-    for (QComboBox* combo : root.findChildren<QComboBox*>()) {
-        if (indexOfData(*combo, QStringLiteral("fastbootd")) >= 0) return combo;
-    }
-    return nullptr;
 }
 
 } // namespace
@@ -101,13 +103,8 @@ int main(int argc, char* argv[])
         qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
-    qRegisterMetaType<swt::edl::SessionState>("swt::edl::SessionState");
-    qRegisterMetaType<swt::edl::PartitionInfo>("swt::edl::PartitionInfo");
-    qRegisterMetaType<QVector<swt::edl::PartitionInfo>>("QVector<swt::edl::PartitionInfo>");
 
     // ── ① ThemedMessageBox::custom 契约 ────────────────────────────────────
-    // 首个按钮返回 1（不是 0），关窗/Esc 返回 0 —— 这条口径错了，「点继续直接取消」
-    // 「关窗反而执行」两类事故全回来。
     {
         const auto clickLater = [](int index, int delayMs) {
             QTimer::singleShot(delayMs, [index] {
@@ -117,7 +114,7 @@ int main(int argc, char* argv[])
                     if (index < 0) { dlg->reject(); return; }
                     QList<QPushButton*> buttons;
                     for (QPushButton* b : dlg->findChildren<QPushButton*>())
-                        if (b->objectName() == QStringLiteral("msgButton")) buttons << b;
+                        if (b->objectName() == QLatin1String("msgButton")) buttons << b;
                     if (index < buttons.size()) buttons.at(index)->click();
                     return;
                 }
@@ -150,217 +147,120 @@ int main(int argc, char* argv[])
               "custom(): closing the dialog returns 0");
     }
 
-    // ── ⑤ 提前挂上历史目录隔离（本套件后面的断言会用到）───────────────────
+    // ── 历史目录隔离（本套件后面 FlashHistory 的断言会用到）────────────────
     QTemporaryDir historyDir;
     check(historyDir.isValid(), "temp dir for flash history");
     kc::diag::FlashHistory::setDirForTest(historyDir.path());
 
-    // ── ② 页面构造 + 未连接 fail-closed ───────────────────────────────────
+    // ── ② 页壳 + 内嵌窗构建 ───────────────────────────────────────────────
     kc::ui::EdlFlashPage page;
-    auto* connectBtn = findButtonByText(page, QStringLiteral("连接设备"));
-    check(connectBtn != nullptr, "connect button exists");
-    check(connectBtn && connectBtn->isEnabled(), "connect enabled while disconnected");
-
-    QPushButton* readGptBtn = findButtonByText(page, QStringLiteral("读分区表"));
-    QPushButton* readVerBtn = findButtonByText(page, QStringLiteral("读版本信息"));
-    QPushButton* preflightBtn = findButtonByText(page, QStringLiteral("刷前预演"));
-    QPushButton* backupBtn = findButtonByText(page, QStringLiteral("备份分区"));
-    QPushButton* eraseBtn = findButtonByText(page, QStringLiteral("擦除分区"));
-    QPushButton* stopBtn = findButtonByText(page, QStringLiteral("停止"));
-    QPushButton* oneClickBtn = findButtonByText(page, QStringLiteral("开始刷机（一键）"));
-    check(readGptBtn && !readGptBtn->isEnabled(), "read GPT disabled while disconnected");
-    check(readVerBtn && !readVerBtn->isEnabled(), "read version disabled while disconnected");
-    check(preflightBtn && !preflightBtn->isEnabled(), "preflight disabled while disconnected");
-    check(backupBtn && !backupBtn->isEnabled(), "backup disabled while disconnected");
-    check(eraseBtn && !eraseBtn->isEnabled(), "erase disabled while disconnected");
-    check(stopBtn && !stopBtn->isEnabled(), "stop disabled while idle");
-    check(oneClickBtn && oneClickBtn->isEnabled(), "one-click button enabled (starts the flow)");
-
-    // 日志控件 / 分区表 / 关键页头按钮
-    check(page.findChild<kc::ui::LogView*>() != nullptr, "log view created");
-    check(findButtonByText(page, QStringLiteral("导出日志")) != nullptr,
-          "EDL log export button exists");
-    {
-        // 端口下拉必须可编辑：枚举漏掉 qcusbser 端口时用户要能手输 COMx。
-        QComboBox* portCombo = nullptr;
-        for (QComboBox* combo : page.findChildren<QComboBox*>())
-            if (combo->isEditable()) { portCombo = combo; break; }
-        check(portCombo != nullptr, "port combo is editable for manual COM entry");
-        if (portCombo) {
-            portCombo->setCurrentIndex(-1);
-            portCombo->setEditText(QStringLiteral("COM9"));
-            check(QMetaObject::invokeMethod(&page, "refreshPorts"), "refreshPorts invokable");
-            check(portCombo->currentText().contains(QStringLiteral("COM9")),
-                  "manual port entry survives a port rescan");
-        }
+    page.show();
+    // 内嵌窗在首次 show 时构建（~2s），事件过一遍等它就位。
+    for (int round = 0; round < 40; ++round) {
+        app.processEvents();
+        QThread::msleep(25);
     }
+    // 快捷条：FDL 入口还在（页头已按反馈删除，快捷条是留下的唯一页内入口）。
+    auto* fdlButton = findButtonByText(page, QStringLiteral("FDL 进入 EDL"));
+    check(fdlButton != nullptr, "quick bar keeps the FDL entry button");
+    auto* edl = page.findChild<swt::edl::MainWindow*>();
+    check(edl != nullptr, "embedded classic EDL window is built on first show");
+
+    // ── ③ 内嵌窗结构（控件在位 + 自动化挂钩齐备）─────────────────────────────
+    QPushButton* writeButton = findByEdlRole(page, QStringLiteral("write"));
+    QPushButton* readGptButton = findByEdlRole(page, QStringLiteral("readGpt"));
+    QPushButton* readVerButton = findByEdlRole(page, QStringLiteral("readVersion"));
+    QPushButton* backupButton = findByEdlRole(page, QStringLiteral("readPartition"));
+    QPushButton* eraseButton = findByEdlRole(page, QStringLiteral("erase"));
+    check(readGptButton != nullptr, "readGpt button exists (edlRole=readGpt)");
+    check(readVerButton != nullptr, "read-version button exists (edlRole=readVersion)");
+    check(backupButton != nullptr, "backup button exists (edlRole=readPartition)");
+    check(eraseButton != nullptr, "erase button exists (edlRole=erase)");
+    check(writeButton != nullptr, "write button exists (edlRole=write)");
+    check(writeButton && writeButton->objectName() == QLatin1String("primaryButton"),
+          "write button is the primary action");
+    check(findButtonByText(page, QStringLiteral("连接并读分区")) != nullptr,
+          "connect button exists");
+    // 刷机界面静态标题（Active 卡片页签，本卡唯一视图）。
+    check(findButtonByText(page, QStringLiteral("刷机界面")) != nullptr,
+          "active card tab exists");
+    auto* lunCombo = page.findChild<QComboBox*>(QStringLiteral("lunCombo"));
+    check(lunCombo != nullptr, "LUN combo exists");
+    check(lunCombo && lunCombo->count() == 6, "LUN combo has 6 LUNs (UFS layout)");
+    auto* advanced = page.findChild<QComboBox*>(QStringLiteral("advancedCombo"));
+    check(advanced != nullptr, "advanced-combo exists");
+    check(advanced && advanced->currentIndex() == 0
+              && advanced->itemText(0).startsWith(QStringLiteral("高级功能")),
+          "advanced combo shows its placeholder by default");
     QTableWidget* table = page.findChild<QTableWidget*>();
     check(table != nullptr, "partition table created");
     check(table && table->contextMenuPolicy() == Qt::CustomContextMenu,
           "partition table opts into the custom context menu");
-    check(findButtonByText(page, QStringLiteral("刷机记录")) != nullptr,
-          "history button exists");
-    check(findButtonByText(page, QStringLiteral("导出CSV")) != nullptr, "export CSV button exists");
-    check(findButtonByText(page, QStringLiteral("导出TXT")) != nullptr, "export TXT button exists");
-    check(findButtonByText(page, QStringLiteral("FDL 入口")) != nullptr, "FDL entry button exists");
+    check(page.findChild<kc::ui::LogView*>() != nullptr, "log view created");
+    check(findButtonByPrefix(page, QStringLiteral("重启设备")) != nullptr,
+          "reboot button exists");
 
-    // ── ③ 「高级功能」下拉 ────────────────────────────────────────────────
-    QComboBox* advanced = findAdvancedCombo(page);
-    check(advanced != nullptr, "advanced-combo exists");
-    if (advanced) {
-        check(advanced->currentIndex() == 0
-                  && advanced->itemText(0).startsWith(QStringLiteral("高级功能")),
-              "advanced combo shows its placeholder by default");
-        check(page.findChild<QDialog*>(QStringLiteral("advancedToolsDialog")) == nullptr,
-              "the old modal advanced-tools dialog must be gone");
-    }
+    // ── ④ fail-closed（未连接：维护/写入类操作禁用）───────────────────────────
+    check(writeButton && !writeButton->isEnabled(), "write disabled while disconnected");
+    check(eraseButton && !eraseButton->isEnabled(), "erase disabled while disconnected");
+    check(backupButton && !backupButton->isEnabled(), "backup disabled while disconnected");
+    check(findButtonByPrefix(page, QStringLiteral("重启设备"))->isEnabled() == false,
+          "reboot disabled while disconnected");
+    check(lunCombo && !lunCombo->isEnabled(), "LUN combo disabled while disconnected");
 
-    // 维护动作：未连接一律置灰（fail-closed）
-    const QStringList offlineDisabled{
-        QStringLiteral("factory"),  QStringLiteral("oem"),   QStringLiteral("baseband"),
-        QStringLiteral("storage"),  QStringLiteral("eraselun"), QStringLiteral("writegpt"),
-        QStringLiteral("readgpt"),  QStringLiteral("sample"),  QStringLiteral("checkbcb"),
-        QStringLiteral("clearbcb"),
-    };
-    // 本地动作（不需要设备）：导出报告 / 对比 / 重放
-    const QStringList offlineEnabled{
-        QStringLiteral("report"), QStringLiteral("diff"), QStringLiteral("replay"),
-    };
+    // ── ⑤ 高级功能下拉口径 ─────────────────────────────────────────────────
     if (advanced) {
         auto* model = qobject_cast<QStandardItemModel*>(advanced->model());
         check(model != nullptr, "advanced combo uses a QStandardItemModel");
-        for (const QString& id : offlineDisabled) {
+        // 分组标题（itemData 为空且不是 idx0）：不可选、不可启用。
+        bool groupHeadersDisabled = model != nullptr;
+        for (int i = 1; i < advanced->count() && groupHeadersDisabled; ++i) {
+            if (!advanced->itemData(i).toString().isEmpty()) continue;
+            QStandardItem* item = model->item(i);
+            if (item && (item->flags() & Qt::ItemIsEnabled)) groupHeadersDisabled = false;
+        }
+        check(groupHeadersDisabled, "group headers are disabled");
+        // 维护项（依赖设备）：未连接一律禁用。
+        for (const QString& id : { QStringLiteral("factoryReset"),
+                                   QStringLiteral("oemUnlock"),
+                                   QStringLiteral("basebandBackup"),
+                                   QStringLiteral("eraseLun"),
+                                   QStringLiteral("readGpt"),
+                                   QStringLiteral("writeGpt") }) {
             const int idx = indexOfData(*advanced, id);
             QStandardItem* item = (model && idx >= 0) ? model->item(idx) : nullptr;
             check(item && !(item->flags() & Qt::ItemIsEnabled),
-                  qPrintable(QStringLiteral("action disabled while disconnected: %1").arg(id)));
+                  qPrintable(QStringLiteral("maintenance action disabled: %1").arg(id)));
         }
-        for (const QString& id : offlineEnabled) {
-            const int idx = indexOfData(*advanced, id);
-            QStandardItem* item = (model && idx >= 0) ? model->item(idx) : nullptr;
-            check(item && (item->flags() & Qt::ItemIsEnabled),
-                  qPrintable(QStringLiteral("local action enabled while disconnected: %1").arg(id)));
-        }
+        // 刷机记录：纯本地历史，任何时候可用（设备刷坏了也能回看）。
+        const int idxHistory = indexOfData(*advanced, QStringLiteral("flashHistory"));
+        QStandardItem* historyItem = (model && idxHistory >= 0) ? model->item(idxHistory)
+                                                                : nullptr;
+        check(historyItem && (historyItem->flags() & Qt::ItemIsEnabled),
+              "flash history is enabled while disconnected");
+        // 导出项：只依赖「表里有数据」—— 无数据时禁用。
+        const int idxCsv = indexOfData(*advanced, QStringLiteral("exportGptCsv"));
+        QStandardItem* csvItem = (model && idxCsv >= 0) ? model->item(idxCsv) : nullptr;
+        check(csvItem && !(csvItem->flags() & Qt::ItemIsEnabled),
+              "export disabled while the table is empty");
     }
 
-    // ── ④ 「重启设备」下拉 ────────────────────────────────────────────────
-    QComboBox* reboot = findRebootCombo(page);
-    check(reboot != nullptr, "reboot combo exists");
-    if (reboot) {
-        for (const QString& text : { QStringLiteral("重启到系统"), QStringLiteral("重启到 EDL"),
-                                     QStringLiteral("重启到 Recovery"),
-                                     QStringLiteral("重启到 FastbootD"),
-                                     QStringLiteral("FDL 进入 9008") }) {
+    // ── ⑥ 重启设备菜单（rebootMenu）─────────────────────────────────────────
+    auto* rebootMenu = page.findChild<QMenu*>(QStringLiteral("rebootMenu"));
+    check(rebootMenu != nullptr, "reboot menu exists");
+    if (rebootMenu) {
+        const QStringList expected = { QStringLiteral("重启到系统"), QStringLiteral("重启到 9008"),
+                                       QStringLiteral("重启到 Recovery"),
+                                       QStringLiteral("重启到 FastbootD") };
+        for (const QString& text : expected) {
             bool found = false;
-            for (int i = 0; i < reboot->count(); ++i)
-                if (reboot->itemText(i) == text) { found = true; break; }
-            check(found, qPrintable(QStringLiteral("reboot combo has: %1").arg(text)));
+            for (QAction* action : rebootMenu->actions())
+                if (action->text() == text) { found = true; break; }
+            check(found, qPrintable(QStringLiteral("reboot menu has: %1").arg(text)));
         }
     }
 
-    // ── ⑤ 状态机：连接 / 忙碌 / 复位 ─────────────────────────────────────
-    page.setConnectedForTest(true);
-    check(readGptBtn && readGptBtn->isEnabled(), "read GPT enabled after connect");
-    check(preflightBtn && preflightBtn->isEnabled(), "preflight enabled after connect");
-    check(backupBtn && backupBtn->isEnabled(), "backup enabled after connect");
-    check(eraseBtn && eraseBtn->isEnabled(), "erase enabled after connect");
-    if (advanced) {
-        auto* model = qobject_cast<QStandardItemModel*>(advanced->model());
-        const int idxFactory = indexOfData(*advanced, QStringLiteral("factory"));
-        check(model && idxFactory >= 0 && (model->item(idxFactory)->flags() & Qt::ItemIsEnabled),
-              "maintenance actions enabled after connect");
-    }
-
-    // Busy：全部停住（连接按钮也不给再点），停止按钮放开
-    check(QMetaObject::invokeMethod(&page, "setBusy", Qt::DirectConnection, Q_ARG(bool, true)),
-          "setBusy invokable");
-    check(connectBtn && !connectBtn->isEnabled(), "connect blocked while busy");
-    check(!readGptBtn->isEnabled() && !preflightBtn->isEnabled(),
-          "operation buttons blocked while busy");
-    check(stopBtn && stopBtn->isEnabled(), "stop button enabled while busy");
-    if (advanced) {
-        auto* model = qobject_cast<QStandardItemModel*>(advanced->model());
-        const int idxFactory = indexOfData(*advanced, QStringLiteral("factory"));
-        check(model && idxFactory >= 0 && !(model->item(idxFactory)->flags() & Qt::ItemIsEnabled),
-              "maintenance actions blocked while busy");
-        const int idxReport = indexOfData(*advanced, QStringLiteral("report"));
-        check(model && idxReport >= 0 && (model->item(idxReport)->flags() & Qt::ItemIsEnabled),
-              "local actions stay available while busy");
-    }
-
-    // Busy 复位：连接还在，操作按钮放开
-    check(QMetaObject::invokeMethod(&page, "setBusy", Qt::DirectConnection, Q_ARG(bool, false)),
-          "setBusy back to idle");
-    check(connectBtn && connectBtn->isEnabled(), "connect allowed after busy clears");
-    check(readGptBtn->isEnabled() && preflightBtn->isEnabled(),
-          "operation buttons return after busy clears");
-
-    page.setConnectedForTest(false);
-    check(!readGptBtn->isEnabled() && !preflightBtn->isEnabled(),
-          "controls fail closed again after disconnect");
-
-    // ── ⑥ 过程动作不落刷机历史；完成信号可反射 ─────────────────────────────
-    check(QMetaObject::invokeMethod(&page, "onWorkerState", Qt::DirectConnection,
-                                    Q_ARG(swt::edl::SessionState, swt::edl::SessionState::Ready),
-                                    Q_ARG(QString, QString())),
-          "onWorkerState invokable");
-    check(QMetaObject::invokeMethod(&page, "onWorkerFinished", Qt::DirectConnection,
-                                    Q_ARG(bool, true),
-                                    Q_ARG(QString, QStringLiteral("设备连接成功"))),
-          "onWorkerFinished invokable");
-    check(kc::diag::FlashHistory::instance().records().isEmpty(),
-          "connect completions do not enter the flash history");
-
-    // ── ⑦ onWorkerPartitions 填表（QMetaObject 反射调用私有槽）───────────────
-    {
-        swt::edl::PartitionInfo p0;
-        p0.name = QStringLiteral("boot");
-        p0.lun = 0;
-        p0.firstLba = 0;
-        p0.lastLba = 7;
-        swt::edl::PartitionInfo p1;
-        p1.name = QStringLiteral("system");
-        p1.lun = 0;
-        p1.firstLba = 8;
-        p1.lastLba = 8 + 1023;
-        const QVector<swt::edl::PartitionInfo> parts = { p0, p1 };
-        check(QMetaObject::invokeMethod(&page, "onWorkerPartitions", Qt::DirectConnection,
-                                        Q_ARG(QVector<swt::edl::PartitionInfo>, parts)),
-              "onWorkerPartitions invokable");
-        check(table && table->rowCount() == 2,
-              "partition table holds the injected partitions");
-    }
-
-    // ── ⑦-b 空盘：分区表不可用 + 空分区列表 → 空盘模式，不报通信错误 ───────
-    {
-        auto* log = page.findChild<kc::ui::LogView*>();
-        check(QMetaObject::invokeMethod(&page, "onWorkerPartitionTableUnavailable",
-                                        Qt::DirectConnection,
-                                        Q_ARG(QString, QStringLiteral("未找到 GPT 头签名"))),
-              "onWorkerPartitionTableUnavailable invokable");
-        check(QMetaObject::invokeMethod(&page, "onWorkerPartitions", Qt::DirectConnection,
-                                        Q_ARG(QVector<swt::edl::PartitionInfo>,
-                                              QVector<swt::edl::PartitionInfo>())),
-              "onWorkerPartitions empty invokable");
-        for (int round = 0; round < 25; ++round) {
-            app.processEvents();
-            QThread::msleep(10);
-        }
-        check(table && table->rowCount() == 0, "empty partition list clears the table");
-        const QString text = log ? log->toPlainText() : QString();
-        check(text.contains(QStringLiteral("空盘模式")),
-              "blank disk is reported as blank-disk mode");
-        check(!text.contains(QStringLiteral("分区表读取完成：0 个分区")),
-              "blank disk is not reported as a successful empty scan");
-        check(QMetaObject::invokeMethod(&page, "onWorkerFinished", Qt::DirectConnection,
-                                        Q_ARG(bool, true),
-                                        Q_ARG(QString, QStringLiteral("未检测到 GPT 分区表"))),
-              "onWorkerFinished blank disk invokable");
-        check(kc::diag::FlashHistory::instance().records().isEmpty(),
-              "blank disk scan does not enter the flash history");
-    }
-
-    // ── ⑧ LogView「操作行」：等待后缀原地改写为 OK / Error ──────────────────
+    // ── ⑦ LogView「操作行」：等待后缀原地改写为 OK / Error ──────────────────
     {
         const auto flushLog = [&app] {
             for (int round = 0; round < 25; ++round) {
@@ -390,7 +290,7 @@ int main(int argc, char* argv[])
               "failed operation row shows Error");
     }
 
-    // ── ⑨ FlashHistory 落盘口径 ───────────────────────────────────────────
+    // ── ⑧ FlashHistory 落盘口径 ───────────────────────────────────────────
     {
         kc::diag::FlashRecord record;
         record.time = QDateTime::currentDateTime();
@@ -426,7 +326,7 @@ int main(int argc, char* argv[])
               "clear() removes the history file");
     }
 
-    // ── ⑩ 主题：apply() 真的换了样式表 ───────────────────────────────────
+    // ── ⑨ 主题：apply() 真的换了样式表 ───────────────────────────────────
     {
         const QString before = app.styleSheet();
         kc::ui::ThemeManager::instance().setDark(true);
@@ -439,8 +339,7 @@ int main(int argc, char* argv[])
         check(app.styleSheet() != darkSheet, "light theme re-applies a different stylesheet");
     }
 
-
-    // ── ⑪ 设置页：EDL 校验/擦除等待已接线（此前只能改 settings.json）───────
+    // ── ⑩ 设置页：EDL 校验/擦除等待已接线（此前只能改 settings.json）───────
     {
         kc::ui::SettingsPage settings;
         QComboBox* postVerify = nullptr;
@@ -495,6 +394,10 @@ int main(int argc, char* argv[])
             kc::AppSettings::current().save();
         }
     }
+
+    page.hide();
+    page.close();
+
     if (failures == 0) {
         std::cout << "edl-flash-ui-tests: all checks passed\n";
         return 0;

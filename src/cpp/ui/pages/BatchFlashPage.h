@@ -38,8 +38,9 @@ class BatchFlashPage : public BasePage {
 public:
     explicit BatchFlashPage(QWidget* parent = nullptr);
 
-    /// 第二轮版式（2026-11）：主操作「开始 / 继续」提到页面头右侧。
-    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 成员自动置空。
+    /// 页头已按用户反馈整体删除（MainShell::refreshPageHeader 为空实现），
+    /// 主操作「开始 / 继续」归位回队列卡动作区（buildUi）。此处保留空实现维持
+    /// BasePage 契约，勿复生页头挂点 —— 再开一个创建「开始 / 继续」的地方就会两处并存。
     void contributeHeaderActions(QHBoxLayout* actions) override;
 
     /// 外壳告诉本页「当前连上的设备是谁」（换设备后调）。
@@ -84,8 +85,8 @@ private:
     NotificationBar* m_notify = nullptr;
     QPushButton* m_addButton = nullptr;
     QPushButton* m_packageButton = nullptr;
-    /// 开始 / 继续（页头主操作）。QPointer：外壳切页回收按钮后自动置空，
-    /// 重建由 contributeHeaderActions 负责（enabled 从 m_queue 恢复）。
+    /// 开始 / 继续（主操作，队列卡动作区 · Primary）。页头删除后归位于此；
+    /// enabled 由 refreshSummary() 负责（与 m_queue 同口径）。
     QPointer<QPushButton> m_startButton;
     QPushButton* m_resetButton = nullptr;
     QPushButton* m_clearButton = nullptr;

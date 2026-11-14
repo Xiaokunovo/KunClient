@@ -61,8 +61,9 @@ public:
     void onActivated() override;
     void onDeactivated() override;
 
-    /// 第二轮版式（2026-11）：主操作「下载（NDM）」提到页面头右侧。
-    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 自动置空。
+    /// 页头已按用户反馈整体删除（MainShell::refreshPageHeader 为空实现），
+    /// 主操作「下载（NDM）」归位回固件列表卡按钮行（buildUi）。此处保留空实现维持
+    /// BasePage 契约，勿复生页头挂点 —— 再开一个创建「下载（NDM）」的地方就会两处并存。
     void contributeHeaderActions(QHBoxLayout* actions) override;
 
 protected:
@@ -145,8 +146,7 @@ private:
     EmptyState* m_localEmpty = nullptr;
     QLabel* m_detailLabel = nullptr;
     QString m_detailText;   ///< 详情完整文本（显示用省略版，tooltip 用全文）
-    /// 下载（NDM）按钮（页头主操作）。QPointer：外壳切页回收按钮后自动置空，
-    /// 重建见 contributeHeaderActions()。
+    /// 下载（NDM）按钮（主操作，固件列表卡按钮行 · Primary）。页头删除后归位于此。
     QPointer<QPushButton> m_downloadButton;
     QPushButton* m_openNdmButton = nullptr;
     QPushButton* m_cancelButton = nullptr;

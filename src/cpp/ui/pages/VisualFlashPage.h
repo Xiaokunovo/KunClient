@@ -46,8 +46,9 @@ public:
 
     void onActivated() override;
 
-    /// 第二轮版式（2026-11）：主操作「写入」提到页面头右侧。
-    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 自动置空。
+    /// 页头已按用户反馈整体删除（MainShell::refreshPageHeader 为空实现），
+    /// 主操作「写入」归位回分区表卡动作区（buildUi）。此处保留空实现维持
+    /// BasePage 契约，勿复生页头挂点 —— 再开一个创建「写入」的地方就会两处并存。
     void contributeHeaderActions(QHBoxLayout* actions) override;
 
 private slots:
@@ -81,8 +82,7 @@ private:
     QPushButton* m_refreshButton = nullptr;
     QLineEdit* m_imageEdit = nullptr;
     QLineEdit* m_targetEdit = nullptr;
-    /// 写入（页头主操作）。QPointer：外壳切页回收按钮后自动置空，
-    /// 重建见 contributeHeaderActions()。
+    /// 写入（主操作，分区表卡动作区 · Primary）。页头删除后归位于此。
     QPointer<QPushButton> m_writeButton;
     QPushButton* m_backupGptButton = nullptr;
     QPushButton* m_restoreGptButton = nullptr;

@@ -258,12 +258,20 @@ void FastbootFlashPage::buildUi()
     setButtonRole(readTableButton, ButtonRole::Secondary);
     // 这两个动作在忙碌时要统一置灰，把它们记进忙碌闸门的按钮表
     //（setButtonRole 已经负责指针光标，不用再单独 setCursor）。
-    // 主操作「写入选中」不在这里 —— 第二轮版式把它提到页面头右侧
-    //（contributeHeaderActions），并每次重新挂进 m_busyButtons。
     m_busyButtons.append(eraseButton);
     m_busyButtons.append(readTableButton);
     tableActions->addWidget(eraseButton);
     tableActions->addWidget(readTableButton);
+    // 2.3.6：页头（标题 + 主操作）按用户反馈整体删除后，「写入选中」随页头消失 ——
+    // 分区表动作区只剩两个次级按钮，整页没有刷写入口。主操作归位回本动作区最右
+    // （Primary，与 EDL / MTK 页同一节奏）；busy 态由 setBusy() 统一收口。
+    m_flashButton = new QPushButton(QStringLiteral("写入选中"), tableCard);
+    setButtonRole(m_flashButton.data(), ButtonRole::Primary);
+    m_flashButton->setToolTip(QStringLiteral("把勾选的分区按表格里的镜像写入设备"));
+    m_flashButton->setEnabled(m_busy.loadAcquire() == 0);
+    m_busyButtons.append(m_flashButton.data());
+    tableActions->addWidget(m_flashButton.data());
+    connect(m_flashButton, &QPushButton::clicked, this, [this] { flashSelected(); });
     connect(eraseButton, &QPushButton::clicked, this, [this] { eraseSelected(); });
     connect(readTableButton, &QPushButton::clicked, this, [this] { readPartitionTable(); });
 
@@ -643,17 +651,10 @@ void FastbootFlashPage::onActivated()
 
 void FastbootFlashPage::contributeHeaderActions(QHBoxLayout* actions)
 {
-    if (!actions) return;
-    // 主操作提到页面头右侧（2026-11 第二轮版式）。外壳切页会 deleteLater
-    // 旧按钮 → 每次新建；状态当场恢复：忙碌态取 m_busy，新按钮重新挂进
-    // m_busyButtons（旧的已置空并顺手清掉，向量不随切页次数变长）。
-    auto* btn = new QPushButton(QStringLiteral("写入选中"), this);
-    m_flashButton = QPointer<QPushButton>(btn);
-    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
-    btn->setToolTip(QStringLiteral("把勾选的分区按表格里的镜像写入设备"));
-    btn->setEnabled(m_busy.loadAcquire() == 0);
-    connect(btn, &QPushButton::clicked, this, [this] { flashSelected(); });
-    actions->addWidget(btn);
+    // 页头已按用户反馈整体删除（MainShell::refreshPageHeader 是空实现），
+    // 「写入选中」已归位回分区表卡动作区（buildUi）。保留空实现维持契约；
+    // 不要在这里再创建第二个「写入选中」。
+    Q_UNUSED(actions);
 }
 
 void FastbootFlashPage::setBusy(bool busy)

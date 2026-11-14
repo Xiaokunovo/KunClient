@@ -49,9 +49,9 @@ public:
 
     void onActivated() override;
 
-    /// 第二轮版式（2026-11）：主操作「开始刷写」提到页面头右侧。
-    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 成员自动置空，
-    /// 且按钮每次都重新挂进 m_busyButtons，忙碌闸门照常作用到页头按钮。
+    /// 页头已按用户反馈整体删除（MainShell::refreshPageHeader 为空实现），
+    /// 主操作「开始刷写」归位回刷写卡动作行（buildUi）。此处保留空实现维持
+    /// BasePage 契约，勿复生页头挂点 —— 再开一个创建「开始刷写」的地方就会两处并存。
     void contributeHeaderActions(QHBoxLayout* actions) override;
 
 private:
@@ -87,8 +87,8 @@ private:
     QLabel* m_pctLabel = nullptr;
     QLabel* m_stageLabel = nullptr;
 
-    /// 开始刷写（页头主操作）。QPointer：外壳切页回收按钮后自动置空，
-    /// 重建由 contributeHeaderActions 负责。
+    /// 开始刷写（主操作，刷写卡动作行 · Primary）。页头删除后归位于此；
+    /// 由 setBusy 直接管 m_startButton，不进 m_busyButtons。
     QPointer<QPushButton> m_startButton;
     QPushButton* m_stopButton = nullptr;
     QPushButton* m_browseFolderButton = nullptr;

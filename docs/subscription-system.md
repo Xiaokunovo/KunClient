@@ -67,7 +67,7 @@ subscription_events(id PK, user_id, actor_id, kind, detail, created_at)
 ```
 
 判定顺序：`subscription_enforced='0'` → 放行（并下发 `enforced:false`，客户端据此在
-没有 `subscription` 块时也放行，UI 显示「订阅校验已关闭」）；作者（管理员/开发者）→ 放行；有效订阅/试用
+没有 `subscription` 块时也放行，UI 显示「订阅校验已关闭」）；管理员 / 开发者（免订阅）→ 放行；有效订阅/试用
 （`status ∈ {active,trialing}` 且 `period_end > now`）→ 放行；`tool_expire` 到期
 → 拒绝；否则拒绝并回中文原因。旧字段继续回填，避免旧调用点读不到。
 
@@ -121,6 +121,12 @@ subscription_events(id PK, user_id, actor_id, kind, detail, created_at)
 | `POST /api/v2/admin/subscription/revoke` `{userId, reason}` | 撤销权益（退款线下） |
 | `GET/PUT /api/v2/admin/subscription/plans[/:code]` | 套餐查看/改名/改价/上下架 |
 | `GET/POST /api/v2/admin/subscription/redeem-codes`；`PUT /:id` | 生成（≤100）/列表/停用 |
+| `GET /api/v2/admin/subscription/user?ref=` | **仅开发者（rank 3）**：查询任意用户的订阅详情 |
+| `POST /api/v2/admin/subscription/set-period` `{ref|userId|username, addDays\|setDays\|periodEnd\|permanent, note?}` | **仅开发者**：直接修改任意用户的订阅到期时间（四种方式只能选一种） |
+
+新增的两个接口用 `developerMiddleware`（仅 `role=developer` 放行），管理员（rank 2）与普通用户
+一律 403。控制台入口：用户页（管理 › 用户）每行「改时间」+ 订阅时间列（仅开发者可见），
+订阅管理页（管理 › 订阅管理）顶部「用户订阅查询（开发者）」卡片。
 
 错误码：`PLAN_NOT_FOUND / ORDER_NOT_FOUND / ORDER_EXPIRED / ORDER_ALREADY_PAID /
 CODE_INVALID / CODE_USED / CODE_DISABLED / TRIAL_ALREADY_USED / TRIAL_NOT_ELIGIBLE /
@@ -205,7 +211,7 @@ ninja -C build-t1
 ```
 
 必测：套餐/试用一次/下单→沙箱支付→权益生效/叠加续期/兑换码一次/人工开通撤销/
-迁移/到期/作者豁免/沙箱关闭；客户端解析/到期/宽限/回拨/缓存/闸门状态；
+迁移/到期/免订阅豁免/沙箱关闭；客户端解析/到期/宽限/回拨/缓存/闸门状态；
 UI 冒烟导航与状态栏订阅读数。
 ## 9. 本次验收记录（2026-11-10 / 11）
 
@@ -219,7 +225,7 @@ UI 冒烟导航与状态栏订阅读数。
   （其中 `subscription-tests` 21 个用例：解析/到期/宽限/回拨/缓存/闸门/回滚/MembershipService）。
 - 客户端 GUI（本地 server + 真实登录态）：`--subscription-dialog --dump-ui shell` 输出
   「订阅中 / 月度订阅 / 剩余 5 天 / ￥28 / ￥128 / 兑换码 / 订单」；
-  状态栏右下角 `--dump-ui shell` 输出「订阅 · 2 天」「作者 · 不受限」「已过期 · 去续费」。
+  状态栏右下角 `--dump-ui shell` 输出「订阅 · 2 天」「免订阅 · 不受限」「已过期 · 去续费」。
 - 控制台：`/console/#/subscription` 与 `#/admin/subscriptions` 无 JS 报错；
   管理员页实际生成兑换码成功（POST /admin/subscription/redeem-codes → 列表刷新）。
 - CLI：`--cli` 的受保护命令在无权益时输出 `{"code":"LICENSE_REQUIRED"}`；
@@ -329,20 +335,20 @@ node tools/deploy-subscription.js --rollback  # 回滚到最近一次 *.bak-*
 
 ## 11. 客户端订阅形态（2026-11 改版）
 
-用户要求：**删掉订阅页**，把剩余时间放到**右下角并实时更新**，并把「员工」改称「作者」。
+用户要求：**删掉订阅页**，把剩余时间放到**右下角并实时更新**，免订阅（管理员 / 开发者）不再显示倒计时。
 
 ### 11.1 现在的形态
 
 | 位置 | 内容 | 行为 |
 |---|---|---|
-| 状态栏右下角 | `订阅 · 2 天` / `试用 · 03:41` / `已过期 · 去续费` / `作者 · 不受限` / `未订阅 · 去开通` / `未登录 · 订阅 -` | 每秒重算；点击弹订阅操作窗（未登录先登录） |
+| 状态栏右下角 | `订阅 · 2 天` / `试用 · 03:41` / `已过期 · 去续费` / `免订阅 · 不受限` / `未订阅 · 去开通` / `未登录 · 订阅 -` | 每秒重算；点击弹订阅操作窗（未登录先登录） |
 | `SubscriptionDialog` | 状态卡 + 月/年套餐卡 + 试用 + 兑换码 + 订单 + 说明 | 由右下角读数或设置页「管理订阅」打开 |
 | 设置页账号卡 | 订阅状态行 + 「管理订阅」 | 同上（按名字调用 `openSubscriptionDialog`） |
 | `ui/pages/SubscriptionPage` | **已删除** | 侧栏不再有「订阅」页 |
 
 倒计时分档：>1 天显示「N 天」；最后一天显示 `h:mm`；跨过 `period_end` 立刻变成
 「已过期 · 去续费」（以剩余量为准，不看服务端 status，避免出现「订阅中 · 已到期」）。
-最后 3 天转警告色（`Tone::Warn`）。「作者」档（`isStaff`）不显示倒计时。
+最后 3 天转警告色（`Tone::Warn`）。「免订阅」档（`isStaff`）不显示倒计时。
 
 ### 11.2 为什么仍然保留一个弹窗
 
@@ -351,14 +357,14 @@ node tools/deploy-subscription.js --rollback  # 回滚到最近一次 *.bak-*
 
 ### 11.3 文案口径
 
-`isStaff`（管理员 / 开发者）在客户端、控制台、文档里统一称 **作者**：
-状态药丸「作者」、说明「作者账号，不受订阅限制」、控制台「作者账号免订阅 / 作者免订阅」。
+`isStaff`（管理员 / 开发者）在客户端、控制台、文档里统一显示 **免订阅**：
+状态药丸「免订阅」、说明「免订阅，不受限制 / 免订阅，全部功能可用」、各处不再带「作者 / 员工」字样。
 内部字段名仍是 `isStaff`（服务端契约，不改）。
 
 ### 11.4 探针
 
 ```bash
-# 状态栏右下角读数（含作者 / 过期 / 倒计时各档）
+# 状态栏右下角读数（含免订阅 / 过期 / 倒计时各档）
 KunClient.exe --dump-ui shell
 # 订阅操作窗内容（续费/兑换/订单是否还在）
 KunClient.exe --subscription-dialog --dump-ui shell

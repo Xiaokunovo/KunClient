@@ -497,8 +497,8 @@ void SubscriptionTests::labels()
     Entitlement staff;
     staff.licensed = true;
     staff.isStaff = true;
-    QCOMPARE(staff.statusLabel(), QStringLiteral("作者账号"));
-    QVERIFY(staff.detailLabel().contains(QStringLiteral("不受订阅限制")));
+    QCOMPARE(staff.statusLabel(), QStringLiteral("免订阅"));
+    QVERIFY(staff.detailLabel().contains(QStringLiteral("不受限制")));
 
     // licensed=true 但没有有效订阅（例如服务端紧急回滚）：标签不能冒充「订阅中」。
     Entitlement licensedOnly;

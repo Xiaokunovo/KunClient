@@ -6,6 +6,7 @@ import {
   state, myRank, ROLE_LABEL, ROLE_BADGE, usernameErr,
 } from '../../core/state.js';
 import { registerActions } from '../../core/actions.js';
+import { openUserSubscriptionModal } from './userSubscription.js';
 import {
   icon, esc, fmtDate, toast, busy, empty, loading,
   confirmDialog, openModal, copyText,
@@ -19,6 +20,21 @@ let MODAL_USER = null;
 let userModalApi = null;
 
 /* ══════════════ 用户列表 ══════════════ */
+/* 开发者（rank 3）专用：订阅状态单元格。非开发者不渲染该列。 */
+function subCell(u) {
+  if (u.role === 'developer' || u.role === 'admin')
+    return `<span class="badge info"><span class="dot"></span>免订阅</span>`;
+  const s = u.subscription;
+  if (!s) return `<span class="muted">未订阅</span>`;
+  if (s.permanent) return `<span class="badge ok"><span class="dot"></span>永久</span>`;
+  const days = Number(s.daysLeft);
+  const end = s.periodEnd ? String(s.periodEnd).slice(0, 10) : '—';
+  if (!Number.isFinite(days) || days <= 0)
+    return `<span class="badge bad" title="到期 ${esc(end)}"><span class="dot"></span>已过期</span>`;
+  const kind = days <= 7 ? 'warn' : 'ok';
+  return `<span class="badge ${kind}" title="到期 ${esc(end)}"><span class="dot"></span>${days} 天</span>`;
+}
+
 function statusCell(u) {
   if (u.banActive) {
     if (u.banKind === 'manual') {
@@ -70,9 +86,11 @@ function renderUsers() {
     return;
   }
 
+  const dev = myRank() >= 3;
   box.innerHTML = `<div class="tbl-wrap"><table class="tbl"><thead><tr>` +
     `<th style="width:60px">ID</th><th>用户名</th><th>邮箱</th><th style="width:110px">角色</th>` +
     `<th style="width:150px">状态</th>` +
+    (dev ? `<th style="width:110px">订阅</th>` : '') +
     `<th style="width:74px">在线</th><th style="width:130px">最近登录</th><th style="width:300px"></th>` +
     `</tr></thead><tbody>` +
     filtered.map((u) => {
@@ -82,15 +100,19 @@ function renderUsers() {
         (ro ? ` <span class="badge">只读</span>` : '');
       const unban = (u.banActive && u.banKind !== 'manual' && myRank() >= 3)
         ? `<button class="btn sm" data-act="au.unban" data-id="${Number(u.id)}">解封</button>` : '';
+      const subBtn = dev
+        ? `<button class="btn sm" data-act="au.time" data-id="${Number(u.id)}">改时间</button>` : '';
       return `<tr>` +
         `<td class="mono muted">#${Number(u.id)}</td>` +
         `<td class="strong">${esc(u.username)}</td>` +
         `<td class="muted">${esc(u.email || '—')}</td>` +
         `<td>${roleBadge}</td>` +
         `<td>${statusCell(u)}</td>` +
+        (dev ? `<td>${subCell(u)}</td>` : '') +
         `<td>${onlineCell(u)}</td>` +
         `<td class="muted nowrap">${esc(fmtDate(u.last_login))}</td>` +
         `<td><div class="cell-actions">` +
+          subBtn +
           `<button class="btn sm ghost" ${lock} data-act="au.manage" data-id="${Number(u.id)}">管理</button>` +
           unban +
           `<button class="btn sm danger" ${lock} data-act="au.kick" data-id="${Number(u.id)}">下线</button>` +
@@ -372,6 +394,8 @@ registerActions({
   'au.add': () => openAddUser(),
 
   'au.manage': (b) => openUserModal(b.dataset.id),
+
+  'au.time': (b) => openUserSubscriptionModal(b.dataset.id, () => loadUsers()),
 
   'au.kick': async (b) => {
     const u = USERS.find((x) => Number(x.id) === Number(b.dataset.id));

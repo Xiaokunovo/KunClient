@@ -83,8 +83,14 @@ BatchFlashPage::BatchFlashPage(QWidget* parent) : BasePage(parent)
     setButtonRole(m_clearButton, ButtonRole::Danger, true);
     queueActions->addWidget(m_resetButton);
     queueActions->addWidget(m_clearButton);
-    // 主操作「开始 / 继续」不在这里 —— 第二轮版式把它提到页面头右侧，
-    // 见 contributeHeaderActions()。
+    // 2.3.6：页头（标题 + 主操作）按用户反馈整体删除后，「开始 / 继续」随页头消失 ——
+    // 主操作归位回队列卡动作区最右（Primary，与 EDL / MTK 页同一节奏）。
+    m_startButton = new QPushButton(QStringLiteral("开始 / 继续"), queueCard);
+    setButtonRole(m_startButton.data(), ButtonRole::Primary);
+    m_startButton->setToolTip(QStringLiteral("取下一个待处理项开刷（同一包多台机器排队刷）"));
+    m_startButton->setEnabled(m_queue.hasPending());
+    queueActions->addWidget(m_startButton.data());
+    connect(m_startButton, &QPushButton::clicked, this, &BatchFlashPage::startOrContinue);
 
     auto* queueBody = queueCard->bodyLayout();
 
@@ -174,16 +180,10 @@ void BatchFlashPage::setCurrentDevice(const QString& summary)
 
 void BatchFlashPage::contributeHeaderActions(QHBoxLayout* actions)
 {
-    if (!actions) return;
-    // 主操作提到页面头右侧（2026-11 第二轮版式）。外壳切页会 deleteLater
-    // 旧按钮 → 每次新建；enabled 当场按队列状态恢复（与 refreshSummary 同口径）。
-    auto* btn = new QPushButton(QStringLiteral("开始 / 继续"), this);
-    m_startButton = QPointer<QPushButton>(btn);
-    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
-    btn->setToolTip(QStringLiteral("取下一个待处理项开刷（同一包多台机器排队刷）"));
-    btn->setEnabled(m_queue.hasPending());
-    connect(btn, &QPushButton::clicked, this, &BatchFlashPage::startOrContinue);
-    actions->addWidget(btn);
+    // 页头已按用户反馈整体删除（MainShell::refreshPageHeader 是空实现），
+    // 「开始 / 继续」已归位回队列卡动作区（buildUi）。保留空实现维持契约；
+    // 不要在这里再创建第二个「开始 / 继续」。
+    Q_UNUSED(actions);
 }
 
 void BatchFlashPage::rebuildTable()

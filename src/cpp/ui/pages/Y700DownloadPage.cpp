@@ -204,8 +204,9 @@ void Y700DownloadPage::buildUi()
 
     auto* buttonRow = new QHBoxLayout;
     buttonRow->setSpacing(8);
-    // 主操作「下载（NDM）」不在这里 —— 第二轮版式把它提到页面头右侧
-    //（contributeHeaderActions）；「打开 NDM」留在卡片里（次操作）。
+    // 2.3.6：页头（标题 + 主操作）按用户反馈整体删除后，「下载（NDM）」随页头消失 ——
+    // 主操作归位回固件列表卡的按钮行最右（Primary，与 EDL / MTK 页同一节奏）；
+    // 「打开 NDM」留在左边（次操作）。
     m_openNdmButton = new QPushButton(QStringLiteral("打开 NDM"), listCard->body());
     setButtonRole(m_openNdmButton, ButtonRole::Secondary);
     m_openNdmButton->setToolTip(
@@ -215,9 +216,16 @@ void Y700DownloadPage::buildUi()
     m_cancelButton->setToolTip(
         QStringLiteral("只停止本页的等待进度：NDM 下载会继续，可在 NDM 窗口暂停/续传。"));
     m_cancelButton->setEnabled(false);
+    m_downloadButton = new QPushButton(QStringLiteral("下载（NDM）"), listCard->body());
+    setButtonRole(m_downloadButton.data(), ButtonRole::Primary);
+    m_downloadButton->setMinimumWidth(140);
+    m_downloadButton->setToolTip(
+        QStringLiteral("用内置 NDM 下载所选固件包；等待期间可「取消等待」，NDM 会继续下载。"));
     buttonRow->addWidget(m_openNdmButton);
     buttonRow->addStretch();
     buttonRow->addWidget(m_cancelButton);
+    buttonRow->addWidget(m_downloadButton.data());
+    connect(m_downloadButton, &QPushButton::clicked, this, [this] { startDownload(); });
     listBody->addLayout(buttonRow);
 
     auto* progressRow = new QHBoxLayout;
@@ -294,7 +302,9 @@ void Y700DownloadPage::buildUi()
     archiveRow->addWidget(m_browseArchiveButton);
 
     m_extractButton = new QPushButton(QStringLiteral("解压"), extractCard->body());
-    setButtonRole(m_extractButton, ButtonRole::Primary, /*small=*/true);
+    // 每屏最多一个 Primary：下载（NDM）扛本页主操作位，解压退为 Secondary；
+    // 两个 Primary 并排看起来不像是「这一页该点哪」。
+    setButtonRole(m_extractButton, ButtonRole::Secondary, /*small=*/true);
     m_extractButton->setMinimumWidth(80);
     m_extractButton->setToolTip(
         QStringLiteral("在「解压到」下自动新建 解压_<时间> 目录并解压，完成后逐条目核对大小。"));
@@ -382,19 +392,10 @@ QString formatLocalSize(qint64 bytes)
 
 void Y700DownloadPage::contributeHeaderActions(QHBoxLayout* actions)
 {
-    if (!actions) return;
-    // 主操作「下载（NDM）」提到页面头右侧（2026-11 第二轮版式）。外壳切页会
-    // deleteLater 旧按钮 → 每次新建；状态按任务状态恢复（QPointer 自动置空）。
-    auto* btn = new QPushButton(QStringLiteral("下载（NDM）"), this);
-    m_downloadButton = QPointer<QPushButton>(btn);
-    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
-    btn->setMinimumWidth(140);
-    btn->setToolTip(
-        QStringLiteral("用内置 NDM 下载所选固件包；等待期间可「取消等待」，NDM 会继续下载。"));
-    connect(btn, &QPushButton::clicked, this, [this] { startDownload(); });
-    actions->addWidget(btn);
-    // 与 refreshControls 同一条启用口径：任务未跑、catalog 已载、有选中条目。
-    refreshControls();
+    // 页头已按用户反馈整体删除（MainShell::refreshPageHeader 是空实现），
+    // 「下载（NDM）」已归位回固件列表卡按钮行（buildUi）。保留空实现维持契约；
+    // 不要在这里再创建第二个「下载（NDM）」。
+    Q_UNUSED(actions);
 }
 
 void Y700DownloadPage::refreshLocalFiles()

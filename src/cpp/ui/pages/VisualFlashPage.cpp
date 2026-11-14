@@ -127,6 +127,14 @@ void VisualFlashPage::buildUi()
     connect(m_refreshButton, &QPushButton::clicked, this, [this] { readPartTable(); });
     tableActions->addWidget(m_readButton);
     tableActions->addWidget(m_refreshButton);
+    // 2.3.6：页头（标题 + 主操作）按用户反馈整体删除后，「写入」随页头消失 ——
+    // 补回主操作按钮（Primary，分区表动作区最右，与 EDL / MTK 页同一节奏）。
+    m_writeButton = new QPushButton(QStringLiteral("写入"), tableCard);
+    setButtonRole(m_writeButton.data(), ButtonRole::Primary);
+    m_writeButton->setToolTip(QStringLiteral("把选中的镜像写进目标分区（切回本页会恢复忙碌态）"));
+    m_writeButton->setEnabled(m_busy.loadAcquire() == 0);
+    tableActions->addWidget(m_writeButton.data());
+    connect(m_writeButton, &QPushButton::clicked, this, [this] { writeSelected(); });
 
     auto* tableBody = tableCard->bodyLayout();
     m_table = new QTableWidget(0, 5, tableCard);
@@ -198,8 +206,6 @@ void VisualFlashPage::buildUi()
     m_targetEdit->setMaximumWidth(200);
     flashRow->addWidget(m_targetEdit, 1);
 
-    // 主操作「写入」不在这里 —— 第二轮版式把它提到页面头右侧
-    //（contributeHeaderActions），忙碌态由 setBusy 统一同步。
     opsBody->addLayout(flashRow);
 
     auto* gptRow = new QHBoxLayout;
@@ -255,16 +261,10 @@ void VisualFlashPage::onActivated()
 
 void VisualFlashPage::contributeHeaderActions(QHBoxLayout* actions)
 {
-    if (!actions) return;
-    // 主操作提到页面头右侧（2026-11 第二轮版式）。外壳切页会 deleteLater
-    // 旧按钮 → 每次新建；状态当场恢复忙碌态（setBusy 之后也会继续同步它）。
-    auto* btn = new QPushButton(QStringLiteral("写入"), this);
-    m_writeButton = QPointer<QPushButton>(btn);
-    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
-    btn->setToolTip(QStringLiteral("把选中的镜像写进目标分区（切回本页会恢复忙碌态）"));
-    btn->setEnabled(m_busy.loadAcquire() == 0);
-    connect(btn, &QPushButton::clicked, this, [this] { writeSelected(); });
-    actions->addWidget(btn);
+    // 页头已按用户反馈整体删除（MainShell::refreshPageHeader 是空实现），
+    // 「写入」已归位回分区表卡动作区（buildUi）。保留空实现维持契约；
+    // 不要在这里再创建第二个「写入」。
+    Q_UNUSED(actions);
 }
 
 void VisualFlashPage::setBusy(bool busy)
@@ -273,7 +273,7 @@ void VisualFlashPage::setBusy(bool busy)
     for (QPushButton* b : { m_readButton, m_refreshButton,
                             m_backupGptButton, m_restoreGptButton, m_rawprogramButton })
         b->setEnabled(!busy);
-    // 页头主操作（写入）：可能已被外壳回收（QPointer 置空）→ 先判空。
+    // 主操作（写入）：忙碌时禁用。
     if (m_writeButton) m_writeButton->setEnabled(!busy);
 }
 

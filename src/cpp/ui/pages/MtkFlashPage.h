@@ -47,10 +47,12 @@
 
 class QCheckBox;
 class QComboBox;
+class QEvent;
 class QLabel;
 class QLineEdit;
 class QProgressBar;
 class QPushButton;
+class QResizeEvent;
 class QTableWidget;
 class QThread;
 
@@ -76,9 +78,9 @@ public:
 
     void onActivated() override;
 
-    /// 第二轮版式（2026-11）：主操作「写入」提到页面头右侧。
-    /// 外壳切页会 deleteLater 动作区按钮 → 每次新建；QPointer 自动置空，
-    /// 新按钮每次重新挂进 m_busyButtons，忙碌闸门照常作用到页头按钮。
+    /// 页头已按用户反馈整体删除（MainShell::refreshPageHeader 为空实现），
+    /// 主操作「写入」归位回左卡动作行（buildLeftCard）。此处保留空实现维持
+    /// BasePage 契约，勿复生页头挂点 —— 再开一个创建 写入 的地方就会两处并存。
     void contributeHeaderActions(QHBoxLayout* actions) override;
 
     /// 探针 / 自动化：直接加载一个 scatter 文件（等价于「浏览…」选中它）。
@@ -228,6 +230,14 @@ private:
     QString readbackDirectory() const;
     bool rowsAreDeviceGpt() const;
 
+    // ── 读回目录读数（右卡信息格）────────────────────────────────────────
+    /// 唯一出口：全路径存 m_infoReadbackFullText，显示按可用宽 ElideMiddle 收口，
+    /// 悬停 tooltip 给完整路径（路径没有空格可断行，wordWrap 会把它折成乱码样）。
+    void setInfoReadbackPath(const QString& path);
+    void updateInfoReadbackElide();
+    void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+
     NotificationBar* m_notify = nullptr;
 
     // 左卡：页签条（LUN / 高级功能下拉）
@@ -266,8 +276,8 @@ private:
     /// 数据源筛选下拉：「全部来源 / LUN0 / LUN1 / … / scatter」。
     /// 多 LUN 合并之后，一张表里会同时有几百个分区，按来源收窄是必需的。
     QComboBox* m_sourceCombo = nullptr;
-    /// 写入（页头主操作）。QPointer：外壳切页回收按钮后自动置空，
-    /// 重建见 contributeHeaderActions()。
+    /// 写入（主操作，左卡动作行的 Primary）。页头删除后归位于此；
+    /// QPointer 是因为本页其余按钮都是裸指针成员，保持一致的收口方式。
     QPointer<QPushButton> m_downloadButton;
     QPushButton* m_readbackButton = nullptr;
     QPushButton* m_eraseButton = nullptr;
@@ -349,6 +359,8 @@ private:
     quint64 m_taskDoneBytes = 0;
     /// 当前正在传的那个分区的总长（引擎按分区报进度，换分区时把它累加进 m_taskDoneBytes）
     qint64 m_progressPartitionTotal = -1;
+    /// 读回目录的完整路径（elide 前的真值；空 = 尚未设置）
+    QString m_infoReadbackFullText;
 
     QThread* m_workerThread = nullptr;
     kc::mtk::MtkWorker* m_worker = nullptr;

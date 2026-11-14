@@ -817,8 +817,8 @@ void MainShell::refreshSubChip()
         text = QStringLiteral("订阅 -");
         tone = Tone::Idle;
     } else if (entitlement.isStaff) {
-        // 作者账号（管理员/开发者）不受订阅限制，不再显示倒计时。
-        pill = QStringLiteral("作者");
+        // 管理员 / 开发者：不受订阅限制，统一显示「免订阅」，不再显示倒计时。
+        pill = QStringLiteral("免订阅");
         text = QStringLiteral("不受限");
         tone = Tone::Accent;
     } else if (!entitlement.enforced) {

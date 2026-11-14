@@ -317,7 +317,7 @@ bool Entitlement::activeAt(qint64 nowLocalMs) const
     // subscription 块，此时按「已授权」放行；UI 显示「订阅校验已关闭」。
     if (!enforced) return true;
 
-    // 作者（管理员/开发者）不受订阅限制：服务端会给 licensed=true，
+    // 管理员 / 开发者：免订阅，不受订阅限制 —— 服务端会给 licensed=true，
     // 这里不再要求 subscription 状态（对应文档 §1 的「例外」与 §3 的判定顺序）。
     // 服务端仍可用 licensed=false 全局拒绝（例如 tool_expire 到期）。
     if (isStaff) return true;
@@ -344,7 +344,7 @@ bool Entitlement::activeAt(qint64 nowLocalMs) const
 
 QString Entitlement::statusLabel() const
 {
-    if (isStaff) return QStringLiteral("作者账号");
+    if (isStaff) return QStringLiteral("免订阅");
     if (!licensed) {
         if (isActive()) return QStringLiteral("订阅已过期");
         if (status == QLatin1String("expired")) return QStringLiteral("订阅已过期");
@@ -361,7 +361,7 @@ QString Entitlement::statusLabel() const
 
 QString Entitlement::detailLabel() const
 {
-    if (isStaff) return QStringLiteral("作者账号，不受订阅限制");
+    if (isStaff) return QStringLiteral("免订阅，不受限制");
 
     if (!licensed) {
         return reason.isEmpty() ? QStringLiteral("该功能需要订阅后使用") : reason;

@@ -111,14 +111,20 @@ void OnePlusFlashPage::buildUi()
     setButtonRole(m_formatDataButton, ButtonRole::Danger);
     m_extractButton = new QPushButton(QStringLiteral("提取Payload"), actionCard);
     setButtonRole(m_extractButton, ButtonRole::Secondary);
-    // 主操作「一键刷写」不在这里 —— 第二轮版式把它提到页面头右侧
-    //（contributeHeaderActions），并每次重新挂进 m_busyButtons。
+    // 2.3.6：页头（标题 + 主操作）按用户反馈整体删除后，「一键刷写」随页头消失 ——
+    // 这里补回主操作按钮（Primary，动作行最右，与 EDL / MTK 页同一节奏）。
     for (QPushButton* b : { m_stopButton, m_fastbootDButton,
                             m_formatDataButton, m_extractButton }) {
         m_busyButtons.append(b);
         actionRow->addWidget(b);
     }
     actionRow->addStretch();
+    m_startButton = new QPushButton(QStringLiteral("一键刷写"), actionCard);
+    setButtonRole(m_startButton.data(), ButtonRole::Primary);
+    m_startButton->setToolTip(QStringLiteral("按包类型自动分流 adb edl / fastboot 链路"));
+    m_startButton->setEnabled(m_busy.loadAcquire() == 0);
+    actionRow->addWidget(m_startButton.data());
+    connect(m_startButton, &QPushButton::clicked, this, [this] { startFlash(); });
     actionBody->addLayout(actionRow);
 
     connect(m_stopButton, &QPushButton::clicked, this, [this] { stopFlash(); });
@@ -152,17 +158,10 @@ void OnePlusFlashPage::buildUi()
 
 void OnePlusFlashPage::contributeHeaderActions(QHBoxLayout* actions)
 {
-    if (!actions) return;
-    // 主操作提到页面头右侧（2026-11 第二轮版式）。外壳切页会 deleteLater
-    // 旧按钮 → 每次新建；状态当场恢复：忙碌态取 m_busy，新按钮重新挂进
-    // m_busyButtons（旧的已置空并顺手清掉，向量不随切页次数变长）。
-    auto* btn = new QPushButton(QStringLiteral("一键刷写"), this);
-    m_startButton = QPointer<QPushButton>(btn);
-    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
-    btn->setToolTip(QStringLiteral("按包类型自动分流 adb edl / fastboot 链路"));
-    btn->setEnabled(m_busy.loadAcquire() == 0);
-    connect(btn, &QPushButton::clicked, this, [this] { startFlash(); });
-    actions->addWidget(btn);
+    // 页头已按用户反馈整体删除（MainShell::refreshPageHeader 是空实现），
+    // 「一键刷写」已归位回动作卡动作行（buildUi）。保留空实现维持契约；
+    // 不要在这里再创建第二个「一键刷写」。
+    Q_UNUSED(actions);
 }
 
 void OnePlusFlashPage::setBusy(bool busy)

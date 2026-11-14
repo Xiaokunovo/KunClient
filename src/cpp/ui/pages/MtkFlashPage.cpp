@@ -10,14 +10,18 @@
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/TableEmptyHint.h"
 #include "ui/widgets/UiKit.h"
 
 #include <QCheckBox>
 #include <QColor>
 #include <QComboBox>
 #include <QDateTime>
+#include <QEvent>
 #include <QFile>
 #include <QFontDatabase>
+#include <QFontMetrics>
+#include <QResizeEvent>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QStandardPaths>
@@ -222,9 +226,10 @@ void MtkFlashPage::onActivated()
 void MtkFlashPage::buildUi()
 {
     // 2026-11 产品风重排：
-    //   旧版顶部自己画了一条 38px 的「MediaTek · BROM 刷写」快捷条 —— 外壳已经
-    //   统一给每页挂了页头（标题 + 副标题 + 动作区），页内再画一条等于同一页
-    //   有两个标题，删掉。
+    //   旧版顶部自己画了一条 38px 的「MediaTek · BROM 刷写」快捷条 —— 当时外壳
+    //   统一给每页挂了页头，页内再画一条等于同一页有两个标题，删掉。
+    //   2.3.6 页头又按用户反馈整体删除：现在面包屑（刷机 / MTK）就是页面身份，
+    //   页内快捷条同样不复生（顶栏已够用）；主操作「写入」归位回左卡动作行。
     //   分栏仍是「左配置+分区表 / 右日志+设备信息+进度」，但两栏的最小宽按内容
     //   重算：左栏 ~420 起、右栏 ~330 起，合计 762 < 1152 窗口内容区的 856，
     //   下拉/读数/按钮再也不会把分区表挤到出横向滚动条（旧版左卡 body 最小宽
@@ -536,7 +541,7 @@ QWidget* MtkFlashPage::buildLeftCard()
         if (dir.isEmpty()) return;
         m_imageDir = dir;
         m_imageDirEdit->setText(QDir::toNativeSeparators(dir));
-        m_infoReadbackValue->setText(QDir::toNativeSeparators(readbackDirectory()));
+        setInfoReadbackPath(readbackDirectory());
         autoMatchImages();
         updateActionButtons();
     });
@@ -570,17 +575,30 @@ QWidget* MtkFlashPage::buildLeftCard()
         "把勾选的分区经 DA 的 READ_DATA 读回，落盘到镜像目录（没选目录时用 readback/）"));
     m_eraseButton = new QPushButton(QStringLiteral("擦除"), card);
     m_eraseButton->setToolTip(QStringLiteral("经 DA 的 FORMAT 擦除勾选分区（不可回滚，会二次确认）"));
-    // 擦除是危险动作（红描边）；读回次级。主操作「写入」不在这里 ——
-    // 第二轮版式把它提到页面头右侧（contributeHeaderActions），并每次重新
-    // 挂进 m_busyButtons。
+    // 2.3.6：页头（标题 + 主操作）按用户反馈整体删除后，「写入」随页头一起消失 ——
+    // 动作行只剩 全选 / 全不选 / 读回 / 擦除，整页找不到写入入口（「写入」唯一的
+    // 挂载点 contributeHeaderActions 随页头删除而空转）。主操作归位回动作行最右，
+    // 与 EDL 底栏「…擦除 写入(Primary)」同一节奏；Primary 全屏只此一个。
+    m_downloadButton = new QPushButton(QStringLiteral("写入"), card);
+    m_downloadButton->setToolTip(QStringLiteral("把勾选分区对应的镜像经 DA 的 WRITE_DATA 写入（全速）"));
+    // 擦除是危险动作（红描边）；读回次级；写入主操作。
     setButtonRole(m_readbackButton, ButtonRole::Secondary);
     setButtonRole(m_eraseButton, ButtonRole::Danger);
+    setButtonRole(m_downloadButton.data(), ButtonRole::Primary);
     m_busyButtons.append(m_readbackButton);
     m_busyButtons.append(m_eraseButton);
+    m_busyButtons.append(m_downloadButton.data());
     actionRow->addWidget(m_readbackButton);
     actionRow->addWidget(m_eraseButton);
+    actionRow->addWidget(m_downloadButton.data());
     m_readbackButton->setProperty("edlRole", QStringLiteral("readPartition"));
     m_eraseButton->setProperty("edlRole", QStringLiteral("erase"));
+    m_downloadButton->setProperty("edlRole", QStringLiteral("write"));
+    // ⚠️ 历史问题（2026-11 排查发现）：这三个动作按钮在 HEAD 里就没有连过线，
+    //    downloadSelected() 全仓只有定义、没有调用点 —— 「写入」点了没反应。
+    //    归位到动作行时按本页注释的既定意图把线接上（downloadSelected 内部自带
+    //    ensureLicensed / 忙碌闸门 / 空表检查，直接连是安全的）。
+    connect(m_downloadButton, &QPushButton::clicked, this, &MtkFlashPage::downloadSelected);
 
     // 🔴 「停止」**不在这张卡里**：它和 EDL 页一样挂在右卡进度条旁边
     //    （见 buildRightCard 的 progressLayout）。同一轮里先 addWidget 到
@@ -676,6 +694,11 @@ QWidget* MtkFlashPage::buildLeftCard()
     m_table->setAlternatingRowColors(true);
     // 表头一次性铺好（未加载任何数据源时也必须是列名，不能露出 Qt 默认的 1/2/3…）。
     applyHeaderLayout();
+    // 空表占位文案（BasePage::showEvent 的默认「暂无数据」太通用）：
+    // 这里直接挂定制文案，BasePage 的 auto-attach 幂等返回现有条目，不会覆盖。
+    TableEmptyHint::attach(m_table, QStringLiteral(
+        "还没有分区表 · 连接设备并引导 DA 后点「高级功能 ▾ → 读分区表」，\n"
+        "或点「浏览…」载入 scatter.txt"));
     m_table->setMinimumHeight(170);
     connect(m_table, &QTableWidget::cellDoubleClicked, this, [this](int row, int column) {
         if (column == kColFile) pickImageFor(row);
@@ -850,6 +873,11 @@ QWidget* MtkFlashPage::buildRightCard()
     infoGrid->addWidget(makeInfoCell(QStringLiteral("DA"), &m_infoDaValue), 0, 2);
     infoGrid->addWidget(makeInfoCell(QStringLiteral("数据源"), &m_infoSourceValue), 1, 0);
     infoGrid->addWidget(makeInfoCell(QStringLiteral("读回目录"), &m_infoReadbackValue), 1, 1);
+    // 路径没有空格可断行：wordWrap 会在随机位置折行（界面上像乱码），改成
+    // 单行 + ElideMiddle 按可用宽收口，悬停 tooltip 给完整路径。
+    m_infoReadbackValue->setWordWrap(false);
+    // 网格列宽随 splitter 拖动变化（不触发页面 resizeEvent），用 eventFilter 跟住 label。
+    m_infoReadbackValue->installEventFilter(this);
     // 第 2 行补两项：与 EDL 的 3 列网格保持同样的填充密度（只放 5 个会让
     // 右下角空一大块，网格看起来是「没填完」）。
     // 🔴 不能复用 m_chipValue / m_hwCodeValue —— 那两个 QLabel 已经挂在左卡的
@@ -942,7 +970,7 @@ QWidget* MtkFlashPage::buildRightCard()
     m_infoPartCountValue->setText(QStringLiteral("0"));
     m_infoDaValue->setText(QStringLiteral("未引导"));
     m_infoSourceValue->setText(QStringLiteral("空"));
-    m_infoReadbackValue->setText(QDir::toNativeSeparators(readbackDirectory()));
+    setInfoReadbackPath(readbackDirectory());
     // 与 EDL 对齐补的两格（初值与左卡读数同口径）。
     if (m_infoStorageTypeValue)
         m_infoStorageTypeValue->setText(
@@ -1213,6 +1241,45 @@ QString MtkFlashPage::readbackDirectory() const
     return QDir(QDir::homePath()).absoluteFilePath(QStringLiteral("KunClient-MTK-readback"));
 }
 
+void MtkFlashPage::setInfoReadbackPath(const QString& path)
+{
+    // 唯一出口：所有调用方都不许再直接 setText 读回目录，否则 elide 真值表会裂开。
+    m_infoReadbackFullText = QDir::toNativeSeparators(path);
+    updateInfoReadbackElide();
+}
+
+void MtkFlashPage::updateInfoReadbackElide()
+{
+    if (!m_infoReadbackValue) return;
+    if (m_infoReadbackFullText.isEmpty()) {
+        m_infoReadbackValue->setText(QStringLiteral("-"));
+        m_infoReadbackValue->setToolTip(QString());
+        return;
+    }
+    // 按 label 当前可用宽 ElideMiddle 收口；width() 未 polish 时给 80px 兜底，
+    // 之后每次 resize / 列宽变化（eventFilter 跟住）都会重新算。
+    const int available = qMax(80, m_infoReadbackValue->width() - 2);
+    m_infoReadbackValue->setText(
+        QFontMetrics(m_infoReadbackValue->font())
+            .elidedText(m_infoReadbackFullText, Qt::ElideMiddle, available));
+    m_infoReadbackValue->setToolTip(m_infoReadbackFullText);
+}
+
+void MtkFlashPage::resizeEvent(QResizeEvent* event)
+{
+    BasePage::resizeEvent(event);
+    updateInfoReadbackElide();
+}
+
+bool MtkFlashPage::eventFilter(QObject* watched, QEvent* event)
+{
+    // 读回目录这一格随 splitter 拖动变宽/变窄（页面本身不 resize）——
+    // 跟住 label 的 Resize 事件实时重算 elide，避免「拖完还是旧省略号」。
+    if (watched == m_infoReadbackValue && event && event->type() == QEvent::Resize)
+        updateInfoReadbackElide();
+    return BasePage::eventFilter(watched, event);
+}
+
 bool MtkFlashPage::rowsAreDeviceGpt() const
 {
     for (const Row& row : m_rows) {
@@ -1360,7 +1427,7 @@ void MtkFlashPage::loadScatterFile(const QString& path)
                        .arg(info.protectedParts.join(QStringLiteral(", "))));
     }
     m_infoSourceValue->setText(QStringLiteral("scatter"));
-    m_infoReadbackValue->setText(QDir::toNativeSeparators(readbackDirectory()));
+    setInfoReadbackPath(readbackDirectory());
     success(QStringLiteral("已加载 scatter：%1 个分区").arg(m_rows.size()));
     updateActionButtons();
 }
@@ -1541,7 +1608,7 @@ void MtkFlashPage::applyGptData(quint32 lun, quint32 sectorSize, const QByteArra
     autoMatchImages();
     rebuildSourceCombo();
     refreshTable();
-    m_infoReadbackValue->setText(QDir::toNativeSeparators(readbackDirectory()));
+    setInfoReadbackPath(readbackDirectory());
     m_stateBanner->setText(QStringLiteral("LUN %1：%2 个分区（%3 字节扇区）· 表内共 %4 个")
                                .arg(lun)
                                .arg(newRows.size())
@@ -2267,7 +2334,7 @@ void MtkFlashPage::readbackSelected()
         totalBytes += row.size;
     }
 
-    m_infoReadbackValue->setText(QDir::toNativeSeparators(outDir));
+    setInfoReadbackPath(outDir);
     m_taskTotalBytes = totalBytes;
     m_taskDoneBytes = 0;
     setBusy(true);
@@ -2681,23 +2748,10 @@ void MtkFlashPage::applyFilter(const QString& text)
 // ─────────────────────────────────────────────────────────────────────────────
 void MtkFlashPage::contributeHeaderActions(QHBoxLayout* actions)
 {
-    if (!actions) return;
-    // 主操作「写入」提到页面头右侧（2026-11 第二轮版式）。外壳切页会
-    // deleteLater 旧按钮 → 每次新建；新按钮重新挂进 m_busyButtons（旧的已
-    // 置空并顺手清掉），然后用 updateActionButtons() 按当前连接/勾选态收口。
-    auto* btn = new QPushButton(QStringLiteral("写入"), this);
-    m_downloadButton = QPointer<QPushButton>(btn);
-    setButtonRole(btn, ButtonRole::Primary, /*small=*/true);
-    btn->setToolTip(QStringLiteral("把勾选分区对应的镜像经 DA 的 WRITE_DATA 写入（全速）"));
-    btn->setProperty("edlRole", QStringLiteral("write"));
-    m_busyButtons.append(btn);
-    // ⚠️ 历史问题（2026-11 排查发现）：这三个动作按钮在 HEAD 里就没有连过线，
-    //    downloadSelected() 全仓只有定义、没有调用点 —— 「写入」点了没反应。
-    //    迁到页头时按本页注释的既定意图把线接上（downloadSelected 内部自带
-    //    ensureLicensed / 忙碌闸门 / 空表检查，直接连是安全的）。
-    connect(btn, &QPushButton::clicked, this, &MtkFlashPage::downloadSelected);
-    actions->addWidget(btn);
-    updateActionButtons();
+    // 页头已按用户反馈整体删除（MainShell::refreshPageHeader 是空实现，
+    // 页头主操作按钮链随之空转），「写入」已归位回左卡动作行（buildLeftCard）。
+    // 保留空实现维持 BasePage 契约；不要在这里再创建第二个「写入」。
+    Q_UNUSED(actions);
 }
 
 void MtkFlashPage::setBusy(bool busy)

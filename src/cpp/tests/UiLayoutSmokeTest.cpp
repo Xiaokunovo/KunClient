@@ -20,6 +20,7 @@
 
 #include <QAbstractScrollArea>
 #include <QApplication>
+#include <QLayout>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QStackedWidget>
@@ -28,6 +29,7 @@
 #include <QWidget>
 
 #include <iostream>
+#include <functional>
 #include <string>
 
 namespace {
@@ -74,6 +76,50 @@ QVector<Problem> auditPage(QWidget* page, const QSize& windowSize)
         if (bar && bar->maximum() > 0) {
             problems.append({QStringLiteral("横向滚动条"),
                              QStringLiteral("%1 max=%2").arg(describe(area)).arg(bar->maximum())});
+            // 调试钩子：KC_UI_DUMP_WIDE=1 时逐级打印「最小宽超过视口」的控件，
+            // 直接定位是哪一个控件把横向滚动顶出来的（CI 默认不输出）。
+            if (qEnvironmentVariableIntValue("KC_UI_DUMP_WIDE") == 1) {
+                if (QWidget* container = area->widget()) {
+                    QVector<QWidget*> wides;
+                    collectWidgets(container, wides);
+                    const int viewport = area->viewport()->width();
+                    std::cerr << "[wide] container W=" << container->width()
+                              << " sizeHint=" << container->sizeHint().width()
+                              << " minHint=" << container->minimumSizeHint().width()
+                              << " viewport=" << viewport << '\n';
+                    // 逐行打印主布局（垂直）的各行宽度，定位是哪一行把 minHint 顶到 465。
+                    std::function<void(QLayout*, int)> dumpLayout;
+                    dumpLayout = [&dumpLayout](QLayout* layout, int depth) {
+                        if (!layout) return;
+                        for (int i = 0; i < layout->count(); ++i) {
+                            QLayoutItem* item = layout->itemAt(i);
+                            if (!item) continue;
+                            const int minW = item->minimumSize().width();
+                            const int hintW = item->sizeHint().width();
+                            QString what;
+                            if (QWidget* w = item->widget()) what = describe(w);
+                            else if (QLayout* sub = item->layout()) what = QStringLiteral("layout#") + sub->objectName();
+                            else what = QStringLiteral("<item>");
+                            if (minW > 0 || hintW > 0) {
+                                std::cerr << "[wide-row] d" << depth << " #" << i
+                                          << " min=" << minW << " hint=" << hintW
+                                          << " " << what.toUtf8().constData() << '\n';
+                            }
+                            dumpLayout(item->layout(), depth + 1);
+                        }
+                    };
+                    dumpLayout(container->layout(), 0);
+                    for (QWidget* w : wides) {
+                        if (!w->isVisible()) continue;
+                        const int minW = w->minimumSizeHint().width();
+                        if (minW > viewport) {
+                            std::cerr << "[wide] " << describe(w).toUtf8().constData()
+                                      << "  min=" << minW
+                                      << "  viewport=" << viewport << '\n';
+                        }
+                    }
+                }
+            }
         }
     }
 
