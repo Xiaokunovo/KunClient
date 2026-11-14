@@ -14,7 +14,7 @@ export const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL ?? "2089449185@qq
 // 接口不可用时的兜底下载地址。🔴 必须用带版本号的文件名：
 // /assets/KunClient.exe 被 Cloudflare 缓存成旧 .NET 包且无 purge 权限，复用等于发不出去。
 // 版本号要跟线上现行版本对齐（发版时由 src/cpp/tools/set-version.js 一并写入）。
-export const FALLBACK_DOWNLOAD = "/assets/KunClient-2.3.3.exe";
+export const FALLBACK_DOWNLOAD = "/assets/KunClient-2.3.7.exe";
 
 export const NAV_LINKS = [
   { href: "/", label: "首页" },
@@ -189,7 +189,7 @@ export interface VersionInfo {
 }
 
 export const FALLBACK_VERSION: VersionInfo = {
-  version: "2.3.6",
+  version: "2.3.7",
   buildDate: "",
   changelog: "",
   downloadUrl: FALLBACK_DOWNLOAD,

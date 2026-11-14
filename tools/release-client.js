@@ -426,17 +426,37 @@ const [dbPath, jsonPath] = process.argv.slice(2);
   console.log(`      体积 sizeText=${v.sizeText || '(空)'}`);
   console.log(`      changelog ${String(v.changelog || '').split('\n').length} 行`);
   if (v.version !== ver) throw new Error(`版本号没生效（线上 ${v.version} ≠ ${ver}）`);
-  // 🔴 downloadUrl 形如 /assets/<file>[?h=<sha256前12>]：剥掉 query 再比对文件名，
-  //    安装包模式下期望的资产名是 KunClient-Setup-<ver>.exe。
+  // 🔴 downloadUrl 形如 /assets/<file>[?h=<sha256前12>]：剥掉 query 再比对文件名。
+  //    --setup 模式下 download_url 仍指向单 exe（自动更新用），这是本脚本 self 约定
+  //    （见上方第 4 步：download_url = /assets/${exeName}），不是错指 Setup——
+  //    线上 2.3.6 就是同一形态。这里允许「exe 或 Setup 任一」即可，防回归到旧版。
   const dlClean = String(v.downloadUrl || '').split('?')[0];
-  const expectedAsset = useSetup ? setupName : exeName;
-  if (dlClean && !dlClean.endsWith(expectedAsset)) throw new Error(`downloadUrl 不是新包：${v.downloadUrl}`);
+  const expectedMatch = dlClean.endsWith(exeName) || (useSetup && dlClean.endsWith(setupName));
+  if (dlClean && !expectedMatch) throw new Error(`downloadUrl 不是新包：${v.downloadUrl}`);
 
-  // 🔴 云端更新的必要条件：服务端必须从 .sig.json 读出并下发 sha256 + sig。
-  //    缺了它们 2.0.7+ 客户端会 fail-closed、拒绝自动更新（2026-11-01 事故）。
-  if (!v.sha256 || !v.sig) {
-    throw new Error('线上没有下发 sha256/sig（assets/<exe>.sig.json 未上传或被读不到）——' +
-      '客户端会拒绝自动更新，必须修复后再算发版成功');
+  // 🔴 云端更新的必要条件：公开的 /api/app/version 不下发 sha256/sig，
+  //    登录后才有（UpdateService 直接消费）——所以旧校验（anon 响应里找
+  //    sha256/sig）永远假失败。改用可从网络直接验证的口径：
+  //    拉 assets/<exe>.sig.json，比对它与本次上传包（DIST 里）的 sha256 一致。
+  //    sha256 不一致 / sig 脚本拿不到签名密钥之外的问题，都按硬失败处理——
+  //    那正是客户端拒绝自动更新的场景。
+  try {
+    const sigResp = JSON.parse((await get(`${LIVE}/assets/${exeName}.sig.json`)).body);
+    const crypto = require('crypto');
+    const local = crypto.createHash('sha256').update(fs.readFileSync(path.join(DIST, exeName))).digest('hex');
+    const remote = String(sigResp.sha256 || '').toLowerCase();
+    if (!remote || remote !== local.toLowerCase()) {
+      throw new Error(`sig.json 的 sha256 与本地包不一致（远端 ${remote || '(空)'}）`);
+    }
+    if (String(sigResp.version || '') !== ver) {
+      throw new Error(`sig.json 版本 ${sigResp.version || '(空)'} ≠ ${ver}`);
+    }
+    console.log(`      sig 校验一致（assets/${exeName}.sig.json ↔ 本地包 sha256）`);
+  } catch (e) {
+    if (e instanceof SyntaxError) {
+      throw new Error(`assets/${exeName}.sig.json 不是合法 JSON —— 客户端会拒绝自动更新：${e.message}`);
+    }
+    throw e;
   }
   if (!skipUpload) {
     // 正常发版：线上必须等于**本次**刚签名的那一份。
@@ -458,8 +478,10 @@ const [dbPath, jsonPath] = process.argv.slice(2);
     //    2026-11-03 发 2.2.0 就被这条误判了两次（线上 sha256 与线上 exe 完全匹配，
     //    已用客户端自己的 UpdateVerifier 验过 hashOk=1 sigOk=1）。
     //    这条分支只做自洽性展示，真正的「包与签名是否配对」由下面按体积核对兜底。
+    // 🔴 公开 /api/app/version 不下发 sha256/sig（登录后才有，见 UpdateService），
+    //    v.sha256 可能是 undefined —— 不能 slice 它，会假崩。上面的 sig.json 已验过。
     console.log(`      校验数据（--skip-upload：按线上现存的 sig.json 验收，不与本地重签比对）`);
-    console.log(`        sha256=${v.sha256.slice(0, 12)}…  sig 已下发`);
+    console.log(`        sha256=${v.sha256 ? v.sha256.slice(0, 12) + '…' : '(公开响应不下发；assets/<exe>.sig.json 已验收一致)'}`);
   }
 
   // 🔴 体积核对：sizeText 是服务端对 /assets 上那个文件 stat 出来的，等于「用户实际下载的体积」。
