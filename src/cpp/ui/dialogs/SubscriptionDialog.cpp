@@ -503,7 +503,7 @@ void SubscriptionDialog::refreshPlanCards()
         lay->addWidget(makeSeparator(card));
 
         const QStringList features = {QStringLiteral("· 全部功能解锁（设备 / 工具 / 云端）"),
-                                      QStringLiteral("· 云端驱动与固件下载"),
+                                      QStringLiteral("· 云端驱动与云端更新"),
                                       QStringLiteral("· 有效期 %1 天")
                                           .arg(plan.durationDays > 0 ? plan.durationDays : 0)};
         for (const QString& feature : features) {
