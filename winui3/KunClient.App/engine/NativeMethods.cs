@@ -5,7 +5,7 @@ namespace KunClient.WinUI.Engine;
 /// <summary>
 /// C++ 引擎桥（C ABI，P/Invoke）。
 /// DLL 不入库：由 winui3/engine/engine_bridge.cpp 用 mingw64 构建
-/// （g++ -shared -O2 -o KunClientEngine.dll engine_bridge.cpp -lbcrypt）。
+/// （$env:PATH='E:\msys64\mingw64\bin;'+$env:PATH; g++ -shared -O2 -static -o KunClientEngine.dll engine_bridge.cpp -lbcrypt）。
 /// </summary>
 public static class NativeMethods
 {
@@ -22,4 +22,22 @@ public static class NativeMethods
     [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl,
                CharSet = CharSet.Unicode, ExactSpelling = true)]
     public static extern int kc_engine_sha256_file(string path, byte[] outHash);
+
+    /// <summary>GPT 分区项（C ABI 结构，须与 engine_bridge.cpp 中 kc_gpt_entry_t 一致）。</summary>
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct GptEntry
+    {
+        public ulong firstLba;
+        public ulong lastLba;
+        public ulong attributes;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)] public byte[] typeGuid;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 16)] public byte[] uniqueGuid;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 40)] public byte[] name;
+    }
+
+    /// <summary>从内存中的 GPT 镜像解析分区表。返回分区数；负数为错误码。</summary>
+    [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int kc_engine_gpt_parse(
+        byte[] gpt, int gptLen,
+        [In, Out] GptEntry[] outEntries, int maxEntries);
 }

@@ -19,6 +19,71 @@ namespace {
 
 constexpr DWORD kSha256Len = 32;
 
+// ── GPT 解析（UEFI 规范，自包含，不依赖 Qt）────────────────────────────
+#pragma pack(push, 1)
+struct GptEntry {
+    uint8_t  typeGuid[16];    // 0 表示空分区项
+    uint8_t  uniqueGuid[16];
+    uint64_t firstLba;        // little endian
+    uint64_t lastLba;
+    uint64_t attributes;
+    uint16_t name[36];        // UTF-16LE，最多 36 字符（72 字节）
+};
+
+struct GptHeader {
+    char     signature[8];    // "EFI PART"
+    uint32_t revision;
+    uint32_t headerSize;      // >= 92
+    uint32_t headerCrc32;
+    uint32_t reserved;
+    uint64_t currentLba;
+    uint64_t backupLba;
+    uint64_t firstUsableLba;
+    uint64_t lastUsableLba;
+    uint8_t  diskGuid[16];
+    uint64_t partitionEntriesLba;
+    uint32_t numEntries;
+    uint32_t entrySize;       // >= 128
+    uint32_t entriesCrc32;
+    // 其余为零（EFI 规范 1.02：headerSize=92）
+};
+#pragma pack(pop)
+
+uint64_t ReadLE64(const uint8_t* p)
+{
+    uint64_t v = 0;
+    for (int i = 7; i >= 0; --i) v = (v << 8) | p[i];
+    return v;
+}
+uint32_t ReadLE32(const uint8_t* p)
+{
+    return p[0] | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
+}
+
+void WriteLE16(uint8_t* dst, uint16_t v)
+{
+    dst[0] = uint8_t(v & 0xFF);
+    dst[1] = uint8_t((v >> 8) & 0xFF);
+}
+
+static void CopyUtf16LeToUtf8(const uint16_t* src, int maxChars, char* dst, int dstSize)
+{
+    int out = 0;
+    for (int i = 0; i < maxChars && out + 1 < dstSize; ++i) {
+        uint16_t c = src[i];
+        if (c == 0) break;
+        if (c < 0x80) {
+            dst[out++] = char(c);
+        } else if (c < 0x800) {
+            dst[out++] = char(0xC0 | (c >> 6));
+            dst[out++] = char(0x80 | (c & 0x3F));
+        } else {
+            dst[out++] = '?'; // BMP 外字符不转换（分区名场景够用）
+        }
+    }
+    dst[out] = '\0';
+}
+
 struct AlgCloser {
     BCRYPT_ALG_HANDLE h = nullptr;
     ~AlgCloser() { if (h) BCryptCloseAlgorithmProvider(h, 0); }
@@ -58,6 +123,16 @@ bool Sha256Raw(const unsigned char* data, DWORD len, unsigned char out[kSha256Le
 } // namespace
 
 extern "C" {
+
+// GPT 分区项（C ABI，UTF-8 名字，guid 原始字节）
+typedef struct kc_gpt_entry_t {
+    uint64_t first_lba;
+    uint64_t last_lba;
+    uint64_t attributes;
+    uint8_t  type_guid[16];
+    uint8_t  unique_guid[16];
+    char     name[40];
+} kc_gpt_entry_t;
 
 /// 获取引擎版本（返回静态字符串，勿释放）。
 __declspec(dllexport) const char* kc_engine_version()
@@ -116,6 +191,64 @@ __declspec(dllexport) kc_engine_i32 kc_engine_sha256_file(const wchar_t* path, u
     const NTSTATUS st = BCryptFinishHash(hash.h, out32, kSha256Len, 0);
     delete[] obj;
     return st == 0 ? 0 : -5;
+}
+
+/// 从内存中的 GPT 镜像解析分区表。
+///   gpt       GPT 镜像字节（含 protective MBR + header + entries）
+///   gptLen    字节数（>= 1024）
+///   out       调用者提供的数组（每项 ~64 字节 + 名字 40B）
+///   maxEntries 数组容量
+/// 返回解析出的分区数；负数表示错误：
+///   -1 参数非法；-2 未找到 EFI PART；-3 头字段异常；-4 分区项超出镜像范围。
+__declspec(dllexport) kc_engine_i32 kc_engine_gpt_parse(
+    const unsigned char* gpt, std::size_t gptLen,
+    kc_gpt_entry_t* outEntries, int maxEntries)
+{
+    if (!gpt || !outEntries || maxEntries <= 0) return -1;
+    if (gptLen < 1024) return -2;
+
+    // ── 头（sector 1，即 offset 512）────────────────────────────────────
+    const unsigned char* header = gpt + 512;
+    for (int i = 0; i < 8; ++i) {
+        if (header[i] != "EFI PART"[i]) return -2;
+    }
+
+    const uint32_t headerSize = ReadLE32(header + 12);
+    const uint64_t entryLba = ReadLE64(header + 72);
+    const uint32_t entryCount = ReadLE32(header + 80);
+    const uint32_t entrySize = ReadLE32(header + 84);
+
+    if (headerSize < 92 || headerSize > 512 || entrySize < 128 || entrySize > 4096 ||
+        entryCount == 0 || entryCount > 4096 || entryLba > (gptLen / 512)) {
+        return -3;
+    }
+
+    const uint64_t tableOffset = entryLba * 512;
+    const uint64_t tableBytes = uint64_t(entryCount) * entrySize;
+    if (tableOffset >= gptLen || tableBytes > gptLen - tableOffset) return -4;
+
+    // ── 解析每个非空分区项 ─────────────────────────────────────────────
+    int written = 0;
+    for (uint32_t i = 0; i < entryCount && written < maxEntries; ++i) {
+        const unsigned char* e = gpt + tableOffset + uint64_t(i) * entrySize;
+
+        bool zero = true;
+        for (int b = 0; b < 16; ++b) { if (e[b] != 0) { zero = false; break; } }
+        if (zero) continue;
+
+        kc_gpt_entry_t entry{};
+        memcpy(entry.type_guid, e, 16);
+        memcpy(entry.unique_guid, e + 16, 16);
+        entry.first_lba  = ReadLE64(e + 32);
+        entry.last_lba   = ReadLE64(e + 40);
+        entry.attributes = ReadLE64(e + 48);
+        CopyUtf16LeToUtf8(reinterpret_cast<const uint16_t*>(e + 56),
+                          36,
+                          entry.name, static_cast<int>(sizeof entry.name));
+
+        outEntries[written++] = entry;
+    }
+    return written;
 }
 
 } // extern "C"

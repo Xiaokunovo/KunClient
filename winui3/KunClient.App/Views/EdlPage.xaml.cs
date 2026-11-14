@@ -263,6 +263,92 @@ public sealed partial class EdlPage : Page
         Log("（模拟结果）");
     }
 
+    // ════════════════════════ 加载模拟固件 GPT → 原生引擎解析 ══════════════
+    private static byte[] BuildSyntheticGpt()
+    {
+        var img = new byte[17408];      // 34 个 sector，覆盖 MBR + header + 33 个分区项区
+        img[510] = 0x55; img[511] = 0xAA;
+
+        void W32(int o, uint v) { for (int i = 0; i < 4; i++) img[o + i] = (byte)((v >> (8 * i)) & 0xff); }
+        void W64(int o, ulong v) { for (int i = 0; i < 8; i++) img[o + i] = (byte)((v >> (8 * i)) & 0xff); }
+
+        var sig = System.Text.Encoding.ASCII.GetBytes("EFI PART");
+        Array.Copy(sig, 0, img, 512, 8);
+        W32(520, 0x00010000);   // revision 1.0
+        W32(524, 92);           // headerSize
+        W32(528, 0);            // headerCrc（解析器不校验）
+        W32(532, 0);            // reserved
+        W64(536, 1);            // currentLBA
+        W64(544, 33);           // backupLBA
+        W64(552, 34);           // firstUsable
+        W64(560, 60);           // lastUsable
+        for (int i = 0; i < 16; i++) img[568 + i] = (byte)(0xA0 + i);  // diskGUID（随意）
+        W64(584, 2);            // partitionEntriesLBA
+        W32(592, 128);          // numEntries
+        W32(596, 128);          // entrySize
+        W32(600, 0);            // entriesCrc32
+
+        string[] names = { "boot_a", "system_a", "userdata" };
+        ulong[] starts = { 34, 41, 49 }, ends = { 40, 48, 60 };
+        byte[] t = { 0x10, 0x20, 0x30 };
+        int off = 1024;
+        for (int p = 0; p < 3; p++)
+        {
+            for (int i = 0; i < 16; i++) img[off + i] = (byte)(t[p] + i);
+            for (int i = 0; i < 16; i++) img[off + 16 + i] = (byte)(t[p] + 0x30 + i);
+            W64(off + 32, starts[p]);
+            W64(off + 40, ends[p]);
+            var enc = System.Text.Encoding.Unicode.GetBytes(names[p]);
+            Array.Copy(enc, 0, img, off + 56, enc.Length);
+            off += 128;
+        }
+        return img;
+    }
+
+    private void LoadGptButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+
+        var img = BuildSyntheticGpt();
+        var outEntries = new KunClient.WinUI.Engine.NativeMethods.GptEntry[16];
+        int rc = KunClient.WinUI.Engine.NativeMethods.kc_engine_gpt_parse(img, img.Length, outEntries, 16);
+        if (rc < 0)
+        {
+            Log($"固件 GPT 解析失败：错误码 {rc}");
+            return;
+        }
+
+        Partitions.Clear();
+        TablePanel.Children.Clear();
+
+        long offsetBytes = 0x3F00000;
+        for (int i = 0; i < rc; i++)
+        {
+            var p = outEntries[i];
+            string name = System.Text.Encoding.ASCII.GetString(p.name).TrimEnd('\0');
+            long bytes = (long)(p.lastLba - p.firstLba + 1) * 512;
+            var row = new PartitionRow
+            {
+                Index = i + 1,
+                Lun = 0,
+                Name = name,
+                Offset = "0x" + offsetBytes.ToString("X8"),
+                Size = FormatSize(bytes),
+                Status = "就绪",
+                Selected = name != "userdata",
+            };
+            offsetBytes += bytes + 0x100000;
+            Partitions.Add(row);
+            AddPartitionRowUi(row);
+        }
+
+        EmptyTableHint.Visibility = Visibility.Collapsed;
+        UpdateSelectedCount();
+        Log($"模拟固件 GPT 解析成功：{rc} 个分区（原生引擎解析）");
+        foreach (var p in Partitions)
+            Log($"  {p.Name,-12} LBA {outEntries[p.Index - 1].firstLba}-{outEntries[p.Index - 1].lastLba}");
+    }
+
     // ════════════════════════ 写入 / 擦除 ═══════════════════════════════
     private async void WriteButton_Click(object sender, RoutedEventArgs e) => await FlashSelected();
 
@@ -424,6 +510,7 @@ public sealed partial class EdlPage : Page
         BrowseProgrammerButton.IsEnabled = !busy;
         ReadGptButton.IsEnabled = !busy;
         ReadVerButton.IsEnabled = !busy;
+        LoadGptButton.IsEnabled = !busy;
         EraseButton.IsEnabled = !busy;
         WriteButton.IsEnabled = !busy;
         OneClickButton.IsEnabled = !busy;
