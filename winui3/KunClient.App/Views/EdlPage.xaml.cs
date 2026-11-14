@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO.Ports;
 using System.Linq;
+using KunClient.WinUI.Engine;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -126,6 +127,15 @@ public sealed partial class EdlPage : Page
         SetDeviceInfo("小米（模拟）", "Qualcomm 模拟芯片", "0x3f1a90d4420b7102",
                      "UFS 3.1（模拟）", "14.0.0 · 2026-11-14", portText);
         Log($"连接成功：{portText}");
+        // 走原生引擎构造真实 Sahara 协议字节流并完整打印（引擎桥真通路）
+        var resp = Sahara.HelloResponse(mode: 3, version: 3, minVersion: 3);
+        Log($"Sahara HELLO_RSP（原生）: {Sahara.Hex(resp, 48)}");
+        var req = new byte[64];
+        NativeMethods.kc_sahara_build(
+            NativeMethods.kc_sahara_cmd_execute_request(),
+            new byte[] { 0x01, 0x00, 0x00, 0x00 }, 4,
+            req, (uint)req.Length, out uint reqLen);
+        Log($"Sahara EXECUTEREQUEST（原生）: {Sahara.Hex(req, (int)reqLen)}");
         Log("芯片密钥确认 OK；现在可以读取分区表");
     }
 

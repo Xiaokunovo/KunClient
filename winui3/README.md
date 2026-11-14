@@ -58,15 +58,18 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
 
 ## 5. 引擎桥（C++ → C#）现状 / 下一步
 
-**已跑通两条真链路**（非 mock）：
-1. SHA-256：`kc_engine_sha256_file/bytes`，原生 == .NET 自带实现（8318c0bc…）；
-2. GPT 解析：`kc_engine_gpt_parse(gptBytes, outEntries, max)`，UEFI 规范；探针合成三个分区 → rc=3，LBA 34-40 / 41-48 / 49-60，与合成数据一致；
-   接入点：EDL 页「加载模拟 GPT」按钮（内存合成 GPT → 原生解析 → 填表）。
+**已跑通三条真链路**（非 mock，探针逐字节验证）：
+1. SHA-256：`kc_engine_sha256_file/bytes`（原生 vs .NET，`8318c0bc…`）；
+2. GPT 解析：`kc_engine_gpt_parse`（探针三分区→Rc=3，LBA 34-40 / 41-48 / 49-60，与合成数据一致）；
+   接入点：EDL 页「加载模拟 GPT」按钮（内存合成 GPT → 原生解析 → 填表）；
+3. Sahara 协议编解码：`kc_sahara_hello_response / kc_sahara_build / kc_sahara_parse`（+13 个命令常量导出），
+   探针输出：hello_rsp `02 00 00 00 30 … 01 02 03 04 05 06`，build/parse 往返 0x0d 匹配。
+   接入点：EDL 页「连接设备」走原生引擎构造 HELLO_RSP / EXECUTEREQUEST 并逐字节入日志。
 
 **下一步**
-1. 迁 Firehose/EDL Worker 主循环进桥（extern "C"），真正能刷机；
-2. 迁 Sahara 握手；
-3. 迁 UpdateService 的分段/断点续传下载核心（可并入桥，跨页共用 SHA-256/CRC32 校验）。
+1. 迁 Firehose 主循环进引擎（XML 帧 `<?xml version="1.0" ?><data>…</data>`，2 MiB 单帧 + 8 MiB 日志累计上限）；
+2. 迁 UpdateService 分段/断点续传下载（可并入桥，跨页共用 SHA-256/CRC32）；
+3. 真机联调（EDL/FASTBOOT 通道）。
 
 ## 6. 构建 / 运行
 

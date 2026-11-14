@@ -3,6 +3,20 @@ using System.Security.Cryptography;
 
 namespace KunClient.WinUI.Engine;
 
+/// <summary>Sahara 协议包编解码（原生引擎桥）。</summary>
+public static class Sahara
+{
+    public static byte[] HelloResponse(uint mode = 3, uint version = 3, uint minVersion = 3)
+    {
+        var buf = new byte[48];
+        NativeMethods.kc_sahara_hello_response(mode, version, minVersion, buf);
+        return buf;
+    }
+
+    public static string Hex(byte[] data, int count) =>
+        BitConverter.ToString(data, 0, count).Replace('-', ' ');
+}
+
 /// <summary>C++ 引擎桥高层封装（含异常转 bool）。</summary>
 public static class EngineBridge
 {

@@ -40,4 +40,34 @@ public static class NativeMethods
     public static extern int kc_engine_gpt_parse(
         byte[] gpt, int gptLen,
         [In, Out] GptEntry[] outEntries, int maxEntries);
+
+    // ── Sahara 协议编解码（C ABI，真协议字节流）─────────────────────────
+    [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint kc_sahara_cmd_hello();
+
+    [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint kc_sahara_cmd_hello_response();
+
+    [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint kc_sahara_cmd_execute_request();
+
+    [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint kc_sahara_cmd_execute_response();
+
+    [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint kc_sahara_cmd_execute_data();
+
+    [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int kc_sahara_hello_response(
+        uint mode, uint version, uint minVersion, [In, Out] byte[] outBuf48);
+
+    [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int kc_sahara_build(
+        uint cmd, byte[]? payload, uint payloadLen,
+        byte[] outBuf, uint outBufSize, out uint outLen);
+
+    [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int kc_sahara_parse(
+        byte[] data, uint len,
+        out uint cmd, out IntPtr payload, out uint payloadLen);
 }
