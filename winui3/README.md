@@ -52,16 +52,20 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
 - **批次 1（本次完成）**：EDL 页面完整闭环（串口枚举 → 连接 → 读分区表 → 勾选 → 写入 → 日志 → 进度 + 擦除/一键刷机 mock）；
   自绘分区表与进度条绕过运行时故障组件；**C++ 桥尚未接入，协议层仍待 Firehose/Sahara**。
   桥前 UI 使用模拟进度（不连真机也能跑通）。
-- **批次 2（本次）**：新增 FASTBOOT / 设置（主题切换真实现：浅/深/跟随系统）/ 关于 三页；主题切换影响全局令牌。
-  仍欠：MtkPage、批量刷机、工具页群（安卓工具/Root/下载/投屏/应用管理/文件传输/命令行/快捷指令/云端驱动）、登录/订阅窗本地化、C++ 引擎桥、真机联调。
+- **批次 2（本次完成前半）**：新增 FASTBOOT / 设置 / 关于；其余 11 页（MTK / 批量刷机 / 工具页群）全部补齐并通过无头自检（20/20 页 EXIT=0）；
+  **C++ 引擎桥真跑通了**（SHA-256 原生双实现一致）；登录/订阅窗本地化、真机联调仍欠。
 - **批次 3**：收尾：打磨主题、无障碍、安装包集成 WinUI 运行时（固定框架 或 自包含部署）、回归测试。
 
-## 5. 引擎桥（C++ → C#）下一步
+## 5. 引擎桥（C++ → C#）现状 / 下一步
 
+**已跑通**：`Engine/` + `engine/engine_bridge.cpp` → 静态链接的 `KunClientEngine.dll`（CNG/SHA-256 + 版本导出）；
+P/Invoke 验证：原生 SHA256 与 .NET 自带实现对同一 3.2MB exe 均输出 `8318c0bc…b734885`；About 页有「验证引擎桥」按钮。
+工程上形成了 `Engine/NativeMethods.cs` → `Engine/EngineBridge.cs` → 页面层的三层绑定范式（照此模式迁 Firehose 即可）。
+
+**下一步**
 1. 把 `app/EdlWorker.cpp`、`protocol/Firehose.cpp` 等声明为 C ABI 导出（`extern "C"`），编成 `KunClientEngine.dll`；
-2. C# 侧 `Engine/NativeMethods.cs` P/Invoke 绑定（`[LibraryImport("KunClientEngine")]`）；
-3. 事件回调：引擎 `std::function` → 裸函数指针 + 参数结构体（或拉一个事件队列轮询）；
-4. 协议层（Sahara/Firehose/存储）**不重写**——只换皮。
+2. 事件回调：引擎 `std::function` → 裸函数指针 + 参数结构体（或拉一个事件队列轮询）；
+3. 协议层（Sahara/Firehose/存储）**不重写**——只换皮。
 
 ## 6. 构建 / 运行
 
@@ -73,6 +77,7 @@ $env:KC_WINUI_SELFTEST=1; dotnet run --project winui3\KunClient.App   # 无头�
 
 ## 7. 已知限制
 
-- 业务逻辑尚未接桥（本批次全部为静态骨架/模拟）；
-- WinUI 3 强依赖 Windows App SDK 运行时（本机已装 1.2–2.6.5；发布包需打进运行时或走自包含部署）；
+- 业务逻辑仍是 mock：引擎桥已打通，但 **Firehose/Sahara 协议层还没迁入桥里**；ToolMockPage（11 页骨架）按 `ToolPageHost` 组合模式生成；
+- WinUI 3 强依赖 Windows App SDK 运行时（本机已装 1.2–2.6.5 四件套；发布包需打进运行时或走自包含部署）；
+  本机运行时环境下 `NavigationView` / `ListView` / `ProgressBar` 原生控件**初始化必崩**，全部页面已用自绘/手搓替代；
 - 暂未做无障碍/高对比度。

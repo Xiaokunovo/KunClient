@@ -107,6 +107,17 @@ public sealed partial class MainWindow : Window
         else if (key == "FastbootFlash") ContentFrame.Navigate(typeof(FastbootPage));
         else if (key == "Settings") ContentFrame.Navigate(typeof(SettingsPage));
         else if (key == "About") ContentFrame.Navigate(typeof(AboutPage));
+        else if (key == "MtkFlash") ContentFrame.Navigate(typeof(MtkFlashPage));
+        else if (key == "BatchFlash") ContentFrame.Navigate(typeof(BatchFlashPage));
+        else if (key == "AndroidTools") ContentFrame.Navigate(typeof(AndroidToolsPage));
+        else if (key == "Y700Root") ContentFrame.Navigate(typeof(Y700RootPage));
+        else if (key == "Y700Download") ContentFrame.Navigate(typeof(Y700DownloadPage));
+        else if (key == "ScreenMirror") ContentFrame.Navigate(typeof(ScreenMirrorPage));
+        else if (key == "AppManager") ContentFrame.Navigate(typeof(AppManagerPage));
+        else if (key == "FileTransfer") ContentFrame.Navigate(typeof(FileTransferPage));
+        else if (key == "CommandConsole") ContentFrame.Navigate(typeof(CommandConsolePage));
+        else if (key == "Shortcuts") ContentFrame.Navigate(typeof(ShortcutsPage));
+        else if (key == "CloudDriver") ContentFrame.Navigate(typeof(CloudDriverPage));
         else ContentFrame.Navigate(typeof(PlaceholderPage), key);
 
         foreach (var b in _navButtons)

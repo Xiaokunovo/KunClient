@@ -31,6 +31,8 @@
                         <TextBlock Text="问题反馈：设置 → 日志 → 上报包（自动脱敏）" Foreground="{ThemeResource TextMutedBrush}" />
                         <Button x:Name="CheckUpdateButton" Content="检查更新" Click="CheckUpdateButton_Click" HorizontalAlignment="Left" />
                         <TextBlock x:Name="UpdateHint" Text="" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
+                        <Button x:Name="VerifyEngineButton" Content="验证引擎桥（C++ ↔ C#）" Click="VerifyEngineButton_Click" HorizontalAlignment="Left" />
+                        <TextBlock x:Name="EngineHint" Text="" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
 

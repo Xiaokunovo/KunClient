@@ -21,4 +21,9 @@
     <PackageReference Include="System.IO.Ports" Version="10.0.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- C++ 引擎桥（KunClientEngine.dll 由 engine/engine_bridge.cpp 构建；缺失时桥自动不可用） -->
+    <None Include="engine/KunClientEngine.dll" Condition="Exists('engine/KunClientEngine.dll')" CopyToOutputDirectory="PreserveNewest" Link="KunClientEngine.dll" />
+  </ItemGroup>
+
 </Project>
