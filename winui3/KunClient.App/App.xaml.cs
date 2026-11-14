@@ -1,0 +1,34 @@
+using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
+
+namespace KunClient.WinUI;
+
+/// <summary>
+/// Application 入口。
+/// 环境变量 KC_WINUI_SELFTEST=1 时自动起一个窗口、2 秒后干净退出 —— 供无头构建验证。
+/// </summary>
+public partial class App : Application
+{
+    private Window? window;
+
+    public App()
+    {
+        InitializeComponent();
+    }
+
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        window = new MainWindow();
+        window.Activate();
+
+        if (Environment.GetEnvironmentVariable("KC_WINUI_SELFTEST") == "1")
+        {
+            window.DispatcherQueue.TryEnqueue(() =>
+            {
+                var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+                t.Tick += (_, _) => Exit();
+                t.Start();
+            });
+        }
+    }
+}
