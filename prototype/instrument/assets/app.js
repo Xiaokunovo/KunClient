@@ -17,8 +17,6 @@ const NAV = [
   { group: '设备', items: [
     { key: 'DeviceHome',     title: '设备主页',     icon: 'home' },
     { key: 'AndroidTools',   title: '安卓工具',     icon: 'wrench' },
-    { key: 'Y700Root',       title: '一键 Root',    icon: 'shield', badge: '65' },
-    { key: 'Y700Download',   title: '固件下载',     icon: 'download' },
     { key: 'ScreenMirror',   title: '投屏',         icon: 'monitor' },
     { key: 'AppManager',     title: '应用管理',     icon: 'grid' },
     { key: 'FileTransfer',   title: '文件传输',     icon: 'folder' },
@@ -36,8 +34,8 @@ const NAV = [
 const QUICK = [
   { key: 'EdlFlash',      icon: 'chip',     name: 'EDL 刷写',  sub: '9008 直连' },
   { key: 'FastbootFlash', icon: 'bolt',     name: 'Fastboot',  sub: '线刷' },
-  { key: 'Y700Root',      icon: 'shield',   name: '一键 Root', sub: 'Y700' },
-  { key: 'Y700Download',  icon: 'download', name: '固件下载',  sub: '离线' },
+  { key: 'MtkFlash',      icon: 'cpu',      name: 'MTK',       sub: 'BROM' },
+  { key: 'Payload',       icon: 'package',  name: 'Payload',   sub: '提取' },
 ];
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -104,11 +102,8 @@ function mountIcons() {
   setIcon('#xmlFlashBtn', 'file', 'XML 刷写');
   setIcon('#edlAdvBtn', 'chevronD', '高级功能');
   setIcon('#saveBtn', 'save', '保存');
-  setIcon('#reverifyBtn', 'refresh', '重新校验');
 
   ['#ci1','#ci2','#ci3','#ci4'].forEach(id => setIcon(id, 'check'));
-  ['#fw1','#fw2','#fw3','#fw4','#fw5','#fw6','#fw7','#fw8'].forEach(id => setIcon(id, 'file'));
-  setIcon('#fwEmptyIcon', 'package');
 
   $$('.check').forEach(el => {
     const b = el.querySelector('.check__box');

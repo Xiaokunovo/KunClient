@@ -23,10 +23,9 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 | 可视刷写 | 写入 | 分区表卡标题右侧 |
 | Payload | 提取选中 | 分区表卡标题右侧 |
 | 批量刷机 | 开始 / 继续 | 队列卡标题右侧 |
-| 固件下载 | 下载（NDM） | 固件列表卡按钮行最右 |
 | 设备主页 | 命令行 › | Hero 卡动作区 |
 
-每屏仅保留一个 Primary（Y700 下载页「解压」退为 Secondary）。
+每屏仅保留一个 Primary。
 
 ### 2. MTK 刷写页其它细节
 - 「读回目录」绝对路径不再乱码式换行：单行按可用宽 ElideMiddle 省略，悬停 tooltip 给完整路径；
@@ -133,7 +132,7 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 客户端相应改为**本地随包优先**：
 
 - `PlatformToolsManager::ensureToolsExist()` 先查 `exe/platform-tools`、
-  `exe/y700root/platform-tools`、`exe/tools`、`exe/resources/...` 并复制到工具缓存，
+  `exe/tools`、`exe/resources/...` 并复制到工具缓存，
   四个文件全部到位才算成功；云端下载只作最后兜底。
 - `ScreenMirrorPage` 的就绪探测同样先查缓存 → `exe/scrcpy` → `exe/resources/scrcpy`，
   都没有才允许云端下载。
@@ -149,7 +148,7 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 
 ### 3. 登录：不再强制、注册移除、三种方式全部可用
 
-- 启动**不再弹登录窗**，直接进主界面；刷机 / 分区 / 备份 / 解包 / MTK / Y700 /
+- 启动**不再弹登录窗**，直接进主界面；刷机 / 分区 / 备份 / 解包 / MTK /
   工具 / 投屏等离线功能不登录也能用；
 - 登录改为「设置 → 账号 → 登录」的可选入口（登录后云端更新 / 云端驱动带 Bearer）；
 - 登录窗的「注册」页签彻底删除（服务端注册通道关闭）；
@@ -185,7 +184,7 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 - `installer_pack.cpp` / `build-installer.sh` — 构建期打包编排；
 - `tests/InstallerTest.cpp` — 13 组测试，含 zip-slip 逃逸、坏容器、幂等覆盖。
 
-产物 `KunClient-Setup-<ver>.exe`（56 MB，含主程序 + 62 MB y700root 资源）：
+产物 `KunClient-Setup-<ver>.exe`：
 - 装到 `%LOCALAPPDATA%\Programs\KunClient`，**免管理员权限**（HKCU）；
 - 建开始菜单 / 桌面快捷方式，写卸载项；
 - 卸载只删程序，**保留** `%LOCALAPPDATA%\KunClientState` 与 `%APPDATA%\KunClient`；
@@ -200,7 +199,7 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 
 **根因有三层，缺一不可**：
 1. 客户端原来只有一条路径：下载单个 exe、替换文件。安装版这样更新会留下**残缺安装**
-   ——y700root 资源不更新、卸载项里的版本与实际不符；
+   ——随包资源不更新、卸载项里的版本与实际不符；
 2. 服务端只下发主 exe 的 `sha256`/`sig`，**安装包没有自己的签名**；
    拿 exe 的哈希去校验安装包必然失败；
 3. 安装包地址的派生规则把 `-Setup` 缀在扩展名前，得到
@@ -573,85 +572,6 @@ CMake：`option(KC_MTK_USB)` + `find_path/find_library`，缺失时 `WARNING` �
 
 - 「关于」页鸣谢列表新增 **木尘（QQ: 1742192857）**（同时同步归档官网鸣谢列表）。
 - 版本 2.1.1 → 2.1.2；其它功能无变化。
-
----
-
-## 2.1.1：机型列表补齐 一代/二代/三代（2026-11-01）
-
-### 变更
-
-- Root 页机型下拉从 3 项补到 **6 项**（与原工具一致）：Y700 一代 / 二代 / 三代 /
-  四代 / 五代 / 无极，默认仍选四代。
-- 一代/二代/三代**仅识别、不支持 Root**：选中后「一键免解 Root」「安装管理器」禁用，
-  提示沿用原工具 `Bd.ResourceStatus` 原文：
-  「缺少本机型已核验的引导、免解 ABL 和内核适配资源，暂不能执行免解 Root。」
-  Worker 侧同样在参数检查处按同一文案拒绝（防止绕过 UI）。
-- 版本 2.1.0 → 2.1.1（`CMakeLists.txt`、`kc/version.h`、UA）。Root/下载功能无变化。
-
-### 为什么不做这三代的 Root
-
-Y700Remote v3.2.3 的机型表 `BE.models` 里 y700_1/2/3 没有 `available` 标记；
-Root 入口 `BE.A(facts, modelId)` 对 `!Available` 直接抛错；`root_profiles.json` 里
-相关条目全部 `placeholder=true, files=[]`（含恢复原版）。**源工具本身没有这三代的
-Root 实现与资源**，因此不存在可移植内容（不是本移植漏做）。
-
----
-
-## 2.1.0：Y700 一键免解 Root（移植 Y700Remote cold v3.2.3，2026-10-31）
-
-### 新增：侧栏「一键 Root」页
-
-从同机安装的 Y700Remote（.NET WinForms）反编译并解密字符串后**整套移植**，覆盖三代机型：
-
-| 路线 | 做法 | 写入（每目标槽） |
-|---|---|---|
-| 四代 TB322FC | 现场动态 Root：读 boot/init_boot/vbmeta/abl → 内核或 ramdisk 修补 → AVB 重签 → 写回 | boot / init_boot / vbmeta（非 legacy 时 abl） |
-| 五代 TB323FU | LKM：读 init_boot → ksuinit+ko 补 ramdisk | efisp / init_boot |
-| 无极 TB324ZC | LKM + 固定 ABL | abl / efisp / init_boot |
-
-- 管理器：KernelSU / SukiSU（三代）、APatch（仅四代，kptools 内核补丁）；槽位 A / B / 双槽。
-- 写后**整分区回读 + SHA256**；资源（59 个文件 / 约 58 MiB）随包分发，按
-  `manifest.json` 每次校验 size+SHA256，缺一个都停止。
-- 「一键进 9008」：未选端口时先用随包 ADB 重启平板进 EDL（勾选 root 权限时先试
-  `su -c reboot edl`），再自动枚举 9008 端口；随包 platform-tools 让「等启动 +
-  自动装管理器」完全离线可用。
-- Root 完成后自动等 Android 启动并用 ADB 安装匹配管理器 APK（核对 versionCode、
-  签名冲突时询问卸载重装）；四代支持「恢复原版」（本地配套原包镜像写回）。
-- 代码：`ui/pages/Y700RootPage`（1069 行）、`kc/root/`（约 12,000 行：img 镜像层 /
-  avb 层 / flow 流程层 / RootEdlSession / RootWorker）、`tests/root/`（约 2,500 行，3 个测试程序）。
-
-### 新增：侧栏「固件下载」页（内置 NDM + 7-Zip）
-
-移植 Y700Remote「下载与解压」：`download_catalog.json` 16 个包（官方包四代/五代/无极 +
-移植包四代）→ 内置 **NDM 1.4.10** 下载（WebSocket 本机接口 127.0.0.1:10007 提交链接 +
-NDM 任务库 `%APPDATA%\NeatDM\NeatDB.db` 轮询状态/进度 + 文件大小校验，完成后原地使用）→
-内置便携版 **7-Zip** 解压（`7z l -slt` 预检磁盘/路径 → `7z x -bsp1` 解压并逐文件核对）。
-资源：`NeatDM.exe`、`7z.exe/7z.dll`、`7z2603-x64.exe`、`download_catalog.json` 随包。
-与原工具差异：进度改用 NDM 任务库 + 临时文件大小（不依赖 UI Automation 读列表行）；
-解压优先用随包便携版 7z.exe（免管理员），「安装 7-Zip」按钮仍保留。
-
-### 与直接照搬的差异
-
-- 原工具调外部 `fh_loader.exe` / `QSaharaServer.exe` 解析 XML；本移植改用项目已有
-  `swt::edl` 协议栈：Sahara **多镜像**引导（新增 `SaharaClient::uploadFirmwareImages`）
-  + Firehose 读写 + 整分区回读校验。只有 APatch 内核补丁仍调随包的 `kptools.exe`。
-- 新增 AVB 子模块：解析/验签/重签 vbmeta（RSA-4096 + AOSP 测试密钥，公钥 blob 的
-  n0inv/rr 自实现、CNG 签名），四代免解路线依赖它。
-- 版本 2.0.8 → 2.1.0（`CMakeLists.txt`、`kc/version.h`、UA）。
-- 未移植（原工具依赖云端付费资源）：预制分路 Root 下载（RootCache / 69 对象）、
-  卡密授权、更新公告、NDM 下载、投屏/文件传输/整包刷机/9008 退出等（KunClient 已有
-  等价能力或与本功能无关）。
-
-### 测试与验证
-
-- `ctest` 全量 **35/35 通过**（含新增 `kc-root-rootimage-tests` / `-rootavb-tests` /
-  `-rootresources-tests` 三个程序，镜像/AVB/资源层共 400+ 断言；AVB 用真实 AOSP 测试
-  密钥做了公钥 blob SHA256 与签/验往返硬断言）。
-- `-Wall -Wextra -Wpedantic` 零警告；`--page Y700Root --screenshot` GUI 冒烟通过。
-- **未在真实 Y700 实机上做完整回归**（Y700Remote 自身文档也标注多条路线尚无实机
-  结果）；Root 有风险，操作前请自行备份并准备恢复手段。
-- 移植说明：[`docs/root/PORT-README.md`](docs/root/PORT-README.md)；逆向规范：
-  `docs/root/SPEC-{FLOWS,SUPPORT,UI,AVB}.md`（约 5000 行）。
 
 ---
 

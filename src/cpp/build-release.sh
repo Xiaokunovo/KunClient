@@ -107,13 +107,12 @@ cmake -S "$SRC_DIR" -B "$BUILD_DIR" -G Ninja \
     -DBUILD_TESTING=ON \
     || fail "CMake 配置失败"
 
-# kc-y700-resources / kc-platform-tools-resources / kc-scrcpy-resources：
-# 把 resources/y700root（Root 引导/efisp/ABL/管理器 APK/NDM/7-Zip，约 62 MiB）、
-# resources/platform-tools（adb/fastboot，约 7 MiB）、resources/scrcpy（投屏，约 17 MiB）
-# 复制到构建目录；后三个都依赖 KunClient，构建顺序由 CMake 保证。
+# kc-platform-tools-resources / kc-scrcpy-resources：
+# 把 resources/platform-tools（adb/fastboot，约 7 MiB）、resources/scrcpy（投屏，约 17 MiB）
+# 复制到构建目录；两个都依赖 KunClient，构建顺序由 CMake 保证。
 # 为什么要随包：用户要求「安装包都已经是安装包了，直接把 adb 等必要文件一起打包」，
 # 首启不再从云端下载，离线机器也能直接用 ADB / 投屏。
-cmake --build "$BUILD_DIR" --target KunClient kc-y700-resources \
+cmake --build "$BUILD_DIR" --target KunClient \
     kc-platform-tools-resources kc-scrcpy-resources -j \
     || fail "构建失败"
 
@@ -126,16 +125,6 @@ log "[2/6] 求依赖闭包并拷贝 Qt/运行库 DLL → dist/"
 rm -rf "$DIST_DIR"
 mkdir -p "$DIST_DIR"
 cp -f "$SRC_EXE" "$DIST_DIR/KunClient.exe"
-
-# Y700 资源随包分发（Root 引导/efisp/ABL/ko/管理器 APK/NDM/7-Zip/固件目录）：
-# 两个新页面都靠 <exe 目录>/y700root 工作，漏拷 = 页面坏、且用户无从得知原因。
-RES_DIR="$BUILD_DIR/y700root"
-[ -d "$RES_DIR" ] || fail "找不到随包资源目录：$RES_DIR（kc-y700-resources 未构建？）"
-cp -a "$RES_DIR" "$DIST_DIR/y700root"
-RES_COUNT=$(find "$DIST_DIR/y700root" -type f | wc -l)
-[ "$RES_COUNT" -ge 60 ] \
-    || fail "随包资源文件数异常：$RES_COUNT（预期 >=60，资源可能被截断）"
-log "随包资源：$RES_COUNT 个文件 → dist/y700root"
 
 # Android 平台工具（adb/fastboot）随包分发：PlatformToolsManager 会优先从
 # <exe目录>/platform-tools 复制，首启不再走云端下载（用户反馈的「下载太慢」来源）。
@@ -361,18 +350,18 @@ RUN_RC=$?
 if [ -f "$SHOT" ]; then
     log "实测通过：exe 在无 mingw64 环境下正常启动（退出码 $RUN_RC）"
     rm -f "$SHOT" "$DIST_DIR/.run.log"
-    # 第二道烟测：Y700 Root 页（会加载 dist/y700root，资源缺失时页面会报缺失）
-    SHOT_ROOT="$DIST_DIR/.preview-root.png"
+    # 第二道烟测：设备首页（带 KC_SKIP_LEGAL/KC_SKIP_LOGIN 直接进主界面）
+    SHOT_ROOT="$DIST_DIR/.preview-home.png"
     rm -f "$SHOT_ROOT"
     ( cd "$DIST_DIR" && env PATH="$CLN_PATH" KC_SKIP_LEGAL=1 KC_SKIP_LOGIN=1 KC_SHOT_DELAY=4500 \
-        ./KunClient.exe --page Y700Root --screenshot "$SHOT_ROOT" >"$DIST_DIR/.run-root.log" 2>&1 )
+        ./KunClient.exe --page DeviceHome --screenshot "$SHOT_ROOT" >"$DIST_DIR/.run-home.log" 2>&1 )
     if [ -f "$SHOT_ROOT" ]; then
-        log "实测通过：一键 Root 页可打开（随包资源可见）"
-        rm -f "$SHOT_ROOT" "$DIST_DIR/.run-root.log"
+        log "实测通过：设备首页可打开"
+        rm -f "$SHOT_ROOT" "$DIST_DIR/.run-home.log"
     else
-        echo "--- .run-root.log ---" >&2
-        cat "$DIST_DIR/.run-root.log" 2>/dev/null >&2 || true
-        fail "实测失败：一键 Root 页未能生成截图"
+        echo "--- .run-home.log ---" >&2
+        cat "$DIST_DIR/.run-home.log" 2>/dev/null >&2 || true
+        fail "实测失败：设备首页未能生成截图"
     fi
 else
     echo "--- .run.log ---" >&2

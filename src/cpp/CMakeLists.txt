@@ -338,8 +338,6 @@ set(UI_SOURCES
     ui/pages/MtkFlashPage.h         ui/pages/MtkFlashPage.cpp
     ui/pages/ShortcutsPage.h        ui/pages/ShortcutsPage.cpp
     ui/pages/BatchFlashPage.h       ui/pages/BatchFlashPage.cpp
-    ui/pages/Y700RootPage.h         ui/pages/Y700RootPage.cpp
-    ui/pages/Y700DownloadPage.h     ui/pages/Y700DownloadPage.cpp
 )
 
 # ── 对话框源文件 ─────────────────────────────────────────────────────────────
@@ -373,31 +371,6 @@ set(CLI_SOURCES
     cli/HeadlessMain.cpp
 )
 
-# ── Y700 一键免解 Root（移植自 Y700Remote cold v3.2.3，2026-10-31）─────────────
-#  目录归属（各自独立实现，新增 .cpp 自动进构建，不需要再改本文件）：
-#    kc/root/img/   镜像层：boot/init_boot 头、cpio newc、gzip/LZ4、LKM 修补（纯逻辑）
-#    kc/root/avb/   AVB：vbmeta 解析/验签/重签、RSA 密钥（纯逻辑）
-#    kc/root/flow/  三代流程实现（依赖 EDL 会话，不进单测目标）
-#    kc/root/*.cpp  RootTypes / Y700Resources / RootEdlSession / RootWorker
-file(GLOB ROOT_IMG_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/kc/root/img/*.cpp)
-file(GLOB ROOT_AVB_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/kc/root/avb/*.cpp)
-file(GLOB ROOT_FLOW_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/kc/root/flow/*.cpp)
-file(GLOB ROOT_CORE_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/kc/root/*.cpp)
-# Y700 固件下载（内置 NDM 下载 + 7-Zip 解压）：kc/y700/*.cpp
-file(GLOB ROOT_Y700_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/kc/y700/*.cpp)
-set(ROOT_SOURCES
-    ${ROOT_CORE_SOURCES}
-    ${ROOT_IMG_SOURCES}
-    ${ROOT_AVB_SOURCES}
-    ${ROOT_FLOW_SOURCES}
-    ${ROOT_Y700_SOURCES}
-)
-
 # ── 资源 ──────────────────────────────────────────────────────────────────────
 set(RESOURCE_FILES
     resources/resources.qrc
@@ -411,36 +384,15 @@ qt_add_executable(KunClient WIN32
     ${UI_SOURCES}
     ${DIALOG_SOURCES}
     ${CLI_SOURCES}
-    ${ROOT_SOURCES}
     ${RESOURCE_FILES}
     resources/app.rc              # exe 图标 + Windows 版本信息（资源管理器/任务栏）
 )
 
-# ── Y700 Root 资源随包分发：复制 resources/y700root → exe 旁 y700root\ ─────────
-#  约 62 MiB 二进制（引导/efisp/ABL/ko/管理器 APK/NDM/7-Zip），不进 Qt 资源系统；用 stamp
-#  文件避免每次 ninja 都全量复制。
-file(GLOB_RECURSE Y700_RESOURCE_FILES CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/resources/y700root/*)
-set(Y700_RESOURCE_STAMP ${CMAKE_CURRENT_BINARY_DIR}/y700root-resources.stamp)
-add_custom_command(OUTPUT ${Y700_RESOURCE_STAMP}
-    COMMAND ${CMAKE_COMMAND} -E remove_directory $<TARGET_FILE_DIR:KunClient>/y700root
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-            ${CMAKE_CURRENT_SOURCE_DIR}/resources/y700root
-            $<TARGET_FILE_DIR:KunClient>/y700root
-    COMMAND ${CMAKE_COMMAND} -E touch ${Y700_RESOURCE_STAMP}
-    DEPENDS ${Y700_RESOURCE_FILES}
-    COMMENT "复制 Y700 Root 资源到输出目录"
-    VERBATIM)
-add_custom_target(kc-y700-resources ALL DEPENDS ${Y700_RESOURCE_STAMP})
-add_dependencies(kc-y700-resources KunClient)
-
 # ── Android 平台工具随包分发：复制 resources/platform-tools → exe 旁 platform-tools\ ──
-#  为什么单独放一份而不是直接复用 y700root/platform-tools：安装器 payload 的
-#  `--dir <目标相对路径>=<源目录>` 决定了「安装根下必须有一个平级的 platform-tools\
-#  目录」，而 y700root 解到安装根后是 y700root\platform-tools\。两处目录深了一层，
-#  与其在打包时重排路径，不如让构建目录 / 安装根 / 绿色版三处口径完全一致
-#  （RootWorker::enterEdlAndWait 与 PlatformToolsManager 都按 <exe目录>\platform-tools
-#  找随包工具，见 kc/root/RootWorker.cpp）。
+#  安装器 payload 的 `--dir <目标相对路径>=<源目录>` 决定了「安装根下必须有一个平级的
+#  platform-tools\ 目录」；构建目录 / 安装根 / 绿色版三处口径保持一致
+#  （PlatformToolsManager 按 <exe目录>\platform-tools 找随包工具，见
+#  kc/tools/PlatformToolsManager.cpp）。
 #  adb/fastboot + 两个 AdbWin*.dll 约 7.4 MiB，用 stamp 文件避免每次 ninja 都全量复制。
 file(GLOB_RECURSE PLATFORM_TOOLS_RESOURCE_FILES CONFIGURE_DEPENDS
     ${CMAKE_CURRENT_SOURCE_DIR}/resources/platform-tools/*)
@@ -487,7 +439,7 @@ target_link_libraries(KunClient PRIVATE
     Qt6::Xml
     Qt6::Network
     ${KC_COMPRESSION_LIBS}
-    z                         # Y700 Root：ramdisk gzip 解压/压缩（zlib）
+    z                         # zlib：ZipReader deflate 解压（平台工具包 tools.zip）
 )
 
 # ── Win32 系统库（kc:: DPAPI / EnvInspector / WMI 用）──────────────────────────
@@ -1002,7 +954,7 @@ if(BUILD_TESTING)
         kc/tools/ZipWriter.cpp
     )
     target_include_directories(kc-zipreader-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-    # zlib：deflate 解压（与 Y700 ramdisk 用同一套，不新增依赖）
+    # zlib：deflate 解压
     target_link_libraries(kc-zipreader-tests PRIVATE Qt6::Core z)
     if(MSVC)
         target_compile_options(kc-zipreader-tests PRIVATE /W4 /permissive- /utf-8)
@@ -1283,59 +1235,6 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME firmware-precheck-tests COMMAND kc-firmware-precheck-tests)
 
-    # ── Y700 一键 Root 单测（纯逻辑：镜像层 + AVB + 资源清单）──────────────────
-    #  ⚠️ flow/ 与 RootEdlSession/RootWorker 依赖 EDL 栈，不进本目标；
-    #     这里只编 kc/root/img、kc/root/avb、Y700Resources 与 RootTypes。
-    #  约定：tests/root/ 下每个 .cpp 是**独立测试程序**（各自 main()），
-    #        一个文件一个可执行目标（kc-root-<文件名>-tests）；`kc-root-tests`
-    #        是聚合目标：构建并依次运行全部子测试（`ninja kc-root-tests`）。
-    file(GLOB ROOT_TEST_SOURCES CONFIGURE_DEPENDS
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests/root/*.cpp)
-    set(KC_ROOT_TEST_TARGETS)
-    set(KC_Y700_TEST_SOURCES)
-    foreach(_y700_src kc/y700/DownloadTypes.cpp kc/y700/NdmProtocol.cpp kc/y700/SevenZip.cpp)
-        if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/${_y700_src})
-            list(APPEND KC_Y700_TEST_SOURCES ${_y700_src})
-        endif()
-    endforeach()
-    foreach(_test_src ${ROOT_TEST_SOURCES})
-        get_filename_component(_test_name ${_test_src} NAME_WE)
-        string(REGEX REPLACE "Test$" "" _test_name ${_test_name})
-        string(TOLOWER ${_test_name} _test_name)
-        set(_target "kc-root-${_test_name}-tests")
-        add_executable(${_target}
-            ${_test_src}
-            ${ROOT_IMG_SOURCES}
-            ${ROOT_AVB_SOURCES}
-            kc/root/RootTypes.cpp
-            kc/root/Y700Resources.cpp
-            ${KC_Y700_TEST_SOURCES}
-            kc/security/Sha256.cpp
-            kc/security/Digest.cpp
-        )
-        target_include_directories(${_target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-        target_link_libraries(${_target} PRIVATE Qt6::Core bcrypt z)
-        target_compile_definitions(${_target} PRIVATE
-            KC_Y700_RESOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources/y700root")
-        if(MSVC)
-            target_compile_options(${_target} PRIVATE /W4 /permissive- /utf-8)
-        else()
-            target_compile_options(${_target} PRIVATE -Wall -Wextra -Wpedantic)
-        endif()
-        add_test(NAME ${_target} COMMAND ${_target})
-        list(APPEND KC_ROOT_TEST_TARGETS ${_target})
-    endforeach()
-    if(KC_ROOT_TEST_TARGETS)
-        # ⚠️ 不能写 COMMAND ${KC_ROOT_TEST_TARGETS}：列表展开后只有第一个是命令，
-        #    其余会变成它的 argv（实测只跑了第一个测试）。交给 ctest 统一跑。
-        add_custom_target(kc-root-tests
-            COMMAND ${CMAKE_CTEST_COMMAND} --output-on-failure -R "^kc-root-"
-            DEPENDS ${KC_ROOT_TEST_TARGETS}
-            WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-            COMMENT "运行 Y700 Root 全部单测（ctest -R ^kc-root-）"
-            VERBATIM)
-    endif()
-
     # ═════════════════════════════════════════════════════════════════════════
     #  安装器 payload / 命令行单测（2026-11-07）
     #
@@ -1371,12 +1270,11 @@ endif()
 #    kc-installer-stub  ──(kc-installer-pack 追加 payload)──▶ KunClient-Setup-<ver>.exe
 #
 #  · stub：纯 Win32（无 Qt），完全静态链接 ⇒ 干净机器上双击即跑，不缺 DLL。
-#  · payload：主程序 exe（29MB）+ resources/y700root（62MB，67 个文件）
-#    + resources/platform-tools（7.4MB，adb/fastboot 随包免下载）
-#    + resources/scrcpy（17.6MB，投屏包随包免下载），zstd -19 压完约 45MB。
+#  · payload：主程序 exe + resources/platform-tools（adb/fastboot 随包免下载）
+#    + resources/scrcpy（投屏包随包免下载），zstd -19 压缩。
 #  · 容器格式 / 命令行 / zip-slip 防护策略：见 installer/installer_main.cpp 文件头。
 #
-#  ⚠️ 这两个目标**不进**默认 ALL：payload 有 91MB，每次 ninja 都重打包会让
+#  ⚠️ 这两个目标**不进**默认 ALL：payload 体积大，每次 ninja 都重打包会让
 #     「改一行代码」变成等三分钟。打包是显式发版步骤：
 #       ninja kc-installer-stub        # 编 stub（快）
 #       bash installer/build-installer.sh --build    # 打最终安装包
@@ -1475,7 +1373,7 @@ if(WIN32)
     # ── 一键产出最终安装包（显式目标，不进 ALL）─────────────────────────────
     #  ninja kc-installer-package
     #    1. 先编 stub 与 pack 工具；
-    #    2. 跑 pack：主程序 + y700root + platform-tools + scrcpy 打进 stub 末尾；
+    #    2. 跑 pack：主程序 + platform-tools + scrcpy 打进 stub 末尾；
     #    3. 产出到 dist-static/KunClient-Setup-<ver>.exe（与主程序发版目录一致）。
     #
     #  ⚠️ 主程序路径必须在 add_custom_target **之前**定好：CMake 在配置期就把
@@ -1487,7 +1385,6 @@ if(WIN32)
     #  「找不到主程序」明确失败，不会静默产出半截包。
     set(KC_INSTALLER_DIST "${CMAKE_CURRENT_SOURCE_DIR}/dist-static")
     set(KC_INSTALLER_OUTPUT "${KC_INSTALLER_DIST}/KunClient-Setup-${PROJECT_VERSION}.exe")
-    set(KC_INSTALLER_Y700 "${CMAKE_CURRENT_SOURCE_DIR}/resources/y700root")
     # adb/fastboot 与 scrcpy 随包：用户反馈「安装包都已经是安装包了，直接打包 adb
     # 等必要文件在一起」——首启不再从云端下载，离线机器也能直接用 ADB / 投屏。
     set(KC_INSTALLER_PLATFORM_TOOLS "${CMAKE_CURRENT_SOURCE_DIR}/resources/platform-tools")
@@ -1511,10 +1408,9 @@ if(WIN32)
                 --stub $<TARGET_FILE:kc-installer-stub>
                 --output "${KC_INSTALLER_OUTPUT}"
                 --exe "${KC_INSTALLER_PAYLOAD_EXE}"
-                --dir "y700root=${KC_INSTALLER_Y700}"
                 --dir "platform-tools=${KC_INSTALLER_PLATFORM_TOOLS}"
                 --dir "scrcpy=${KC_INSTALLER_SCRCPY}"
         DEPENDS kc-installer-stub kc-installer-pack
-        COMMENT "打包 KunClient-Setup-${PROJECT_VERSION}.exe（主程序 + y700root + platform-tools + scrcpy）"
+        COMMENT "打包 KunClient-Setup-${PROJECT_VERSION}.exe（主程序 + platform-tools + scrcpy）"
         VERBATIM)
 endif()

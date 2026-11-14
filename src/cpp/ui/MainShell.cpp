@@ -29,8 +29,6 @@
 #include "ui/dialogs/SubscriptionDialog.h"
 #include "ui/pages/VisualFlashPage.h"
 #include "ui/pages/XiaomiFastbootPage.h"
-#include "ui/pages/Y700DownloadPage.h"
-#include "ui/pages/Y700RootPage.h"
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/AppIcons.h"
 #include "ui/widgets/ToolProgressBar.h"
@@ -569,10 +567,6 @@ void MainShell::registerPages()
     addPage(QStringLiteral("AndroidTools"), QStringLiteral("安卓工具"), QStringLiteral("device"),
             new AndroidToolsPage(this), false,
             QStringLiteral("Super 合并、OFP/OPS 解包、字库与 CDT"));
-    addPage(QStringLiteral("Y700Root"), QStringLiteral("一键 Root"), QStringLiteral("device"),
-            new Y700RootPage(this), false, QStringLiteral("Y700 四代/五代/无极：免解 BL 一键 Root"));
-    addPage(QStringLiteral("Y700Download"), QStringLiteral("固件下载"), QStringLiteral("device"),
-            new Y700DownloadPage(this), false, QStringLiteral("官方包与移植包下载解压"));
     addPage(QStringLiteral("ScreenMirror"), QStringLiteral("投屏"), QStringLiteral("device"),
             new ScreenMirrorPage(this), false, QStringLiteral("scrcpy 镜像与键鼠控制"));
     addPage(QStringLiteral("AppManager"), QStringLiteral("应用管理"), QStringLiteral("device"),

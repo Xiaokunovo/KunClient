@@ -1,9 +1,0 @@
-[
-  {
-    "source": "ColorOS16 第六版 by@百年hons · KernelSU 3.2.5 LKM",
-    "image_sha256": "d3cb6a5e3c35958570ec0a162ec3ef37382f7438980af90c60d2da4381390269",
-    "init_sha256": "e015304bde4725e64c0c5f74ab97a957cef58436fb5b7b64fc032216898fc1ff",
-    "original_init_sha256": "76ed01a22c2710bbeb7c7476845928b7e91e0137ff2307994e886d469dd854fd",
-    "module_sha256": "5933eca4ec82dacff4209745dd7228cf95352aef7423ba7434f8542bc848aa8c"
-  }
-]

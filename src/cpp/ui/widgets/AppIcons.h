@@ -29,11 +29,6 @@ enum class AppIcon {
     Toolbox, Monitor, Grid, Folder, Terminal, Download, Gear, Info,
     /// 内存/字库模组（「小米字库牌子」页）：带插槽的长条，区别于 MtkFlash 的 Chip。
     Memory,
-    /// 盾牌 + 勾：一键 Root（2026-11-01）。之前 Y700Root 没有映射，
-    /// 落到 Home 上 —— 主屏出现 5 个一模一样的房子图标。
-    Shield,
-    /// 向下箭头 + 底线：固件下载。原来的托盘字形箭头朝上，读成「上传」。
-    DownloadTray,
     /// 四角方块 + 中心方块（⌘ 的实心简化）：快捷指令。
     Command,
     /// 叠层：批量刷机。

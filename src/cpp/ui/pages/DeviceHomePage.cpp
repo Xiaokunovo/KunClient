@@ -5,9 +5,7 @@
 #include "kc/devices/DeviceWatcher.h"
 #include "kc/devices/UsbDeviceNotifier.h"
 #include "kc/diag/FlashHistory.h"
-#include "kc/root/Y700Resources.h"
 #include "kc/tools/PlatformToolsManager.h"
-#include "kc/y700/SevenZip.h"
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
@@ -377,9 +375,9 @@ void DeviceHomePage::buildUi()
     auto* midRow = new QHBoxLayout;
     midRow->setSpacing(16);
 
-    // ── 就绪检查：4 项组件（缺失项直接给「怎么补」）────────────────────────
+    // ── 就绪检查：2 项组件（缺失项直接给「怎么补」）────────────────────────
     auto* ready = new Card(QStringLiteral("就绪检查"), host);
-    ready->setSubtitle(QStringLiteral("平台工具 / scrcpy / Y700 资源 / 7-Zip 是否齐全"));
+    ready->setSubtitle(QStringLiteral("平台工具 / scrcpy 是否齐全"));
     m_readinessButton = new QPushButton(QStringLiteral("重新检查"), ready);
     setButtonRole(m_readinessButton, ButtonRole::Ghost, /*small=*/true);
     connect(m_readinessButton, &QPushButton::clicked, this, [this] { refreshReadinessAsync(); });
@@ -406,10 +404,6 @@ void DeviceHomePage::buildUi()
              QStringLiteral("正在检查 adb / fastboot…"));
     addCheck(QStringLiteral("scrcpy"), &m_scrcpyPill, &m_scrcpyHint,
              QStringLiteral("正在检查投屏程序…"));
-    addCheck(QStringLiteral("Y700 资源"), &m_y700Pill, &m_y700Hint,
-             QStringLiteral("正在读取 manifest.json…"));
-    addCheck(QStringLiteral("7-Zip"), &m_sevenZipPill, &m_sevenZipHint,
-             QStringLiteral("正在检查 7z.exe…"));
     readyGrid->setColumnStretch(2, 1);
     ready->bodyLayout()->addLayout(readyGrid);
     ready->bodyLayout()->addStretch(1);
@@ -598,38 +592,20 @@ void DeviceHomePage::refreshReadinessAsync()
             }
         }
 
-        // Y700 Root 资源清单（loadDefault + entryCount）。
-        kc::root::Y700Resources resources;
-        QString y700Error;
-        const bool y700Ok = resources.loadDefault(&y700Error);
-        const int y700Entries = y700Ok ? resources.entryCount() : 0;
-        const QString y700Root = y700Ok ? resources.rootDir()
-                                        : kc::root::Y700Resources::defaultRoot();
-
-        // 7-Zip：随包便携版 → 系统已安装。
-        QString sevenZipError;
-        const QString sevenZip = kc::y700::SevenZip::resolve(y700Root, &sevenZipError);
-        const bool sevenZipOk = !sevenZip.isEmpty();
-
         if (!guard) return;
         QMetaObject::invokeMethod(
             guard.data(),
-            [guard, toolsOk, scrcpyOk, y700Ok, sevenZipOk, toolsError, y700Error,
-             sevenZipError, y700Entries] {
+            [guard, toolsOk, scrcpyOk, toolsError] {
                 if (!guard) return;
-                guard->applyReadiness(toolsOk, scrcpyOk, y700Ok, sevenZipOk, toolsError,
-                                      QString(), y700Error, sevenZipError, y700Entries);
+                guard->applyReadiness(toolsOk, scrcpyOk, toolsError);
             },
             Qt::QueuedConnection);
     }));
 }
 
-void DeviceHomePage::applyReadiness(bool toolsOk, bool scrcpyOk, bool y700Ok, bool sevenZipOk,
-                                    const QString& toolsHint, const QString& scrcpyHint,
-                                    const QString& y700Hint, const QString& sevenZipHint,
-                                    int y700Entries)
+void DeviceHomePage::applyReadiness(bool toolsOk, bool scrcpyOk,
+                                    const QString& toolsHint)
 {
-    Q_UNUSED(scrcpyHint);
     m_readinessRunning = false;
     if (m_readinessButton) {
         m_readinessButton->setEnabled(true);
@@ -643,8 +619,6 @@ void DeviceHomePage::applyReadiness(bool toolsOk, bool scrcpyOk, bool y700Ok, bo
     };
     setPill(m_toolsPill, toolsOk);
     setPill(m_scrcpyPill, scrcpyOk);
-    setPill(m_y700Pill, y700Ok);
-    setPill(m_sevenZipPill, sevenZipOk);
 
     if (m_toolsHint) {
         m_toolsHint->setText(
@@ -658,19 +632,6 @@ void DeviceHomePage::applyReadiness(bool toolsOk, bool scrcpyOk, bool y700Ok, bo
                                   ? QStringLiteral("已找到 scrcpy（随包或缓存）")
                                   : QStringLiteral("缺失：去「投屏」页点「下载 scrcpy」"
                                                    "（约 11 MB），或把 scrcpy 解压到 exe 旁。"));
-    }
-    if (m_y700Hint) {
-        m_y700Hint->setText(
-            y700Ok ? QStringLiteral("就绪 %1 项（清单已加载）").arg(y700Entries)
-                   : QStringLiteral("缺失：程序目录下 y700root\\ 不完整，请重新解压完整包。%1")
-                         .arg(y700Hint));
-    }
-    if (m_sevenZipHint) {
-        m_sevenZipHint->setText(
-            sevenZipOk ? QStringLiteral("随包便携版或系统 7-Zip 可用")
-                       : QStringLiteral("缺失：去「固件下载」页点「安装 7-Zip」，"
-                                        "或补齐 y700root\\download\\7zip。%1")
-                             .arg(sevenZipHint));
     }
 }
 

@@ -60,16 +60,7 @@ const char* glyphData(AppIcon icon)
     // 主屏上 MtkFlash 已经占了 Chip，两个一模一样的图标并排会认错。
     case AppIcon::Memory:
         return R"SVG(M36,72H220A12,12,0,0,1,232,84V172A12,12,0,0,1,220,184H36A12,12,0,0,1,24,172V84A12,12,0,0,1,36,72ZM52,96H68V160H52ZM92,96H108V160H92ZM132,96H148V160H132ZM172,96H188V160H172Z)SVG";
-    // ── 2026-11-01 补齐的四枚（Phosphor fill 口径）─────────────────────────
-    // 之前 appIconForKey 只映射了 16 个 key，而 registerPages 注册了 20 个页面：
-    // Y700Root / Y700Download / Shortcuts / BatchFlash 四个 key 全部回落到 Home，
-    // 主屏上并排出现 5 个一模一样的房子 —— 图标彻底失去识别作用（用户截图实测）。
-    case AppIcon::Shield:
-        return R"SVG(M208,40H48A16,16,0,0,0,32,56v56c0,54.66,39.62,99.9,90.68,110.69a8.13,8.13,0,0,0,2.64,0C176.38,211.9,216,166.66,216,112V56A16,16,0,0,0,208,40Zm-29.66,79.55-45.33,48a8,8,0,0,1-11.65,0l-22.67-24a8,8,0,0,1,11.65-11L128,151.4l39.66-42a8,8,0,0,1,11.65,11Z)SVG";
-    case AppIcon::DownloadTray:
-        // 向下箭头 + 底部托盘。原来的字形箭头朝上（读成「上传」），
-        // 且整块是实心方片，和 Payload 的箱子剪影在 30px 下也接近。
-        return R"SVG(M224,144v48a16,16,0,0,1-16,16H48a16,16,0,0,1-16-16V144a8,8,0,0,1,16,0v48H208V144a8,8,0,0,1,16,0ZM120,32v98.69L93.66,104.34a8,8,0,0,0-11.32,11.32l40,40a8,8,0,0,0,11.32,0l40-40a8,8,0,0,0-11.32-11.32L136,130.69V32a8,8,0,0,0-16,0Z)SVG";
+    // ── 补齐的两枚（Phosphor fill 口径）──────────────────────────────────
     case AppIcon::Command:
         // 四角方块 + 中心方块：⌘ 的实心简化。原字形是空心笔画，
         // 32px 下四条细线糊成一团。
@@ -154,11 +145,9 @@ AppIcon appIconForKey(const QString& key)
         { QStringLiteral("CloudDriver"),    AppIcon::Download },
         { QStringLiteral("Settings"),       AppIcon::Gear },
         { QStringLiteral("About"),          AppIcon::Info },
-        // ── 2026-11-01 补：这四页原本没有映射，全部落到 Home ──────────────
+        // ── 补：这两页原本没有映射，落到 Home ────────────────────────────
         // registerPages() 注册了它们，主屏图标网格按 key 取图标，
-        // 于是「主页 / 一键 Root / 固件下载 / 快捷指令 / 批量刷机」并排五个房子。
-        { QStringLiteral("Y700Root"),       AppIcon::Shield },
-        { QStringLiteral("Y700Download"),   AppIcon::DownloadTray },
+        // 于是「主页 / 快捷指令 / 批量刷机」并排几个房子，剪影分不出来。
         { QStringLiteral("Shortcuts"),      AppIcon::Command },
         { QStringLiteral("BatchFlash"),     AppIcon::Layers },
         { QStringLiteral("VisualFlash"),    AppIcon::PhoneScan },

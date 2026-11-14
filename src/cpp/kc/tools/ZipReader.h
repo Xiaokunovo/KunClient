@@ -9,8 +9,7 @@
 //
 //  为什么自己写：平台工具包（tools.zip，5.12 MB / 4 个条目）需要解压，而项目
 //  已有的 ZipWriter 只写不读；引入 QuaZip / miniz 会多一个第三方依赖，单文件产物
-//  的体积是硬指标。zlib 本来就已经链进来（Y700 ramdisk 的 gzip 走同一套），
-//  deflate 直接复用，等于零新增依赖。
+//  的体积是硬指标。zlib 本来就已经链进来，deflate 直接复用，等于零新增依赖。
 //
 //  与 ZipWriter 的分工：ZipWriter 只写「存储」用于诊断包；这里只读，支持 store 与
 //  deflate 两种 method（tools.zip 是 deflate）。

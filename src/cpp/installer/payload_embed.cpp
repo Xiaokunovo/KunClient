@@ -157,8 +157,8 @@ bool ensureDirectoryW(const std::wstring& absolute, std::string* error);
 
 /// 逐级创建目录（已存在则跳过；已存在但**是 reparse point** 时拒绝）。
 ///
-/// 🔴 为什么要查 reparse point：假设安装目录里已经被放了 `y700root` →
-///    `C:\Windows` 的 junction，那么「词法上完全合法」的 `y700root\foo.dll` 落地
+/// 🔴 为什么要查 reparse point：假设安装目录里已经被放了 `platform-tools` →
+///    `C:\Windows` 的 junction，那么「词法上完全合法」的 `platform-tools\foo.dll` 落地
 ///    时会写进 C:\Windows。词法检查（§3 ①②④）拦不住这种情况，必须在物理层查。
 bool ensureDirectoryW(const std::wstring& absolute, std::string* error)
 {

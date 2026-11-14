@@ -224,7 +224,7 @@ bool PlatformToolsManager::ensureToolsExist(const ProgressFn& onProgress)
 
     log(QStringLiteral("辅助工具不可用：请检查网络后重试，或把 adb.exe / fastboot.exe 及 "
                        "AdbWinApi.dll / AdbWinUsbApi.dll 放到程序目录"
-                       "（platform-tools / y700root/platform-tools / tools / resources 均可）"));
+                       "（platform-tools / tools / resources 均可）"));
     return false;
 }
 
@@ -233,19 +233,16 @@ bool PlatformToolsManager::copyFromAppDir(const QStringList& needed, const Progr
     // 不同分发形态把 platform-tools 放的位置不同，逐个候选目录找：
     //   · exe 目录本身        —— 老便携版把四个文件直接扔在 exe 旁；
     //   · exe/platform-tools  —— 本版打包的新位置（与官方 platform-tools 解压布局一致）；
-    //   · exe/y700root/platform-tools —— Root 随包资源目录里的 platform-tools；
     //   · exe/tools           —— 部分内部工具包布局；
-    //   · exe/resources/platform-tools / exe/resources/y700root/platform-tools
+    //   · exe/resources/platform-tools
     //                          —— 安装版 / 开发构建把 resources 收进子目录时的布局。
     const QString appDir = QCoreApplication::applicationDirPath();
     const QDir appDirQ(appDir);
     QStringList sourceDirs;
     sourceDirs << appDir
                << appDirQ.filePath(QStringLiteral("platform-tools"))
-               << appDirQ.filePath(QStringLiteral("y700root/platform-tools"))
                << appDirQ.filePath(QStringLiteral("tools"))
-               << appDirQ.filePath(QStringLiteral("resources/platform-tools"))
-               << appDirQ.filePath(QStringLiteral("resources/y700root/platform-tools"));
+               << appDirQ.filePath(QStringLiteral("resources/platform-tools"));
     sourceDirs.removeDuplicates();
 
     // 逐文件处理：工具目录已有 → 视为就位；缺的才去候选目录找，命中第一个就复制。
@@ -266,7 +263,7 @@ bool PlatformToolsManager::copyFromAppDir(const QStringList& needed, const Progr
         if (source.isEmpty()) {
             // 缺文件不是致命错误：四个文件里只差部分时，后面还有云端兜底；
             // 是否算成功由函数末尾的「全部到位」判定，调用方不要只看日志。
-            log(QStringLiteral("程序目录缺少 %1（已查 platform-tools / y700root / tools / resources）")
+            log(QStringLiteral("程序目录缺少 %1（已查 platform-tools / tools / resources）")
                     .arg(name));
             continue;
         }

@@ -88,11 +88,9 @@ private:
     /// 设备读数区（2026-10-16 重做：QTableWidget → 三列键值网格，收进一张卡）。
     /// 返回该卡的容器控件；父级布局把它当普通 widget 挂上。
     QWidget* buildInfoCard();
-    /// 就绪检查：平台工具 / scrcpy / Y700 资源 / 7z（后台线程探测，回 UI 线程着色）。
+    /// 就绪检查：平台工具 / scrcpy（后台线程探测，回 UI 线程着色）。
     void refreshReadinessAsync();
-    void applyReadiness(bool toolsOk, bool scrcpyOk, bool y700Ok, bool sevenZipOk,
-                        const QString& toolsHint, const QString& scrcpyHint,
-                        const QString& y700Hint, const QString& sevenZipHint, int y700Entries);
+    void applyReadiness(bool toolsOk, bool scrcpyOk, const QString& toolsHint);
     /// 最近刷机：FlashHistory 前 5 条（空表显示 EmptyState）。
     void refreshHistory();
     void refreshAsync();                      // 触发一轮检测（带去抖闸门）
@@ -147,12 +145,8 @@ private:
     QPushButton* m_readinessButton = nullptr;
     StatusPill* m_toolsPill = nullptr;
     StatusPill* m_scrcpyPill = nullptr;
-    StatusPill* m_y700Pill = nullptr;
-    StatusPill* m_sevenZipPill = nullptr;
     QLabel* m_toolsHint = nullptr;
     QLabel* m_scrcpyHint = nullptr;
-    QLabel* m_y700Hint = nullptr;
-    QLabel* m_sevenZipHint = nullptr;
     bool m_readinessRunning = false;
 
     // ── 最近刷机 ──────────────────────────────────────────────────────────

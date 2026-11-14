@@ -79,7 +79,7 @@ def run(screen, theme="dark"):
          .replace("&lt;", "<").replace("&gt;", ">").replace("&#39;", "'"))
     return json.loads(t)
 
-for sc in ("EdlFlash", "Workbench", "Y700Download"):
+for sc in ("EdlFlash", "Workbench"):
     r = run(sc)
     print("==", sc)
     print(json.dumps(r, ensure_ascii=False, indent=1))

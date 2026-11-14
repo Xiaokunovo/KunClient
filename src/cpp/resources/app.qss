@@ -463,9 +463,6 @@ QTableCornerButton::section {
     border-bottom: 1px solid %LINE%;
 }
 QTableView#partitionTable, QTableWidget#partitionTable { background: %SURFACE%; gridline-color: %GRID%; }
-QTableWidget#y700DownloadTable {
-    background: %SURFACE%; border: 1px solid %LINE%; border-radius: %R_CTRL%; gridline-color: %GRID%;
-}
 
 /* 列表 / 树：行内留白 + hover，避免整行贴边 */
 QListWidget, QTreeWidget {

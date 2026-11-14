@@ -471,7 +471,7 @@ void removeUninstallEntries()
 // ── 快捷方式 ────────────────────────────────────────────────────────────────
 
 /// 用 IShellLink + IPersistFile 写 .lnk。参数都显式给全（工作目录、图标），
-/// 否则资源管理器里双击可能因为工作目录不对而找不到 y700root\ 资源。
+/// 否则资源管理器里双击可能因为工作目录不对而找不到 <exe 目录>\ 下的随包资源。
 bool createShortcut(const std::wstring& lnkPath, const std::wstring& target,
                     const std::wstring& workingDir, const std::wstring& description)
 {

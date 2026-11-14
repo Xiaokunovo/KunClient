@@ -291,59 +291,6 @@ html[data-theme="light"] .tile__name { color: #101318; text-shadow: none; }
 .iosrow__title { font-size: var(--fs-small); color: var(--text-1); }
 .iosrow__sub { font-size: 9.5px; color: var(--text-3); margin-top: 1px; }
 
-/* ── 一键 Root 页 ─────────────────────────────────────────────────────── */
-.riskbar {
-  display: flex; align-items: flex-start; gap: 9px;
-  padding: 10px 12px; border-radius: var(--r-m);
-  background: var(--warn-soft);
-  border: 1px solid color-mix(in oklab, var(--warn) 26%, transparent);
-  margin-bottom: var(--sp-3);
-}
-.riskbar svg { width: 15px; height: 15px; color: var(--warn); flex: none; margin-top: 1px; }
-.riskbar__text { font-size: var(--fs-caption); color: var(--text-2); line-height: 1.6; }
-.riskbar__text b { color: var(--warn); font-weight: 600; }
-
-.root-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: var(--sp-3); }
-.root-grid--3 { grid-template-columns: repeat(3, 1fr); }
-
-.reslist { display: flex; flex-direction: column; gap: 7px; }
-.resitem { display: flex; align-items: center; gap: 8px; font-size: var(--fs-small); }
-.resitem__name { color: var(--text-2); flex: 1; min-width: 0; }
-.resitem__size { font-family: var(--mono); font-size: 10px; color: var(--text-4); }
-
-.steps { display: flex; flex-direction: column; gap: 9px; }
-.step { display: grid; grid-template-columns: 16px 1fr auto; gap: 9px; align-items: center; }
-.step__dot {
-  width: 16px; height: 16px; border-radius: 50%;
-  display: grid; place-items: center;
-  border: 1.5px solid var(--text-4); color: transparent; flex: none;
-}
-.step__dot svg { width: 9px; height: 9px; }
-.step.is-done .step__dot { background: var(--ok); border-color: var(--ok); color: #fff; }
-.step.is-run  .step__dot { border-color: var(--accent); color: var(--accent); }
-.step.is-run  .step__dot::after {
-  content: ""; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--accent); animation: pulse 1.2s ease-in-out infinite;
-}
-@keyframes pulse { 0%,100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
-.step__label { font-size: var(--fs-small); color: var(--text-3); }
-.step.is-done .step__label { color: var(--text-1); }
-.step.is-run .step__label { color: var(--text-1); font-weight: 500; }
-.step__meta { font-family: var(--mono); font-size: 10px; color: var(--text-4); }
-
-/* ── 固件下载页 ───────────────────────────────────────────────────────── */
-.dl-card { display: flex; align-items: center; gap: var(--sp-3); padding: 11px var(--sp-4); }
-.dl-card + .dl-card { border-top: 1px solid var(--line); }
-.dl-card__icon {
-  width: 36px; height: 36px; border-radius: 11px; flex: none;
-  display: grid; place-items: center;
-  background: var(--accent-soft); color: var(--accent);
-}
-.dl-card__icon svg { width: 18px; height: 18px; }
-.dl-card__text { flex: 1; min-width: 0; }
-.dl-card__name { font-size: var(--fs-small); font-weight: 600; color: var(--text-1); }
-.dl-card__meta { font-size: 10px; color: var(--text-3); margin-top: 2px; font-variant-numeric: tabular-nums; }
-
 /* ── 控制中心 ─────────────────────────────────────────────────────────── */
 .cc-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
 .cc-tile {
@@ -587,107 +534,6 @@ kbd {
       </div></div>
     </section>
 
-    <!-- ── 一键 Root 页 ───────────────────────────────────────────────── -->
-    <section class="screen" data-key="Y700Root">
-      <div class="page"><div class="axis">
-        <div class="page-head">
-          <div class="page-head__text">
-            <div class="page-head__title">Y700 一键免解 Root</div>
-            <div class="page-head__desc">读实际启动分区 · 现场修补 + 重签 · 完整回读校验 · 自动安装管理器</div>
-          </div>
-          <div class="page-head__actions">
-            <span class="badge badge--ok"><span class="dot dot--ok" style="width:5px;height:5px"></span>资源就绪 65/65</span>
-          </div>
-        </div>
-
-        <div class="riskbar">
-          <span id="riskIcon"></span>
-          <div class="riskbar__text">本流程会改写引导分区（<b>boot / init_boot / vbmeta / abl</b>）。请保持电量 50% 以上，全程不要断开 USB；失败时不要反复重启，日志与工作目录会自动保留。</div>
-        </div>
-
-        <div class="stack">
-          <div class="card">
-            <div class="card__head">
-              <span class="card__title">设备与方案</span>
-              <span class="card__spacer"></span>
-              <span class="badge badge--warn">9008 未连接</span>
-            </div>
-            <div class="card__body">
-              <div class="root-grid root-grid--3">
-                <div class="field">
-                  <span class="field__label">机型</span>
-                  <select class="select"><option>Y700 四代 · TB322FC</option><option>Y700 五代 · TB323FU</option><option>Y700 无极 · TB324ZC</option></select>
-                </div>
-                <div class="field">
-                  <span class="field__label">管理器</span>
-                  <select class="select"><option>KernelSU</option><option>SukiSU（杂鱼）</option><option>APatch</option><option>恢复原版</option></select>
-                </div>
-                <div class="field">
-                  <span class="field__label">槽位</span>
-                  <div class="segmented">
-                    <span class="segmented__item is-on">A 槽</span>
-                    <span class="segmented__item">B 槽</span>
-                    <span class="segmented__item">双槽 A+B</span>
-                  </div>
-                </div>
-              </div>
-              <div class="setnote" style="margin-top:10px">四代 TB322FC：读实际 boot / init_boot / vbmeta / abl，现场修补并 AVB 重签，完整回读通过后才请求启动。</div>
-            </div>
-          </div>
-
-          <div class="split split--wide-left">
-            <div class="card">
-              <div class="card__head">
-                <span class="card__title">执行</span>
-                <span class="card__spacer"></span>
-                <button class="btn btn--quiet btn--sm">取消</button>
-              </div>
-              <div class="card__body">
-                <div class="row" style="gap:8px;margin-bottom:13px">
-                  <button class="btn btn--primary">一键免解 Root</button>
-                  <button class="btn btn--ghost">安装管理器</button>
-                  <span class="grow"></span>
-                  <span class="badge badge--mute">尚未执行</span>
-                </div>
-                <div class="steps">
-                  <div class="step is-done"><span class="step__dot" id="step1"></span><span class="step__label">读取实际启动分区</span><span class="step__meta">boot · init_boot</span></div>
-                  <div class="step is-done"><span class="step__dot" id="step2"></span><span class="step__label">修补内核 / ramdisk</span><span class="step__meta">KernelSU LKM</span></div>
-                  <div class="step"><span class="step__dot"></span><span class="step__label">AVB 重签（AOSP 测试密钥）</span><span class="step__meta">vbmeta</span></div>
-                  <div class="step"><span class="step__dot"></span><span class="step__label">写回并完整回读校验</span><span class="step__meta">SHA256</span></div>
-                  <div class="step"><span class="step__dot"></span><span class="step__label">重启并自动安装管理器</span><span class="step__meta">ADB</span></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="card">
-              <div class="card__head">
-                <span class="card__title">内置资源</span>
-                <span class="card__spacer"></span>
-                <button class="btn btn--quiet btn--sm">打开目录</button>
-              </div>
-              <div class="card__body">
-                <div class="reslist">
-                  <div class="resitem"><span class="dot dot--ok"></span><span class="resitem__name">引导 / efisp / ABL</span><span class="resitem__size">42.1 MiB</span></div>
-                  <div class="resitem"><span class="dot dot--ok"></span><span class="resitem__name">内核模块（LKM）</span><span class="resitem__size">8.4 MiB</span></div>
-                  <div class="resitem"><span class="dot dot--ok"></span><span class="resitem__name">管理器 APK × 3</span><span class="resitem__size">4.5 MiB</span></div>
-                </div>
-                <div class="setnote">校验状态 <b class="t-ok">就绪 65 / 缺失 0</b>（清单共 65 项，逐项长度 + SHA256 一致）</div>
-                <button class="btn btn--ghost btn--sm" style="width:100%;margin-top:9px">重新校验资源</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card__head"><span class="card__title">运行日志</span></div>
-            <div class="loglist" style="height:104px">
-              <div class="logline logline--ok"><span class="logline__t">13:27:37</span><span class="logline__sym">✓</span><span class="logline__m">内置 Root 资源校验通过（65 项，长度 + SHA256 一致）。</span></div>
-            </div>
-          </div>
-        </div>
-      </div></div>
-    </section>
-
-    <!-- ── 设置页 ─────────────────────────────────────────────────────── -->
     <section class="screen" data-key="Settings">
       <div class="page"><div class="axis">
         <div class="page-head">
@@ -824,68 +670,6 @@ kbd {
       </div></div>
     </section>
 
-    <!-- ── 固件下载页 ─────────────────────────────────────────────────── -->
-    <section class="screen" data-key="Y700Download">
-      <div class="page"><div class="axis">
-        <div class="page-head">
-          <div class="page-head__text">
-            <div class="page-head__title">固件下载</div>
-            <div class="page-head__desc">内置 NDM 下载器 + 7-Zip 解压，全程离线可用</div>
-          </div>
-          <div class="page-head__actions">
-            <button class="btn btn--quiet btn--sm">打开 NDM</button>
-          </div>
-        </div>
-
-        <div class="split split--wide-left">
-          <div class="card">
-            <div class="card__head"><span class="card__title">官方包</span><span class="badge badge--mute">4 个</span></div>
-            <div style="padding:0">
-              <div class="dl-card">
-                <span class="dl-card__icon" id="dl1"></span>
-                <div class="dl-card__text"><div class="dl-card__name">Y700 四代 TB322FC · 官方固件</div><div class="dl-card__meta">6.8 GB · 2026-09-12 · SHA256 已内置</div></div>
-                <button class="btn btn--ghost btn--sm">下载</button>
-              </div>
-              <div class="dl-card">
-                <span class="dl-card__icon" id="dl2"></span>
-                <div class="dl-card__text"><div class="dl-card__name">Y700 五代 TB323FU · 官方固件</div><div class="dl-card__meta">7.1 GB · 2026-10-02 · SHA256 已内置</div></div>
-                <button class="btn btn--ghost btn--sm">下载</button>
-              </div>
-              <div class="dl-card">
-                <span class="dl-card__icon" id="dl3"></span>
-                <div class="dl-card__text"><div class="dl-card__name">Y700 无极 TB324ZC · 官方固件</div><div class="dl-card__meta">7.4 GB · 2026-10-18 · SHA256 已内置</div></div>
-                <button class="btn btn--ghost btn--sm">下载</button>
-              </div>
-              <div class="dl-card">
-                <span class="dl-card__icon" id="dl4"></span>
-                <div class="dl-card__text"><div class="dl-card__name">移植包 · 四代 TB322FC</div><div class="dl-card__meta">5.2 GB · 第三方移植 · 需自行校验</div></div>
-                <button class="btn btn--ghost btn--sm">下载</button>
-              </div>
-            </div>
-          </div>
-
-          <div class="stack">
-            <div class="card">
-              <div class="card__head"><span class="card__title">下载任务</span></div>
-              <div class="card__body" style="display:flex;flex-direction:column;gap:10px">
-                <div class="row"><span class="dot dot--accent"></span><span class="small t2 grow ellipsis">TB322FC 官方固件</span><span class="mono cap t3">2.4 / 6.8 GB</span></div>
-                <div class="progress"><div class="progress__fill" style="width:35%"></div></div>
-                <div class="row"><span class="cap t3">NDM 任务 · 12.4 MB/s</span><span class="grow"></span><button class="btn btn--quiet btn--sm">取消等待</button></div>
-              </div>
-            </div>
-            <div class="card">
-              <div class="card__head"><span class="card__title">解压</span></div>
-              <div class="card__body">
-                <div class="setnote" style="margin:0">解压前会先做磁盘空间与路径安全预检，解压后逐文件核对大小。7-Zip 26.03 随包便携版，免管理员。</div>
-                <button class="btn btn--primary btn--sm" style="width:100%;margin-top:10px">解压到工作目录</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div></div>
-    </section>
-
-    <!-- ── 控制中心 ───────────────────────────────────────────────────── -->
     <section class="screen" data-key="ControlCenter">
       <div class="page"><div class="axis">
         <div class="page-head">
@@ -894,7 +678,7 @@ kbd {
             <div class="page-head__desc">设备链路、外观与常用开关</div>
           </div>
           <div class="page-head__actions">
-            <span class="badge badge--mute">18 个页面</span>
+            <span class="badge badge--mute">16 个页面</span>
           </div>
         </div>
 
@@ -938,7 +722,6 @@ kbd {
                 <div class="ioslist" style="border:0;border-radius:0">
                   <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">扫描串口</div><div class="iosrow__sub">发现 1 个串口 · 未识别到 9008 设备</div></div><span class="badge badge--ok">完成</span></div>
                   <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">EDL 引擎初始化</div><div class="iosrow__sub">Firehose 协议栈已就绪</div></div><span class="badge badge--ok">完成</span></div>
-                  <div class="iosrow"><div class="iosrow__text"><div class="iosrow__title">Root 资源校验</div><div class="iosrow__sub">65 项全部通过（长度 + SHA256）</div></div><span class="badge badge--ok">完成</span></div>
                 </div>
               </div>
             </div>
@@ -967,7 +750,6 @@ kbd {
               <div class="card__head"><span class="card__title">快捷入口</span></div>
               <div class="card__body" style="display:flex;flex-direction:column;gap:7px">
                 <button class="btn btn--ghost btn--sm" style="width:100%;justify-content:flex-start" data-go="EdlFlash">进入 Qualcomm EDL</button>
-                <button class="btn btn--ghost btn--sm" style="width:100%;justify-content:flex-start" data-go="Y700Root">一键免解 Root</button>
                 <button class="btn btn--ghost btn--sm" style="width:100%;justify-content:flex-start" data-go="Settings">打开设置</button>
               </div>
             </div>
@@ -985,7 +767,7 @@ kbd {
             <div class="grow">
               <div class="about-hero__name">KunClient</div>
               <div class="about-hero__meta">v2.1.1 · 完整开源版 · C++20 / Qt6</div>
-              <div class="about-hero__meta">高通 EDL · FASTBOOT · MTK · Payload · 一键 Root</div>
+              <div class="about-hero__meta">高通 EDL · FASTBOOT · MTK · Payload</div>
             </div>
           </div>
         </div>
@@ -1095,8 +877,6 @@ const PAGES = [
   { key: 'MtkFlash',       title: 'MTK',         icon: 'cpu' },
   { key: 'DeviceHome',     title: '主页',        icon: 'home' },
   { key: 'AndroidTools',   title: '安卓工具',    icon: 'wrench' },
-  { key: 'Y700Root',       title: '一键 Root',   icon: 'root' },
-  { key: 'Y700Download',   title: '固件下载',    icon: 'download' },
   { key: 'ScreenMirror',   title: '投屏',        icon: 'monitor' },
   { key: 'AppManager',     title: '应用管理',    icon: 'grid' },
   { key: 'FileTransfer',   title: '文件传输',    icon: 'folder' },

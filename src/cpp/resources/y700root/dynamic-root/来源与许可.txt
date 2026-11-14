@@ -1,6 +1,0 @@
-AOSP AVB public test key (not the announcement signing key): https://android.googlesource.com/platform/external/avb/+/refs/heads/main/test/data/testkey_rsa4096.pem?format=TEXT
-KernelSU: https://github.com/tiann/KernelSU (GPL-3.0)
-SukiSU: https://github.com/SukiSU-Ultra/SukiSU-Ultra (GPL-3.0)
-APatch: https://github.com/bmax121/APatch (GPL-3.0)
-KernelPatch: https://github.com/bmax121/KernelPatch
-Managers and drivers are pinned in dynamic_root_tools.json. No firmware boot image is bundled here.

@@ -191,7 +191,6 @@ int main(int argc, char* argv[])
         QStringLiteral("OnePlusFlash"),  QStringLiteral("XiaomiFastboot"),
         QStringLiteral("MtkFlash"),      QStringLiteral("VisualFlash"),
         QStringLiteral("BatchFlash"),    QStringLiteral("AndroidTools"),
-        QStringLiteral("Y700Root"),      QStringLiteral("Y700Download"),
         QStringLiteral("ScreenMirror"),  QStringLiteral("AppManager"),
         QStringLiteral("FileTransfer"),  QStringLiteral("CommandConsole"),
         QStringLiteral("Shortcuts"),     QStringLiteral("CloudDriver"),

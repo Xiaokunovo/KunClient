@@ -31,7 +31,6 @@ export PATH="/usr/bin:/bin:/e/msys64/ucrt64/bin:/e/msys64/mingw64/bin:$PATH"
 # 后面所有路径都算错。
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST_DIR="$SRC_DIR/dist-static"
-Y700_DIR="$SRC_DIR/resources/y700root"
 # adb/fastboot 与 scrcpy 随包（2026-11-08）：首启不再从云端下载。
 PLATFORM_TOOLS_DIR="$SRC_DIR/resources/platform-tools"
 SCRCPY_DIR="$SRC_DIR/resources/scrcpy"
@@ -95,7 +94,6 @@ fi
 "找不到要打包的主程序（试过 dist-static/KunClient-$VER.exe 与 dist-static/KunClient.exe）。
  先跑 ./build-static.sh 或 ./build-release.sh 产出主程序，再用 --payload <path> 指定。"
 
-[ -d "$Y700_DIR" ] || fail "找不到 Y700 Root 资源目录：$Y700_DIR"
 [ -d "$PLATFORM_TOOLS_DIR" ] \
     || fail "找不到随包平台工具目录：$PLATFORM_TOOLS_DIR（缺 adb.exe/fastboot.exe）"
 [ -d "$SCRCPY_DIR" ] \
@@ -117,17 +115,14 @@ OUTPUT="$DIST_DIR/KunClient-Setup-$VER.exe"
 # "stat: command not found"，那是 coreutils 版才有）。用 wc -c 代替，可移植。
 file_size() { wc -c < "$1" 2>/dev/null | tr -d ' '; }
 PAYLOAD_BYTES=$(file_size "$PAYLOAD")
-Y700_BYTES=$(find "$Y700_DIR" -type f -printf '%s\n' | awk '{s+=$1} END{print s+0}')
 PT_BYTES=$(find "$PLATFORM_TOOLS_DIR" -type f -printf '%s\n' | awk '{s+=$1} END{print s+0}')
 SCRCPY_BYTES=$(find "$SCRCPY_DIR" -type f -printf '%s\n' | awk '{s+=$1} END{print s+0}')
 : "${PAYLOAD_BYTES:=0}"
-: "${Y700_BYTES:=0}"
 : "${PT_BYTES:=0}"
 : "${SCRCPY_BYTES:=0}"
 
 log "版本 $VER"
 log "主程序：$PAYLOAD（$(( PAYLOAD_BYTES / 1048576 )) MB）"
-log "资源目录：$Y700_DIR（$(( Y700_BYTES / 1048576 )) MB）"
 log "平台工具：$PLATFORM_TOOLS_DIR（$PT_COUNT 个文件，$(( PT_BYTES / 1048576 )) MB）"
 log "投屏 scrcpy：$SCRCPY_DIR（$SCRCPY_COUNT 个文件，$(( SCRCPY_BYTES / 1048576 )) MB）"
 log "输出：$OUTPUT"
@@ -135,7 +130,7 @@ log "输出：$OUTPUT"
 # ── ③ 打包 ──────────────────────────────────────────────────────────────────
 rm -f "$OUTPUT"
 "$PACK" --stub "$STUB" --output "$OUTPUT" \
-        --exe "$PAYLOAD" --dir "y700root=$Y700_DIR" \
+        --exe "$PAYLOAD" \
         --dir "platform-tools=$PLATFORM_TOOLS_DIR" \
         --dir "scrcpy=$SCRCPY_DIR" \
         --level "$LEVEL" \
@@ -147,7 +142,7 @@ rm -f "$OUTPUT"
 OUT_BYTES=$(file_size "$OUTPUT")
 : "${OUT_BYTES:=0}"
 OUT_MB=$(( OUT_BYTES / 1048576 ))
-RAW_MB=$(( (PAYLOAD_BYTES + Y700_BYTES + PT_BYTES + SCRCPY_BYTES) / 1048576 ))
+RAW_MB=$(( (PAYLOAD_BYTES + PT_BYTES + SCRCPY_BYTES) / 1048576 ))
 RATIO=$(( RAW_MB > 0 ? OUT_MB * 100 / RAW_MB : 0 ))
 
 echo ""
@@ -156,7 +151,7 @@ echo "  安装器构建完成"
 echo "========================================"
 echo "  文件: $OUTPUT"
 echo "  体积: ${OUT_MB} MB（原始 ${RAW_MB} MB，压缩率 ${RATIO}%）"
-echo "  随包: y700root ${Y700_BYTES} B / platform-tools ${PT_BYTES} B / scrcpy ${SCRCPY_BYTES} B"
+echo "  随包: platform-tools ${PT_BYTES} B / scrcpy ${SCRCPY_BYTES} B"
 # 🔴 校验和优先用 Windows 自带的 certutil：本机 MSYS2 的 md5sum 有时不在 PATH 里
 #   （实测 "md5sum: command not found"），而 certutil 跟着 Windows 一定存在。
 #   两者都没有就跳过 —— 打印不出 md5 不该让构建**失败**。
@@ -173,9 +168,9 @@ echo "  默认安装到 %LOCALAPPDATA%\\Programs\\KunClient，免管理员权限
 echo "  卸载：安装目录里的 uninstall.exe（只删程序，保留用户配置）。"
 echo ""
 
-# 体积异常时提醒（不失败）：含随包 y700root + platform-tools + scrcpy 后正常约 45MB。
-if [ "$OUT_MB" -gt 75 ]; then
-    warn "产物 ${OUT_MB} MB，比预期（~45MB）大不少。"
+# 体积异常时提醒（不失败）：随包只有 platform-tools + scrcpy，Setup 应明显小于旧的完整资源包。
+if [ "$OUT_MB" -gt 60 ]; then
+    warn "产物 ${OUT_MB} MB，比预期大不少。"
     warn "主程序若是 UPX 加壳版，压缩率会很低 —— 考虑改用未加壳的主程序作 payload。"
 fi
 exit 0

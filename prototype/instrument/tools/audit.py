@@ -180,7 +180,7 @@ def run(theme, screen):
     return json.loads(txt)
 
 
-SCREENS = ["Workbench", "EdlFlash", "Y700Root", "Settings", "Y700Download", "CommandConsole", "About"]
+SCREENS = ["Workbench", "EdlFlash", "Settings", "CommandConsole", "About"]
 
 if __name__ == "__main__":
     allrep = {}

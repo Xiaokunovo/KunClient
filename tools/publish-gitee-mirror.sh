@@ -29,7 +29,7 @@ VER=$(grep -oP 'kVersionString = "\K[0-9.]+' "$ROOT/src/cpp/kc/version.h" | head
 
 EXE="$DIST/KunClient-${VER}-upx.exe"
 ZIP="$DIST/KunClient-${VER}.7z"
-[ -f "$EXE" ] || { echo "找不到 $EXE（先跑 build-static.sh --min-qt --7z，再打成含 y700root 的完整 7z）" >&2; exit 1; }
+[ -f "$EXE" ] || { echo "找不到 $EXE（先跑 build-static.sh --min-qt --7z，再打成含随包资源的完整 7z）" >&2; exit 1; }
 [ -f "$ZIP" ] || { echo "找不到 $ZIP" >&2; exit 1; }
 
 PARTS="${MIRROR_PARTS:-6}"
@@ -70,8 +70,8 @@ lines = [f'KunClient {ver} 国内镜像（Gitee，免登录）', '',
          '一、主程序（刷机/工具功能完整）',
          f'  KunClient-{ver}.exe  {os.path.getsize(f"KunClient-{ver}.exe")} B',
          f'  SHA-256: {sha(f"KunClient-{ver}.exe")}',
-         '  直接双击运行即可（Y700 Root / 固件下载需要下面的完整包资源）。', '',
-         '二、完整包（主程序 + y700root 资源）',
+         '  直接双击运行即可（完整功能需要下面的完整包随包资源）。', '',
+         '二、完整包（主程序 + 随包资源）',
          f'  Gitee 未登录单文件上限约 10 MB，因此拆成 {parts} 个分卷。',
          '  把全部文件下载到同一个文件夹，然后用 7-Zip 打开 .001 解压。',
          f'  合并后 SHA-256: {hashlib.sha256(data).hexdigest()}', '  分卷 SHA-256：']

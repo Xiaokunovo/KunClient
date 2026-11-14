@@ -378,15 +378,6 @@
   color: var(--text-2);
 }
 
-/* ── Root 页 ────────────────────────────────────────────────────────────── */
-.root { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: var(--s3); align-items: stretch; }
-.root .edl__main, .root .edl__side { min-height: 0; }
-/* 🔴 撑高的是「运行日志」，不是「执行」：edl__main 的第 3 个子元素是「执行」卡，
-   之前写成 nth-child(3) 把 5 步清单撑到 440px 高，中间空出一大片，
-   真正的日志却只剩 70px。用 :last-child 表达意图，别再数序号。 */
-.root .edl__main > .panel:last-child { flex: 1; min-height: 0; }
-.root .edl__side > .panel:last-child { flex: 1; min-height: 0; }
-
 /* 风险条：左侧色条 + 淡底，不用整块警告色 */
 .notice {
   display: flex; gap: var(--s3);
@@ -415,7 +406,7 @@
 .field__hint { font-size: var(--fs-2xs); color: var(--text-4); line-height: 1.5; }
 
 /* 表单里的分段控件会被 .field 的 flex 列拉满宽：项要跟着等分，
-   否则选中胶囊只有文字那么宽，右边留一大截空槽（Root 页槽位实测）。 */
+   否则选中胶囊只有文字那么宽，右边留一大截空槽（分段控件槽位实测）。 */
 .field .segmented { display: flex; }
 .field .segmented__item { flex: 1; }
 
@@ -595,63 +586,6 @@ html[data-theme="dark"] .slider__thumb { background: var(--surface-2); }
 .togglerow__text { flex: 1; min-width: 0; }
 .togglerow__title { font-size: var(--fs-sm); color: var(--text); }
 .togglerow__sub { font-size: var(--fs-2xs); color: var(--text-4); margin-top: 1px; line-height: 1.45; }
-
-/* ── 固件下载页 ─────────────────────────────────────────────────────────── */
-.dl { display: grid; grid-template-columns: minmax(0, 1fr) 372px; gap: var(--s3); align-items: stretch; }
-.dl > .panel:first-child { min-height: 0; }
-.dl .edl__side > .panel:last-child { flex: 1; min-height: 0; }
-
-.fwrow {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr) 92px 96px 88px;
-  gap: var(--s3); align-items: center;
-  padding: 10px var(--s3);
-  border-bottom: 1px solid var(--line);
-  transition: background var(--t-fast);
-}
-.fwrow:last-child { border-bottom: 0; }
-.fwrow:hover { background: var(--surface-2); }
-.fwrow__icon {
-  width: 32px; height: 32px; border-radius: var(--r-xs);
-  display: grid; place-items: center;
-  background: var(--surface-2); border: 1px solid var(--line);
-  color: var(--text-3);
-}
-.fwrow__icon svg { width: 15px; height: 15px; }
-.fwrow__name { font-size: var(--fs-sm); font-weight: 550; color: var(--text); }
-.fwrow__meta { font-size: var(--fs-2xs); color: var(--text-4); margin-top: 1px; font-family: var(--mono); }
-.fwrow__size, .fwrow__date { font-family: var(--mono); font-size: var(--fs-2xs); color: var(--text-3); text-align: right; }
-/* 大小列右对齐、日期列右对齐：两列各自贴到自己的右边缘，
-   中间不再留「列宽 130 内容 34」那种 96px 死区（实测最刺眼的一处）。 */
-
-/* 列表内的分组小标题：把「可下载」和「本地已有」分成两段，
-   否则一行行排下来看不出哪些能点下载、哪些已经下完了。 */
-.fwsec {
-  display: flex; align-items: center; gap: var(--s2);
-  padding: 9px var(--s3) 7px;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--line);
-}
-.fwrow.is-local .fwrow__icon { color: var(--ok); }
-
-/* 列表尾部空态：把 flex:1 撑出来的空白变成一句"到此为止"的说明，
-   否则一个 5 行的列表被拉到 800px 高，底下 300px 没有任何解释。 */
-.fwempty {
-  flex: 1;
-  display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 5px; padding: 20px;
-  text-align: center;
-  min-height: 90px;
-}
-.fwempty__icon {
-  width: 30px; height: 30px; border-radius: var(--r-xs);
-  display: grid; place-items: center;
-  background: var(--surface-2); border: 1px solid var(--line);
-  color: var(--text-4);
-}
-.fwempty__icon svg { width: 14px; height: 14px; }
-.fwempty__title { font-size: var(--fs-xs); color: var(--text-3); }
-.fwempty__desc { font-size: var(--fs-2xs); color: var(--text-4); line-height: 1.6; max-width: 320px; }
 
 /* ── 关于页 ─────────────────────────────────────────────────────────────── */
 .about { display: flex; flex-direction: column; gap: var(--s3); min-height: 100%; }

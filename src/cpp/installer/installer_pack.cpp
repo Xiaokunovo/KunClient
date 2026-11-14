@@ -12,14 +12,14 @@
 //    kc-installer-pack --stub KunClient-Setup-stub.exe
 //                      --output dist-static/KunClient-Setup-2.3.1.exe
 //                      --exe dist-static/KunClient-2.3.1.exe
-//                      --dir y700root=src/cpp/resources/y700root
+//                      --dir platform-tools=src/cpp/resources/platform-tools
 //                      [--level 19] [--quiet]
 //
 //  `--exe <路径>`      → 容器里记作 `KunClient.exe`（安装目录根下的主程序）
 //  `--dir <名>=<路径>` → 容器里记作 `<名>/<相对路径>`（可重复）
 //  两者的目标名都是**容器内路径**，与安装器无关；安装器只负责把容器解到安装目录。
 //
-//  为什么不写在 CMake 里做 custom_command：payload 有 91MB，每次 ninja 都重打包
+//  为什么不写在 CMake 里做 custom_command：payload 体积大，每次 ninja 都重打包
 //  会让「改一行 UI 代码」变成等三分钟。打包是一次性的发版步骤，显式跑更合适。
 //  要不要接进 build-release.sh 由发版脚本决定（那不是本文件的职责）。
 //

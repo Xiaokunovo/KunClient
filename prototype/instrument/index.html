@@ -131,9 +131,9 @@
                     </div>
                     <div class="taskrow">
                       <span class="dot dot--ok"></span>
-                      <span class="taskrow__name">Root 资源校验（65 项）</span>
+                      <span class="taskrow__name">投屏 scrcpy 就绪</span>
                       <span class="taskrow__meta">13:27:37</span>
-                      <span class="taskrow__dur">2.3s</span>
+                      <span class="taskrow__dur">0.8s</span>
                     </div>
                     <div class="taskrow">
                       <span class="dot dot--idle"></span>
@@ -157,7 +157,7 @@
                     <div class="envcell"><div class="envcell__k">系统</div><div class="envcell__v">Windows 11 · 26100</div></div>
                     <div class="envcell"><div class="envcell__k">CPU</div><div class="envcell__v">16 核 · 32 线程</div></div>
                     <div class="envcell"><div class="envcell__k">内存占用</div><div class="envcell__v">148 MB</div></div>
-                    <div class="envcell"><div class="envcell__k">工作目录</div><div class="envcell__v mono">D:\Y700FlashWork</div></div>
+                    <div class="envcell"><div class="envcell__k">工作目录</div><div class="envcell__v mono">D:\KunClient</div></div>
                     <div class="envcell"><div class="envcell__k">磁盘可用</div><div class="envcell__v">412 GB</div></div>
                     <div class="envcell"><div class="envcell__k">渲染</div><div class="envcell__v">D3D11 · 60 fps</div></div>
                   </div>
@@ -183,8 +183,8 @@
                   <div class="checklist">
                     <div class="checkitem"><span class="checkitem__icon c-ok" id="ci1"></span><span class="checkitem__name">平台工具</span><span class="checkitem__val">adb 36.0</span></div>
                     <div class="checkitem"><span class="checkitem__icon c-ok" id="ci2"></span><span class="checkitem__name">EDL 引导库</span><span class="checkitem__val">已加载</span></div>
-                    <div class="checkitem"><span class="checkitem__icon c-ok" id="ci3"></span><span class="checkitem__name">Root 资源</span><span class="checkitem__val">65 / 65</span></div>
-                    <div class="checkitem"><span class="checkitem__icon c-ok" id="ci4"></span><span class="checkitem__name">7-Zip</span><span class="checkitem__val">26.03</span></div>
+                    <div class="checkitem"><span class="checkitem__icon c-ok" id="ci3"></span><span class="checkitem__name">投屏 scrcpy</span><span class="checkitem__val">已就绪</span></div>
+                    <div class="checkitem"><span class="checkitem__icon c-ok" id="ci4"></span><span class="checkitem__name">驱动签名</span><span class="checkitem__val">已通过</span></div>
                   </div>
                 </div>
               </div>
@@ -234,9 +234,9 @@
                   <div class="log">
                     <div class="log__line log__line--ok"><span class="log__t">13:27:24</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">EDL 引擎就绪</span></div>
                     <div class="log__line log__line--ok"><span class="log__t">13:27:24</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">扫描到 1 个串口</span></div>
-                    <div class="log__line"><span class="log__t">13:27:37</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">Root 资源校验通过</span></div>
-                    <div class="log__line"><span class="log__t">13:27:41</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">平台工具自检：adb / 7z</span></div>
-                    <div class="log__line log__line--ok"><span class="log__t">13:27:42</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">工作目录就绪 D:\Y700FlashWork</span></div>
+                    <div class="log__line"><span class="log__t">13:27:37</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">投屏 scrcpy 已就绪</span></div>
+                    <div class="log__line"><span class="log__t">13:27:41</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">平台工具自检：adb / fastboot</span></div>
+                    <div class="log__line log__line--ok"><span class="log__t">13:27:42</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">工作目录就绪 D:\KunClient</span></div>
                   </div>
                 </div>
                 <div class="panel__foot">
@@ -433,12 +433,12 @@
 
                   <div class="pathrow">
                     <span class="pathrow__lbl">引导</span>
-                    <input class="input input--mono input--sm" value="D:\rom\TB322FC\prog_firehose_ddr.elf" readonly>
+                    <input class="input input--mono input--sm" value="D:\rom\SM8650\prog_firehose_ddr.elf" readonly>
                     <button class="btn btn--ghost btn--sm">浏览</button>
                   </div>
                   <div class="pathrow" style="border-top:0;padding-top:0">
                     <span class="pathrow__lbl">资料</span>
-                    <input class="input input--mono input--sm" value="D:\rom\TB322FC\images" readonly>
+                    <input class="input input--mono input--sm" value="D:\rom\SM8650\images" readonly>
                     <button class="btn btn--ghost btn--sm">选择资料</button>
                     <button class="btn btn--ghost btn--sm">VIP 包</button>
                   </div>
@@ -518,7 +518,7 @@
                       <div class="kv"><span class="kv__k">用户区</span><span class="kv__v">512 GB</span></div>
                       <div class="kv"><span class="kv__k">当前模式</span><span class="kv__v">EDL 9008</span></div>
                       <div class="kv"><span class="kv__k">存储型号</span><span class="kv__v">UFS 4.0</span></div>
-                      <div class="kv"><span class="kv__k">设备名称</span><span class="kv__v">TB322FC</span></div>
+                      <div class="kv"><span class="kv__k">设备名称</span><span class="kv__v">SM8650</span></div>
                       <div class="kv"><span class="kv__k">Android</span><span class="kv__v">15</span></div>
                       <div class="kv"><span class="kv__k">系统版本</span><span class="kv__v">ZUI 17.0.1</span></div>
                       <div class="kv"><span class="kv__k">安全补丁</span><span class="kv__v">2026-09-05</span></div>
@@ -547,169 +547,6 @@
                 </div>
               </div>
 
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ═══ 一键 Root ════════════════════════════════════════════════ -->
-      <section class="screen" data-key="Y700Root">
-        <div class="pagehead">
-          <div class="pagehead__text">
-            <div class="pagehead__title">Y700 一键免解 Root</div>
-            <div class="pagehead__desc">读取实际启动分区 · 现场修补与重签 · 完整回读校验 · 自动安装管理器</div>
-          </div>
-          <div class="pagehead__actions">
-            <span class="badge badge--ok">资源就绪 65 / 65</span>
-            <button class="btn btn--default btn--sm" id="reverifyBtn"></button>
-          </div>
-        </div>
-
-        <div class="pagebody">
-          <div class="root fill">
-            <div class="edl__main">
-              <div class="notice">
-                <span id="noticeIcon"></span>
-                <div>本流程会改写引导分区（<b>boot / init_boot / vbmeta / abl</b>）。请保持电量 50% 以上、全程不要断开 USB。失败时不要反复重启 —— 日志与工作目录会自动保留，便于排查。</div>
-              </div>
-
-              <div class="panel">
-                <div class="panel__head">
-                  <span class="panel__title">参数</span>
-                  <span class="panel__spacer"></span>
-                  <span class="badge badge--warn">9008 未连接</span>
-                </div>
-                <div class="panel__body">
-                  <div class="paramgrid">
-                    <div class="field">
-                      <span class="field__label">机型</span>
-                      <select class="select"><option>Y700 四代 · TB322FC</option><option>Y700 五代 · TB323FU</option><option>Y700 无极 · TB324ZC</option></select>
-                      <span class="field__hint">自动识别失败时手动指定</span>
-                    </div>
-                    <div class="field">
-                      <span class="field__label">管理器</span>
-                      <select class="select"><option>KernelSU</option><option>SukiSU（杂鱼）</option><option>APatch</option><option>恢复原版</option></select>
-                      <span class="field__hint">选「恢复原版」执行原包恢复</span>
-                    </div>
-                    <div class="field">
-                      <span class="field__label">槽位</span>
-                      <div class="segmented">
-                        <span class="segmented__item is-on">A 槽</span>
-                        <span class="segmented__item">B 槽</span>
-                        <span class="segmented__item">A+B</span>
-                      </div>
-                      <span class="field__hint">双槽分别修补，保留当前启动槽</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="panel">
-                <div class="panel__head">
-                  <span class="panel__title">执行</span>
-                  <span class="panel__spacer"></span>
-                  <span class="badge badge--mute">尚未执行</span>
-                </div>
-                <div class="panel__body">
-                  <div class="row" style="gap:8px;margin-bottom:12px">
-                    <button class="btn btn--primary btn--lg">一键免解 Root</button>
-                    <button class="btn btn--default btn--lg">仅安装管理器</button>
-                    <span class="grow"></span>
-                    <button class="btn btn--ghost btn--sm">取消</button>
-                  </div>
-                  <div class="steps">
-                    <div class="step is-done"><span class="step__num" id="s1"></span><span class="step__label">读取实际启动分区</span><span class="step__meta">boot · init_boot</span></div>
-                    <div class="step is-done"><span class="step__num" id="s2"></span><span class="step__label">修补内核 / ramdisk</span><span class="step__meta">KernelSU LKM</span></div>
-                    <div class="step"><span class="step__num">3</span><span class="step__label">AVB 重签（AOSP 测试密钥）</span><span class="step__meta">vbmeta</span></div>
-                    <div class="step"><span class="step__num">4</span><span class="step__label">写回并完整回读校验</span><span class="step__meta">SHA-256</span></div>
-                    <div class="step"><span class="step__num">5</span><span class="step__label">重启并自动安装管理器</span><span class="step__meta">ADB</span></div>
-                  </div>
-                  <div class="stepbar">
-                    <div class="stepbar__fill" style="width:40%"></div>
-                  </div>
-                  <div class="row t3" style="gap:6px;margin-top:8px;font-size:11px">
-                    <span>进度 2 / 5</span>
-                    <span class="grow"></span>
-                    <span>预计剩余 1 分 40 秒</span>
-                  </div>
-                </div>
-              </div>
-
-              <div class="panel">
-                <div class="panel__head">
-                  <span class="panel__title">运行日志</span>
-                  <span class="panel__spacer"></span>
-                  <button class="btn btn--text btn--sm">导出</button>
-                </div>
-                <div class="panel__body panel__body--flush" style="padding:8px 10px;flex:1;min-height:0;overflow:auto">
-                  <div class="log">
-                    <div class="log__line log__line--ok"><span class="log__t">13:27:37</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">内置 Root 资源校验通过（65 项，长度 + SHA-256 一致）</span></div>
-                    <div class="log__line"><span class="log__t">13:27:38</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">机型 TB322FC（四代）· 目标槽位 A</span></div>
-                    <div class="log__line log__line--ok"><span class="log__t">13:27:41</span><span class="log__lv log__lv--ok">OK</span><span class="log__m">读取 boot_a / init_boot_a 完成</span></div>
-                    <div class="log__line"><span class="log__t">13:27:44</span><span class="log__lv log__lv--info">INFO</span><span class="log__m">KernelSU LKM 修补 ramdisk 完成，等待重签</span></div>
-                  </div>
-                </div>
-                <div class="panel__foot">
-                  <span class="dot dot--ok" style="width:5px;height:5px"></span>
-                  <span>4 条记录</span>
-                  <span class="grow"></span>
-                  <span>13:27:44</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="edl__side">
-              <div class="panel">
-                <div class="panel__head">
-                  <span class="panel__title">内置资源</span>
-                  <span class="panel__spacer"></span>
-                  <button class="btn btn--text btn--sm">打开目录</button>
-                </div>
-                <div class="panel__body">
-                  <div class="reslist">
-                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">引导 / efisp / ABL</span><span class="resrow__val">42.1 MiB</span></div>
-                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">内核模块（LKM）</span><span class="resrow__val">8.4 MiB</span></div>
-                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">管理器 APK × 3</span><span class="resrow__val">4.5 MiB</span></div>
-                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">ADB / Fastboot</span><span class="resrow__val">5.1 MiB</span></div>
-                  </div>
-                  <div class="kv" style="margin-top:12px">
-                    <span class="kv__k">清单项</span><span class="kv__v">65</span>
-                    <span class="kv__k">校验通过</span><span class="kv__v c-ok">65</span>
-                    <span class="kv__k">缺失</span><span class="kv__v">0</span>
-                  </div>
-                </div>
-              </div>
-
-              <div class="panel">
-                <div class="panel__head"><span class="panel__title">方案说明</span><span class="panel__spacer"></span><span class="badge badge--mute">四代</span></div>
-                <div class="panel__body" style="display:flex;flex-direction:column">
-                  <div class="kv">
-                    <span class="kv__k">机型</span><span class="kv__v">TB322FC（四代）</span>
-                    <span class="kv__k">写入分区</span><span class="kv__v">boot · init_boot · vbmeta</span>
-                    <span class="kv__k">签名</span><span class="kv__v">AVB · AOSP 测试密钥</span>
-                    <span class="kv__k">回读校验</span><span class="kv__v">整分区 SHA-256</span>
-                    <span class="kv__k">工作目录</span><span class="kv__v mono" style="font-size:11px">D:\Y700FlashWork</span>
-                  </div>
-                  <div class="notice" style="margin-top:12px;border-left-color:var(--text-4)">
-                    <div class="t3">四代支持现场动态修补；一 / 二 / 三代原工具仅有识别、无 Root 实现，本工具同样禁用。</div>
-                  </div>
-
-                  <div class="hr" style="margin:14px 0 10px"></div>
-                  <div class="field__label" style="margin-bottom:6px">机型支持</div>
-                  <div class="reslist">
-                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">四代 · TB322FC</span><span class="resrow__val">支持</span></div>
-                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">五代 · TB323FU</span><span class="resrow__val">仅识别</span></div>
-                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">无极 · TB324ZC</span><span class="resrow__val">仅识别</span></div>
-                    <div class="resrow"><span class="dot dot--idle"></span><span class="resrow__name t3">一 / 二 / 三代</span><span class="resrow__val">禁用</span></div>
-                  </div>
-
-                  <div class="panel__foot" style="margin:auto -12px -12px;padding:0 12px">
-                    <span>资源随包内置 · 完全离线</span>
-                    <span class="grow"></span>
-                    <span>65 / 65</span>
-                  </div>
-                </div>
-              </div>
             </div>
           </div>
         </div>
@@ -929,190 +766,6 @@
         </div>
       </section>
 
-      <!-- ═══ 固件下载 ═════════════════════════════════════════════════ -->
-      <section class="screen" data-key="Y700Download">
-        <div class="pagehead">
-          <div class="pagehead__text">
-            <div class="pagehead__title">固件下载</div>
-            <div class="pagehead__desc">内置 NDM 下载器与 7-Zip，全程离线可用</div>
-          </div>
-          <div class="pagehead__actions">
-            <button class="btn btn--ghost btn--sm">打开 NDM</button>
-            <button class="btn btn--default btn--sm">选择目录</button>
-          </div>
-        </div>
-
-        <div class="pagebody">
-          <div class="dl fill">
-            <div class="panel">
-              <div class="panel__head">
-                <span class="panel__title">可用固件</span>
-                <span class="panel__spacer"></span>
-                <div class="segmented">
-                  <span class="segmented__item is-on">全部</span>
-                  <span class="segmented__item">官方</span>
-                  <span class="segmented__item">移植</span>
-                </div>
-              </div>
-              <div class="panel__body panel__body--flush">
-                <div class="fwrow">
-                  <span class="fwrow__icon" id="fw1"></span>
-                  <div style="min-width:0">
-                    <div class="fwrow__name">Y700 四代 TB322FC · 官方固件</div>
-                    <div class="fwrow__meta">SHA-256 已内置</div>
-                  </div>
-                  <span class="fwrow__size">6.8 GB</span>
-                  <span class="fwrow__date">2026-09-12</span>
-                  <button class="btn btn--default btn--sm">下载</button>
-                </div>
-                <div class="fwrow">
-                  <span class="fwrow__icon" id="fw2"></span>
-                  <div style="min-width:0">
-                    <div class="fwrow__name">Y700 五代 TB323FU · 官方固件</div>
-                    <div class="fwrow__meta">SHA-256 已内置</div>
-                  </div>
-                  <span class="fwrow__size">7.1 GB</span>
-                  <span class="fwrow__date">2026-10-02</span>
-                  <button class="btn btn--default btn--sm">下载</button>
-                </div>
-                <div class="fwrow">
-                  <span class="fwrow__icon" id="fw3"></span>
-                  <div style="min-width:0">
-                    <div class="fwrow__name">Y700 无极 TB324ZC · 官方固件</div>
-                    <div class="fwrow__meta">SHA-256 已内置</div>
-                  </div>
-                  <span class="fwrow__size">7.4 GB</span>
-                  <span class="fwrow__date">2026-10-18</span>
-                  <button class="btn btn--default btn--sm">下载</button>
-                </div>
-                <div class="fwrow">
-                  <span class="fwrow__icon" id="fw4"></span>
-                  <div style="min-width:0">
-                    <div class="fwrow__name">移植包 · 四代 TB322FC</div>
-                    <div class="fwrow__meta">第三方移植 · 需自行校验</div>
-                  </div>
-                  <span class="fwrow__size">5.2 GB</span>
-                  <span class="fwrow__date">2026-08-30</span>
-                  <button class="btn btn--default btn--sm">下载</button>
-                </div>
-
-                <div class="fwsec">
-                  <span class="field__label">本地已下载</span>
-                  <span class="grow"></span>
-                  <button class="btn btn--text btn--sm">打开目录</button>
-                </div>
-                <div class="fwrow is-local">
-                  <span class="fwrow__icon" id="fw5"></span>
-                  <div style="min-width:0">
-                    <div class="fwrow__name">TB322FC · 2.1.3 完整包</div>
-                    <div class="fwrow__meta">SHA-256 校验通过</div>
-                  </div>
-                  <span class="fwrow__size">6.8 GB</span>
-                  <span class="fwrow__date">11-01</span>
-                  <button class="btn btn--ghost btn--sm">解压</button>
-                </div>
-                <div class="fwrow is-local">
-                  <span class="fwrow__icon" id="fw6"></span>
-                  <div style="min-width:0">
-                    <div class="fwrow__name">TB323FU · 2.1.2 完整包</div>
-                    <div class="fwrow__meta">SHA-256 校验通过</div>
-                  </div>
-                  <span class="fwrow__size">7.1 GB</span>
-                  <span class="fwrow__date">10-31</span>
-                  <button class="btn btn--ghost btn--sm">解压</button>
-                </div>
-                <div class="fwrow is-local">
-                  <span class="fwrow__icon" id="fw7"></span>
-                  <div style="min-width:0">
-                    <div class="fwrow__name">TB324ZC · 2.1.1 完整包</div>
-                    <div class="fwrow__meta">SHA-256 校验通过</div>
-                  </div>
-                  <span class="fwrow__size">7.4 GB</span>
-                  <span class="fwrow__date">10-18</span>
-                  <button class="btn btn--ghost btn--sm">解压</button>
-                </div>
-                <div class="fwrow is-local">
-                  <span class="fwrow__icon" id="fw8"></span>
-                  <div style="min-width:0">
-                    <div class="fwrow__name">TB322FC · 2.1.0 完整包</div>
-                    <div class="fwrow__meta">SHA-256 校验通过</div>
-                  </div>
-                  <span class="fwrow__size">6.8 GB</span>
-                  <span class="fwrow__date">11-01</span>
-                  <button class="btn btn--ghost btn--sm">解压</button>
-                </div>
-
-                <div class="fwempty">
-                  <span class="fwempty__icon" id="fwEmptyIcon"></span>
-                  <div class="fwempty__title">没有更多固件</div>
-                  <div class="fwempty__desc">新固件随版本发布内置，不联网拉取；也可用「选择目录」导入本地包。</div>
-                </div>
-              </div>
-              <div class="panel__foot">
-                <span>4 个可用固件 · 4 个已下载 · 合计 26.5 GB</span>
-                <span class="grow"></span>
-                <span>校验值随包内置</span>
-              </div>
-            </div>
-
-            <div class="edl__side">
-              <div class="panel">
-                <div class="panel__head">
-                  <span class="panel__title">下载任务</span>
-                  <span class="panel__spacer"></span>
-                  <span class="badge badge--accent">进行中</span>
-                </div>
-                <div class="panel__body">
-                  <div class="row" style="gap:7px;margin-bottom:8px">
-                    <span class="dot dot--accent"></span>
-                    <span class="grow ellip" style="font-size:12px">TB322FC 官方固件</span>
-                    <span class="mono" style="font-size:11px;color:var(--text-3)">2.4 / 6.8 GB</span>
-                  </div>
-                  <div class="progress progress--lg"><div class="progress__fill" style="width:35%"></div></div>
-                  <div class="kv" style="margin-top:10px">
-                    <span class="kv__k">速度</span><span class="kv__v">12.4 MB/s</span>
-                    <span class="kv__k">剩余</span><span class="kv__v">5 分 52 秒</span>
-                    <span class="kv__k">引擎</span><span class="kv__v">NDM 1.4.10</span>
-                  </div>
-                  <div class="row" style="gap:8px;margin-top:12px">
-                    <button class="btn btn--ghost btn--sm grow">暂停</button>
-                    <button class="btn btn--text btn--sm">取消等待</button>
-                  </div>
-                </div>
-              </div>
-
-              <div class="panel" style="flex:1;min-height:0">
-                <div class="panel__head"><span class="panel__title">解压</span><span class="panel__spacer"></span><span class="badge badge--mute">就绪</span></div>
-                <div class="panel__body" style="display:flex;flex-direction:column">
-                  <div class="kv">
-                    <span class="kv__k">引擎</span><span class="kv__v">7-Zip 26.03（便携）</span>
-                    <span class="kv__k">目标目录</span><span class="kv__v mono" style="font-size:11px">D:\Y700FlashWork\rom</span>
-                    <span class="kv__k">磁盘可用</span><span class="kv__v c-ok">412 GB</span>
-                  </div>
-                  <button class="btn btn--primary btn--sm btn--block" style="margin-top:12px">解压到工作目录</button>
-                  <div class="notice" style="margin-top:10px;border-left-color:var(--text-4)">
-                    <div class="t3">解压前自动做磁盘空间与路径安全预检，解压后逐文件核对大小。</div>
-                  </div>
-
-                  <div class="hr" style="margin:14px 0 10px"></div>
-                  <div class="field__label" style="margin-bottom:6px">最近解压</div>
-                  <div class="reslist">
-                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">TB322FC · images</span><span class="resrow__val">09-14</span></div>
-                    <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">TB323FU · images</span><span class="resrow__val">10-03</span></div>
-                    <div class="resrow"><span class="dot dot--idle"></span><span class="resrow__name t3">暂无更多</span><span class="resrow__val">—</span></div>
-                  </div>
-                  <div class="panel__foot" style="margin:auto -12px -12px;padding:0 12px">
-                    <span>2 次成功 · 0 次失败</span>
-                    <span class="grow"></span>
-                    <span>保留 30 天</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
       <!-- ═══ 命令行 ═══════════════════════════════════════════════════ -->
       <section class="screen" data-key="CommandConsole">
         <div class="pagehead">
@@ -1211,12 +864,11 @@
                 </div>
 
                 <div class="panel" style="flex:1;min-height:0">
-                  <div class="panel__head"><span class="panel__title">功能范围</span><span class="panel__spacer"></span><span class="badge badge--mute">18 个页面</span></div>
+                  <div class="panel__head"><span class="panel__title">功能范围</span><span class="panel__spacer"></span><span class="badge badge--mute">16 个页面</span></div>
                   <div class="panel__body" style="display:flex;flex-direction:column">
                     <div class="about__feat">
                       <div class="feat"><span class="feat__k">刷写</span><span class="feat__v">Qualcomm EDL · Fastboot · MTK · Payload · 欧加 · 小米</span></div>
                       <div class="feat"><span class="feat__k">设备</span><span class="feat__v">投屏 · 应用管理 · 文件传输 · 安卓工具</span></div>
-                      <div class="feat"><span class="feat__k">Y700</span><span class="feat__v">一键免解 Root（四 / 五 / 无极）· 固件下载与解压</span></div>
                       <div class="feat"><span class="feat__k">工具</span><span class="feat__v">命令行 · 快捷指令 · 批量刷机 · 设置</span></div>
                     </div>
 
@@ -1224,12 +876,11 @@
                     <div class="field__label" style="margin-bottom:6px">最近更新</div>
                     <div class="reslist">
                       <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">2.1.3 · 云更新安装路径修复</span><span class="resrow__val">11-01</span></div>
-                      <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">2.1.0 · Y700 一键免解 Root</span><span class="resrow__val">11-01</span></div>
                       <div class="resrow"><span class="dot dot--ok"></span><span class="resrow__name">2.0.8 · 主题包与刷机安全</span><span class="resrow__val">10-31</span></div>
                     </div>
 
                     <div class="panel__foot" style="margin:auto -12px -12px;padding:0 12px">
-                      <span>共 18 个页面 · 4 组功能</span>
+                      <span>共 16 个页面 · 4 组功能</span>
                       <span class="grow"></span>
                       <span>v2.1.1</span>
                     </div>

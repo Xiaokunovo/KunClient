@@ -108,10 +108,10 @@ export function Download({ info, site }: DownloadProps) {
                   （Gitee 镜像打不开时再用）。
                 </p>
                 <p className="release-alt">
-                  Y700 Root / 固件下载需要随包资源：<a href={mirrorPage}
-                    target="_blank" rel="noreferrer">Gitee 完整包（6 个分卷）</a>
-                  —— 全部下载后用 7-Zip 打开 .001 解压（含 y700root，约 53 MB，免登录）。
-                  单文件 exe 可直接运行，仅 Y700 两页会提示资源缺失；备用：
+                  随包资源（platform-tools / scrcpy）在完整包里：<a href={mirrorPage}
+                    target="_blank" rel="noreferrer">Gitee 完整包</a>
+                  —— 下载后用 7-Zip 解压即可（免登录）。
+                  单文件 exe 可直接运行，但不含随包资源；备用：
                   <a href={zipUrl} download>Cloudflare 7z 直连</a>。
                 </p>
                 <p className="release-legal">

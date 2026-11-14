@@ -389,8 +389,6 @@ UpdateService::InstallInfo UpdateService::detectInstallation()
     const QDir appDir(QFileInfo(QCoreApplication::applicationFilePath()).absolutePath());
     const bool hasUninstaller = QFileInfo::exists(appDir.absoluteFilePath(
         QStringLiteral("uninstall.exe")));
-    // 注意：y700root 资源**不能**当判据 —— 便携版随包也带（README 里「55 个资源随包」），
-    // 把它算进来会把所有便携版用户误判成安装版。
 
     const QString dir = !regDir.trimmed().isEmpty()
                             ? regDir

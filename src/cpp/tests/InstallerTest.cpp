@@ -249,17 +249,17 @@ void testPathSafetyTable()
 
         // ── 必须接受（别把正常文件名误杀）──
         { "KunClient.exe", PathSafety::Ok, "plain file at the root" },
-        { "y700root/loader.melf", PathSafety::Ok, "one directory level" },
-        { "y700root/platform-tools/adb.exe", PathSafety::Ok, "two directory levels" },
+        { "platform-tools/adb.exe", PathSafety::Ok, "one directory level" },
+        { "platform-tools/sqlite/data.db", PathSafety::Ok, "two directory levels" },
         { "a/b/c/d/e/f/g.txt", PathSafety::Ok, "deep nesting" },
-        { "y700root\\platform-tools\\adb.exe", PathSafety::Ok, "backslash separators accepted" },
+        { "scrcpy\\scrcpy.exe", PathSafety::Ok, "backslash separators accepted" },
         { "file with spaces.txt", PathSafety::Ok, "spaces inside a segment are fine" },
         { "hidden.txt", PathSafety::Ok, "leading dot is not a traversal" },
         { "a.b.c", PathSafety::Ok, "dots inside a name are fine" },
         { "conifer.txt", PathSafety::Ok, "prefix of a reserved name is fine" },
         { "CONSOLE.txt", PathSafety::Ok, "reserved name as a prefix is fine" },
         { "\xe4\xb8\xad\xe6\x96\x87/\xe6\x9d\xa5\xe6\xba\x90.txt", PathSafety::Ok,
-          "UTF-8 CJK path (real file in y700root)" },
+          "UTF-8 CJK path (typical resource file)" },
     };
 
     for (const Case& item : cases) {

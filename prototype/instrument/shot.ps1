@@ -18,9 +18,7 @@ New-Item -ItemType Directory -Force -Path $out | Out-Null
 $shots = @(
   @{ n = "workbench"; q = "screen=Workbench" },
   @{ n = "edl";       q = "screen=EdlFlash" },
-  @{ n = "root";      q = "screen=Y700Root" },
   @{ n = "settings";  q = "screen=Settings" },
-  @{ n = "download";  q = "screen=Y700Download" },
   @{ n = "console";   q = "screen=CommandConsole" },
   @{ n = "about";     q = "screen=About" }
 )

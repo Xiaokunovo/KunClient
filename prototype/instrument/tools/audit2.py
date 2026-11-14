@@ -106,7 +106,7 @@ def run(theme, screen, w, h, query_extra=""):
          .replace("&lt;", "<").replace("&gt;", ">").replace("&#39;", "'"))
     return json.loads(t)
 
-SCREENS = ["Workbench", "EdlFlash", "Y700Root", "Settings", "Y700Download", "CommandConsole", "About"]
+SCREENS = ["Workbench", "EdlFlash", "Settings", "CommandConsole", "About"]
 
 if __name__ == "__main__":
     res = {}

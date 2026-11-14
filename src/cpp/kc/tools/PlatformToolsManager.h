@@ -14,7 +14,7 @@
 //
 //  ── 2026-11-08 随包优先（本次调整）────────────────────────────────────────
 //  安装包 / 分发包从本版起随包携带 platform-tools（打包时放到 exe 旁的
-//  platform-tools / y700root/platform-tools / tools / resources 等目录）。
+//  platform-tools / tools / resources 等目录）。
 //  本地复制是纯文件操作：毫秒级、离线可用；云端下载要几十 MB 且依赖网络。
 //  所以 ensureToolsExist 的顺序改为：
 //    ① 程序目录随包（copyFromAppDir，本地复制）
@@ -193,8 +193,7 @@ private:
     bool downloadFromCloud(const QStringList& needed, const ProgressFn& onProgress);
     // 从程序目录（随包 / 绿色版）把 needed 里**缺失**的文件逐项复制到工具目录。
     // 候选来源目录（按顺序找）：exe 目录本身、exe/platform-tools、
-    // exe/y700root/platform-tools、exe/tools、exe/resources/platform-tools
-    // （另兼容 exe/resources/y700root/platform-tools 这种老布局）。
+    // exe/tools、exe/resources/platform-tools。
     // 🔴 返回 true 仅当 needed 的每个文件最终都在工具目录里 ——
     //    「复制了几个」不算成功（DLL 缺失会让 spawn 时弹 0xC0000135）。
     bool copyFromAppDir(const QStringList& needed, const ProgressFn& onProgress);

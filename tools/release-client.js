@@ -288,7 +288,7 @@ function resolvePayload(ver) {
   // 用户点「免安装版」会下到一个不存在的地址。
   if (useSetup && !fs.existsSync(zipPath)) {
     throw new Error(`--setup 模式要求同轮 7z：找不到 ${zipPath}。` +
-      `先打 7z 完整包（含 y700root 资源），否则线上 zipUrl 会 404`);
+      `先打 7z 完整包（含随包资源），否则线上 zipUrl 会 404`);
   }
   // 非 --setup 模式才把 7z 当可选项。
   const explicitPick = Boolean(payloadArg || usePacked || suffix);
