@@ -54,6 +54,10 @@ public sealed partial class MainWindow : Window
         RootGrid.KeyboardAccelerators.Add(new KeyboardAccelerator { Modifiers = VirtualKeyModifiers.Control, Key = VirtualKey.T });
 
         Navigate("DeviceHome");
+
+        // 自检指定起始页：KC_WINUI_START=EdlFlash / Overview 等 → 逐页无头冒烟
+        var start = Environment.GetEnvironmentVariable("KC_WINUI_START");
+        if (!string.IsNullOrEmpty(start)) Navigate(start);
     }
 
     // ── 侧栏（分组标题 + 按钮行，数据驱动）─────────────────────────────
@@ -99,6 +103,7 @@ public sealed partial class MainWindow : Window
     private void Navigate(string key)
     {
         if (key == "DeviceHome") ContentFrame.Navigate(typeof(OverviewPage));
+        else if (key == "EdlFlash") ContentFrame.Navigate(typeof(EdlPage));
         else ContentFrame.Navigate(typeof(PlaceholderPage), key);
 
         foreach (var b in _navButtons)
