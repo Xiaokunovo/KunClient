@@ -53,6 +53,22 @@ class EdlWorker;
 /// {"cmd":"reboot","toEdl":false}
 /// {"cmd":"cancel"}
 /// {"cmd":"quit"}
+///
+/// ## 认证 / 订阅指令（纯增量，与既有指令互不干扰）
+///
+/// {"cmd":"auth-me"}      → {"event":"authState",loggedIn,userName,role,vipLevel,vipLevelLabel,vipExpireAt,licensed,reason}
+/// {"cmd":"auth-login","user":"u","password":"p","remember":true}
+///   → 输出 {"event":"authResult","ok":true|false,"outcome":"rejected|network|unknown",
+///            "code":"...","message":"...","userName":"...","role":"..."}，随后退出。
+/// {"cmd":"auth-logout"}   → {"event":"loggedOut"}
+/// {"cmd":"sub-state"}    → {"event":"subState",loggedIn,userName,role,vipLevel,vipLevelLabel,vipExpireAt,
+///                           licensed,reason,status,planCode,planName,daysLeft,periodEnd,
+///                           trialEligible,trialUsed,isTrial,isActive}
+/// {"cmd":"sub-order","planCode":"year"}
+///   → {"event":"subOrder","ok":true|false,"message":"...","planCode":"...","planName":"...",
+///      "orderId":N,"orderNo":"...","payUrl":"...","amountCents":N}（随后退出）
+/// {"cmd":"sub-redeem","code":"XXXX"}   → {"event":"subRedeem","ok":true|false,...}（随后退出）
+/// {"cmd":"sub-trial"}                 → {"event":"subTrial","ok":true|false,"message":"..."}（随后退出）
 /// ```
 ///
 /// ## 退出码

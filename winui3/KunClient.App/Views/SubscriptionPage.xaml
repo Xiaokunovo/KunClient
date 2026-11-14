@@ -12,46 +12,29 @@
                         <TextBlock Text="订阅" Style="{ThemeResource TitleTextBlockStyle}" FontSize="22" />
                         <TextBlock Text="订阅解锁：云端固件下载 · 驱动库 · 诊断上报 · 优先支持"
                                    Foreground="{ThemeResource TextMutedBrush}" FontSize="12" />
-
-                        <TextBlock x:Name="CurrentPlanText" Text="加载中…" FontSize="16" FontWeight="SemiBold" Margin="0,6,0,0" />
-                        <TextBlock Foreground="{ThemeResource TextMutedBrush}" FontSize="13">
-                            <Run Text="到期："/>
-                            <Run x:Name="ExpireText" Text="—"/>
-                        </TextBlock>
+                        <TextBlock x:Name="StateLine" Text="正在读取订阅状态…" FontSize="16"
+                                   Foreground="{ThemeResource AccentBrush}" Margin="0,6,0,0" />
+                        <TextBlock x:Name="PlanLine" Text="" Foreground="{ThemeResource TextMutedBrush}" FontSize="12" />
+                        <TextBlock x:Name="ExtrasLine" Text="" Foreground="{ThemeResource TextFaintBrush}" FontSize="12" />
                         <Button x:Name="RefreshButton" Content="刷新状态" Click="RefreshButton_Click" HorizontalAlignment="Left" />
                     </StackPanel>
                 </Border>
 
-                <Grid ColumnSpacing="12">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <Border Background="{ThemeResource SurfaceBrush}" CornerRadius="{StaticResource CardCorner}" Padding="18">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="套餐（以服务端为准）" Style="{ThemeResource TitleTextBlockStyle}" />
+                        <TextBlock Text="当前只展示你拥有的 / 最近一次看到的套餐，具体请到官方渠道查看"
+                                   FontSize="11" Foreground="{ThemeResource TextMutedBrush}" />
+                        <TextBlock x:Name="PlansInfo" Text="加载中…" FontSize="13" />
+                    </StackPanel>
+                </Border>
 
-                    <Border Grid.Column="0" Background="{ThemeResource SurfaceBrush}" CornerRadius="{StaticResource CardCorner}" Padding="18">
-                        <StackPanel Spacing="8">
-                            <TextBlock Text="月度订阅" Style="{ThemeResource TitleTextBlockStyle}" />
-                            <TextBlock Text="¥28 / 月" FontSize="26" FontWeight="Bold" />
-                            <TextBlock Text="每月自动续费（需绑定支付）" FontSize="12" Foreground="{ThemeResource TextMutedBrush}" />
-                            <Button Content="立即开通" Click="BuyMonthlyButton_Click"
-                                    Background="{ThemeResource AccentBrush}" Foreground="{ThemeResource AccentTextBrush}" />
-                        </StackPanel>
-                    </Border>
-
-                    <Border Grid.Column="1" Background="{ThemeResource SurfaceBrush}" CornerRadius="{StaticResource CardCorner}" Padding="18">
-                        <StackPanel Spacing="8">
-                            <TextBlock Text="年度订阅" Style="{ThemeResource TitleTextBlockStyle}" />
-                            <TextBlock Text="¥128 / 年" FontSize="26" FontWeight="Bold" />
-                            <TextBlock Text="全年有效 · 省 208 元 · 送 50 积分" FontSize="12" Foreground="{ThemeResource TextMutedBrush}" />
-                            <Button Content="立即开通" Click="BuyYearlyButton_Click"
-                                    Background="{ThemeResource AccentBrush}" Foreground="{ThemeResource AccentTextBrush}" />
-                        </StackPanel>
-                    </Border>
-                </Grid>
-
-                <Border Background="{ThemeResource SurfaceBrush}" CornerRadius="{StaticResource CardCorner}" Padding="22">
+                <Border Background="{ThemeResource SurfaceBrush}" CornerRadius="{StaticResource CardCorner}" Padding="18">
                     <StackPanel Spacing="10">
-                        <TextBlock Text="兑换券 / 优惠码" Style="{ThemeResource TitleTextBlockStyle}" />
+                        <TextBlock Text="兑换码" Style="{ThemeResource TitleTextBlockStyle}" />
                         <TextBox x:Name="RedeemCodeBox" PlaceholderText="粘贴兑换码" />
                         <Button x:Name="RedeemButton" Content="兑换" Click="RedeemButton_Click" HorizontalAlignment="Left" />
-                        <TextBlock x:Name="RedeemHint" Text="" FontSize="12" Foreground="{ThemeResource TextMutedBrush}" />
+                        <TextBlock x:Name="RedeemHint" Text="" FontSize="12" Foreground="{ThemeResource TextMutedBrush}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
 

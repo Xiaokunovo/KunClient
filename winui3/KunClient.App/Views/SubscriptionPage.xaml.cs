@@ -1,43 +1,81 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Navigation;
+using KunClient.WinUI.Engine;
 
 namespace KunClient.WinUI.Views;
 
-/// <summary>订阅（mock 序列；真 API 接入见批次 API 引擎桥）。</summary>
+/// <summary>
+/// 订阅页：通过 CLI 桥读取现成 Qt 订阅中心的真实状态（离线态 + 上一次登录时服务端下发的权益）。
+/// </summary>
 public sealed partial class SubscriptionPage : Page
 {
-    private static readonly string[] Plans = { "未订阅", "试用（剩 30 天）", "月付 · 2026-12-30", "年付 · 2027-11-30" };
-    private int _planIndex;
-
     public SubscriptionPage()
     {
         InitializeComponent();
-        RenderMockState();
+        _ = RefreshAsync();
     }
 
-    private void RenderMockState()
+    private async Task RefreshAsync()
     {
-        CurrentPlanText.Text = Plans[_planIndex];
-        ExpireText.Text = _planIndex == 0 ? "未激活" : "2026-12-30";
-    }
-
-    private void RefreshButton_Click(object sender, RoutedEventArgs e) => RenderMockState();
-
-    private void BuyMonthlyButton_Click(object sender, RoutedEventArgs e){ _planIndex = 2; RenderMockState(); }
-    private void BuyYearlyButton_Click(object sender, RoutedEventArgs e){ _planIndex = 3; RenderMockState(); }
-
-    private void RedeemButton_Click(object sender, RoutedEventArgs e)
-    {
-        var code = (RedeemCodeBox.Text ?? "").Trim();
-        if (string.IsNullOrEmpty(code))
+        StateLine.Text = "正在读取订阅状态…";
+        var snap = await Task.Run(() => CliBridge.ReadSubscription());
+        if (snap is null)
         {
-            RedeemHint.Text = "请输入兑换码";
+            StateLine.Text = "CLI 不可用（请确认 KunClient.exe 与应用同目录或设置 KC_CLI_PATH）";
+            PlanLine.Text = "";
+            ExtrasLine.Text = "";
+            PlansInfo.Text = "";
             return;
         }
 
-        // Mock：任何非空兑换码生效。真引擎链接：POST /api/subscription/redeem。
-        _planIndex = 2;
-        RenderMockState();
-        RedeemHint.Text = $"兑换成功：{code}（月付 30 天已充值，模拟）";
+        var licensedOrActive = snap.Licensed || snap.IsActive;
+        StateLine.Text = licensedOrActive
+            ? $"已授权 · {(string.IsNullOrEmpty(snap.PlanName) ? snap.VipLevelLabel : snap.PlanName)}"
+            : "未订阅";
+        PlanLine.Text = licensedOrActive
+            ? $"到期：{(string.IsNullOrEmpty(snap.PeriodEnd) ? (string.IsNullOrEmpty(snap.VipExpireAt) ? "长期" : snap.VipExpireAt) : snap.PeriodEnd)} · 状态：{snap.Status}"
+            : "订阅后解锁云端固件下载、驱动库与诊断上报";
+        ExtrasLine.Text = $"用户：{snap.UserName}（{snap.Role}） · 角色权威：{snap.VipLevelLabel} · 天数：{snap.DaysLeft}";
+        PlansInfo.Text = snap.PlanName.Length > 0
+            ? $"计划：{snap.PlanName}（{snap.PlanCode}） · {(snap.PeriodEnd.Length > 0 ? $"到期：{snap.PeriodEnd}" : "未到期 / 试用")}"
+            : "准入状态由服务端决定；请先完成开通（README §9）或联系客服。";
+    }
+
+    private async void RefreshButton_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshButton.IsEnabled = false;
+        try { await RefreshAsync(); }
+        finally { RefreshButton.IsEnabled = true; }
+    }
+
+    private async void RedeemButton_Click(object sender, RoutedEventArgs e)
+    {
+        RedeemButton.IsEnabled = false;
+        RedeemButton.Content = "兑换中…";
+        try
+        {
+            var code = RedeemCodeBox.Text?.Trim() ?? "";
+            if (string.IsNullOrEmpty(code))
+            {
+                RedeemHint.Text = "请输入兑换码";
+                return;
+            }
+
+            var result = await Task.Run(() => CliBridge.Redeem(code));
+            RedeemHint.Text = result.Ok
+                ? $"兑换成功：{result.Message}（套餐：{result.PlanName}）"
+                : $"兑换失败：{result.Message}";
+            await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            RedeemHint.Text = $"异常：{ex.Message}";
+        }
+        finally
+        {
+            RedeemButton.IsEnabled = true;
+            RedeemButton.Content = "兑换";
+        }
     }
 }

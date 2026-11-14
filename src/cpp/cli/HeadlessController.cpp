@@ -3,6 +3,8 @@
 #include "app/EdlWorker.h"
 
 #include "kc/auth/MembershipService.h"
+#include "kc/auth/AuthSession.h"
+#include "kc/billing/SubscriptionService.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -61,6 +63,51 @@ StorageType storageFromString(const QString& value, StorageType fallback)
     if (v == QStringLiteral("emmc")) return StorageType::Emmc;
     if (v == QStringLiteral("ufs")) return StorageType::Ufs;
     return fallback;
+}
+
+/// 认证状态 JSON（cli `auth-me`）。
+QJsonObject authMeJson()
+{
+    const auto& session = kc::auth::AuthSession::instance();
+    QJsonObject o;
+    o.insert(QStringLiteral("event"),      QStringLiteral("authState"));
+    o.insert(QStringLiteral("loggedIn"),   session.isLoggedIn());
+    o.insert(QStringLiteral("userName"),   session.username());
+    o.insert(QStringLiteral("role"),       session.role());
+    o.insert(QStringLiteral("vipLevel"),   session.vipLevel());
+    o.insert(QStringLiteral("vipLevelLabel"), session.vipLevelLabel());
+    o.insert(QStringLiteral("vipExpireAt"), session.vipExpireAt());
+    o.insert(QStringLiteral("licensed"),   session.licensed());
+    o.insert(QStringLiteral("reason"),     session.entitlementReason());
+    return o;
+}
+
+/// 订阅状态 JSON（cli `sub-state`）。复用 SubscriptionService 缓存口径：
+/// 先登录再调用 = 本地缓存态（不触发网络）；refresh 走 GUI 通道。
+QJsonObject subStateJson()
+{
+    const auto& session = kc::auth::AuthSession::instance();
+    const auto ent = kc::billing::SubscriptionService::instance().entitlement();
+    QJsonObject o;
+    o.insert(QStringLiteral("event"),         QStringLiteral("subState"));
+    o.insert(QStringLiteral("loggedIn"),      session.isLoggedIn());
+    o.insert(QStringLiteral("userName"),      session.username());
+    o.insert(QStringLiteral("role"),          session.role());
+    o.insert(QStringLiteral("vipLevel"),      session.vipLevel());
+    o.insert(QStringLiteral("vipLevelLabel"), session.vipLevelLabel());
+    o.insert(QStringLiteral("vipExpireAt"),   session.vipExpireAt());
+    o.insert(QStringLiteral("licensed"),      session.licensed());
+    o.insert(QStringLiteral("reason"),        session.entitlementReason());
+    o.insert(QStringLiteral("status"),        ent.status);
+    o.insert(QStringLiteral("planCode"),      ent.planCode);
+    o.insert(QStringLiteral("planName"),      ent.planName);
+    o.insert(QStringLiteral("daysLeft"),      ent.daysLeft);
+    o.insert(QStringLiteral("periodEnd"),     ent.periodEndMs > 0 ? QString::number(ent.periodEndMs) : QString());
+    o.insert(QStringLiteral("trialEligible"), ent.trialEligible);
+    o.insert(QStringLiteral("trialUsed"),     ent.trialUsed);
+    o.insert(QStringLiteral("isTrial"),       ent.isTrial());
+    o.insert(QStringLiteral("isActive"),      ent.isActive());
+    return o;
 }
 
 } // namespace
@@ -235,7 +282,10 @@ bool HeadlessController::start()
         QStringLiteral("readPartitions"), QStringLiteral("readVersionInfo"),
         QStringLiteral("backup"), QStringLiteral("flash"), QStringLiteral("flashXml"),
         QStringLiteral("erase"), QStringLiteral("reboot"), QStringLiteral("cancel"),
-        QStringLiteral("quit")});
+        QStringLiteral("quit"),
+        QStringLiteral("auth-me"), QStringLiteral("auth-login"), QStringLiteral("auth-logout"),
+        QStringLiteral("sub-state"), QStringLiteral("sub-order"), QStringLiteral("sub-redeem"),
+        QStringLiteral("sub-trial")});
     emitJson(ready);
     return true;
 }
@@ -322,6 +372,91 @@ void HeadlessController::handleLine(const QString& line)
     if (name == QStringLiteral("cancel")) {
         QMetaObject::invokeMethod(m_worker, "requestStop", Qt::QueuedConnection);
         emitJson(QJsonObject{{QStringLiteral("event"), QStringLiteral("cancelRequested")}});
+        return;
+    }
+
+    // ── 认证 / 订阅指令（复用现成 Qt 加密路径）─────────────────────────────
+    if (name == QStringLiteral("auth-me")) { emitJson(authMeJson()); return; }
+    if (name == QStringLiteral("auth-login")) {
+        const QString user = cmd.value(QStringLiteral("user")).toString().trimmed();
+        const QString password = cmd.value(QStringLiteral("password")).toString();
+        const bool remember = cmd.value(QStringLiteral("remember")).toBool(true);
+        if (user.isEmpty() || password.isEmpty()) {
+            fail(QStringLiteral("auth-login 需要 user / password"));
+            return;
+        }
+        // QNetworkAccessManager 绑定 UI 线程；此处即主线程，直接调
+        kc::auth::AuthSession::instance().login(
+            user, password, remember,
+            [this](const kc::auth::LoginResult& result) {
+                QJsonObject o;
+                o.insert(QStringLiteral("event"),   QStringLiteral("authResult"));
+                o.insert(QStringLiteral("ok"),      result.ok());
+                o.insert(QStringLiteral("outcome"), result.isAuthRejection() ? QStringLiteral("rejected") :
+                                                     result.isNetworkFailure() ? QStringLiteral("network") : QStringLiteral("unknown"));
+                o.insert(QStringLiteral("code"),    result.code);
+                o.insert(QStringLiteral("message"), result.message);
+                o.insert(QStringLiteral("userName"),result.username);
+                o.insert(QStringLiteral("role"),    result.role);
+                emitJson(o);
+                QCoreApplication::quit();
+            });
+        return;
+    }
+    if (name == QStringLiteral("auth-logout")) {
+        kc::auth::AuthSession::instance().invalidate();
+        emitJson(QJsonObject{{QStringLiteral("event"), QStringLiteral("loggedOut")}});
+        return;
+    }
+    if (name == QStringLiteral("sub-state")) { emitJson(subStateJson()); return; }
+    if (name == QStringLiteral("sub-order")) {
+        const QString planCode = cmd.value(QStringLiteral("planCode")).toString().trimmed();
+        if (planCode.isEmpty()) { fail(QStringLiteral("sub-order 需要 planCode")); return; }
+        kc::billing::SubscriptionService::instance().createOrder(
+            planCode,
+            [this](bool ok, const QString& message, const kc::billing::OrderInfo& order) {
+                QJsonObject o;
+                o.insert(QStringLiteral("event"),      QStringLiteral("subOrder"));
+                o.insert(QStringLiteral("ok"),         ok);
+                o.insert(QStringLiteral("message"),    message);
+                o.insert(QStringLiteral("planCode"),   order.planCode);
+                o.insert(QStringLiteral("planName"),   order.planName);
+                o.insert(QStringLiteral("orderId"),    static_cast<double>(order.id));
+                o.insert(QStringLiteral("orderNo"),    order.orderNo);
+                o.insert(QStringLiteral("payUrl"),     order.payUrl);
+                o.insert(QStringLiteral("amountCents"), static_cast<double>(order.amountCents));
+                emitJson(o);
+                QCoreApplication::quit();
+            });
+        return;
+    }
+    if (name == QStringLiteral("sub-redeem")) {
+        const QString code = cmd.value(QStringLiteral("code")).toString().trimmed();
+        if (code.isEmpty()) { fail(QStringLiteral("sub-redeem 需要 code")); return; }
+        kc::billing::SubscriptionService::instance().redeem(
+            code,
+            [this](bool ok, const QString& message, const QString& planName, const QString& periodEnd) {
+                QJsonObject o;
+                o.insert(QStringLiteral("event"),     QStringLiteral("subRedeem"));
+                o.insert(QStringLiteral("ok"),        ok);
+                o.insert(QStringLiteral("message"),   message);
+                o.insert(QStringLiteral("planName"),  planName);
+                o.insert(QStringLiteral("periodEnd"), periodEnd);
+                emitJson(o);
+                QCoreApplication::quit();
+            });
+        return;
+    }
+    if (name == QStringLiteral("sub-trial")) {
+        kc::billing::SubscriptionService::instance().startTrial(
+            [this](bool ok, const QString& message) {
+                QJsonObject o;
+                o.insert(QStringLiteral("event"),   QStringLiteral("subTrial"));
+                o.insert(QStringLiteral("ok"),      ok);
+                o.insert(QStringLiteral("message"), message);
+                emitJson(o);
+                QCoreApplication::quit();
+            });
         return;
     }
 

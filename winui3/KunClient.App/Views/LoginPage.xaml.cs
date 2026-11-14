@@ -1,38 +1,72 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using KunClient.WinUI.Engine;
 
 namespace KunClient.WinUI.Views;
 
-/// <summary>登录（mock 序列；真 API 接入见 BatchAPI 引擎桥）。</summary>
+/// <summary>
+/// 登录页：通过 CLI 桥走现成 Qt 登录栈（不绕开服务端、不重写签名 / AES-GCM / 会话持久化）。
+/// </summary>
 public sealed partial class LoginPage : Page
 {
-    public static bool IsLoggedIn { get; private set; }
-    public static string Account { get; private set; } = "";
-
     public LoginPage()
     {
         InitializeComponent();
-        UpdateHint();
+        _ = RefreshStateAsync();
     }
 
-    private void UpdateHint()
+    private async Task RefreshStateAsync()
     {
-        LoginStatus.Text = IsLoggedIn ? $"当前已登录：{Account}" : "";
-    }
-
-    private void LoginButton_Click(object sender, RoutedEventArgs e)
-    {
-        var user = (UsernameBox.Text ?? "").Trim();
-        if (string.IsNullOrEmpty(user) || string.IsNullOrEmpty(PasswordBox.Password))
+        StateLine.Text = "正在读取登录状态…";
+        var snap = await Task.Run(() => CliBridge.ReadAuth());
+        if (snap is null || !snap.LoggedIn)
         {
-            LoginStatus.Text = "请输入用户名和密码";
+            StateLine.Text = "未登录";
+            LoginButton.Visibility = Visibility.Visible;
+            LogoutButton.Visibility = Visibility.Collapsed;
+            LoginStatus.Text = snap is null
+                ? "CLI 不可用（请确认 KunClient.exe 与应用同目录或设置 KC_CLI_PATH）"
+                : "请输入账号密码登录";
             return;
         }
 
-        // Mock 接入点：同步调用 /api/login（成功后写入 secure storage）。
-        // 真引擎链接：kc_engine_api_login(baseUrl, user, password)。此处先 mock 通。
-        IsLoggedIn = true;
-        Account = user;
-        LoginStatus.Text = $"欢迎回来，{user} 👋（登录状态：已登录）";
+        StateLine.Text = $"已登录 · {snap.UserName}（{snap.Role} / {snap.VipLevelLabel}）";
+        LoginButton.Visibility = Visibility.Collapsed;
+        LogoutButton.Visibility = Visibility.Visible;
+        LoginStatus.Text = $"VIP：{snap.VipLevelLabel}（{(string.IsNullOrEmpty(snap.VipExpireAt) ? "长期" : snap.VipExpireAt)}）· 已授权：{(snap.Licensed ? "是" : "否")}";
+    }
+
+    private async void LoginButton_Click(object sender, RoutedEventArgs e)
+    {
+        LoginButton.IsEnabled = false;
+        LoginButton.Content = "登录中…";
+        try
+        {
+            var (ok, message, outcome, code, userName, role) =
+                await Task.Run(() => CliBridge.Login(
+                    UsernameBox.Text?.Trim() ?? "",
+                    PasswordBox.Password,
+                    RememberCheck.IsChecked == true));
+            LoginStatus.Text = ok
+                ? $"登录成功 · 欢迎回来，{userName}（{role}）"
+                : $"登录失败（{outcome}）：{message}";
+            await RefreshStateAsync();
+        }
+        catch (Exception ex)
+        {
+            LoginStatus.Text = $"异常：{ex.Message}";
+        }
+        finally
+        {
+            LoginButton.IsEnabled = true;
+            LoginButton.Content = "登录";
+        }
+    }
+
+    private async void LogoutButton_Click(object sender, RoutedEventArgs e)
+    {
+        await Task.Run(() => CliBridge.Logout());
+        await RefreshStateAsync();
+        LoginStatus.Text = "本地登录态已清除（下次刷新就是未登录）";
     }
 }
