@@ -10,11 +10,13 @@
 #include <cstdio>
 #include <cstring>
 #include <cwchar>
+#include <cmath>
 
 #pragma comment(lib, "bcrypt.lib")
 
 using kc_engine_i32 = std::int32_t;
 using kc_engine_u32 = std::uint32_t;
+using kc_engine_u64 = std::uint64_t;
 
 namespace {
 
@@ -322,5 +324,100 @@ __declspec(dllexport) kc_engine_u32 kc_sahara_cmd_execute_response(void) { retur
 __declspec(dllexport) kc_engine_u32 kc_sahara_cmd_execute_data(void)     { return 0x0f; }
 __declspec(dllexport) kc_engine_u32 kc_sahara_cmd_read_data64(void)      { return 0x12; }
 __declspec(dllexport) kc_engine_u32 kc_sahara_cmd_reset_state_machine(void){ return 0x13; }
+
+// ── UpdateService 核心：断点续传规划器 + CRC32 ─────────────────────────────
+typedef struct kc_range_t {
+    kc_engine_u64 firstLba;   // 起始字节偏移
+    kc_engine_u64 lastLba;    // 结束字节偏移（inclusive，与 HTTP Range 语义一致）
+} kc_range_t;
+
+// kc_engine_range_plan(totalBytes, preferredSegment, outRanges, maxRanges)
+//   返回分段数（>=1）；负数表示错误：-1 参数非法；-2 maxRanges 不足。
+__declspec(dllexport) kc_engine_i32 kc_engine_range_plan(
+    kc_engine_u64 totalBytes, kc_engine_u64 preferredSegmentBytes,
+    kc_range_t* outRanges, int maxRanges)
+{
+    if (!outRanges || maxRanges <= 0 || totalBytes == 0) return -1;
+
+    // 选段数：min( ceil(total / preferred), 8 段 )
+    uint64_t preferred = preferredSegmentBytes;
+    if (preferred < 512 * 1024) preferred = 512 * 1024;      // 下限 512 KiB
+    uint64_t segCount = (totalBytes + preferred - 1) / preferred;
+    if (segCount > 8) segCount = 8;
+    if ((uint64_t)maxRanges < segCount) return -2;
+
+    const uint64_t base = totalBytes / segCount, rem = totalBytes % segCount;
+    uint64_t offset = 0;
+    for (uint64_t i = 0; i < segCount; ++i) {
+        const uint64_t thisSeg = base + (i < rem ? 1 : 0);
+        outRanges[i].firstLba = offset;
+        outRanges[i].lastLba  = offset + thisSeg - 1;
+        offset += thisSeg;
+    }
+    return (kc_engine_i32)segCount;
+}
+
+// IEEE CRC32（table-less 实现；足够小、足够快，验证断点续传块）
+__declspec(dllexport) uint32_t kc_engine_crc32(const uint8_t* data, kc_engine_u32 len)
+{
+    if (!data) return 0xFFFFFFFFu;
+    uint32_t crc = 0xFFFFFFFFu;
+    for (kc_engine_u32 i = 0; i < len; ++i) {
+        crc ^= data[i];
+        for (int k = 0; k < 8; ++k) {
+            crc = (crc & 1) ? (crc >> 1) ^ 0xEDB88320u : (crc >> 1);
+        }
+    }
+    return crc ^ 0xFFFFFFFFu;
+}
+
+// ── Firehose 帧编解码（XML：<?xml version="1.0" ?><data><TAG .../></data>）─────────
+// kc_firehose_build_configure(storageType, target, maxPayloadBytes, sectorSize, outBuf, outBufSize)
+//   storageType: "UFS" / "eMMC" / "spinor" ...；target: "MSM8996" 等芯片型号
+__declspec(dllexport) kc_engine_i32 kc_firehose_build_configure(
+    const char* storageType, const char* target,
+    kc_engine_u32 maxPayloadBytes, kc_engine_u32 sectorSize,
+    char* outBuf, kc_engine_u32 outBufSize)
+{
+    if (!storageType || !target || !outBuf) return -1;
+    const int need = _snprintf(outBuf, outBufSize,
+        "<?xml version=\"1.0\" ?><data>"
+        "<configure MemoryName=\"%s\" Verbose=\"0\" TargetName=\"%s\""
+        " MaxPayloadSizeToTargetInBytes=\"%u\" SectorSizeInBytes=\"%u\"/>"
+        "</data>",
+        storageType, target, maxPayloadBytes, sectorSize);
+    if (need < 0 || (kc_engine_u32)need >= outBufSize) return -2;
+    return need + 1;   // 返回含 NUL 的写入字节数（便于日志/测试打印）
+}
+
+// kc_firehose_parse_response(xml, len, &ack) → 1=ACK，0=NAK，-1=无法识别
+__declspec(dllexport) kc_engine_i32 kc_firehose_parse_response(
+    const char* xml, kc_engine_u32 len, kc_engine_i32* outAck)
+{
+    if (!xml || len == 0 || !outAck) return -1;
+
+    // 轻量子串扫描：<response value="ACK" 结束符 匹配到完整 20 字节
+    const char* p = xml;
+    const char* end = xml + len;
+    auto ciCmp = [](char a, char b) {
+        a = (a >= 'A' && a <= 'Z') ? char(a + 32) : a;
+        b = (b >= 'A' && b <= 'Z') ? char(b + 32) : b;
+        return a == b;
+    };
+    const char ack[] = "<response value=\"ACK\"";
+    const char nak[] = "<response value=\"NAK\"";
+    const int kLen = 20;   // 两侧均恰好 20 字节（含末尾双引号）
+
+    for (const char* cand = p; cand + kLen <= end; ++cand) {
+        bool m = true;
+        for (int i = 0; i < kLen && m; ++i) m = ciCmp(cand[i], ack[i]);
+        if (m) { *outAck = 1; return 1; }
+        m = true;
+        for (int i = 0; i < kLen && m; ++i) m = ciCmp(cand[i], nak[i]);
+        if (m) { *outAck = 0; return 0; }
+    }
+    *outAck = -1;
+    return -1;
+}
 
 } // extern "C"

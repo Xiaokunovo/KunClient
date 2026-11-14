@@ -58,18 +58,20 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
 
 ## 5. 引擎桥（C++ → C#）现状 / 下一步
 
-**已跑通三条真链路**（非 mock，探针逐字节验证）：
-1. SHA-256：`kc_engine_sha256_file/bytes`（原生 vs .NET，`8318c0bc…`）；
-2. GPT 解析：`kc_engine_gpt_parse`（探针三分区→Rc=3，LBA 34-40 / 41-48 / 49-60，与合成数据一致）；
-   接入点：EDL 页「加载模拟 GPT」按钮（内存合成 GPT → 原生解析 → 填表）；
-3. Sahara 协议编解码：`kc_sahara_hello_response / kc_sahara_build / kc_sahara_parse`（+13 个命令常量导出），
-   探针输出：hello_rsp `02 00 00 00 30 … 01 02 03 04 05 06`，build/parse 往返 0x0d 匹配。
-   接入点：EDL 页「连接设备」走原生引擎构造 HELLO_RSP / EXECUTEREQUEST 并逐字节入日志。
+**已跑通四条真链路**（非 mock，探针逐字节验证）：
+1. SHA-256（原生 == .NET；`8318c0bc…`）；
+2. GPT 解析（三分区探针 → rc=3，LBA 34-40 / 41-48 / 49-60）；
+3. Sahara 协议编解码（hello_rsp 逐字一致，build/parse 往返 0x0d 匹配）；
+4. UpdateService 核心（`kc_engine_range_plan`：2 MB→4 段、8 MB→上限 8 段、覆盖 100%；`kc_engine_crc32`：IEEE 检查值 0xCBF43926 一致；
+   `kc_firehose_build_configure` / `kc_firehose_parse_response`：真 XML 帧编解码，ACK/NAK 探针校验）。
+   接入：EDL 页「加载模拟 GPT」、EDL 连接字节入日志、About「验证引擎桥」、`Engine/NativeMethods` + `Engine/EngineBridge` 三层绑定范式
+   （`RangePlan` / `Crc32` / `BuildFirehoseConfigure` / `ParseFirehoseAck` 均已封装）。
+
+- 登录 / 订阅页已本地化（引擎 API 位预留）+ 接入侧栏/命令面板/自检（22 页全 EXIT=0）。
 
 **下一步**
-1. 迁 Firehose 主循环进引擎（XML 帧 `<?xml version="1.0" ?><data>…</data>`，2 MiB 单帧 + 8 MiB 日志累计上限）；
-2. 迁 UpdateService 分段/断点续传下载（可并入桥，跨页共用 SHA-256/CRC32）；
-3. 真机联调（EDL/FASTBOOT 通道）。
+1. 把 `app/EdlWorker.cpp`/`protocol/Firehose.cpp` 接入桥（XML 帧处理 2 MiB 单帧 + 8 MiB 日志累计上限）；
+2. 真机联调（EDL/FASTBOOT 通道）。
 
 ## 6. 构建 / 运行
 

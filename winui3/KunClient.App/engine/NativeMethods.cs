@@ -41,7 +41,27 @@ public static class NativeMethods
         byte[] gpt, int gptLen,
         [In, Out] GptEntry[] outEntries, int maxEntries);
 
-    // ── Sahara 协议编解码（C ABI，真协议字节流）─────────────────────────
+    // ── UpdateService 核心：断点续传规划器 + CRC32 ─────────────────────
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct Range { public ulong firstLba; public ulong lastLba; }
+
+    [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern int kc_engine_range_plan(
+        ulong totalBytes, ulong preferredSegmentBytes,
+        [In, Out] Range[] outRanges, int maxRanges);
+
+    [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint kc_engine_crc32(byte[] data, uint len);
+
+    // ── Firehose 帧编解码 ───────────────────────────────────────────────
+    [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    public static extern int kc_firehose_build_configure(
+        string storageType, string target, uint maxPayloadBytes, uint sectorSize,
+        [Out] byte[] outBuf, uint outBufSize);
+
+    [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    public static extern int kc_firehose_parse_response(
+        [MarshalAs(UnmanagedType.LPStr)] string xml, uint len, out int outAck);
     [DllImport("KunClientEngine.dll", CallingConvention = CallingConvention.Cdecl)]
     public static extern uint kc_sahara_cmd_hello();
 

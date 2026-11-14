@@ -38,6 +38,8 @@ public sealed partial class MainWindow : Window
         new("CloudDriver",    "云端驱动",   "工具"),
         new("Settings",       "设置",       "系统"),
         new("About",          "关于",       "系统"),
+        new("Login",          "登录",       "系统"),
+        new("Subscription",   "订阅",       "系统"),
     };
 
     private readonly List<Button> _navButtons = new();
@@ -118,6 +120,8 @@ public sealed partial class MainWindow : Window
         else if (key == "CommandConsole") ContentFrame.Navigate(typeof(CommandConsolePage));
         else if (key == "Shortcuts") ContentFrame.Navigate(typeof(ShortcutsPage));
         else if (key == "CloudDriver") ContentFrame.Navigate(typeof(CloudDriverPage));
+        else if (key == "Login") ContentFrame.Navigate(typeof(LoginPage));
+        else if (key == "Subscription") ContentFrame.Navigate(typeof(SubscriptionPage));
         else ContentFrame.Navigate(typeof(PlaceholderPage), key);
 
         foreach (var b in _navButtons)

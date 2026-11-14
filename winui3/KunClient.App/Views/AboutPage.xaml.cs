@@ -10,6 +10,9 @@ public sealed partial class AboutPage : Page
     public AboutPage()
     {
         InitializeComponent();
+
+        var engineInfo = EngineBridge.TryVersion() ?? "不可用";
+        EngineInfoText.Text = $"引擎：{engineInfo}";
     }
 
     private void CheckUpdateButton_Click(object sender, RoutedEventArgs e)

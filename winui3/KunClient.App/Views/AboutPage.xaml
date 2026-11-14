@@ -19,6 +19,7 @@
                     <StackPanel Spacing="10">
                         <TextBlock Text="构建信息" Style="{ThemeResource TitleTextBlockStyle}" />
                         <TextBlock Text="版本：2.3.6" />
+                        <TextBlock x:Name="EngineInfoText" Text="引擎：加载中…" />
                         <TextBlock Text="协议层：Firehose / Sahara / GPT" />
                         <TextBlock Text="UI 框架：Windows App SDK 2.6.5（WinUI 3）" />
                     </StackPanel>
