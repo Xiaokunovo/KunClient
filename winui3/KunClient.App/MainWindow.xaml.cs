@@ -104,6 +104,9 @@ public sealed partial class MainWindow : Window
     {
         if (key == "DeviceHome") ContentFrame.Navigate(typeof(OverviewPage));
         else if (key == "EdlFlash") ContentFrame.Navigate(typeof(EdlPage));
+        else if (key == "FastbootFlash") ContentFrame.Navigate(typeof(FastbootPage));
+        else if (key == "Settings") ContentFrame.Navigate(typeof(SettingsPage));
+        else if (key == "About") ContentFrame.Navigate(typeof(AboutPage));
         else ContentFrame.Navigate(typeof(PlaceholderPage), key);
 
         foreach (var b in _navButtons)
