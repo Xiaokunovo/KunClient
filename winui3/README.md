@@ -58,14 +58,15 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
 
 ## 5. 引擎桥（C++ → C#）现状 / 下一步
 
-**已跑通**：`Engine/` + `engine/engine_bridge.cpp` → 静态链接的 `KunClientEngine.dll`（CNG/SHA-256 + 版本导出）；
-P/Invoke 验证：原生 SHA256 与 .NET 自带实现对同一 3.2MB exe 均输出 `8318c0bc…b734885`；About 页有「验证引擎桥」按钮。
-工程上形成了 `Engine/NativeMethods.cs` → `Engine/EngineBridge.cs` → 页面层的三层绑定范式（照此模式迁 Firehose 即可）。
+**已跑通两条真链路**（非 mock）：
+1. SHA-256：`kc_engine_sha256_file/bytes`，原生 == .NET 自带实现（8318c0bc…）；
+2. GPT 解析：`kc_engine_gpt_parse(gptBytes, outEntries, max)`，UEFI 规范；探针合成三个分区 → rc=3，LBA 34-40 / 41-48 / 49-60，与合成数据一致；
+   接入点：EDL 页「加载模拟 GPT」按钮（内存合成 GPT → 原生解析 → 填表）。
 
 **下一步**
-1. 把 `app/EdlWorker.cpp`、`protocol/Firehose.cpp` 等声明为 C ABI 导出（`extern "C"`），编成 `KunClientEngine.dll`；
-2. 事件回调：引擎 `std::function` → 裸函数指针 + 参数结构体（或拉一个事件队列轮询）；
-3. 协议层（Sahara/Firehose/存储）**不重写**——只换皮。
+1. 迁 Firehose/EDL Worker 主循环进桥（extern "C"），真正能刷机；
+2. 迁 Sahara 握手；
+3. 迁 UpdateService 的分段/断点续传下载核心（可并入桥，跨页共用 SHA-256/CRC32 校验）。
 
 ## 6. 构建 / 运行
 
