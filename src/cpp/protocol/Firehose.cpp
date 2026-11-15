@@ -1234,7 +1234,11 @@ bool FirehoseClient::program(QIODevice& input, quint64 inputSize, quint64 startS
             std::memset(block.data() + sourceRequest, 0,
                         static_cast<size_t>(request - sourceRequest));
         }
-        if (!m_transport.writeAll(block, 15000, error)) return false;
+        // 超时按块长伸缩：上限 115200(≈11.5 KB/s) 级的保守口径，1 MiB 块给 92000ms；
+        // 实际跑 921600 时会在几秒内排空返回（drain 是「非空才等」，不会死等）。
+        const int blockTimeoutMs = 15000 + static_cast<int>(
+            (static_cast<quint64>(request) * 1000) / 11520);
+        if (!m_transport.writeAll(block, blockTimeoutMs, error)) return false;
         completed += static_cast<quint64>(request);
         if (m_progress && (completed >= transferBytes || progressClock.hasExpired(100))) {
             m_progress(qMin(completed, inputSize), inputSize);

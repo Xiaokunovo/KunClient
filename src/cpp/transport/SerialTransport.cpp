@@ -42,10 +42,11 @@ bool SerialTransport::open(const QString& portName, QString* error)
 {
     close();
     m_port.setPortName(portName);
-    // Match the Qualcomm/.NET host configuration. qcusbser normally treats the baud
-    // rate as virtual, but some Windows driver revisions do gate their USB receive
-    // path on the complete 115200 8N1 + DTR configuration.
-    m_port.setBaudRate(QSerialPort::Baud115200);
+    // qcusbser 在 Windows 上不按波特率限制 RX（我们实测 3.4 MiB/s），但部分驱动
+    // 版本会**按配置波特率渗 TX**：115200 → 1 MiB 写块 ≈ 92s，直接顶穿任何短
+    // 写超时（writeAll drain loop 排空不掉）。把口径定到 921600（Qualcomm 9008
+    // 通用配置，QPST/9008 工具默认），让 TX 方向也有合理余量。
+    m_port.setBaudRate(921600);
     m_port.setDataBits(QSerialPort::Data8);
     m_port.setParity(QSerialPort::NoParity);
     m_port.setStopBits(QSerialPort::OneStop);
