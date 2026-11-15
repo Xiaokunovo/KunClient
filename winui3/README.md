@@ -1,9 +1,9 @@
 # KunClient WinUI 3（C# / .NET）—— 整个 UI 层重写
 
 > 目标：把现有 C++/Qt6 UI 全面替换为 **C# / .NET 10 + WinUI 3**（Windows App SDK）。
-> 状态：**批次 11 完成（全部功能落地）** —— 全部 Qt 页面已真实化；EDL 链路接真实串口（Sahara/Firehose 与 Qt 线字节一致）；
-> MTK BROM/XFlash 协议已移植；FDL 流程实装；CloudDriver 下载/解压闭环；CommandConsole/About 全部真实现。
-> `dist-winui3\` 交付物自检 22/22；EDL/MTK 需真机联调（Lenovo TB-J607F 在手，本机器已做 Qt CLI 联调闭环）。
+> 鐘舵€侊細**鎵规 12 瀹屾垚锛堢己鍔熻兘琛ラ綈锛?* 鈥?璁剧疆鎸佷箙鍖?鍒锋満鍘嗗彶/璇婃柇涓婃姤/EDL 棰勫浠?+ ToolShell 0xc000027b 鏍规不锛汦DL 閾捐矾鎺ョ湡瀹炰覆鍙ｏ紙Sahara/Firehose 涓?Qt 绾垮瓧鑺備竴鑷达級
+> MTK BROM/XFlash 鍗忚宸茬Щ妞嶏紱FDL 娴佺▼瀹炶锛汣loudDriver 涓嬭浇/瑙ｅ帇闂幆锛汣ommandConsole/About 鍏ㄩ儴鐪熷疄鐜帮紱鎵规 12锛歋ettingsStore JSON 鍖栥€丗lashHistory銆丏iagnostics銆乀oolShell 淇
+> `dist-winui3\` 浜や粯鐗╋紙FrameworkDependent锛屽惈鎵规 12锛宑90cd97锛夎嚜妫€ 22/22锛汦DL/MTK 闇€鐪熸満鑱旇皟锛圠enovo TB-J607F锛屽綋鍓?9008 涓嶅湪绾匡級
 > （Win11 26300 上自包含单文件启动即 0x800080A0，见 §7。）
 
 ## 0. 本次实跑结论（2026-11-14）
@@ -121,6 +121,17 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
   - 诚实度：**本批次不碰真机** —— EDL/Sahara 命令模式、MTK BROM/DA 握手、EMI 抠取、DA2 XFlash 的任何行为都未在真机上验证；
     本条引用的是协议代码与 Qt 逐字节级一致的部分，真机不符的风险明确存在（README §7 已列）。
 
+- **批次 12（缺功能补齐；c90cd97）**
+  - **ToolShell 根因修复**：基类构造函数里虚调用 `BuildLeft` 时派生字段全是 null，XAML `Children.Add(null)` 以 0xc000027b（stowed exception）直接杀进程 —— CloudDriverPage 稳定复现，其余 ToolShell 工具页同属隐患；整棵视觉树改为**首次访问 `RootGrid` 时惰性构建**
+  - **OS 自动更新事故处置**：2026-11-15 08:41 Win11 26300 自动更新破坏 WinAppRuntime 2.6.5 注册（新编译 KunClient 任意页面启动即 0xc000027b），经用户授权执行 `windowsappruntimeinstall-x64-2.6.5.exe --repair --quiet` 恢复；22/22 复验通过
+  - **SettingsStore**：改为 `kunclient-settings.json` 原子写（替换 Windows.Storage.ApplicationData，规避未打包场景 COM 异常）
+  - **SettingsPage 补齐**：主题即时生效 + 持久化 / 刷机保护（preFlashBackup、autoReboot、protectPartitions、readVersionInfo、keepUserData）/ 引擎（MTK 波特率、兼容模式、擦除哨兵 80–500ms、写后校验 off/sample/full）/ 小米 FDL 三条命令 / 「诊断与历史」入口（计数、清空、打开、生成、上报）全部真实落盘
+  - **FlashHistory**：本地 `flash-history.json`（100 条）；EDL 写/擦、MTK 刷入、Fastboot flash/erase、小米线刷、OnePlus、Payload 提取全程记账
+  - **EDL 刷写保护**：写前/擦除前可选 preFlashBackup → 桌面 `KunBackups-<ts>/<name>.img`（预备份失败即终止）；autoReboot 走 Firehose `power reset`（写后→重启到系统，擦除后→reset_to_edl）；刷写/校验失败均记 history
+  - **Diagnostics**：OS/运行时/订阅态/最近 25 条历史 → 桌面 .txt 报告；`PostDiagnosticLogsAsync` → `/api/v2/client/logs`（签名 + Bearer）
+  - **App.xaml.cs**：`UnhandledException` → 桌面 `KunClient-crash.log`；主题恢复推迟到 `Activated` 之后（规避 unpackaged 上下文 COM 异常）
+  - `dist-winui3\` 已重新发布（FrameworkDependent，含本批），自检 22/22；仍需目标机 WindowsAppRuntime 2.6.5
+
 ## 5. 引擎桥（C++ → C#）现状 / 下一步
 
 **KunClientEngine.dll**（无 Qt 依赖，纯 C ABI，入库可构建）——已跑通四条真链路（非 mock，探针逐字节验证）：
@@ -161,6 +172,8 @@ dotnet publish winui3\KunClient.App -p:PublishProfile=SelfContained -o publish\s
 ```
 
 ## 7. 已知限制
+
+- 🔴 **Windows Update 2026-11-15 08:41（Build 26300）曾破坏 WinAppRuntime 2.6.5 注册**——新编译的 KunClient 任意页面启动即 0xc000027b（core / Microsoft.UI.Xaml 模块）。已用户授权 `windowsappruntimeinstall-x64-2.6.5.exe --repair --quiet` 恢复；若目标机再现同类症状，先执行同一修复，并查看桌面 `KunClient-crash.log`。
 
 - 所有 Qt 页面均已真实化（adb/fastboot/本地 bsdtar/本地 GPT 解析）；EDL / MTK 链路已接到真实串口/USB，
   **但本机器手头没有第二台 MTK 机、EDL 写闭环这次未上机联调** —— 批次 A 只用 Qt `--cli` 验证过 SM6150 真机；
