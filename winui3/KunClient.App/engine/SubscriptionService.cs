@@ -13,6 +13,7 @@
 using System.IO;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading;
 
 namespace KunClient.WinUI.Engine;
 
@@ -52,6 +53,8 @@ internal sealed class SubscriptionService
     private readonly ApiClient _api = new();
     private Entitlement _entitlement = new();
     private bool _started;
+    private int _refreshing;
+    private Timer? _refreshTimer;
 
     private SubscriptionService() { }
 
@@ -107,7 +110,24 @@ internal sealed class SubscriptionService
             ApplyAuthSessionEntitlement();
             _ = RefreshAsync();
             LoadOrders();
+            ScheduleRefreshTimer();
         }
+    }
+
+    /// <summary>6 小时一次的后台续期刷新（与 Qt 版 kRefreshIntervalMs 同口径）。
+    /// 非 UI 线程，误触发也安全：刷新只替换内存快照，落盘走原子写。</summary>
+    private void ScheduleRefreshTimer()
+    {
+        if (_refreshTimer is not null) return;
+        _refreshTimer = new Timer(
+            _ => { if (AuthSession.Instance.HasToken) _ = RefreshAsync(); },
+            null, RefreshIntervalMs, RefreshIntervalMs);
+    }
+
+    private void StopRefreshTimer()
+    {
+        _refreshTimer?.Dispose();
+        _refreshTimer = null;
     }
 
     /// <summary>登录响应里的 entitlement 比缓存新（刚登录），按 serverTime 取较新的一份。</summary>
@@ -139,20 +159,29 @@ internal sealed class SubscriptionService
 
     public async Task<bool> RefreshAsync()
     {
-        AuthSession auth = AuthSession.Instance;
-        if (!auth.HasToken) return false;
+        // 防重入：定时器 / 启动 / 登录回调可能同时触发（与 Qt 的 m_refreshing 同口径）
+        if (Interlocked.CompareExchange(ref _refreshing, 1, 0) != 0) return false;
+        try
+        {
+            AuthSession auth = AuthSession.Instance;
+            if (!auth.HasToken) return false;
 
-        var (ok, error, body) = await SendSignedGetAsync("/api/v2/subscription/me").ConfigureAwait(false);
-        if (!ok) return false;
+            var (ok, error, body) = await SendSignedGetAsync("/api/v2/subscription/me").ConfigureAwait(false);
+            if (!ok) return false;
 
-        var (envOk, data, message) = ParseEnvelope(body);
-        if (!envOk) return false;
+            var (envOk, data, message) = ParseEnvelope(body);
+            if (!envOk) return false;
 
-        JsonObject? entObj = EntitlementObjectOf(data);
-        if (entObj is null) return false;
+            JsonObject? entObj = EntitlementObjectOf(data);
+            if (entObj is null) return false;
 
-        ApplyEntitlement(Entitlement.FromJson(entObj, NowMs()), persistCache: true);
-        return true;
+            ApplyEntitlement(Entitlement.FromJson(entObj, NowMs()), persistCache: true);
+            return true;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _refreshing, 0);
+        }
     }
 
     public void Refresh() => _ = RefreshAsync();
@@ -283,6 +312,7 @@ internal sealed class SubscriptionService
     {
         _entitlement = new Entitlement();
         _started = false;
+        StopRefreshTimer();
 
         // 缓存里是上一位用户的权益结论，必须删掉
         try { if (File.Exists(CachePath())) File.Delete(CachePath()); } catch { }

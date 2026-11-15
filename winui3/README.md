@@ -1,8 +1,8 @@
 # KunClient WinUI 3（C# / .NET）—— 整个 UI 层重写
 
 > 目标：把现有 C++/Qt6 UI 全面替换为 **C# / .NET 10 + WinUI 3**（Windows App SDK）。
-> 状态：**批次 7 完成（B 单一二进制落地）** —— 登录/订阅全在 WinUI 3 进程内原生 C# 完成（AES-GCM / HKDF / HMAC / KC1.，与 Qt 字节级兼容），
-> 已对 kunawa.cn 生产做 round-trip 实测；22 页自检全通过；A 真机联调等 EDL/FASTBOOT 设备。
+> 状态：**批次 8 完成** —— 登录/订阅全在 WinUI 3 进程内原生 C#（与 Qt 字节级兼容），
+> kunawa.cn 生产 round-trip 实测；22 页自检全通过；**自包含单文件发布**打包验证通过（227MB，零运行时依赖）；A 真机联调等 EDL 设备（本机无）。
 
 ## 0. 本次实跑结论（2026-11-14）
 
@@ -65,8 +65,14 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
   + `Engine/AuthSession.cs` / `Engine/SubscriptionService.cs`（login.dat / subscription.dat，KC1. 格式与 Qt 双向兼容）。
   验证：CNG 探针对照 5 组向量逐字节一致；**kunawa.cn 生产 round-trip**（handshake → 签名 GET /subscription/me → 体解密 → 权益刷新，
   daysLeft 2912155→2912154、serverTime 更新）；22 页自检全 EXIT=0；**不再依赖 KunClientBridge.dll**（csproj 去掉部署项，README §5/§7 同步）。
-- **A（真机联调）**：未决——本机无 EDL 9008 / FASTBOOT 设备。Qt CLI 链已验证：`dist-static/KunClient.exe --cli 'auth-me'`
+- **A（真机联调）**：未决——本机**无物理 EDL 9008 / FASTBOOT 设备**（`mode` 仅 COM1；
+  `Get-PnpDevice -PresentOnly -match VID_05C6` 为 0 条，之前的 9008/900E 是无源陈旧条目）。
+  Qt CLI 链已验证：`dist-static/KunClient.exe --cli 'auth-me'`
   输出 `authState { loggedIn:true userName:小坤ovo … licensed:true }`（stdin NDJSON 接口形态）；设备到位后按同口径验 Firehose/Sahara 全握手。
+- **批次 8**：自包含**单文件**发布（`Properties/PublishProfiles/SelfContained.pubxml`：
+  `PublishSingleFile` + `WindowsAppSDKSelfContained` + `EnableMsixTooling` + 引擎 DLL 自解包），产物单个 `KunClient.exe`（~227MB，零安装依赖）；
+  实测 About/Login/Subscription/EdlFlash/FastbootFlash 自检 ExitCode=0（`KC_WINUI_SELFTEST=1 ... Start-Process -Wait`）。
+  订阅 6h 定时后台刷新补齐（非 UI 线程，防重入）。
 
 ## 5. 引擎桥（C++ → C#）现状 / 下一步
 
@@ -89,8 +95,8 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
 **下一步**
 1. **A（真机联调）**：需 EDL 9008 / FASTBOOT 设备——本机没有。CLI 已验证到 `auth-me` 可用；
    设备到位后验 Firehose/Sahara 全握手 + GPT 读写闭环（Qt 侧 `dist-static/KunClient.exe --cli` 或 WinUI 3 EDL 页均可）。
-2. 单一二进制形态：WinUI 3 已不依赖任何外部 DLL（KunClientEngine 保留，可进一步静态链入或自包含部署）；
-   发布包需打进 Windows App SDK 运行时或走自包含部署（同 §7）。
+2. ~~单一二进制形态~~ **已完成（批次 8）**：`dotnet publish winui3\KunClient.App -p:PublishProfile=SelfContained`
+   → 单个 `KunClient.exe`（自包含 .NET + WinAppSDK + 引擎 DLL 自解包，实测可跑）。
 
 ## 6. 构建 / 运行
 
@@ -98,13 +104,16 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
 dotnet build winui3\KunClient.App           # 编译
 dotnet run --project winui3\KunClient.App   # 运行
 $env:KC_WINUI_SELFTEST=1; dotnet run --project winui3\KunClient.App   # 无头自检（2s 自动退出）
+# 自包含单文件发布（B1 交付物）：单个 KunClient.exe，目标机无需装 WindowsAppRuntime
+dotnet publish winui3\KunClient.App -p:PublishProfile=SelfContained -o publish\single
 ```
 
 ## 7. 已知限制
 
-- 业务逻辑多数仍是 mock；协议编解码（Sahara/Firehose）与 GPT 已迁入引擎桥，但 **真实 EDL/FASTBOOT 设备链路未端到端验证**（本机无 9008 设备）；
+- 业务逻辑多数仍是 mock；协议编解码（Sahara/Firehose）与 GPT 已迁入引擎桥，但 **真实 EDL/FASTBOOT 设备链路未端到端验证**
+  （本机无 9008/FASTBOOT 设备——`mode` 仅 COM1，`Get-PnpDevice -PresentOnly -match VID_05C6` 为 0）；
 - 登录/订阅为原生 C# 实现（与 Qt 加密栈字节级兼容），生产服务器 round-trip 已验证；
-  订阅刷新只在页面/启动后台进行，WinUI 3 侧暂无订阅定时器刷新（Qt 侧有 6h 定时器，等订阅页需要时再补）；
-- WinUI 3 强依赖 Windows App SDK 运行时（本机已装 2.6.5；发布包需打进运行时或走自包含部署）；
+  订阅 6h 后台定时刷新已补齐（非 UI 线程，防重入）；
+- 开发态启动仍依赖本机装有 Windows App SDK 2.6.5；**发布态已不需要**（`SelfContained.pubxml` 自包含单文件，实测可跑）；
   本机运行时环境下 `NavigationView` / `ListView` / `ProgressBar` 原生控件**初始化必崩**，全部页面已用自绘/手搓替代；
 - 暂未做无障碍/高对比度。
