@@ -21,6 +21,11 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        // 恢复持久化的主题（SettingsStore 持 Light/Dark/System；System 时不改 RequestedTheme）
+        string? savedTheme = Engine.SettingsStore.GetString("theme");
+        if (savedTheme == "Light") Application.Current.RequestedTheme = ApplicationTheme.Light;
+        else if (savedTheme == "Dark") Application.Current.RequestedTheme = ApplicationTheme.Dark;
+
         window = new MainWindow();
         window.Activate();
 

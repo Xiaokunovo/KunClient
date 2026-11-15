@@ -200,6 +200,9 @@ internal abstract class ToolShell
         _log.SelectionStart = _log.Text.Length;
     }
 
+    /// <summary>把任意回调投回 UI 线程（从任意线程调用都安全）。</summary>
+    protected void PostToUi(Action action) => _syncCtx?.Post(_ => action(), null);
+
     /// <summary>订阅校验：未登录/未授权返回 false 并记日志（与 Qt guardAndConsume 一致口径）。</summary>
     public async Task<bool> RequireLicenseAsync(string action)
     {

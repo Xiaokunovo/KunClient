@@ -11,7 +11,7 @@
                 <Border Background="{ThemeResource SurfaceBrush}" CornerRadius="{StaticResource CardCorner}" Padding="16">
                     <StackPanel Spacing="10">
                         <TextBlock Text="外观" Style="{ThemeResource TitleTextBlockStyle}" />
-                        <TextBlock Text="主题改动立即生效" FontSize="12" Foreground="{ThemeResource TextMutedBrush}" />
+                        <TextBlock Text="主题改动立即生效（自动保存）" FontSize="12" Foreground="{ThemeResource TextMutedBrush}" />
 
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -28,48 +28,29 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 刷机引擎 -->
+                <!-- 小米 FDL 进入 EDL（三条命令可自定义；与 Qt AppSettings 同键） -->
                 <Border Background="{ThemeResource SurfaceBrush}" CornerRadius="{StaticResource CardCorner}" Padding="16">
                     <StackPanel Spacing="10">
-                        <TextBlock Text="刷机引擎" Style="{ThemeResource TitleTextBlockStyle}" />
+                        <TextBlock Text="小米 FDL 进入 EDL" Style="{ThemeResource TitleTextBlockStyle}" />
+                        <TextBlock Text="FDL 流程使用 fastboot 命令行：读取 token blob → 外部签名 → stage → oem edl。三条命令保持默认即可，与 Qt 版一致。"
+                                   FontSize="12" Foreground="{ThemeResource TextMutedBrush}" TextWrapping="Wrap" />
 
-                        <TextBlock Text="单个分区超时" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
-                        <ComboBox x:Name="TimeoutCombo" SelectedIndex="1" HorizontalAlignment="Stretch">
-                            <ComboBoxItem Content="30 秒" />
-                            <ComboBoxItem Content="60 秒（推荐）" />
-                            <ComboBoxItem Content="120 秒" />
-                        </ComboBox>
+                        <TextBlock Text="读取 token 命令（fastboot getvar &lt;命令&gt;）" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
+                        <TextBox x:Name="ReadCommandBox" PlaceholderText="默认 token" />
+                        <TextBlock Text="stage 命令（fastboot &lt;命令&gt; &lt;bin 文件&gt;）" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
+                        <TextBox x:Name="WriteCommandBox" PlaceholderText="默认 stage" />
+                        <TextBlock Text="进入 EDL 命令（fastboot &lt;命令&gt;）" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
+                        <TextBox x:Name="EdlCommandBox" PlaceholderText="默认 oem edl" />
 
-                        <TextBlock Text="失败重试次数" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
-                        <ComboBox x:Name="RetryCombo" SelectedIndex="1" HorizontalAlignment="Stretch">
-                            <ComboBoxItem Content="1 次" />
-                            <ComboBoxItem Content="3 次（推荐）" />
-                            <ComboBoxItem Content="5 次" />
-                        </ComboBox>
-
-                        <CheckBox x:Name="VerifyAfterWriteCheck" Content="刷写后校验镜像（SHA256）" IsChecked="True" />
-                        <CheckBox x:Name="AutoScreenshotCheck" Content="自动截图保存刷写过程（调试）" IsChecked="False" />
-                    </StackPanel>
-                </Border>
-
-                <!-- 日志 -->
-                <Border Background="{ThemeResource SurfaceBrush}" CornerRadius="{StaticResource CardCorner}" Padding="16">
-                    <StackPanel Spacing="10">
-                        <TextBlock Text="日志" Style="{ThemeResource TitleTextBlockStyle}" />
-                        <TextBlock Text="日志级别" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
-                        <ComboBox x:Name="LogLevelCombo" SelectedIndex="1" HorizontalAlignment="Stretch">
-                            <ComboBoxItem Content="详细（Trace）" />
-                            <ComboBoxItem Content="常规（Information）" />
-                            <ComboBoxItem Content="仅警告（Warning）" />
-                        </ComboBox>
-                        <CheckBox x:Name="AutoSaveLogCheck" Content="刷写完成后自动保存日志到本地" IsChecked="True" />
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <Button x:Name="FdlSaveButton" Grid.Column="0" Content="保存 FDL 设置" Click="FdlSaveButton_Click" HorizontalAlignment="Stretch" />
+                            <Button x:Name="FdlResetButton" Grid.Column="1" Content="恢复默认" Click="FdlResetButton_Click" />
+                        </Grid>
                     </StackPanel>
                 </Border>
 
                 <!-- 保存 -->
-                <Button x:Name="SaveButton" Content="保存设置" Click="SaveButton_Click"
-                        Background="{ThemeResource AccentBrush}" Foreground="{ThemeResource AccentTextBrush}"
-                        HorizontalAlignment="Stretch" Padding="12,14" />
                 <TextBlock x:Name="SaveHint" Text="" Foreground="{ThemeResource TextFaintBrush}" HorizontalAlignment="Center" />
             </StackPanel>
         </ScrollViewer>

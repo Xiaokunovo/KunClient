@@ -1,10 +1,12 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using System.Net.Http;
+using System.Text.Json;
 using KunClient.WinUI.Engine;
 
 namespace KunClient.WinUI.Views;
 
-/// <summary>关于（批次 2+）。</summary>
+/// <summary>关于（真实化）：版本 2.4.0、引擎桥交叉验证、/api/v2/app/version 检查更新。</summary>
 public sealed partial class AboutPage : Page
 {
     public AboutPage()
@@ -15,9 +17,86 @@ public sealed partial class AboutPage : Page
         EngineInfoText.Text = $"引擎：{engineInfo}";
     }
 
-    private void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
+    private async void CheckUpdateButton_Click(object sender, RoutedEventArgs e)
     {
-        UpdateHint.Text = "当前已是最新版本（模拟）";
+        UpdateHint.Text = "正在检查更新…";
+        try
+        {
+            var (latest, downloadUrl, mandatory) = await UpdateCheckAsync();
+            if (latest is null) { UpdateHint.Text = "检查更新失败（见日志）："; return; }
+
+            if (IsNewer(latest, CliBridge.CurrentVersion))
+            {
+                UpdateHint.Text = $"发现新版本 {latest}（当前 {CliBridge.CurrentVersion}）" +
+                    (mandatory ? " · 建议立即更新" : "") +
+                    (downloadUrl is not null ? "。下载地址见官网。" : "");
+                if (downloadUrl is not null)
+                    LogInfo($"新版本 {latest} 下载地址：{downloadUrl}");
+            }
+            else
+            {
+                UpdateHint.Text = $"当前已是最新版本（{CliBridge.CurrentVersion}），服务端版本 {latest}";
+            }
+        }
+        catch (Exception ex)
+        {
+            UpdateHint.Text = "检查更新异常：" + ex.Message;
+        }
+    }
+
+    private static async Task<(string? Version, string? DownloadUrl, bool Mandatory)> UpdateCheckAsync()
+    {
+        try
+        {
+            string baseUrl = ServerConfig.ServerUrl();
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(12) };
+            using var req = new HttpRequestMessage(HttpMethod.Get, baseUrl + "/api/v2/app/version");
+            req.Headers.UserAgent.ParseAdd("KunClient/2.4.0");
+            using var resp = await client.SendAsync(req);
+            if (!resp.IsSuccessStatusCode) return (null, null, false);
+
+            string body = await resp.Content.ReadAsStringAsync();
+            using JsonDocument doc = JsonDocument.Parse(body);
+            JsonElement root = doc.RootElement;
+            JsonElement data = root.TryGetProperty("data", out JsonElement d) && d.ValueKind == JsonValueKind.Object ? d : root;
+
+            string? version = null, url = null;
+            bool mandatory = false;
+            if (data.TryGetProperty("version", out JsonElement v) && v.ValueKind == JsonValueKind.String)
+                version = v.GetString();
+            if (data.TryGetProperty("downloadUrl", out JsonElement dl) && dl.ValueKind == JsonValueKind.String)
+                url = dl.GetString();
+            else if (data.TryGetProperty("url", out JsonElement dlu) && dlu.ValueKind == JsonValueKind.String)
+                url = dlu.GetString();
+            if (data.TryGetProperty("force", out JsonElement f) && f.ValueKind == JsonValueKind.True)
+                mandatory = true;
+            else if (data.TryGetProperty("mandatory", out JsonElement m) && m.ValueKind == JsonValueKind.True)
+                mandatory = true;
+
+            return (version, url, mandatory);
+        }
+        catch { return (null, null, false); }
+    }
+
+    private static bool IsNewer(string latest, string current)
+    {
+        static int[] Parts(string s) =>
+            s.Split('.', StringSplitOptions.RemoveEmptyEntries)
+             .Select(p => int.TryParse(p, out int n) ? n : 0)
+             .ToArray();
+        int[] a = Parts(latest), b = Parts(current);
+        for (int i = 0; i < Math.Max(a.Length, b.Length); i++)
+        {
+            int x = i < a.Length ? a[i] : 0, y = i < b.Length ? b[i] : 0;
+            if (x != y) return x > y;
+        }
+        return false;
+    }
+
+    private static void LogInfo(string line)
+    {
+        // 写入调试输出；不动 EDL 主通道（About 页是只读页）
+        System.Diagnostics.Debug.WriteLine("[About] " + line);
     }
 
     private void VerifyEngineButton_Click(object sender, RoutedEventArgs e)
@@ -25,7 +104,7 @@ public sealed partial class AboutPage : Page
         var lines = new List<string>();
         lines.Add($"引擎：{EngineBridge.TryVersion() ?? "不可用"}");
 
-        // 引擎↔.NET 交叉验证：对自己的 exe 算 SHA-256
+        // 引擎 ↔ .NET 交叉验证：对自己的 exe 算 SHA-256
         var self = Environment.ProcessPath;
         if (string.IsNullOrEmpty(self) || !System.IO.File.Exists(self))
         {
@@ -45,7 +124,7 @@ public sealed partial class AboutPage : Page
 
         // 3) RangePlan（native vs 朴素循环）
         var ranges = EngineBridge.RangePlan(8_388_608);
-        string rangeSummary = ranges is null ? "失败" : $"{ranges.Length} 段 覆盖 {ranges[^1].end - ranges[0].start + 1} 字节";
+        string rangeSummary = ranges is null ? "失败" : $"{ranges.Length} 段 · 覆盖 {ranges[^1].end - ranges[0].start + 1} 字节";
         lines.Add($"RangePlan（8 MB）：{rangeSummary}");
 
         // 4) Firehose configure 构造（真字节，不发设备）

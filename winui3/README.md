@@ -1,8 +1,10 @@
 # KunClient WinUI 3（C# / .NET）—— 整个 UI 层重写
 
 > 目标：把现有 C++/Qt6 UI 全面替换为 **C# / .NET 10 + WinUI 3**（Windows App SDK）。
-> 状态：**批次 10 完成（全部 Qt 页面真实化）** —— 登录/订阅全在 WinUI 3 进程内原生 C#；`dist-winui3\` 交付物自检 22/22；
-> EDL 真机（Lenovo TB-J607F，9008）只读 + 备份 + 写回读闭环跑通；单文件自包含版在 Win11 26300 更新后启动失败（§7）。
+> 状态：**批次 11 完成（全部功能落地）** —— 全部 Qt 页面已真实化；EDL 链路接真实串口（Sahara/Firehose 与 Qt 线字节一致）；
+> MTK BROM/XFlash 协议已移植；FDL 流程实装；CloudDriver 下载/解压闭环；CommandConsole/About 全部真实现。
+> `dist-winui3\` 交付物自检 22/22；EDL/MTK 需真机联调（Lenovo TB-J607F 在手，本机器已做 Qt CLI 联调闭环）。
+> （Win11 26300 上自包含单文件启动即 0x800080A0，见 §7。）
 
 ## 0. 本次实跑结论（2026-11-14）
 
@@ -96,6 +98,28 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
   - 引擎单测：合成 CrAU payload 的 `IsCrAu/Inspect/Extract` 全通过；合成 GPT（512/4096 双扇区）sniff+解析正确；22 页自检全 EXIT=0（debug + 4 键）。
   - 未做（与 Qt 口径一致，未伪装完成）：**EDL 页运行时链路在 WinUI 3 尚未接真机**（批次 A 用 Qt `--cli` 完成；本次未动 COM3）；
     MTK BROM DA 协议、OnePlus OPS/OCDT 私有格式、CloudDriver 内部签名校验，三项都展示为「未实现/需登录」，未标成功能已完成。
+- **批次 11（本次：全部功能落地）**：
+  - **EDL 页真实化**：connect 走真实链路（COM 枚举 → DTR=1 → 被动/主动 Hello 唤醒 → `UploadProgrammer(queryIdentity=true)` →
+    Firehose ping/configure/getstorageinfo → getstorageinfo 决定扇区大小 → GPT 读出 + 纯 C# 解析（512/4096）），
+    备份勾选分区到桌面 `KunBackup-<时间戳>` 并打印 MD5；写入走 `FirehoseClient.Program`（擦除 + RAW 写入 + 哨兵验证）；
+    一键刷机自动勾选非 userdata/metadata 并按固件目录逐个 `Program`；擦除走 `FirehoseClient.Erase`（首扇区前后对比护栏）。
+  - **Xiaomi FDL 进入 EDL**：新 `FdlFlow` 对话框 + `Engine/XiaomiFdl.cs`：fastboot getvar unlocked → 已解锁直通 `oem edl`；
+    未解锁读 blob（`getvar token` 可自定义）→ 粘 sig（十六进制 / Base64）→ 临时 bin → `fastboot stage` → `oem edl` →
+    PNP 查询 + COM 列表 diff 双判据等 9008；sig 只含 sig 字节并即时删临时文件（严格对齐 Qt，blob+sig 一起送会被设备拒）。
+  - **MTK 协议全移植**（`Engine/Mtk/` 12 文件）：MtkTypes / MtkTransport（usbser 115200）/ MtkBrom（回显式握手 A0 0A 50 05 +
+    GET_HW_CODE / READ32/WRITE32 / SEND_DA / JUMP_DA / JUMP_DA64）/ MtkDaFile（DA 文件解析 + EMI 抠取）/ MtkDevice（SetupAPI P/Invoke + by-name 投票 + "BROM 侧只挑 Brom/Preloader" 口径）/
+    MtkXflash（XFlash 线协议：12 字节包头 + 40 余条命令；sendParam 0x200 分块 + 校验；readToDevice 带干净拒绝不清会话；探测存储不毒化会话）/
+    ScatterParser（经典 .txt + v6 XML）/ MtkDeviceSession（BROM→DA1→JUMP_DA→换 DA 口→XFlash→EMI→BOOT_TO DA2→SLA 状态→reset key + checksum）/
+    MtkFlashPage 重写（scatter 解析 → DA 文件 → 自动匹配镜像 → 逐分区刷入 + 可选回读逐字节校验，BINREGION/PROTECTED 保护提示）。
+  - **CloudDriver**：下载到桌面**大小校验**（≠ API size → 删除 + 报错）+ `tar.exe`(bsdtar) 解压 `.zip/.7z` 到桌面 `KunDriver-<name>-<时间戳>`；
+    缺件失败会清理残目录。
+  - **CommandConsolePage**：不再是 mini-shell  mock —— `adb shell` / `fastboot` / `cmd` 三种模式实跑，stdout/stderr 实时灌进控制台（900 行截断），输入历史 ↑/↓。
+  - **AboutPage**：检查更新走真实 `/api/v2/app/version`（公开路径，无需签名握手）；版本显示修正为 2.4.0；引擎交叉验证保留。
+  - **SettingsPage**：外观（Light/Dark/System）真实持久化（`Engine/SettingsStore.cs` → Windows LocalSettings），重启恢复；
+    新「小米 FDL 进入 EDL」Section（三条 fastboot 命令，默认 `token`/`stage`/`oem edl`，与 Qt AppSettings 同键）。
+  - **SaharaClient**：HELLO 原始头字节日志 + 映像传输模式恢复重试（WaitForHello 3 轮）+ 超时路径区分日志 —— 便于真机诊断"Sahara 版本 805306368"（即 0x30000000）这类协议层错位。
+  - 诚实度：**本批次不碰真机** —— EDL/Sahara 命令模式、MTK BROM/DA 握手、EMI 抠取、DA2 XFlash 的任何行为都未在真机上验证；
+    本条引用的是协议代码与 Qt 逐字节级一致的部分，真机不符的风险明确存在（README §7 已列）。
 
 ## 5. 引擎桥（C++ → C#）现状 / 下一步
 
@@ -116,9 +140,9 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
 - 登录 / 订阅页已完全自包含（引擎 API 位预留）+ 接入侧栏/命令面板/自检（22 页全 EXIT=0）。
 
 **下一步**
-1. **C# 侧 EDL 真机验证**：批次 A 的真机闭环是用 Qt `--cli` 完成的；WinUI 3 `Engine/`（EdlTransport → SaharaClient → FirehoseClient）
-   已能打开 COM3、DTR=1、被动 Hello 唤醒（测得 48 字节 Hello），`Sahara 版本 805306368` 字节错位问题
-   （Hello 命令模式 → `CMD_READY` → 回读镜像上传）还没在真机上修完 —— 需要设备重新进 9008 再调一轮。
+1. **真机校准**：① EDL — 设备重新进 9008 (`adb reboot edl`) 后跑一轮 `KC_WINUI` 自检 + 手动 connect；
+   若 HELLO 仍带 0 字节前导会从 `SaharaClient` 诊断日志看到原始头，区分是 qcusbser 驱动行为还是协议对齐；
+   ② MTK — 借一台 MTK 机（BROM 握手 / DA1 上传 / DA2 引导 / scatter 下载，四轮迭代就能对齐）。
 2. **A 余项**：全量刷机（QPST 包全套）**未执行**——需你明确授权且会覆盖 persist 校准数据。
 3. ~~单一二进制形态~~ **已完成（批次 8）**：`dotnet publish winui3\KunClient.App -p:PublishProfile=SelfContained`
    → 单个 `KunClient.exe`（自包含 .NET + WinAppSDK + 引擎 DLL 自解包，实测可跑）。
@@ -138,13 +162,17 @@ dotnet publish winui3\KunClient.App -p:PublishProfile=SelfContained -o publish\s
 
 ## 7. 已知限制
 
-- 所有 Qt 页面均已真实化（adb/fastboot/本地 bsdtar/本地 GPT 解析），无 mock 占位页；
-  **EDL 刷机协议已在 Lenovo TB-J607F（SM6150/UFS）真机**端到端验证（批次 A），UI 侧刷写闭环仍需要真机重新连过 COM3 才能验证；
+- 所有 Qt 页面均已真实化（adb/fastboot/本地 bsdtar/本地 GPT 解析）；EDL / MTK 链路已接到真实串口/USB，
+  **但本机器手头没有第二台 MTK 机、EDL 写闭环这次未上机联调** —— 批次 A 只用 Qt `--cli` 验证过 SM6150 真机；
+  WinUI 3 的 EDL/MTK 代码与 Qt 同构，未经你授权不盲刷 persist / oemowninfo；
 - 已知缺口（与 Qt 口径一致，均不伪装为完成）：
-  MTK **BROM DA 协议**未移植（MtkFlash 只做 scatter 解析 + fastboot 刷入，与 Qt 页定义的范围一致）；
+  **Sahara 命令模式**（HELLO → CMD_READY → EXECUTE*）真机表现仍是 `Sahara 版本 805306368` 这类协议错位，
+  WinUI 3 已加原始头诊断日志 + 恢复重试；设备不动的话有可能是 qcusbser 的 0 字节前导（Qt 侧经历同样桥接）；
   **OnePlus 私有格式**（.ofp/.ops 的 OPS/OCDT 结构）不解析 —— EDL 页只走 `adb edl <file>` 直通；
-  **CloudDriver** 列表可走签名接口，下载 `.zip/.7z` 后无内部签名校验（后端只下发链接，校验需厂商签名脚本）；
+  **CloudDriver** 内部签名校验 —— 后端只下发链接，校验需厂商签名脚本（本批新增下载大小校验 + bsdtar 解压 .zip/.7z）；
   **scrcpy** 客户端不随仓库附带，需手动放 `tools/scrcpy/scrcpy.exe`；
+  **MTK BROM 真机** —— 协议已移植（`Engine/Mtk/`）但从未上机；BROM 社区实现线格式、get_HW_CODE 值、DA2 引导
+  都只在语义层与 Qt 对齐，第一次联调很可能发现 DA1 上传偏移/checksum 差；
 - 🔴 **自包含单文件模式在本机 Win11 26300（Build 26300 Insider 中文家庭版，2026-11-15 08:41 重启后）启动即 0x800080A0**
   （FrameworkDependent 与 debug 版正常）；
   同日发现纯 `dotnet publish`（不带 `EnableMsixTooling`）会**静默丢弃 `KunClient.pri`**，启动即 0xC000027B——两个坑均已固化进两个 pubxml；

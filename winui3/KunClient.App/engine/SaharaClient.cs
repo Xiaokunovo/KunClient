@@ -84,6 +84,7 @@ internal sealed class SaharaClient
                 byte[]? packet = _transport.ReadExactly((int)length, remaining, out string? readErr);
                 if (packet is null) { error = readErr; return null; }
                 if (skipped > 0) _log.Add($"[Sahara] Hello 重同步：跳过 {skipped} 个前导字节");
+                _log.Add($"[Sahara] HELLO 头原始字节：{BitConverter.ToString(packet[..Math.Min(24, packet.Length)])}");
                 return packet;
             }
 
@@ -326,7 +327,21 @@ internal sealed class SaharaClient
                                 out byte[]? imageHello, out string? infoError))
             {
                 _log.Add($"Sahara 设备信息读取未完整完成，恢复映像传输模式：{infoError}");
-                if (!WaitForHello(out imageHello, out error) || imageHello is null) return false;
+                // 多轮恢复：先尝试走 WaitForHello；失败就反复踢（与 waitForHello 同构）
+                bool recovered = false;
+                for (int attempt = 1; attempt <= 3 && !recovered; attempt++)
+                {
+                    if (WaitForHello(out byte[]? retry, out string? retryErr) && retry is not null)
+                    {
+                        imageHello = retry;
+                        recovered = true;
+                        _log.Add($"Sahara 映像传输模式恢复（第 {attempt} 次）");
+                        break;
+                    }
+                    _log.Add($"Sahara 恢复重试 {attempt}/3：{retryErr}");
+                    Thread.Sleep(350);
+                }
+                if (!recovered) { error = "Sahara 命令模式失败且无法恢复映像传输模式"; return false; }
             }
             else
             {

@@ -9,6 +9,9 @@ namespace KunClient.WinUI.Engine;
 /// </summary>
 public static class CliBridge
 {
+    /// <summary>当前应用版本（汇报给服务器；对应 kc::version 的 kVersionString）</summary>
+    public const string CurrentVersion = "2.4.0";
+
     public sealed record AuthSnapshot(
         bool LoggedIn, string UserName, string Role, string VipLevel,
         string VipLevelLabel, string VipExpireAt, bool Licensed, string Reason);
