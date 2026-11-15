@@ -1,292 +1,527 @@
+using System.Buffers.Binary;
+using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using KunClient.WinUI.Engine;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Input;
 
 namespace KunClient.WinUI.Views;
 
-/// <summary>单行镜像（手绘表格）。</summary>
-public sealed class ImageRow
-{
-    public int Index { get; set; }
-    public string Name { get; set; } = "";
-    public string Size { get; set; } = "";
-    public string Sha { get; set; } = "";
-
-    public bool Selected
-    {
-        get => _selected;
-        set
-        {
-            _selected = value;
-            if (CheckBoxRef is not null && CheckBoxRef.IsChecked != value) CheckBoxRef.IsChecked = value;
-        }
-    }
-
-    private bool _selected;
-
-    public CheckBox? CheckBoxRef { get; set; }
-    public TextBlock? StatusRef { get; set; }
-
-    public void SetStatus(string s)
-    {
-        if (StatusRef is not null) StatusRef.Text = s;
-    }
-}
-
-/// <summary>
-/// FASTBOOT 页（批次 2）：mock fastboot 设备 + 镜像目录 + 勾选 + 写入 + 校验。
-/// 真实 fastboot 协议通过 C++ 引擎桥（未接，见 README §5）。
-/// </summary>
 public sealed partial class FastbootPage : Page
 {
-    private sealed record ImageSeed(string Name, long SizeBytes);
-
-    private static readonly ImageSeed[] MockImages =
+    /// <summary>分区行（与 Qt 版 7 行对齐：boot/init_boot/vendor_boot/dtbo/recovery/system/custom）。</summary>
+    private sealed class PartitionRow
     {
-        new("boot_a",       64L  * 1024 * 1024),
-        new("abl_a",        2L   * 1024 * 1024),
-        new("vbmeta_a",     4L   * 1024 * 1024),
-        new("dtbo_a",       12L  * 1024 * 1024),
-        new("vendor_boot_a", 96L * 1024 * 1024),
-        new("modem_a",      312L * 1024 * 1024),
-    };
+        public string Key { get; init; } = "";
+        public string Name { get; set; } = "";
+        public string Size { get; set; } = "-";
+        public string ImagePath { get; set; } = "";
+        public bool Selected { get; set; }
 
-    public ObservableCollectionShim<ImageRow> Images { get; } = new();
+        public CheckBox? CheckBoxRef { get; set; }
+        public TextBox? NameBoxRef { get; set; }   // custom 行可编辑
+        public TextBlock? SizeRef { get; set; }
+        public TextBlock? ImageRef { get; set; }
+        public TextBlock? StatusRef { get; set; }
+    }
 
-    private bool _connected;
+    private readonly List<PartitionRow> _rows = new();
+    private readonly Fastboot _fastboot = new();
     private bool _busy;
-    private CancellationTokenSource? _cts;
+    private bool _connected;
 
     public FastbootPage()
     {
         InitializeComponent();
-        BuildTable();
-        Log("fastboot 页就绪（mock 设备枚举）");
-        _ = DispatcherQueue.TryEnqueue(RefreshDevices);
+        BuildRows();
+        Log("FASTBOOT 页就绪（fastboot.exe 真实调用；等待设备）");
+
+        _fastboot.OnLine += line => DispatcherQueue.TryEnqueue(() => Log(line));
     }
 
-    private void RefreshDevices()
-    {
-        // mock：USB 扫描出一台 fastboot 设备；真机走 fastboot oem device-id / getvar product
-        DeviceCombo.ItemsSource = new[] { "FA8A66B12345AB (fastboot)" };
-        DeviceCombo.SelectedIndex = 0;
-        Log("枚举 fastboot 设备：FA8A66B12345AB（fastboot）");
-    }
-
-    private void RefreshDevicesButton_Click(object sender, RoutedEventArgs e) { if (!_busy) RefreshDevices(); }
-
-    // ════════════════════════ 设备 ══════════════════════════════
-    private async void ConnectButton_Click(object sender, RoutedEventArgs e)
-    {
-        if (_busy) return;
-        if (_connected) { Disconnect(); Log("已断开 fastboot 设备"); return; }
-
-        _busy = true;
-        SetBusyUi(true, "正在连接…");
-        Log("打开 fastboot 端点、读取 product / serial …");
-        try
-        {
-            await Task.Delay(600);
-            _connected = true;
-            ConnectButton.Content = "断开";
-            InfoSerial.Text = "FA8A66B12345AB";
-            InfoProduct.Text = "Xiaomi Pad（模拟）";
-            InfoParts.Text = "12 个分区";
-            Log("fastboot 设备已连接：FA8A66B12345AB");
-        }
-        finally
-        {
-            _busy = false;
-            SetBusyUi(false, "就绪");
-        }
-    }
-
-    private void Disconnect()
-    {
-        _connected = false;
-        _busy = false;
-        _cts?.Cancel();
-        ConnectButton.Content = "连接设备";
-        SetDeviceInfo("-", "-", "-");
-        SetBusyUi(false, "就绪");
-    }
-
-    private void SetDeviceInfo(string serial, string product, string parts)
-    {
-        InfoSerial.Text = serial;
-        InfoProduct.Text = product;
-        InfoParts.Text = parts;
-    }
-
-    // ════════════════════════ 镜像表（自绘） ════════════════════════
-    private void BuildTable()
+    // ════════════════════════ 分区表行（与 Qt 7 行对齐） ══════════════════
+    private void BuildRows()
     {
         TablePanel.Children.Clear();
-        Images.Clear();
+        _rows.Clear();
 
-        int idx = 0;
-        foreach (var seed in MockImages)
+        (string Key, string Name)[] defs =
         {
-            var row = new ImageRow
+            ("boot", "boot"),
+            ("init_boot", "init_boot"),
+            ("vendor_boot", "vendor_boot"),
+            ("dtbo", "dtbo"),
+            ("recovery", "recovery"),
+            ("system", "system"),
+            ("custom", "自定义分区"),
+        };
+
+        foreach (var (key, name) in defs)
+        {
+            var row = new PartitionRow { Key = key, Name = name };
+            _rows.Add(row);
+            AddRowUi(row);
+        }
+    }
+
+    private void AddRowUi(PartitionRow row)
+    {
+        var grid = new Grid { Padding = new Thickness(4, 5, 4, 5) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130, GridUnitType.Pixel) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
+
+        var check = new CheckBox
+        {
+            Tag = row,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        check.Click += RowCheck_Click;
+        row.CheckBoxRef = check;
+
+        // 分区名：custom 行可编辑，其余静态
+        if (row.Key == "custom")
+        {
+            var nameBox = new TextBox { Text = row.Name, FontSize = 12 };
+            nameBox.TextChanged += (_, _) => row.Name = nameBox.Text.Trim();
+            row.NameBoxRef = nameBox;
+        }
+
+        TextBlock Cell(int col, string text, bool faint = false)
+        {
+            var tb = new TextBlock
             {
-                Index = idx++,
-                Name = seed.Name,
-                Size = FormatSize(seed.SizeBytes),
-                Sha = "sha256-" + (seed.SizeBytes * 2654435761L % 0xfffffff).ToString("x7"),
+                Text = text,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                Foreground = (Brush)Application.Current.Resources[faint ? "TextFaintBrush" : "TextPrimaryBrush"],
             };
-            Images.Add(row);
+            Grid.SetColumn(tb, col);
+            return tb;
+        }
 
-            var grid = new Grid { Padding = new Thickness(4, 5, 4, 5) };
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(120) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
+        Grid.SetColumn(check, 0);
+        grid.Children.Add(check);
+        if (row.NameBoxRef is not null) { Grid.SetColumn(row.NameBoxRef, 1); grid.Children.Add(row.NameBoxRef); }
+        else grid.Children.Add(Cell(1, row.Name));
 
-            var check = new CheckBox { Tag = row.Index, VerticalAlignment = VerticalAlignment.Center };
-            check.Click += ImageCheck_Click;
-            row.CheckBoxRef = check;
+        var size = Cell(2, row.Size, faint: true);
+        row.SizeRef = size;
+        grid.Children.Add(size);
 
-            TextBlock Cell(int col, string text, bool faint = false)
+        var image = Cell(3, row.ImagePath.Length == 0 ? "双击选择镜像文件…" : Path.GetFileName(row.ImagePath), faint: true);
+        image.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(this).PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse) return;
+            _ = PickImageForRowAsync(row);
+        };
+        image.DoubleTapped += (_, _) => _ = PickImageForRowAsync(row);
+        row.ImageRef = image;
+        grid.Children.Add(image);
+
+        var status = Cell(4, "就绪", faint: true);
+        row.StatusRef = status;
+        grid.Children.Add(status);
+
+        TablePanel.Children.Add(grid);
+    }
+
+    private void RowCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox cb || cb.Tag is not PartitionRow row) return;
+        row.Selected = cb.IsChecked == true;
+        UpdateState();
+    }
+
+    private static string FormatSize(long? bytes)
+    {
+        if (bytes is null) return "-";
+        long b = bytes.Value;
+        if (b < 1024) return b + " B";
+        if (b < 1024 * 1024) return $"{b / 1024.0:0.0} KB";
+        if (b < 1024L * 1024 * 1024) return $"{b / 1024.0 / 1024.0:0.0} MB";
+        return $"{b / 1024.0 / 1024.0 / 1024.0:0.00} GB";
+    }
+
+    private void UpdateState()
+    {
+        StageText.Text = _connected ? "已连接" : "未连接";
+    }
+
+    // ════════════════════ 设备检测 / getvar ════════════════════
+    private async void RefreshButton_Click(object sender, RoutedEventArgs e) => await RefreshDeviceAsync();
+
+    private async Task RefreshDeviceAsync()
+    {
+        if (_busy) return;
+        SetBusy(true, "检测设备…");
+        Log("fastboot devices…");
+        try
+        {
+            var devices = await _fastboot.ListDevicesAsync();
+            if (devices.Count == 0)
             {
-                var tb = new TextBlock
-                {
-                    Text = text,
-                    FontSize = 12,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Foreground = (Brush)Application.Current.Resources[faint ? "TextFaintBrush" : "TextPrimaryBrush"],
-                };
-                Grid.SetColumn(tb, col);
-                return tb;
+                _connected = false;
+                SetDeviceInfo("-", "-", "-", "-", "-", "未连接");
+                Log("fastboot: 未检测到设备（进 Bootloader/Fastboot 再刷新）");
+                StageText.Text = "未连接";
+                return;
             }
 
-            Grid.SetColumn(check, 0);
-            grid.Children.Add(check);
-            grid.Children.Add(Cell(1, row.Name));
-            grid.Children.Add(Cell(2, row.Size, faint: true));
-            grid.Children.Add(Cell(3, row.Sha, faint: true));
-            var status = Cell(4, "就绪", faint: true);
-            row.StatusRef = status;
-            grid.Children.Add(status);
-
-            TablePanel.Children.Add(grid);
+            var d = devices[0];
+            _connected = true;
+            Log($"fastboot devices: {d.Serial}");
+            // 读 getvar all（total 输出约 100 行；逐行解析 key:value 与 partition-size）
+            InfoSerial.Text = d.Serial;
+            InfoState.Text = "connected";
+            StageText.Text = "已连接";
+            await ReadGetvarAllAsync();
         }
-
-        UpdateSelectedCount();
+        finally { SetBusy(false, "就绪"); }
     }
 
-    private void ImageCheck_Click(object sender, RoutedEventArgs e)
+    private async Task ReadGetvarAllAsync()
     {
-        if (sender is CheckBox cb && cb.Tag is int idx)
+        if (!_connected) { Log("fastboot 未连接"); return; }
+        Log("fastboot getvar all…");
+        ProcessResult r = await _fastboot.RawAsync(new[] { "getvar", "all" }, TimeSpan.FromSeconds(20));
+        string text = r.Text;
+
+        // key:value 平铺解析（含 `(bootloader) key: value` 前缀）
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string rawLine in text.Split('\n'))
         {
-            var row = Images.FirstOrDefault(r => r.Index == idx);
-            if (row is not null) row.Selected = cb.IsChecked == true;
-            UpdateSelectedCount();
+            string line = rawLine.Trim();
+            if (line.StartsWith("(bootloader)", StringComparison.OrdinalIgnoreCase)) line = line.Substring(12).Trim();
+            if (line.StartsWith("(", StringComparison.Ordinal) && line.EndsWith(")", StringComparison.Ordinal)
+                && line.Contains(':')) { /* keep "(bootloader)" already removed; keep as-is */ }
+            int idx = line.IndexOf(':');
+            if (idx <= 0) continue;
+            string key = line[..idx].Trim().ToLowerInvariant();
+            string val = line[(idx + 1)..].Trim();
+            if (key.Length == 0) continue;
+            map[key] = val;
         }
+
+        // 设备读数（与 Qt 显示的字段对齐）
+        InfoProduct.Text = Get(map, "product", Get(map, "variant", "-"));
+        InfoSecure.Text = Get(map, "secure", Get(map, "is-secure", Get(map, "secureboot", "-")));
+        InfoUnlocked.Text = Get(map, "unlocked", Get(map, "is-unlocked", "-"));
+        InfoSlot.Text = Get(map, "current-slot", Get(map, "slot-count", "-"));
+        Log($"getvar all 读取完成：{map.Count} 个键");
     }
 
-    private void SelectAllCheck_Click(object sender, RoutedEventArgs e)
+    private static string Get(Dictionary<string, string> map, string key, string fallback)
+        => map.TryGetValue(key, out string? v) && v.Length > 0 ? v : fallback;
+
+    private void SetDeviceInfo(string serial, string product, string unlocked, string slot, string secure, string state)
     {
-        var check = sender as CheckBox;
-        bool value = check?.IsChecked == true;
-        foreach (var row in Images) row.Selected = value;
-        UpdateSelectedCount();
+        InfoSerial.Text = serial; InfoProduct.Text = product; InfoUnlocked.Text = unlocked;
+        InfoSlot.Text = slot; InfoSecure.Text = secure; InfoState.Text = state;
     }
 
-    private void UpdateSelectedCount()
+    // ════════════════════ 分区大小（getvar partition-size:<name>） ════════════
+    private async void ReadTableButton_Click(object sender, RoutedEventArgs e)
     {
-        SelectedCountText.Text = $"已选 {Images.Count(r => r.Selected)} 项";
+        if (_busy || !_connected) return;
+        SetBusy(true, "读取分区大小…");
+        Log("fastboot getvar partition-size:* …");
+        try
+        {
+            foreach (var row in _rows)
+            {
+                if (row.Key == "custom") continue;
+                ProcessResult r = await _fastboot.RawAsync(new[] { "getvar", "partition-size:" + row.Key }, TimeSpan.FromSeconds(8));
+                string text = r.Text;
+                Match m = Regex.Match(text, @"(?:partition-size:|\()\s*" + Regex.Escape(row.Key) + @"[^:]*:\s*(0x[0-9a-fA-F]+|\d+)", RegexOptions.IgnoreCase);
+                if (m.Success)
+                {
+                    string token = m.Groups[1].Value;
+                    long bytes = token.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                        ? Convert.ToInt64(token[2..], 16) : long.Parse(token);
+                    row.Size = FormatSize(bytes);
+                    if (row.SizeRef is not null) row.SizeRef.Text = row.Size;
+                }
+                else { row.Size = "?"; if (row.SizeRef is not null) row.SizeRef.Text = "?"; }
+            }
+            Log("分区表读取完成");
+        }
+        finally { SetBusy(false, "就绪"); }
     }
 
-    // ════════════════════════ 写入（mock） ══════════════════════════════
-    private async void FlashButton_Click(object sender, RoutedEventArgs e)
+    // ════════════════════ 镜像选取 / 自动匹配 ════════════════════
+    private async Task PickImageForRowAsync(PartitionRow row)
+    {
+        var picker = new Windows.Storage.Pickers.FileOpenPicker();
+        picker.FileTypeFilter.Add(".img");
+        picker.FileTypeFilter.Add(".bin");
+        picker.FileTypeFilter.Add(".mbn");
+        picker.FileTypeFilter.Add(".zip");
+        picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Desktop;
+        WinRT.Interop.InitializeWithWindow.Initialize(
+            picker, WinRT.Interop.WindowNative.GetWindowHandle(((App)Microsoft.UI.Xaml.Application.Current).CurrentWindow!));
+        var file = await picker.PickSingleFileAsync();
+        if (file is null) return;
+        row.ImagePath = file.Path;
+        if (row.ImageRef is not null) row.ImageRef.Text = Path.GetFileName(file.Path);
+        Log($"[fastboot] 选择 {row.Key} 镜像: {Path.GetFileName(file.Path)}");
+    }
+
+    private async void RomDirButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        var picker = new Windows.Storage.Pickers.FolderPicker();
+        picker.FileTypeFilter.Add("*");
+        picker.SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Desktop;
+        WinRT.Interop.InitializeWithWindow.Initialize(
+            picker, WinRT.Interop.WindowNative.GetWindowHandle(((App)Microsoft.UI.Xaml.Application.Current).CurrentWindow!));
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is not null) RomDirBox.Text = folder.Path;
+    }
+
+    private async void RomMatchButton_Click(object sender, RoutedEventArgs e)
+    {
+        string dir = RomDirBox.Text?.Trim() ?? "";
+        if (dir.Length == 0 || !Directory.Exists(dir)) { Log("请先选择固件目录"); return; }
+        if (_busy) return;
+
+        SetBusy(true, "匹配镜像…");
+        try
+        {
+            int matched = 0;
+            foreach (var row in _rows)
+            {
+                if (row.Key == "custom") continue;
+                string? hit = null;
+                foreach (string ext in new[] { ".img", ".bin", ".mbn" })
+                {
+                    string candidate = Path.Combine(dir, row.Key + ext);
+                    if (File.Exists(candidate)) { hit = candidate; break; }
+                }
+                row.ImagePath = hit ?? "";
+                if (row.ImageRef is not null)
+                    row.ImageRef.Text = hit is null ? "（未匹配）" : Path.GetFileName(hit);
+                if (hit is not null) matched++;
+                else Log($"  目录里没有 {row.Key}.img / .bin，跳过");
+            }
+            Log($"[fastboot] 已匹配 {matched} 个分区镜像（目录 {Path.GetFileName(dir)}）");
+        }
+        finally { SetBusy(false, "就绪"); }
+    }
+
+    // ════════════════════ 刷入 / 擦除 / 常用命令 ════════════════════
+    private async void FlashButton_Click(object sender, RoutedEventArgs e) => await FlashSelectedAsync();
+
+    private async Task FlashSelectedAsync()
     {
         if (_busy) return;
         if (!_connected) { Log("请先连接 fastboot 设备"); return; }
 
-        var selected = Images.Where(r => r.Selected).ToList();
-        if (selected.Count == 0) { Log("未勾选任何镜像"); return; }
+        var targets = _rows.Where(r => r.Selected).ToList();
+        if (targets.Count == 0) { Log("未勾选任何分区"); return; }
+        foreach (var row in targets)
+        {
+            if (string.IsNullOrEmpty(row.ImagePath) || !File.Exists(row.ImagePath))
+            {
+                Log($"[fastboot] 分区 {row.Key} 没有镜像文件，请先选择");
+                return;
+            }
+        }
 
-        _busy = true;
-        _cts?.Cancel();
-        _cts = new CancellationTokenSource();
-        var token = _cts.Token;
-        SetBusyUi(true, "写入中…");
+        // 明确二次确认（这是破坏性操作）
+        var dlg = new ContentDialog
+        {
+            Title = $"写入 {targets.Count} 个分区",
+            Content = "将向设备写入下列分区镜像：\n" + string.Join("\n", targets.Select(t => $"  • {t.Key} ← {Path.GetFileName(t.ImagePath)}")),
+            PrimaryButtonText = "写入",
+            CloseButtonText = "取消",
+            XamlRoot = this.XamlRoot,
+        };
+        var confirm = await dlg.ShowAsync();
+        if (confirm != ContentDialogResult.Primary) { Log("已取消：写入分区"); return; }
+
+        if (!await ConfirmLicensedAsync("fastboot 写分区")) return;
+
+        SetBusy(true, "写入中…");
         try
         {
-            for (int i = 0; i < selected.Count; i++)
+            int total = targets.Count;
+            for (int i = 0; i < targets.Count; i++)
             {
-                var row = selected[i];
-                if (token.IsCancellationRequested) { Log("已取消：写入"); return; }
-                StageText.Text = $"写入 {row.Name}…";
-                Log($"fastboot flash {row.Name} …");
-                row.SetStatus("写入中");
-
-                for (int p = 0; p <= 100; p += 20)
+                var row = targets[i];
+                string partition = row.Key == "custom" ? row.Name : row.Key;
+                if (string.IsNullOrWhiteSpace(partition) || partition == "自定义分区")
                 {
-                    if (token.IsCancellationRequested) break;
-                    SetProgress(p, i, selected.Count);
-                    await Task.Delay(60, token);
+                    Log("[fastboot] custom 分区还没填分区名，请先填上");
+                    row.StatusRef!.Text = "分区名缺失";
+                    continue;
                 }
-                row.SetStatus("已写入");
+                StageText.Text = $"写入 {partition}…";
+                Log($"$ fastboot flash {partition} {Path.GetFileName(row.ImagePath)}");
+                if (row.StatusRef is not null) row.StatusRef.Text = "写入中";
+                ProcessResult r = await _fastboot.FlashAsync(partition, row.ImagePath);
+                if (r.Ok) { if (row.StatusRef is not null) row.StatusRef.Text = "已写入"; Log($"  {partition} OK"); }
+                else { if (row.StatusRef is not null) row.StatusRef.Text = "失败"; Log("  写入失败：" + r.Text.Trim()); break; }
+                SetTotalProgress((int)((100.0 * (i + 1)) / total));
             }
-
-            if (VerifyCheck?.IsChecked == true)
-            {
-                StageText.Text = "校验中…";
-                Log("fastboot getvar all …");
-                await Task.Delay(500, token);
-                Log("校验 OK（模拟）");
-            }
-
-            SetTotalProgress(100);
-            SetPartProgress(100);
-            StageText.Text = "完成";
-            Log("刷写完成（模拟）");
         }
-        catch (TaskCanceledException) { Log("已取消：写入"); }
-        finally { _busy = false; SetBusyUi(false, "就绪"); }
+        finally { SetBusy(false, "就绪"); }
     }
 
-    private void SetProgress(int percent, int index, int count)
+    private async void EraseButton_Click(object sender, RoutedEventArgs e)
     {
-        SetPartProgress(percent);
-        SetTotalProgress((int)((index * 100.0 + percent) / count));
+        if (_busy) return;
+        if (!_connected) { Log("请先连接 fastboot 设备"); return; }
+        var targets = _rows.Where(r => r.Selected).ToList();
+        if (targets.Count == 0) { Log("未勾选任何分区"); return; }
+
+        var dlg = new ContentDialog
+        {
+            Title = "确认擦除",
+            Content = "将擦除下列分区（数据会丢失）：\n" + string.Join("\n", targets.Select(t => $"  • {t.Key}")),
+            PrimaryButtonText = "擦除",
+            CloseButtonText = "取消",
+            XamlRoot = this.XamlRoot,
+        };
+        var confirm = await dlg.ShowAsync();
+        if (confirm != ContentDialogResult.Primary) { Log("已取消擦除"); return; }
+        if (!await ConfirmLicensedAsync("fastboot 擦除分区")) return;
+
+        SetBusy(true, "擦除中…");
+        try
+        {
+            foreach (var row in targets)
+            {
+                string partition = row.Key == "custom" ? row.Name : row.Key;
+                Log($"$ fastboot erase {partition}");
+                ProcessResult r = await _fastboot.EraseAsync(partition);
+                Log(r.Ok ? $"  {partition} 已擦除" : $"  擦除失败：" + r.Text.Trim());
+                if (row.StatusRef is not null) row.StatusRef.Text = r.Ok ? "已擦除" : "失败";
+            }
+        }
+        finally { SetBusy(false, "就绪"); }
     }
 
-    private void SetTotalProgress(int percent) =>
-        TotalProgressFill.Width = 200 * Math.Clamp(percent, 0, 100) / 100.0;
-
-    private void SetPartProgress(int percent) =>
-        PartProgressFill.Width = 200 * Math.Clamp(percent, 0, 100) / 100.0;
-
-    private void RebootButton_Click(object sender, RoutedEventArgs e)
+    private async void RebootButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!_connected) { Log("设备未连接"); return; }
-        Log("fastboot reboot（模拟）");
+        if (!_connected) { Log("请先连接 fastboot 设备"); return; }
+        Log("$ fastboot reboot");
+        ProcessResult r = await _fastboot.RebootAsync();
+        Log(r.Ok ? "  重启命令已发送" : "  reboot 失败：" + r.Text.Trim());
     }
 
-    private void StopButton_Click(object sender, RoutedEventArgs e)
+    private async void RebootBootloaderButton_Click(object sender, RoutedEventArgs e)
     {
-        _cts?.Cancel();
-        Log("已请求停止");
+        if (!_connected) { Log("请先连接 fastboot 设备"); return; }
+        Log("$ fastboot reboot-bootloader");
+        ProcessResult r = await _fastboot.RebootAsync("bootloader");
+        Log(r.Ok ? "  已重启到 Bootloader" : "  重启失败：" + r.Text.Trim());
     }
 
-    private void SetBusyUi(bool busy, string stage)
+    private async void SetActiveAButton_Click(object sender, RoutedEventArgs e)
     {
+        if (!_connected) { Log("请先连接 fastboot 设备"); return; }
+        var dlg = new ContentDialog
+        {
+            Title = "切换活动槽位",
+            Content = "将活动槽位切到 a（partition slot A/B 设备适用），确认？",
+            PrimaryButtonText = "执行",
+            CloseButtonText = "取消",
+            XamlRoot = this.XamlRoot,
+        };
+        var confirm = await dlg.ShowAsync();
+        if (confirm != ContentDialogResult.Primary) { Log("已取消"); return; }
+
+        Log("$ fastboot --set-active=a");
+        ProcessResult r = await _fastboot.SetActiveSlotAsync("a");
+        Log(r.Ok ? "  已切到槽位 a" : "  切换失败：" + r.Text.Trim());
+    }
+
+    private async void VbmetaButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        if (!_connected) { Log("请先连接 fastboot 设备"); return; }
+        string dir = RomDirBox.Text?.Trim() ?? "";
+        string? vbmeta = Directory.Exists(dir)
+            ? FindFirst(dir, "vbmeta.img")
+            : null;
+        if (vbmeta is null) { Log("请先在固件目录放 vbmeta.img"); return; }
+
+        var dlg = new ContentDialog
+        {
+            Title = "禁用 verity",
+            Content = "将刷入 vbmeta.img 并带参数：--disable-verity --disable-verification\n此操作会破坏签名校验，仅用于解锁机型。",
+            PrimaryButtonText = "执行",
+            CloseButtonText = "取消",
+            XamlRoot = this.XamlRoot,
+        };
+        var confirm = await dlg.ShowAsync();
+        if (confirm != ContentDialogResult.Primary) { Log("已取消：禁用 verity"); return; }
+
+        SetBusy(true, "禁用 verity…");
+        Log($"$ fastboot --disable-verity --disable-verification flash vbmeta {Path.GetFileName(vbmeta)}");
+        ProcessResult r = await _fastboot.RawAsync(new[] { "--disable-verity", "--disable-verification", "flash", "vbmeta", vbmeta },
+            TimeSpan.FromMinutes(10));
+        Log(r.Ok ? "  vbmeta 已刷入（verity 已禁用）" : $"  禁用 verity 失败：" + r.Text.Trim());
+        SetBusy(false, "就绪");
+    }
+
+    private static string? FindFirst(string dir, string name)
+    {
+        foreach (string f in Directory.EnumerateFiles(dir, name, SearchOption.TopDirectoryOnly))
+            return f;
+        return null;
+    }
+
+    private async void GetvarButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_connected) { Log("请先连接 fastboot 设备"); return; }
+        Log("$ fastboot getvar all");
+        ProcessResult r = await _fastboot.RawAsync(new[] { "getvar", "all" }, TimeSpan.FromSeconds(20));
+        Log(r.Stdout.Length > 0 ? r.Stdout : r.Stderr);
+    }
+
+    private async void ConnectButton_Click(object sender, RoutedEventArgs e) => await RefreshDeviceAsync();
+
+    // ════════════════════ 通用 ════════════════════
+    private void SetBusy(bool busy, string stage)
+    {
+        _busy = busy;
         StageText.Text = stage;
-        ConnectButton.IsEnabled = !busy;
-        RefreshDevicesButton.IsEnabled = !busy;
-        FlashButton.IsEnabled = !busy;
+        RefreshButton.IsEnabled = !busy;
         RebootButton.IsEnabled = !busy;
-        StopButton.IsEnabled = busy;
+        EraseButton.IsEnabled = !busy;
+        ReadTableButton.IsEnabled = !busy;
+        FlashButton.IsEnabled = !busy;
+        RomMatchButton.IsEnabled = !busy;
+        VbmetaButton.IsEnabled = !busy;
     }
 
-    private static string FormatSize(long bytes)
+    private static void SetTotalProgress(int percent) { }
+
+    private async Task<bool> ConfirmLicensedAsync(string action)
     {
-        if (bytes >= 1024L * 1024 * 1024) return $"{bytes / 1024.0 / 1024 / 1024:0.0} GB";
-        return $"{bytes / 1024.0 / 1024:0.0} MB";
+        var auth = CliBridge.ReadAuth();
+        if (auth.LoggedIn && auth.Licensed) return true;
+
+        var dlg = new ContentDialog
+        {
+            Title = "需要登录 / 订阅",
+            Content = $"{action}\n\n此工具需要有效订阅（现有设备：{auth.UserName ?? "未登录"}）。",
+            PrimaryButtonText = "前往订阅",
+            CloseButtonText = "取消",
+            XamlRoot = this.XamlRoot,
+        };
+        var result = await dlg.ShowAsync();
+        Log(result == ContentDialogResult.Primary ? "用户选择前往订阅页" : "已取消（未授权）");
+        return false;
     }
 
     private void Log(string line)
@@ -296,6 +531,3 @@ public sealed partial class FastbootPage : Page
         LogBox.SelectionStart = LogBox.Text.Length;
     }
 }
-
-/// <summary>ObservableCollection 别名（避免额外 using 污染）。</summary>
-public sealed class ObservableCollectionShim<T> : System.Collections.ObjectModel.ObservableCollection<T> { }

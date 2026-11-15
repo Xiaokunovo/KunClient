@@ -11,6 +11,9 @@ public partial class App : Application
 {
     private Window? window;
 
+    /// <summary>当前主窗口（供 FileOpenPicker/FolderPicker 的 InitializeWithWindow 使用）。</summary>
+    internal Window? CurrentWindow => window;
+
     public App()
     {
         InitializeComponent();

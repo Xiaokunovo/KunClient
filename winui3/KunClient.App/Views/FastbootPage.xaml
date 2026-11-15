@@ -5,7 +5,7 @@
 
     <Grid Background="{ThemeResource AppBackgroundBrush}" Padding="12">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="330" />
+            <ColumnDefinition Width="360" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
@@ -15,115 +15,123 @@
             <ScrollViewer>
                 <StackPanel Spacing="10">
                     <TextBlock Text="FASTBOOT 设备" Style="{ThemeResource TitleTextBlockStyle}" />
-                    <TextBlock Text="通过 USB 连接 fastboot 模式设备" Foreground="{ThemeResource TextMutedBrush}" FontSize="12" />
+                    <TextBlock Text="fastboot 模式线刷（fastboot.exe 真实调用）"
+                               Foreground="{ThemeResource TextMutedBrush}" FontSize="12" />
 
-                    <TextBlock Text="设备" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <Button x:Name="RefreshButton" Grid.Column="0" Content="检测设备" Click="RefreshButton_Click"
+                                HorizontalAlignment="Stretch" />
+                        <Button x:Name="RebootButton" Grid.Column="1" Content="重启" Click="RebootButton_Click"
+                                HorizontalAlignment="Stretch" />
+                    </Grid>
+
+                    <!-- 设备读数（getvar all） -->
+                    <TextBlock Text="设备读数" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" Margin="0,6,0,0" />
+                    <Grid ColumnSpacing="8" RowSpacing="6">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="序列号" Foreground="{ThemeResource TextFaintBrush}" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" x:Name="InfoSerial" Text="-" FontFamily="Consolas" FontSize="12" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="安全启动" Foreground="{ThemeResource TextFaintBrush}" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" x:Name="InfoSecure" Text="-" FontFamily="Consolas" FontSize="12" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="产品代号" Foreground="{ThemeResource TextFaintBrush}" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" x:Name="InfoProduct" Text="-" FontFamily="Consolas" FontSize="12" />
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="解锁状态" Foreground="{ThemeResource TextFaintBrush}" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" x:Name="InfoUnlocked" Text="-" FontFamily="Consolas" FontSize="12" />
+                        <TextBlock Grid.Row="4" Grid.Column="0" Text="槽位" Foreground="{ThemeResource TextFaintBrush}" />
+                        <TextBlock Grid.Row="4" Grid.Column="1" x:Name="InfoSlot" Text="-" FontFamily="Consolas" FontSize="12" />
+                        <TextBlock Grid.Row="5" Grid.Column="0" Text="连接状态" Foreground="{ThemeResource TextFaintBrush}" />
+                        <TextBlock Grid.Row="5" Grid.Column="1" x:Name="InfoState" Text="-" FontFamily="Consolas" FontSize="12" />
+                    </Grid>
+
+                    <!-- 固件目录 / 自动匹配 -->
+                    <TextBlock Text="固件目录" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" Margin="0,6,0,0" />
                     <Grid ColumnSpacing="6">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <ComboBox x:Name="DeviceCombo" Grid.Column="0" HorizontalAlignment="Stretch" PlaceholderText="刷新以枚举设备" />
-                        <Button x:Name="RefreshDevicesButton" Grid.Column="1" Content="刷新" Click="RefreshDevicesButton_Click" />
+                        <TextBox x:Name="RomDirBox" Grid.Column="0" PlaceholderText="线刷包目录（含 boot.img 等）" IsReadOnly="True" />
+                        <Button x:Name="RomDirButton" Grid.Column="1" Content="浏览" Click="RomDirButton_Click" />
                     </Grid>
-
-                    <TextBlock Text="镜像目录" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
-                    <TextBox x:Name="ImageDirBox" PlaceholderText="选择包含 .img / .mbn 的固件目录…" />
-
-                    <CheckBox x:Name="VerifyCheck" Content="刷写后校验镜像" IsChecked="True" />
-
-                    <Button x:Name="ConnectButton" Content="连接设备" Click="ConnectButton_Click"
-                            Background="{ThemeResource AccentBrush}" Foreground="{ThemeResource AccentTextBrush}"
+                    <Button x:Name="RomMatchButton" Content="自动匹配分区镜像" Click="RomMatchButton_Click"
                             HorizontalAlignment="Stretch" />
 
-                    <TextBlock Text="设备信息" FontSize="13" Margin="0,8,0,0" />
-                    <Grid ColumnSpacing="8" RowSpacing="4">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="序列号" Foreground="{ThemeResource TextFaintBrush}" />
-                        <TextBlock Grid.Column="1" x:Name="InfoSerial" Text="-" />
-                        <TextBlock Grid.Column="0" Text="产品" Foreground="{ThemeResource TextFaintBrush}" />
-                        <TextBlock Grid.Column="1" x:Name="InfoProduct" Text="-" />
-                        <TextBlock Grid.Column="0" Text="分区数" Foreground="{ThemeResource TextFaintBrush}" />
-                        <TextBlock Grid.Column="1" x:Name="InfoParts" Text="-" />
+                    <!-- 常用命令 -->
+                    <TextBlock Text="常用命令" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" Margin="0,6,0,0" />
+                    <Grid ColumnSpacing="6" RowSpacing="6">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <Button x:Name="RebootBootloaderButton" Grid.Column="0" Content="重启到 Bootloader" Click="RebootBootloaderButton_Click" HorizontalAlignment="Stretch" />
+                        <Button x:Name="SetActiveAButton" Grid.Column="1" Content="set-active a" Click="SetActiveAButton_Click" HorizontalAlignment="Stretch" />
+                        <Button x:Name="VbmetaButton" Grid.Column="0" Content="禁用 verity" Click="VbmetaButton_Click" HorizontalAlignment="Stretch" />
+                        <Button x:Name="GetvarButton" Grid.Column="1" Content="getvar all" Click="GetvarButton_Click" HorizontalAlignment="Stretch" />
                     </Grid>
+
+                    <Button x:Name="ConnectButton" Content="刷新并连接" Click="ConnectButton_Click"
+                            Background="{ThemeResource AccentBrush}" Foreground="{ThemeResource AccentTextBrush}"
+                            HorizontalAlignment="Stretch" Margin="0,6,0,0" />
                 </StackPanel>
             </ScrollViewer>
         </Border>
 
-        <!-- ══════════ 右栏：镜像清单 + 写入 + 日志 ══════════ -->
-        <Grid Grid.Column="1">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
+        <!-- ══════════ 右栏：分区表 + 日志 ══════════ -->
+        <Border Grid.Column="1" Background="{ThemeResource SurfaceBrush}"
+                CornerRadius="{StaticResource CardCorner}" Padding="12">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="170" />
+                </Grid.RowDefinitions>
 
-            <Border Grid.Row="0" Background="{ThemeResource SurfaceBrush}"
-                    CornerRadius="{StaticResource CardCorner}" Padding="14">
-                <Grid>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <TextBlock Grid.Row="0" Text="待刷写镜像" Style="{ThemeResource TitleTextBlockStyle}" />
-                    <TextBlock Grid.Row="1" Text="勾选后「写入选中」；校验开关随配置生效" FontSize="12"
-                               Foreground="{ThemeResource TextMutedBrush}" />
-
-                    <Grid Grid.Row="2" Margin="0,10,0,0">
-                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                        <Grid Grid.Row="0" Padding="8,6" Background="{ThemeResource Surface2Brush}" CornerRadius="{StaticResource ControlCorner}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="36" /><ColumnDefinition Width="*" /><ColumnDefinition Width="120" /><ColumnDefinition Width="90" /><ColumnDefinition Width="90" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="选" FontSize="12" />
-                            <TextBlock Grid.Column="1" Text="镜像" FontSize="12" />
-                            <TextBlock Grid.Column="2" Text="大小" FontSize="12" />
-                            <TextBlock Grid.Column="3" Text="SHA256" FontSize="12" />
-                            <TextBlock Grid.Column="4" Text="状态" FontSize="12" />
-                        </Grid>
-                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                            <StackPanel x:Name="TablePanel" />
-                        </ScrollViewer>
-                    </Grid>
-
-                    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Padding="0,10,0,0">
-                        <CheckBox x:Name="SelectAllCheck" Content="全选" Click="SelectAllCheck_Click" />
-                        <TextBlock x:Name="SelectedCountText" Text="已选 0 项" VerticalAlignment="Center"
-                                   Foreground="{ThemeResource TextMutedBrush}" />
-                        <TextBlock Text="   |   " VerticalAlignment="Center" Foreground="{ThemeResource TextFaintBrush}" />
-                        <Button x:Name="FlashButton" Content="写入选中" Click="FlashButton_Click"
-                                Background="{ThemeResource AccentBrush}" Foreground="{ThemeResource AccentTextBrush}" />
-                        <Button x:Name="RebootButton" Content="重启设备" Click="RebootButton_Click" />
-                        <Button x:Name="StopButton" Content="停止" Click="StopButton_Click" IsEnabled="False" />
-                    </StackPanel>
-
-                    <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="12" Padding="0,10,0,0">
-                        <TextBlock Text="总进度" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource TextMutedBrush}" />
-                        <Border Width="200" Height="14" Background="{ThemeResource Surface3Brush}" CornerRadius="7">
-                            <Border x:Name="TotalProgressFill" Width="0" Height="14"
-                                    Background="{ThemeResource AccentBrush}" CornerRadius="7"
-                                    HorizontalAlignment="Left" />
-                        </Border>
-                        <TextBlock Text="镜像" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource TextMutedBrush}" />
-                        <Border Width="200" Height="14" Background="{ThemeResource Surface3Brush}" CornerRadius="7">
-                            <Border x:Name="PartProgressFill" Width="0" Height="14"
-                                    Background="{ThemeResource AccentBrush}" CornerRadius="7"
-                                    HorizontalAlignment="Left" />
-                        </Border>
-                        <TextBlock x:Name="StageText" Text="就绪" FontSize="12" VerticalAlignment="Center" />
-                    </StackPanel>
+                <Grid Grid.Row="0" ColumnSpacing="8" Padding="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="分区表（勾选后写入；双击镜像列选文件）"
+                               VerticalAlignment="Center" FontSize="13" />
+                    <Button x:Name="EraseButton" Grid.Column="1" Content="擦除选中" Click="EraseButton_Click" />
+                    <Button x:Name="ReadTableButton" Grid.Column="2" Content="读取 getvar" Click="ReadTableButton_Click" />
+                    <Button x:Name="FlashButton" Grid.Column="3" Content="写入选中"
+                            Background="{ThemeResource AccentBrush}" Foreground="{ThemeResource AccentTextBrush}"
+                            Click="FlashButton_Click" />
                 </Grid>
-            </Border>
 
-            <Border Grid.Row="1" Margin="0,12,0,0" Background="{ThemeResource SurfaceBrush}"
-                    CornerRadius="{StaticResource CardCorner}" Padding="12" Height="170">
-                <Grid>
+                <!-- 分区行 -->
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="TablePanel" />
+                </ScrollViewer>
+
+                <!-- 进度条（自绘，实例不可崩） -->
+                <Grid Grid.Row="2" ColumnSpacing="12" Padding="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" /><ColumnDefinition Width="200" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="200" /><ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="总进度" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextMutedBrush}" />
+                    <Border Grid.Column="1" Width="200" Height="14" Background="{ThemeResource Surface3Brush}" CornerRadius="7">
+                        <Border x:Name="TotalProgressFill" Width="0" Height="14"
+                                Background="{ThemeResource AccentBrush}" CornerRadius="7" HorizontalAlignment="Left" />
+                    </Border>
+                    <TextBlock Grid.Column="2" Text="镜像" VerticalAlignment="Center" FontSize="12" Foreground="{ThemeResource TextMutedBrush}" />
+                    <Border Grid.Column="3" Width="200" Height="14" Background="{ThemeResource Surface3Brush}" CornerRadius="7">
+                        <Border x:Name="PartProgressFill" Width="0" Height="14"
+                                Background="{ThemeResource AccentBrush}" CornerRadius="7" HorizontalAlignment="Left" />
+                    </Border>
+                    <TextBlock Grid.Column="4" x:Name="StageText" Text="就绪" VerticalAlignment="Center" FontSize="12" />
+                </Grid>
+
+                <!-- 日志 -->
+                <Grid Grid.Row="3" Margin="0,12,0,0">
                     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                     <TextBlock Grid.Row="0" Text="fastboot 日志" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
                     <TextBox Grid.Row="1" x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True"
-                             TextWrapping="Wrap" FontFamily="Consolas" FontSize="11" />
+                             TextWrapping="Wrap" FontFamily="Consolas" FontSize="11"
+                             Background="{ThemeResource AppBackgroundBrush}" Margin="0,4,0,0" />
                 </Grid>
-            </Border>
-        </Grid>
+            </Grid>
+        </Border>
     </Grid>
 </Page>
