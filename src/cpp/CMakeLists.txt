@@ -1414,3 +1414,48 @@ if(WIN32)
         COMMENT "打包 KunClient-Setup-${PROJECT_VERSION}.exe（主程序 + platform-tools + scrcpy）"
         VERBATIM)
 endif()
+
+# ── KunClient-Bridge：WinUI 3 用的 DLL（无 GUI，纯 C-ABI）──────────────
+# 复用与主程序相同的源文件（KC_CORE_SOURCES + EDL_FULL_SOURCES），
+# 编出纯 C-ABI 共享库；WinUI 3 通过 P/Invoke 调用，不重写 Qt 加密路径。
+# 注意：不用 qt_add_library，因为静 Qt 模式下会被当静态 plugin 处理。
+add_library(KunClientBridge SHARED
+    cli/Bridge.cpp
+    ${KC_CORE_SOURCES}
+    ${EDL_FULL_SOURCES})
+target_include_directories(KunClientBridge PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(KunClientBridge PRIVATE
+    Qt6::Core
+    Qt6::Network
+    Qt6::SerialPort
+    Qt6::Xml
+    ${KC_COMPRESSION_LIBS}
+    z
+    crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 winmm ws2_32)
+
+if(NOT QT6_IS_SHARED_LIBS_BUILD)
+    set(KC_BRIDGE_PLUGINS Qt6::QWindowsIntegrationPlugin)
+    if(TARGET Qt6::QModernWindowsStylePlugin)
+        list(APPEND KC_BRIDGE_PLUGINS Qt6::QModernWindowsStylePlugin)
+    endif()
+    if(TARGET Qt6::QSchannelBackendPlugin)
+        list(APPEND KC_BRIDGE_PLUGINS Qt6::QSchannelBackendPlugin)
+    elseif(TARGET Qt6::QTlsBackendOpenSSLPlugin)
+        list(APPEND KC_BRIDGE_PLUGINS Qt6::QTlsBackendOpenSSLPlugin)
+    else()
+        message(WARNING "KunClient-Bridge：找不到 TLS 后端插件，HTTPS 将不可用")
+    endif()
+    qt_import_plugins(KunClientBridge
+        NO_DEFAULT
+        INCLUDE ${KC_BRIDGE_PLUGINS})
+endif()
+
+set_target_properties(KunClientBridge PROPERTIES
+    OUTPUT_NAME "KunClientBridge"
+    POSITION_INDEPENDENT_CODE ON)
+
+if(MINGW)
+    target_link_options(KunClientBridge PRIVATE
+        -Wl,--gc-sections
+        -static -static-libgcc -static-libstdc++)
+endif()

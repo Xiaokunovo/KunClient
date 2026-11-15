@@ -6,7 +6,8 @@ using KunClient.WinUI.Engine;
 namespace KunClient.WinUI.Views;
 
 /// <summary>
-/// 订阅页：通过 CLI 桥读取现成 Qt 订阅中心的真实状态（离线态 + 上一次登录时服务端下发的权益）。
+/// 订阅页：复用现成 Qt 订阅中心缓存（离线态 + 上一次登录时服务端下发的权益），
+/// 通过 KunClientBridge.dll（C ABI）原地调用，<b>无需启动 CLI 子进程</b>。
 /// </summary>
 public sealed partial class SubscriptionPage : Page
 {
@@ -22,7 +23,7 @@ public sealed partial class SubscriptionPage : Page
         var snap = await Task.Run(() => CliBridge.ReadSubscription());
         if (snap is null)
         {
-            StateLine.Text = "CLI 不可用（请确认 KunClient.exe 与应用同目录或设置 KC_CLI_PATH）";
+            StateLine.Text = "本地桥不可用（请确认 KunClientBridge.dll 已随应用部署）";
             PlanLine.Text = "";
             ExtrasLine.Text = "";
             PlansInfo.Text = "";

@@ -22,8 +22,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- C++ 引擎桥（KunClientEngine.dll 由 engine/engine_bridge.cpp 构建；缺失时桥自动不可用） -->
+    <!-- C++ 引擎桥（KunClientEngine.dll：纯 C ABI，无 Qt；KunClientBridge.dll：完整 Qt 栈，含登录/订阅加密链） -->
     <None Include="engine/KunClientEngine.dll" Condition="Exists('engine/KunClientEngine.dll')" CopyToOutputDirectory="PreserveNewest" Link="KunClientEngine.dll" />
+    <None Include="engine/KunClientBridge.dll" Condition="Exists('engine/KunClientBridge.dll')" CopyToOutputDirectory="PreserveNewest" Link="KunClientBridge.dll" />
   </ItemGroup>
 
 </Project>

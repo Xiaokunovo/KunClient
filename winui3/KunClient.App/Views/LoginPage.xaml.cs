@@ -5,7 +5,8 @@ using KunClient.WinUI.Engine;
 namespace KunClient.WinUI.Views;
 
 /// <summary>
-/// 登录页：通过 CLI 桥走现成 Qt 登录栈（不绕开服务端、不重写签名 / AES-GCM / 会话持久化）。
+/// 登录页：复用现成 Qt 登录栈（不重写签名 / AES-GCM / 会话持久化），
+/// 通过 KunClientBridge.dll（C ABI）原地调用，<b>无需启动 CLI 子进程</b>。
 /// </summary>
 public sealed partial class LoginPage : Page
 {
@@ -25,7 +26,7 @@ public sealed partial class LoginPage : Page
             LoginButton.Visibility = Visibility.Visible;
             LogoutButton.Visibility = Visibility.Collapsed;
             LoginStatus.Text = snap is null
-                ? "CLI 不可用（请确认 KunClient.exe 与应用同目录或设置 KC_CLI_PATH）"
+                ? "本地桥不可用（请确认 KunClientBridge.dll 已随应用部署）"
                 : "请输入账号密码登录";
             return;
         }

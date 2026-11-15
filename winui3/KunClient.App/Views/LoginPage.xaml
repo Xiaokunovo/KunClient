@@ -32,7 +32,7 @@
                     </StackPanel>
                 </Border>
 
-                <TextBlock Text="通过 KunClient CLI（现成 Qt 加密路径）完成登录；密码不入 WinUI 3 层。"
+                <TextBlock Text="通过 KunClientBridge.dll（C ABI → Qt 原生加密路径）完成登录；密码不入 WinUI 3 层。"
                            HorizontalAlignment="Center" FontSize="11"
                            Foreground="{ThemeResource TextFaintBrush}" />
             </StackPanel>
