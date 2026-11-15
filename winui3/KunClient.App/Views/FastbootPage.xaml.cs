@@ -367,8 +367,13 @@ public sealed partial class FastbootPage : Page
                 Log($"$ fastboot flash {partition} {Path.GetFileName(row.ImagePath)}");
                 if (row.StatusRef is not null) row.StatusRef.Text = "写入中";
                 ProcessResult r = await _fastboot.FlashAsync(partition, row.ImagePath);
-                if (r.Ok) { if (row.StatusRef is not null) row.StatusRef.Text = "已写入"; Log($"  {partition} OK"); }
-                else { if (row.StatusRef is not null) row.StatusRef.Text = "失败"; Log("  写入失败：" + r.Text.Trim()); break; }
+                if (r.Ok)
+                {
+                    if (row.StatusRef is not null) row.StatusRef.Text = "已写入";
+                    Log($"  {partition} OK");
+                    FlashHistory.Append("fastboot", $"flash {partition}", "ok");
+                }
+                else { if (row.StatusRef is not null) row.StatusRef.Text = "失败"; Log("  写入失败：" + r.Text.Trim()); FlashHistory.Append("fastboot", $"flash {partition} 失败：{r.Text.Trim()}", "fail"); break; }
                 SetTotalProgress((int)((100.0 * (i + 1)) / total));
             }
         }
@@ -403,6 +408,9 @@ public sealed partial class FastbootPage : Page
                 Log($"$ fastboot erase {partition}");
                 ProcessResult r = await _fastboot.EraseAsync(partition);
                 Log(r.Ok ? $"  {partition} 已擦除" : $"  擦除失败：" + r.Text.Trim());
+                FlashHistory.Append("fastboot",
+                    r.Ok ? $"erase {partition}" : $"erase {partition} 失败：{r.Text.Trim()}",
+                    r.Ok ? "ok" : "fail");
                 if (row.StatusRef is not null) row.StatusRef.Text = r.Ok ? "已擦除" : "失败";
             }
         }

@@ -11,7 +11,7 @@
                 <Border Background="{ThemeResource SurfaceBrush}" CornerRadius="{StaticResource CardCorner}" Padding="16">
                     <StackPanel Spacing="10">
                         <TextBlock Text="外观" Style="{ThemeResource TitleTextBlockStyle}" />
-                        <TextBlock Text="主题改动立即生效（自动保存）" FontSize="12" Foreground="{ThemeResource TextMutedBrush}" />
+                        <TextBlock Text="主题改动立即生效（自动保存并应用）" FontSize="12" Foreground="{ThemeResource TextMutedBrush}" />
 
                         <Grid ColumnSpacing="8">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -24,6 +24,55 @@
                             <Button x:Name="ThemeSystemButton" Grid.Column="2" Click="ThemeSystemButton_Click" HorizontalAlignment="Stretch" Padding="12,14">
                                 <StackPanel HorizontalAlignment="Center" Spacing="4"><FontIcon Glyph="&#xE946;" FontSize="18" /><TextBlock Text="跟随系统" /></StackPanel>
                             </Button>
+                        </Grid>
+                    </StackPanel>
+                </Border>
+
+                <!-- 刷机与保护（与 Qt AppSettings::operation/ 同键） -->
+                <Border Background="{ThemeResource SurfaceBrush}" CornerRadius="{StaticResource CardCorner}" Padding="16">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="刷机与保护" Style="{ThemeResource TitleTextBlockStyle}" />
+                        <TextBlock Text="这些开关在 EDL / MTK / FASTBOOT 刷写流程里被读取。全部真实持久化。" FontSize="12"
+                                   Foreground="{ThemeResource TextMutedBrush}" TextWrapping="Wrap" />
+                        <CheckBox x:Name="PreFlashBackupCheck" Content="刷写前自动备份（GPT + 选中分区到桌面 Backups 目录）" IsChecked="False" />
+                        <CheckBox x:Name="AutoRebootCheck" Content="刷机完成后自动重启到系统" IsChecked="False" />
+                        <CheckBox x:Name="ProtectPartitionsCheck" Content="保护分区（跳过 modem / boot / vbmeta / loader / oemvbmeta 之类的分区）" IsChecked="True" />
+                        <CheckBox x:Name="ReadVersionInfoCheck" Content="刷机后读版本信息（校验构建/安全补丁/Brand 一致）" IsChecked="True" />
+                        <CheckBox x:Name="KeepUserDataCheck" Content="保留用户数据（保留 userdata 并跳过相关分区）" IsChecked="False" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 刷机引擎（与 Qt AppSettings::edl/；engine/） -->
+                <Border Background="{ThemeResource SurfaceBrush}" CornerRadius="{StaticResource CardCorner}" Padding="16">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="刷机引擎" Style="{ThemeResource TitleTextBlockStyle}" />
+                        <TextBlock Text="高级设置。改完点保存；MTK 部分下次复位连接时生效。" FontSize="12"
+                                   Foreground="{ThemeResource TextMutedBrush}" TextWrapping="Wrap" />
+
+                        <TextBlock Text="MTK BROM 波特率" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
+                        <ComboBox x:Name="MtkBaudCombo" HorizontalAlignment="Stretch" SelectedIndex="0">
+                            <ComboBoxItem Content="115200（默认）" />
+                            <ComboBoxItem Content="921600（高波特率）" />
+                            <ComboBoxItem Content="57600（老设备）" />
+                        </ComboBox>
+
+                        <CheckBox x:Name="CompatModeCheck" Content="兼容模式（EDL 每分片从 64 MB 降到 8 MB；MTK 每包之间加 3 ms；为低质 USB 线/电源设计）"
+                                  IsChecked="False" />
+
+                        <TextBlock Text="EDL 擦除后哨兵等待（ms，80–500）" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
+                        <TextBox x:Name="EraseSentinelBox" PlaceholderText="默认 350" />
+
+                        <TextBlock Text="刷写后校验级别" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
+                        <ComboBox x:Name="VerifyCombo" HorizontalAlignment="Stretch" SelectedIndex="1">
+                            <ComboBoxItem Content="关闭（off）" />
+                            <ComboBoxItem Content="抽样（sample，默认）" />
+                            <ComboBoxItem Content="全量（full）" />
+                        </ComboBox>
+
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <Button x:Name="EngineSaveButton" Grid.Column="0" Content="保存引擎设置" Click="EngineSaveButton_Click" HorizontalAlignment="Stretch" />
+                            <Button x:Name="EngineResetButton" Grid.Column="1" Content="恢复出厂" Click="EngineResetButton_Click" HorizontalAlignment="Stretch" />
                         </Grid>
                     </StackPanel>
                 </Border>
@@ -50,7 +99,26 @@
                     </StackPanel>
                 </Border>
 
-                <!-- 保存 -->
+                <!-- 刷机历史 / 诊断 —— 你需要的支持入口都集中在这里 -->
+                <Border Background="{ThemeResource SurfaceBrush}" CornerRadius="{StaticResource CardCorner}" Padding="16">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="诊断与历史" Style="{ThemeResource TitleTextBlockStyle}" />
+                        <TextBlock Text="刷机历史保存在本地 flash-history.json；诊断报告生成包含系统/版本/订阅状态的文本。"
+                                   FontSize="12" Foreground="{ThemeResource TextMutedBrush}" TextWrapping="Wrap" />
+
+                        <TextBlock x:Name="HistoryCount" Text="刷机历史：载入中…" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
+                        <Grid ColumnSpacing="8" RowSpacing="8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                            <Button x:Name="OpenHistoryFileButton" Grid.Row="0" Grid.Column="0" Content="打开历史文件" Click="OpenHistoryFileButton_Click" HorizontalAlignment="Stretch" />
+                            <Button x:Name="ClearHistoryButton"    Grid.Row="0" Grid.Column="1" Content="清空历史" Click="ClearHistoryButton_Click" HorizontalAlignment="Stretch" />
+                            <Button x:Name="GenerateReportButton"  Grid.Row="1" Grid.Column="0" Content="生成诊断报告" Click="GenerateReportButton_Click" HorizontalAlignment="Stretch" />
+                            <Button x:Name="UploadDiagButton"      Grid.Row="1" Grid.Column="1" Content="上报诊断（给开发者）" Click="UploadDiagButton_Click" HorizontalAlignment="Stretch" />
+                        </Grid>
+                        <TextBlock x:Name="DiagHint" Text="" FontSize="11" Foreground="{ThemeResource TextFaintBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
                 <TextBlock x:Name="SaveHint" Text="" Foreground="{ThemeResource TextFaintBrush}" HorizontalAlignment="Center" />
             </StackPanel>
         </ScrollViewer>

@@ -189,6 +189,7 @@ public sealed partial class PayloadPage : Page
                     out extractedNames, out extractError, progress, cancel: null));
                 if (ok)
                 {
+                    FlashHistory.Append("payload", "提取 " + (extractedNames?.Count ?? 0) + " 个分区 -> " + outDir, "ok");
                     Log($"[Payload] 提取完成：{extractedNames?.Count ?? 0} 个分区 → {outDir}");
                     if (extractedNames is not null)
                         foreach (string e in extractedNames) Log($"  · {System.IO.Path.Combine(outDir, e)}");
@@ -196,6 +197,7 @@ public sealed partial class PayloadPage : Page
                 else
                 {
                     Log("[Payload] 提取失败：" + extractError);
+                    FlashHistory.Append("payload", $"提取 {names.Count} 个分区失败", "fail");
                 }
             }
             finally { SetBusy(false, "就绪"); }

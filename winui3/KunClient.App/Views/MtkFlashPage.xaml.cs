@@ -487,6 +487,47 @@ public sealed partial class MtkFlashPage : Page
             MtkDeviceSession? session = await EnsureSessionAsync();
             if (session?.Xflash is null) { Log("连接失败，终止刷入"); return; }
 
+            // 预备份（可选）：刷写前把目标分区先读一份到桌面
+            if (SettingsStore.GetPreFlashBackup())
+            {
+                SetBusy(true, "预备份中…");
+                string preDir = System.IO.Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                    "KunBackups-" + DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss"));
+                System.IO.Directory.CreateDirectory(preDir);
+                Log($"[预备份] 开始（目录：{preDir}）…");
+                foreach (Row row in targets)
+                {
+                    if (_cts.IsCancellationRequested) { Log("[MTK] 已取消：预备份"); return; }
+
+                    DaTarget target;
+                    if (!MtkTargetMap.RegionToTarget(row.Part.Region, row.Part.Storage, out DaTarget t))
+                        target = new DaTarget { Storage = row.Part.Storage == StorageType.Emmc ? DaStorage.Emmc : DaStorage.Ufs,
+                                                  PartType = row.Part.Storage == StorageType.Emmc ? (uint)EmmcPartitionType.User : (uint)UfsPartitionType.User,
+                                                  Label = "STORAGE-USER" };
+                    else target = t;
+
+                    _progressText.Text = $"预备份 {row.Part.Name}…";
+                    byte[] backed = Array.Empty<byte>();
+                    string? readError = null;
+                    bool ok = await Task.Run(() =>
+                    {
+                        bool success = session!.Xflash!.ReadData(row.Part.StartAddress, row.Part.Size, target.Storage, target.PartType, out byte[] payload, out string? err);
+                        backed = payload;
+                        readError = err;
+                        return success;
+                    });
+                    if (!ok)
+                    {
+                        Log($"[预备份] 读取 {row.Part.Name} 失败（{readError}）—— 终止刷入");
+                        return;
+                    }
+                    string dest = System.IO.Path.Combine(preDir, row.Part.Name + ".img");
+                    await System.IO.File.WriteAllBytesAsync(dest, backed);
+                    Log($"[预备份] {row.Part.Name} → 已保存（{backed.Length:N0} 字节）");
+                }
+            }
+
             SetBusy(true, $"刷入 {targets.Count} 个分区…");
             try
             {
@@ -582,6 +623,7 @@ public sealed partial class MtkFlashPage : Page
                 }
 
                 Log("[MTK] 刷入流程结束");
+                FlashHistory.Append("mtk", $"刷入 {targets.Count} 个分区：{string.Join(",", targets.Select(t => t.Part.Name))}", "ok");
             }
             finally { SetBusy(false, "就绪"); }
         }

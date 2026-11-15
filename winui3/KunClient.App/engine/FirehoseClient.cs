@@ -4,6 +4,8 @@
 //  OPPO VIP / 签名 ELF 注入不在此版范围。
 // ─────────────────────────────────────────────────────────────────────────────
 using System.IO;
+using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml;
 
@@ -462,6 +464,25 @@ internal sealed class FirehoseClient
             doneSectors += sliceLen;
             _progress?.Invoke(doneSectors * (ulong)sectorSize, sectorCount * (ulong)sectorSize);
         }
+        return true;
+    }
+
+    /// <summary>重启设备。value=reset 重启到系统；reset_to_edl 重启到 9008。</summary>
+    public bool RebootDevice(bool toEdl, out string? error)
+    {
+        error = null;
+        string value = toEdl ? "reset_to_edl" : "reset";
+        string command = XmlEnvelope($"<power value=\"{value}\" />");
+
+        if (!_transport.WriteAll(Encoding.UTF8.GetBytes(command), 5000, out error))
+        {
+            _transport.ClearBuffer();
+            return false;
+        }
+
+        // Power 命令设备会直接断 USB，很多型号不会 ACK；等待 2 秒后视为 OK（USB 断开==成功）
+        Thread.Sleep(2000);
+        _log.Add($"已发送 <power value=\"{value}\"/>（设备 likely 断开 USB）");
         return true;
     }
 

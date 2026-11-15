@@ -136,6 +136,9 @@ public sealed partial class OnePlusFlashPage : Page
                 }
                 _progressLabel.Text = ok ? "刷写完成" : "刷写失败（见日志）";
                 Log(ok ? "[欧加线刷] 刷写成功" : "[欧加线刷] 刷写失败");
+                FlashHistory.Append("oneplus",
+                    ok ? $"刷入 {System.IO.Path.GetFileName(file)}" : $"刷入 {System.IO.Path.GetFileName(file)} 失败",
+                    ok ? "ok" : "fail");
             }
             finally { SetBusy(false, "就绪"); }
         }

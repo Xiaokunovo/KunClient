@@ -305,6 +305,10 @@ public sealed partial class XiaomiFastbootPage : Page
                 int rc = p.ExitCode;
                 _progressText.Text = rc == 0 ? "刷入完成" : _progressText.Text;
                 Log(rc == 0 ? "[小米线刷] 刷入完成" : $"[小米线刷] 脚本退出码 {rc}（失败即停）");
+                if (rc == 0)
+                    FlashHistory.Append("xiaomi-fastboot", $"执行 {System.IO.Path.GetFileName(bat)}", "ok");
+                else
+                    FlashHistory.Append("xiaomi-fastboot", $"{System.IO.Path.GetFileName(bat)} 退出码 {rc}", "fail");
             }
             finally { SetBusy(false, "就绪"); }
         }

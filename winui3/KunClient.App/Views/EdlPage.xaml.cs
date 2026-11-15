@@ -582,6 +582,38 @@ public sealed partial class EdlPage : Page
         _cts?.Cancel();
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
+
+        // 预备份（可选）：任何写入前，把将要覆盖的分区先抽走一份
+        bool preFlashBackup = SettingsStore.GetPreFlashBackup();
+        if (preFlashBackup)
+        {
+            SetBusyUi(true, "预备份中…");
+            string preDir = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                "KunBackups-" + DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss"));
+            System.IO.Directory.CreateDirectory(preDir);
+            Log($"[预备份] 开始（目录：{preDir}）…");
+            foreach (var row in selected)
+            {
+                if (token.IsCancellationRequested) { Log("已取消：预备份"); return; }
+                PostToUi(() => StageText.Text = $"预备份 {row.Name}…");
+                byte[]? data = await Task.Run(() =>
+                    _firehose!.ReadToByteArray(row.FirstLba, row.SectorCount, row.Lun, _sectorSize, out string? rerr, row.Name));
+                if (data is not null)
+                {
+                    string dest = System.IO.Path.Combine(preDir, row.Name + ".img");
+                    await System.IO.File.WriteAllBytesAsync(dest, data, token);
+                    Log($"[预备份] {row.Name} → {dest}（{data.Length:N0} 字节）");
+                }
+                else
+                {
+                    Log($"[预备份] {row.Name} 读取失败（继续，但不刷了）：" + row.Name);
+                    Log("[预备份] 终止：预备份失败不允许往下走");
+                    return;
+                }
+            }
+        }
+
         SetBusyUi(true, "正在写入…");
         try
         {
@@ -602,6 +634,7 @@ public sealed partial class EdlPage : Page
                 {
                     Log($"  {row.Name} 写入失败（见 Firehose 日志）");
                     row.SetStatus("失败");
+                    FlashHistory.Append("edl", $"{row.Name} 写入失败（LUN {row.Lun}）", "fail");
                     return;
                 }
                 row.SetStatus("已写入");
@@ -609,8 +642,19 @@ public sealed partial class EdlPage : Page
                 SetTotalProgress(idx * 100 / selected.Count);
                 SetPartProgress(100);
             }
+
             StageText.Text = "完成";
+            FlashHistory.Append("edl", $"刷入 {selected.Count} 个分区：{string.Join(",", selected.Select(s => s.Name))}", "ok");
             Log("写入完成 — 建议：重启进系统前先备份可疑分区（persist/oemowninfo）");
+
+            if (SettingsStore.GetAutoReboot() && _firehose is not null)
+            {
+                Log("[自动重启] 按设置尝试重启到系统…");
+                if (_firehose.RebootDevice(false, out string? rebootErr))
+                    Log("[自动重启] 已发送重启命令（USB 断开是正常现象）");
+                else
+                    Log("[自动重启] 重启命令失败：" + rebootErr);
+            }
         }
         catch (Exception ex) { Log("写入过程异常：" + ex.Message); }
         finally { _busy = false; SetBusyUi(false, "就绪"); }
@@ -655,6 +699,31 @@ public sealed partial class EdlPage : Page
         if (result != ContentDialogResult.Primary) { Log("已取消擦除"); return; }
         if (!await RequireLicenseAsync($"EDL 擦除 {selected.Count} 个分区")) return;
 
+        if (SettingsStore.GetPreFlashBackup())
+        {
+            string preDir = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                "KunBackups-" + DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss"));
+            System.IO.Directory.CreateDirectory(preDir);
+            Log($"[预备份] 擦除前自动备份：{preDir}");
+            foreach (var row in selected)
+            {
+                PostToUi(() => StageText.Text = $"预备份 {row.Name}…");
+                byte[]? data = await Task.Run(() =>
+                    _firehose!.ReadToByteArray(row.FirstLba, row.SectorCount, row.Lun, _sectorSize, out _, row.Name));
+                if (data is not null)
+                {
+                    await System.IO.File.WriteAllBytesAsync(System.IO.Path.Combine(preDir, row.Name + ".img"), data);
+                    Log($"[预备份] {row.Name} → 已保存（{data.Length:N0} 字节）");
+                }
+                else
+                {
+                    Log($"[预备份] {row.Name} 读取失败——终止擦除");
+                    return;
+                }
+            }
+        }
+
         _busy = true;
         _cts?.Cancel();
         _cts = new CancellationTokenSource();
@@ -669,9 +738,22 @@ public sealed partial class EdlPage : Page
                     _firehose!.Erase(row.FirstLba, row.SectorCount, row.Lun, _sectorSize, out string? eraseErr, row.Name));
                 row.SetStatus(ok ? "已擦除" : "失败");
                 Log(ok ? $"  {row.Name} OK" : $"  {row.Name} 失败（Firehose 日志）");
-                if (!ok) return;
+                if (!ok)
+                {
+                    FlashHistory.Append("edl", $"擦除 {row.Name} 失败（LUN {row.Lun}）", "fail");
+                    return;
+                }
             }
             Log("擦除完成");
+            FlashHistory.Append("edl", $"擦除 {string.Join(",", selected.Select(s => s.Name))}", "ok");
+            if (SettingsStore.GetAutoReboot() && _firehose is not null)
+            {
+                Log("[自动重启] 按设置尝试重启回 9008…");
+                if (_firehose.RebootDevice(true, out string? rebootErr))
+                    Log("[自动重启] 已发送重启命令（USB 断开是正常现象）");
+                else
+                    Log("[自动重启] 重启命令失败：" + rebootErr);
+            }
         }
         catch (Exception ex) { Log("擦除异常：" + ex.Message); }
         finally { _busy = false; SetBusyUi(false, "就绪"); }
