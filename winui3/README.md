@@ -1,7 +1,8 @@
 # KunClient WinUI 3（C# / .NET）—— 整个 UI 层重写
 
 > 目标：把现有 C++/Qt6 UI 全面替换为 **C# / .NET 10 + WinUI 3**（Windows App SDK）。
-> 状态：**批次 6 完成——登录/订阅接入 KunClientBridge（Qt 加密栈 C ABI 进程内调用），22 页自检全通过；A 真机联调待设备，B 单一二进制规划中。**
+> 状态：**批次 7 完成（B 单一二进制落地）** —— 登录/订阅全在 WinUI 3 进程内原生 C# 完成（AES-GCM / HKDF / HMAC / KC1.，与 Qt 字节级兼容），
+> 已对 kunawa.cn 生产做 round-trip 实测；22 页自检全通过；A 真机联调等 EDL/FASTBOOT 设备。
 
 ## 0. 本次实跑结论（2026-11-14）
 
@@ -58,10 +59,14 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
 - **批次 4**：Sahara 协议编解码迁入引擎（`kc_sahara_build / parse / hello_response`），hello_rsp 逐字一致。
 - **批次 5**：UpdateService 核心（`kc_engine_range_plan` / `kc_engine_crc32` / `kc_firehose_build_configure / parse_response`）+ 登录/订阅页本地化。
 - **批次 6**：**KunClientBridge.dll**（静态 Qt6，C ABI）：登录/订阅/下单/兑换/试用全部**进程内**调用，不重写 Qt 加密栈；
-  `CliBridge` 废弃子进程路径；桥 UPX 压缩 32.3MB → 17.1MB 随应用部署（`.dll` 不入库）；22 页自检全 EXIT=0；
-  实机 probe 读到缓存登录态（小坤ovo / developer / 高级会员 / licensed=true）。
-- **批次 7（规划中）**：A 真机联调（需 EDL 9008 / FASTBOOT 设备，见 DECISIONS）；B 单一二进制——把 AuthSession / SubscriptionService / ApiClient
-  移植到 C#（AES-GCM / HKDF / 签名 / 会话持久化），消掉对 KunClientBridge.dll 的依赖。
+  `CliBridge` 废弃子进程路径；22 页自检全 EXIT=0；实机 probe 读到缓存登录态（小坤ovo / developer / 高级会员 / licensed=true）。
+- **批次 7（B 完成）**：把 Qt 加密栈**等价移植成 C#**——`Engine/QtCrypto.cs`（SHA-256/HMAC/HKDF/AES-GCM）
+  + `Engine/ApiClient.cs`（握手 + X-Sig-* 签名 + A256GCM 信封）+ `Engine/Entitlement.cs`（权益值类型 + 72h 宽限 + 时钟回拨保护）
+  + `Engine/AuthSession.cs` / `Engine/SubscriptionService.cs`（login.dat / subscription.dat，KC1. 格式与 Qt 双向兼容）。
+  验证：CNG 探针对照 5 组向量逐字节一致；**kunawa.cn 生产 round-trip**（handshake → 签名 GET /subscription/me → 体解密 → 权益刷新，
+  daysLeft 2912155→2912154、serverTime 更新）；22 页自检全 EXIT=0；**不再依赖 KunClientBridge.dll**（csproj 去掉部署项，README §5/§7 同步）。
+- **A（真机联调）**：未决——本机无 EDL 9008 / FASTBOOT 设备。Qt CLI 链已验证：`dist-static/KunClient.exe --cli 'auth-me'`
+  输出 `authState { loggedIn:true userName:小坤ovo … licensed:true }`（stdin NDJSON 接口形态）；设备到位后按同口径验 Firehose/Sahara 全握手。
 
 ## 5. 引擎桥（C++ → C#）现状 / 下一步
 
@@ -74,20 +79,18 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
    接入：EDL 页「加载模拟 GPT」、EDL 连接字节入日志、About「验证引擎桥」、`Engine/NativeMethods` + `Engine/EngineBridge` 三层绑定范式
    （`RangePlan` / `Crc32` / `BuildFirehoseConfigure` / `ParseFirehoseAck` 均已封装）。
 
-**KunClientBridge.dll**（静态 Qt6，复用现成 Qt 加密栈，**本体不入库**，由 `cmake --preset ucrt64-static-release && cmake --build build-static --target KunClientBridge` 产出，
-UPX 压缩后约 17MB；Windows 侧由 csproj 的 `<None Include="engine/KunClientBridge.dll" …>` 随产物部署；缺失时登录/订阅页显示「本地桥不可用」）：
-5. 登录（`kc_auth_login`）/ 登出（`kc_auth_logout`）/ 登录态快照（`kc_auth_state_json`，读缓存不触网）；
-6. 订阅态快照（`kc_sub_state_json`，读缓存）/ 下单（`kc_sub_order`）/ 兑换码（`kc_sub_redeem`）/ 试用（`kc_sub_trial`）；
-7. 调用方式：`Engine/NativeBridge.cs`（P/Invoke）→ `Engine/CliBridge.cs`（进程内封装）→ 登录/订阅页；
-   不再有 `Process.Start` + stdin/stdout 子进程路径。
+**KunClientBridge.dll**（静态 Qt6，复用现成 Qt 加密栈，C ABI）——**批次 7 起不再被 WinUI 3 使用**：
+  登录/订阅已由原生 C# 协议层（`Engine/`：QtCrypto / ApiClient / Entitlement / AuthSession / SubscriptionService）原地完成，
+  与 Qt 版字节级兼容（CNG 探针对照 HKDF-SHA256 / AES-256-GCM / HMAC-SHA256 / SHA-256 5 组向量全等；KC1. 格式与 Qt 双端互读）。
+  CMake 的 `KunClientBridge` 目标仍保留给 Qt 侧/未来场景；`.gitignore` 仍屏蔽该 dll。
 
-- 登录 / 订阅页已本地化（引擎 API 位预留）+ 接入侧栏/命令面板/自检（22 页全 EXIT=0）。
+- 登录 / 订阅页已完全自包含（引擎 API 位预留）+ 接入侧栏/命令面板/自检（22 页全 EXIT=0）。
 
 **下一步**
-1. **A（真机联调）**：需 EDL 9008 / FASTBOOT 设备。可先验证 Qt CLI 链：`KC_SKIP_LICENSE=1 dist/KunClient.exe --cli '{"cmd":"auth-me"}'`（缓存快照）；
-   设备到位后验 Firehose/Sahara 全握手 + GPT 读写闭环。
-2. **B（单一二进制）**：把 `kc/auth/AuthSession.cpp` / `kc/billing/SubscriptionService.cpp` / `kc/net/ApiClient.cpp`（AES-256-GCM + HKDF + Ed25519/RSA 验签 + 会话持久化）
-   移植/重写为 C#，消掉对 KunClientBridge.dll 的依赖——届时 WinUI 3 产物即单一二进制（含 KunClientEngine 静态链入）。
+1. **A（真机联调）**：需 EDL 9008 / FASTBOOT 设备——本机没有。CLI 已验证到 `auth-me` 可用；
+   设备到位后验 Firehose/Sahara 全握手 + GPT 读写闭环（Qt 侧 `dist-static/KunClient.exe --cli` 或 WinUI 3 EDL 页均可）。
+2. 单一二进制形态：WinUI 3 已不依赖任何外部 DLL（KunClientEngine 保留，可进一步静态链入或自包含部署）；
+   发布包需打进 Windows App SDK 运行时或走自包含部署（同 §7）。
 
 ## 6. 构建 / 运行
 
@@ -100,7 +103,8 @@ $env:KC_WINUI_SELFTEST=1; dotnet run --project winui3\KunClient.App   # 无头�
 ## 7. 已知限制
 
 - 业务逻辑多数仍是 mock；协议编解码（Sahara/Firehose）与 GPT 已迁入引擎桥，但 **真实 EDL/FASTBOOT 设备链路未端到端验证**（本机无 9008 设备）；
-- 登录/订阅复用 Qt 加密栈（KunClientBridge.dll），产物因此还不是单一二进制——B 计划（批次 7）移植到 C# 消掉该依赖；
+- 登录/订阅为原生 C# 实现（与 Qt 加密栈字节级兼容），生产服务器 round-trip 已验证；
+  订阅刷新只在页面/启动后台进行，WinUI 3 侧暂无订阅定时器刷新（Qt 侧有 6h 定时器，等订阅页需要时再补）；
 - WinUI 3 强依赖 Windows App SDK 运行时（本机已装 2.6.5；发布包需打进运行时或走自包含部署）；
   本机运行时环境下 `NavigationView` / `ListView` / `ProgressBar` 原生控件**初始化必崩**，全部页面已用自绘/手搓替代；
 - 暂未做无障碍/高对比度。

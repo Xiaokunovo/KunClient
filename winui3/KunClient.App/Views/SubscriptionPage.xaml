@@ -38,7 +38,7 @@
                     </StackPanel>
                 </Border>
 
-                <TextBlock Text="通过 KunClientBridge.dll（C ABI → Qt 原生加密路径）读取订阅状态；付款由 爱发电 提供支持"
+                <TextBlock Text="通过原生 C# 协议层读取订阅状态；付款由 爱发电 提供支持"
                            Foreground="{ThemeResource TextFaintBrush}" FontSize="11" HorizontalAlignment="Center" />
             </StackPanel>
         </ScrollViewer>

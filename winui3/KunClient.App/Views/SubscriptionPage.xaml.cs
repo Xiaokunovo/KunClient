@@ -7,7 +7,7 @@ namespace KunClient.WinUI.Views;
 
 /// <summary>
 /// 订阅页：复用现成 Qt 订阅中心缓存（离线态 + 上一次登录时服务端下发的权益），
-/// 通过 KunClientBridge.dll（C ABI）原地调用，<b>无需启动 CLI 子进程</b>。
+/// 由 原生 C# 协议层（AES-GCM / HMAC 签名 / KC1. 会话）原地完成，无需子进程、无需 DLL。
 /// </summary>
 public sealed partial class SubscriptionPage : Page
 {
@@ -23,7 +23,7 @@ public sealed partial class SubscriptionPage : Page
         var snap = await Task.Run(() => CliBridge.ReadSubscription());
         if (snap is null)
         {
-            StateLine.Text = "本地桥不可用（请确认 KunClientBridge.dll 已随应用部署）";
+            StateLine.Text = "登录状态暂不可用，请稍后重试";
             PlanLine.Text = "";
             ExtrasLine.Text = "";
             PlansInfo.Text = "";
