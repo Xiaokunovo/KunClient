@@ -1,8 +1,9 @@
 # KunClient WinUI 3（C# / .NET）—— 整个 UI 层重写
 
 > 目标：把现有 C++/Qt6 UI 全面替换为 **C# / .NET 10 + WinUI 3**（Windows App SDK）。
-> 状态：**批次 8 完成** —— 登录/订阅全在 WinUI 3 进程内原生 C#（与 Qt 字节级兼容），
-> kunawa.cn 生产 round-trip 实测；22 页自检全通过；**自包含单文件发布**打包验证通过（227MB，零运行时依赖）；A 真机联调等 EDL 设备（本机无）。
+> 状态：**批次 8 完成 + A 真机（Lenovo TB-J607F）验证通过** —— 登录/订阅全在 WinUI 3 进程内原生 C#；
+> 自包含单文件发布打包验证通过（227MB，零运行时依赖）；EDL 真机（COM3，9008）
+> 只读 + 备份 + 写回读闭环全部跑通；22 页自检全通过。
 
 ## 0. 本次实跑结论（2026-11-14）
 
@@ -65,10 +66,19 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
   + `Engine/AuthSession.cs` / `Engine/SubscriptionService.cs`（login.dat / subscription.dat，KC1. 格式与 Qt 双向兼容）。
   验证：CNG 探针对照 5 组向量逐字节一致；**kunawa.cn 生产 round-trip**（handshake → 签名 GET /subscription/me → 体解密 → 权益刷新，
   daysLeft 2912155→2912154、serverTime 更新）；22 页自检全 EXIT=0；**不再依赖 KunClientBridge.dll**（csproj 去掉部署项，README §5/§7 同步）。
-- **A（真机联调）**：未决——本机**无物理 EDL 9008 / FASTBOOT 设备**（`mode` 仅 COM1；
-  `Get-PnpDevice -PresentOnly -match VID_05C6` 为 0 条，之前的 9008/900E 是无源陈旧条目）。
-  Qt CLI 链已验证：`dist-static/KunClient.exe --cli 'auth-me'`
-  输出 `authState { loggedIn:true userName:小坤ovo … licensed:true }`（stdin NDJSON 接口形态）；设备到位后按同口径验 Firehose/Sahara 全握手。
+- **A（真机联调）—— Lenovo TB-J607F 小新 Pad Plus（SM6150 平台，ZUI R，9008 EDL / COM3，2026-11-15 实测通过）**：
+  - `connect`（Sahara 握手 → programmer `prog_firehose_ddr.elf` 上传 → Firehose configure；8 MiB payload 被设备 NAK → 自动降档 1024 KiB → 成功）；
+  - `getstorageinfo`（MICRON `MT128GASAO4U21`，123.4 GB，6 LUN）；6 个 LUN 的 **GPT 全部读出，86 个分区**（属性/LBA/类型全部解析）；
+  - `readVersionInfo`（从 super 动态分区元数据识别 `brand=XIAOMI`、`productName=Lenovo TB-J607F`、`model=SM6150`）；
+  - `backup` **6 个关键分区**（persist 32 MB / oemowninfo 1 MB / boot_a ~96 MB / vbmeta_a / vbmeta_system_a 64 KB / dtbo_a 24 MB）全部落盘成功；
+    并与 QPST 原厂包对照：`oemowninfo` 一致、`persist`/`boot_a`/`dtbo_a`/`vbmeta_a` 等均不同——设备跑的不是原厂包，**未盲刷**；
+  - **写闭环**：把备份的 `boot_a` 原样写回（同一镜像），回读 `MD5` 逐字节一致（`78117C15...F730D48`），分片 1024 KiB × 96 片，**10.6 MiB/s**；
+  - 修复了真实 bug（`cef494b`）：qcusbser 在 Windows 上 **TX 按配置波特率渗流**（115200→1 MiB 块 ≈ 92s，顶穿 drain 超时，一切写块均走不出来、boot_a 字节级原样无损）；
+    波特率提到 **921600**（ACK 正常、GPT 3.4 MiB/s 直通）并把 raw 数据块的 `writeAll` 超时改成按块长伸缩；
+  - 设备侧 boot_a 维持原备份内容，`persist`/`oemowninfo` 未被触碰。当前设备仍在 EDL 9008 模式（需手动重插或 `adb reboot edl` 后正常开机）。
+  - 遗留：**未做全量刷机**（4.4 GB QPST 包会覆盖 persist 校准数据 + 当前 build → 未经你明确授权不执行）；
+    WinUI 3 页面业务逻辑仍是 mock（协议层已经真实可跑，UI 侧刷写闭环照实测接法接）；
+    错误诊断：connect 失败信息现在能精确到 Sahara/预读/解压/握手阶段。Qt CLI 入口：stdin NDJSON（`--cli`，`KC_SKIP_LICENSE=1`）。
 - **批次 8**：自包含**单文件**发布（`Properties/PublishProfiles/SelfContained.pubxml`：
   `PublishSingleFile` + `WindowsAppSDKSelfContained` + `EnableMsixTooling` + 引擎 DLL 自解包），产物单个 `KunClient.exe`（~227MB，零安装依赖）；
   实测 About/Login/Subscription/EdlFlash/FastbootFlash 自检 ExitCode=0（`KC_WINUI_SELFTEST=1 ... Start-Process -Wait`）。
@@ -93,8 +103,8 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
 - 登录 / 订阅页已完全自包含（引擎 API 位预留）+ 接入侧栏/命令面板/自检（22 页全 EXIT=0）。
 
 **下一步**
-1. **A（真机联调）**：需 EDL 9008 / FASTBOOT 设备——本机没有。CLI 已验证到 `auth-me` 可用；
-   设备到位后验 Firehose/Sahara 全握手 + GPT 读写闭环（Qt 侧 `dist-static/KunClient.exe --cli` 或 WinUI 3 EDL 页均可）。
+1. **A 余项**：全量刷机（QPST 包全套）**未执行**——需你明确授权且会覆盖 persist 校准数据；
+   WinUI 3 EDL 页「加载模拟 GPT」改真设备 GPT 就是把副本换掉，protocol 侧已全真。
 2. ~~单一二进制形态~~ **已完成（批次 8）**：`dotnet publish winui3\KunClient.App -p:PublishProfile=SelfContained`
    → 单个 `KunClient.exe`（自包含 .NET + WinAppSDK + 引擎 DLL 自解包，实测可跑）。
 
@@ -110,8 +120,8 @@ dotnet publish winui3\KunClient.App -p:PublishProfile=SelfContained -o publish\s
 
 ## 7. 已知限制
 
-- 业务逻辑多数仍是 mock；协议编解码（Sahara/Firehose）与 GPT 已迁入引擎桥，但 **真实 EDL/FASTBOOT 设备链路未端到端验证**
-  （本机无 9008/FASTBOOT 设备——`mode` 仅 COM1，`Get-PnpDevice -PresentOnly -match VID_05C6` 为 0）；
+- 业务逻辑多数仍是 mock（UI 侧），但协议层已在 **Lenovo TB-J607F（SM6150/UFS）真机**端到端验证：
+  connect / GPT / 版本 / 备份 / 写回读闭环全部真实可跑（见 §4 批次 A 记录）；
 - 登录/订阅为原生 C# 实现（与 Qt 加密栈字节级兼容），生产服务器 round-trip 已验证；
   订阅 6h 后台定时刷新已补齐（非 UI 线程，防重入）；
 - 开发态启动仍依赖本机装有 Windows App SDK 2.6.5；**发布态已不需要**（`SelfContained.pubxml` 自包含单文件，实测可跑）；
