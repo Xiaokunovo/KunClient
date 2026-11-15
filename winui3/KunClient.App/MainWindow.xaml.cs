@@ -112,6 +112,10 @@ public sealed partial class MainWindow : Window
         else if (key == "MtkFlash") ContentFrame.Navigate(typeof(MtkFlashPage));
         else if (key == "BatchFlash") ContentFrame.Navigate(typeof(BatchFlashPage));
         else if (key == "AndroidTools") ContentFrame.Navigate(typeof(AndroidToolsPage));
+        else if (key == "Payload") ContentFrame.Navigate(typeof(PayloadPage));
+        else if (key == "OnePlusFlash") ContentFrame.Navigate(typeof(OnePlusFlashPage));
+        else if (key == "XiaomiFastboot") ContentFrame.Navigate(typeof(XiaomiFastbootPage));
+        else if (key == "VisualFlash") ContentFrame.Navigate(typeof(VisualFlashPage));
         else if (key == "Y700Root") ContentFrame.Navigate(typeof(Y700RootPage));
         else if (key == "Y700Download") ContentFrame.Navigate(typeof(Y700DownloadPage));
         else if (key == "ScreenMirror") ContentFrame.Navigate(typeof(ScreenMirrorPage));

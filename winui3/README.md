@@ -1,7 +1,7 @@
 # KunClient WinUI 3（C# / .NET）—— 整个 UI 层重写
 
 > 目标：把现有 C++/Qt6 UI 全面替换为 **C# / .NET 10 + WinUI 3**（Windows App SDK）。
-> 状态：**批次 9 发布** —— 登录/订阅全在 WinUI 3 进程内原生 C#；`dist-winui3\` 交付物自检 22/22；
+> 状态：**批次 10 完成（全部 Qt 页面真实化）** —— 登录/订阅全在 WinUI 3 进程内原生 C#；`dist-winui3\` 交付物自检 22/22；
 > EDL 真机（Lenovo TB-J607F，9008）只读 + 备份 + 写回读闭环跑通；单文件自包含版在 Win11 26300 更新后启动失败（§7）。
 
 ## 0. 本次实跑结论（2026-11-14）
@@ -76,12 +76,26 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
     波特率提到 **921600**（ACK 正常、GPT 3.4 MiB/s 直通）并把 raw 数据块的 `writeAll` 超时改成按块长伸缩；
   - 设备侧 boot_a 维持原备份内容，`persist`/`oemowninfo` 未被触碰。当前设备仍在 EDL 9008 模式（需手动重插或 `adb reboot edl` 后正常开机）。
   - 遗留：**未做全量刷机**（4.4 GB QPST 包会覆盖 persist 校准数据 + 当前 build → 未经你明确授权不执行）；
-    WinUI 3 页面业务逻辑仍是 mock（协议层已经真实可跑，UI 侧刷写闭环照实测接法接）；
     错误诊断：connect 失败信息现在能精确到 Sahara/预读/解压/握手阶段。Qt CLI 入口：stdin NDJSON（`--cli`，`KC_SKIP_LICENSE=1`）。
 - **批次 8**：自包含**单文件**发布（`Properties/PublishProfiles/SelfContained.pubxml`：
   `PublishSingleFile` + `WindowsAppSDKSelfContained` + `EnableMsixTooling` + 引擎 DLL 自解包），产物单个 `KunClient.exe`（~227MB，零安装依赖）；
   实测 About/Login/Subscription/EdlFlash/FastbootFlash 自检 ExitCode=0（`KC_WINUI_SELFTEST=1 ... Start-Process -Wait`）。
   订阅 6h 定时后台刷新补齐（非 UI 线程，防重入）。
+- **批次 9**：全部 Qt 页面迁入 WinUI 3（mock 骨架 → adb/fastboot/本地解压实跑）：AndroidTools（TWRP 读写/擦/ZIP 刷入 + Payload→Fastboot + MD5/SHA256）、
+  Fastboot 页重写（getvar all/partition-size + rom 目录自动匹配 + 真 fastboot flash/erase/vbmeta）、MtkFlash（scatter 解析 + fastboot 刷入）、
+  BatchFlash（多设备多镜像顺序刷入）、AppManager/FileTransfer/CommandConsole/Shortcuts/ScreenMirror/CloudDriver/Y700 两页全部实跑；
+  11 页新建 4 行空 XAML（修 Frame.Navigate 0xC0000005），`ToolShell` 线程安全（SynchronizationContext 投回 UI 线程）。
+  22 页自检全 EXIT=0。
+- **批次 10（本次，全部移植完）**：最后 4 页 + 引擎补齐：
+  - 新引擎：`PayloadParser.cs`（CrAU manifest 解析 + REPLACE/ZERO/DISCARD 全提取；REPLACE_BZ/XZ/ZSTD 走 Windows 自带 `tar.exe`(bsdtar) 解压；增量包报错说明）、
+    `GptParser.cs` / `GptAdb.cs`（纯 C# GPT 512/4096 双扇区；dd + root + pull）。
+  - **PayloadPage**：ota `payload.bin` 解析 → 分区列表 → 提取选中/全部（`Extract()` 真写 extents）。
+  - **OnePlusFlashPage**：`.ofp/.ops` → `adb edl <file>`；`.ozip/.zip` → tar 解压 → payload.bin 解析提取 → fastboot 逐个 flash / flash_all.bat / rawprogram*.xml 对照刷写。
+  - **XiaomiFastbootPage**：选 ROM 目录或 .tgz（tar 解压）→ 解析 `flash_all*.bat` 得分区清单 → 三种模式（全盘/保留数据/上锁）执行。
+  - **VisualFlashPage**：adb root 读磁盘头 → 纯 C# GPT 可视化（512/4096）+ 备份/恢复 GPT + rawprogram0.xml 导出 + 选中分区导出/刷入。
+  - 引擎单测：合成 CrAU payload 的 `IsCrAu/Inspect/Extract` 全通过；合成 GPT（512/4096 双扇区）sniff+解析正确；22 页自检全 EXIT=0（debug + 4 键）。
+  - 未做（与 Qt 口径一致，未伪装完成）：**EDL 页运行时链路在 WinUI 3 尚未接真机**（批次 A 用 Qt `--cli` 完成；本次未动 COM3）；
+    MTK BROM DA 协议、OnePlus OPS/OCDT 私有格式、CloudDriver 内部签名校验，三项都展示为「未实现/需登录」，未标成功能已完成。
 
 ## 5. 引擎桥（C++ → C#）现状 / 下一步
 
@@ -102,9 +116,11 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
 - 登录 / 订阅页已完全自包含（引擎 API 位预留）+ 接入侧栏/命令面板/自检（22 页全 EXIT=0）。
 
 **下一步**
-1. **A 余项**：全量刷机（QPST 包全套）**未执行**——需你明确授权且会覆盖 persist 校准数据；
-   WinUI 3 EDL 页「加载模拟 GPT」改真设备 GPT 就是把副本换掉，protocol 侧已全真。
-2. ~~单一二进制形态~~ **已完成（批次 8）**：`dotnet publish winui3\KunClient.App -p:PublishProfile=SelfContained`
+1. **C# 侧 EDL 真机验证**：批次 A 的真机闭环是用 Qt `--cli` 完成的；WinUI 3 `Engine/`（EdlTransport → SaharaClient → FirehoseClient）
+   已能打开 COM3、DTR=1、被动 Hello 唤醒（测得 48 字节 Hello），`Sahara 版本 805306368` 字节错位问题
+   （Hello 命令模式 → `CMD_READY` → 回读镜像上传）还没在真机上修完 —— 需要设备重新进 9008 再调一轮。
+2. **A 余项**：全量刷机（QPST 包全套）**未执行**——需你明确授权且会覆盖 persist 校准数据。
+3. ~~单一二进制形态~~ **已完成（批次 8）**：`dotnet publish winui3\KunClient.App -p:PublishProfile=SelfContained`
    → 单个 `KunClient.exe`（自包含 .NET + WinAppSDK + 引擎 DLL 自解包，实测可跑）。
 
 ## 6. 构建 / 运行
@@ -122,8 +138,13 @@ dotnet publish winui3\KunClient.App -p:PublishProfile=SelfContained -o publish\s
 
 ## 7. 已知限制
 
-- 业务逻辑多数仍是 mock（UI 侧），但协议层已在 **Lenovo TB-J607F（SM6150/UFS）真机**端到端验证：
-  connect / GPT / 版本 / 备份 / 写回读闭环全部真实可跑（见 §4 批次 A 记录）；
+- 所有 Qt 页面均已真实化（adb/fastboot/本地 bsdtar/本地 GPT 解析），无 mock 占位页；
+  **EDL 刷机协议已在 Lenovo TB-J607F（SM6150/UFS）真机**端到端验证（批次 A），UI 侧刷写闭环仍需要真机重新连过 COM3 才能验证；
+- 已知缺口（与 Qt 口径一致，均不伪装为完成）：
+  MTK **BROM DA 协议**未移植（MtkFlash 只做 scatter 解析 + fastboot 刷入，与 Qt 页定义的范围一致）；
+  **OnePlus 私有格式**（.ofp/.ops 的 OPS/OCDT 结构）不解析 —— EDL 页只走 `adb edl <file>` 直通；
+  **CloudDriver** 列表可走签名接口，下载 `.zip/.7z` 后无内部签名校验（后端只下发链接，校验需厂商签名脚本）；
+  **scrcpy** 客户端不随仓库附带，需手动放 `tools/scrcpy/scrcpy.exe`；
 - 🔴 **自包含单文件模式在本机 Win11 26300（Build 26300 Insider 中文家庭版，2026-11-15 08:41 重启后）启动即 0x800080A0**
   （FrameworkDependent 与 debug 版正常）；
   同日发现纯 `dotnet publish`（不带 `EnableMsixTooling`）会**静默丢弃 `KunClient.pri`**，启动即 0xC000027B——两个坑均已固化进两个 pubxml；

@@ -306,6 +306,10 @@ internal sealed class SubscriptionService
         return (true, string.IsNullOrEmpty(message) ? "试用已开通" : message);
     }
 
+    /// <summary>云驱动列表：GET /api/v2/packages/drivers。需登录访问；返回原始 JSON 字节流。</summary>
+    public async Task<(bool Ok, string Error, byte[] Body)> ListCloudDriversAsync()
+        => await SendSignedGetAsync("/api/v2/packages/drivers").ConfigureAwait(false);
+
     // ── 登出 ───────────────────────────────────────────────────
 
     public void ClearForLogout()
