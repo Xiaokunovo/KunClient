@@ -1,9 +1,8 @@
 # KunClient WinUI 3（C# / .NET）—— 整个 UI 层重写
 
 > 目标：把现有 C++/Qt6 UI 全面替换为 **C# / .NET 10 + WinUI 3**（Windows App SDK）。
-> 状态：**批次 8 完成 + A 真机（Lenovo TB-J607F）验证通过** —— 登录/订阅全在 WinUI 3 进程内原生 C#；
-> 自包含单文件发布打包验证通过（227MB，零运行时依赖）；EDL 真机（COM3，9008）
-> 只读 + 备份 + 写回读闭环全部跑通；22 页自检全通过。
+> 状态：**批次 9 发布** —— 登录/订阅全在 WinUI 3 进程内原生 C#；`dist-winui3\` 交付物自检 22/22；
+> EDL 真机（Lenovo TB-J607F，9008）只读 + 备份 + 写回读闭环跑通；单文件自包含版在 Win11 26300 更新后启动失败（§7）。
 
 ## 0. 本次实跑结论（2026-11-14）
 
@@ -114,7 +113,10 @@ Windows 生态原生控件/高 DPI/无障碍体验、以及外壳统一性。
 dotnet build winui3\KunClient.App           # 编译
 dotnet run --project winui3\KunClient.App   # 运行
 $env:KC_WINUI_SELFTEST=1; dotnet run --project winui3\KunClient.App   # 无头自检（2s 自动退出）
-# 自包含单文件发布（B1 交付物）：单个 KunClient.exe，目标机无需装 WindowsAppRuntime
+# 框架依赖文件夹发布（推荐交付物：dist 文件夹，需目标机装 WindowsAppRuntime 2.6.5 + .NET 10）
+dotnet publish winui3\KunClient.App -p:PublishProfile=FrameworkDependent -o dist-winui3
+# 自包含单文件发布（SelfContained.pubxml：PublishSingleFile + WindowsAppSDKSelfContained + EnableMsixTooling）
+# ⚠️ 本机 Win11 26300 在 2026-11-15 08:41 OS 更新后该模式启动即 0x800080A0（见 §7）
 dotnet publish winui3\KunClient.App -p:PublishProfile=SelfContained -o publish\single
 ```
 
@@ -122,8 +124,10 @@ dotnet publish winui3\KunClient.App -p:PublishProfile=SelfContained -o publish\s
 
 - 业务逻辑多数仍是 mock（UI 侧），但协议层已在 **Lenovo TB-J607F（SM6150/UFS）真机**端到端验证：
   connect / GPT / 版本 / 备份 / 写回读闭环全部真实可跑（见 §4 批次 A 记录）；
+- 🔴 **自包含单文件模式在本机 Win11 26300（Build 26300 Insider 中文家庭版，2026-11-15 08:41 重启后）启动即 0x800080A0**
+  （FrameworkDependent 与 debug 版正常）；
+  同日发现纯 `dotnet publish`（不带 `EnableMsixTooling`）会**静默丢弃 `KunClient.pri`**，启动即 0xC000027B——两个坑均已固化进两个 pubxml；
+  可复现的产物验证：debug 22/22、FrameworkDependent 产物 22/22（见 `dist-winui3\`）；
+- 框架依赖交付物 `dist-winui3\` 需要目标机装 **WindowsAppRuntime 2.6.5**（与 Qt 版本同依赖口径）；
 - 登录/订阅为原生 C# 实现（与 Qt 加密栈字节级兼容），生产服务器 round-trip 已验证；
-  订阅 6h 后台定时刷新已补齐（非 UI 线程，防重入）；
-- 开发态启动仍依赖本机装有 Windows App SDK 2.6.5；**发布态已不需要**（`SelfContained.pubxml` 自包含单文件，实测可跑）；
-  本机运行时环境下 `NavigationView` / `ListView` / `ProgressBar` 原生控件**初始化必崩**，全部页面已用自绘/手搓替代；
-- 暂未做无障碍/高对比度。
+  订阅 6h 后台定时刷新已补齐（非 UI 线程，防重入）。
