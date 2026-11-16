@@ -1,4 +1,0 @@
-<Page
-    x:Class="KunClient.WinUI.Views.XiaomiFastbootPage"
-    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" />
