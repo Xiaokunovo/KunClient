@@ -155,7 +155,7 @@ RATE_LIMITED / PAYMENT_DISABLED`。
 
 `MembershipService::ensureAllowed/guardAndConsume/consume` 在 worker 线程可用且无网络。
 覆盖：EDL / MTK / Fastboot / 欧加 / 小米 / Payload / 可视刷写 / 批量 / 安卓工具 /
-应用管理 / 文件传输 / 投屏 / 命令行 / 快捷指令 / 云端驱动 /
+应用管理 / 文件传输 / 投屏 / 命令行 / 云端驱动 /
 设备主页快捷操作（重启、解锁 BL、读引导状态、进 EDL）。
 UI 外壳 250ms 轮询 `SubscriptionGate::takeBlockedNotice()` 弹订阅引导。
 CLI（`--cli`）在动作入口检查缓存权益，失败输出 `LICENSE_REQUIRED`；

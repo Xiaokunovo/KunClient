@@ -26,6 +26,17 @@ struct RawProgramEntry {
 struct RawProgramPlan {
     QStringList xmlPaths;
     QVector<RawProgramEntry> entries;
+    /// rawprogram 里 `filename` 为空、只声明了 LUN / start_sector / 扇区数的条目。
+    ///
+    /// 这类条目的语义是「**擦除**这一段」，不是「往这里写镜像」（高通标准包里
+    /// cdt / persist / misc / modemst1 等就长这样）。它们**不能**进 `entries`：
+    /// 刷写路径（inspect / flashXml / dry-run / 计划规模统计）全都把 entries 当作
+    /// 「有源镜像要写」的清单逐条消耗，混进去会被当成"镜像缺失"或写零填充。
+    ///
+    /// 2026-11-14 之前这些条目**直接被丢弃**，只在 warnings 里留一句
+    /// 「跳过 N 个擦除条目」并让用户「去分区表勾选」—— 而刷空盘时设备上根本
+    /// 没有分区表可勾，用户于是找不到这些分区（实机反馈「有分区无法选择」）。
+    QVector<RawProgramEntry> eraseOnlyEntries;
     QStringList warnings;
     quint64 totalSourceBytes = 0;
     int superEntryCount = 0;

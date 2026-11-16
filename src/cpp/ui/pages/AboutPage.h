@@ -19,8 +19,10 @@
 #include "ui/pages/BasePage.h"
 
 #include <QPointer>
+#include <QVector>
 
 class QFrame;
+class QGridLayout;
 class QLabel;
 class QPushButton;
 class QTimer;
@@ -28,12 +30,15 @@ class QTimer;
 namespace kc::ui {
 
 class NotificationBar;
+class AchievementBadge;
 
 class AboutPage : public BasePage {
     Q_OBJECT
 
 public:
     explicit AboutPage(QWidget* parent = nullptr);
+
+    void onActivated() override;
 
 protected:
     /// 彩蛋：监听「版本:」那一行的 QLabel 左键点击（见 triggerVersionEgg）。
@@ -43,11 +48,17 @@ private:
     void buildUi();
     QFrame* makeCard(const QString& title);
 
-    /// 彩蛋：版本号连点 7 次（相邻间隔 < 800ms）→ Toast + 版本号样式脉冲。
+    /// 彩蛋：版本号连点 7 次（相邻间隔 < 800ms）→ 切换隐藏主题 + 版本号样式脉冲。
     void triggerVersionEgg();
+    /// 重新计算「刷机成就」卡（打开页面时调用；数据源 FlashHistory 常驻内存）。
+    void refreshAchievements();
 
     NotificationBar* m_notify = nullptr;
     QLabel* m_versionLabel = nullptr;
+
+    // ── 刷机成就卡（2026-11-14）─────────────────────────────────────────
+    QLabel* m_achievementSummary = nullptr;            ///< 「累计 N 次 · 已解锁 Y/15」
+    QVector<AchievementBadge*> m_achievementBadges;    ///< 与 achievementTable() 顺序一致
 
     // ── 彩蛋：连点版本号 7 次 ────────────────────────────────────────────
     //  刻意做成「有意的」而不是「疑似 bug」：维护者看到这几个成员就知道

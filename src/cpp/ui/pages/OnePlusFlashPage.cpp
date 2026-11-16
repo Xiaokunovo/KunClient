@@ -4,7 +4,10 @@
 #include "kc/tools/PlatformToolsManager.h"
 #include "ui/ShellStatus.h"
 #include "ui/theme/ThemeManager.h"
+#include "ui/widgets/ConfettiOverlay.h"
 #include "ui/widgets/LogView.h"
+
+#include "kc/diag/FlashHistory.h"
 #include "ui/widgets/NotificationBar.h"
 #include "ui/widgets/ToolProgressBar.h"
 #include "ui/widgets/UiKit.h"
@@ -321,11 +324,25 @@ void OnePlusFlashPage::flashCore(const QString& file)
     logView()->appendFooter(QStringLiteral("%1, 耗时: %2")
                                 .arg(ok ? QStringLiteral("完成") : QStringLiteral("失败"),
                                      formatSeconds(started)));
-    runOnUi([this, ok] {
+    const qint64 elapsedMs = QDateTime::currentMSecsSinceEpoch() - started;
+    const QString packageName = QFileInfo(file).fileName();
+    runOnUi([this, ok, elapsedMs, packageName] {
+        // 落一条刷机记录（年度报告 / 成就的数据源），成败都记。
+        kc::diag::FlashRecord rec;
+        rec.time = QDateTime::currentDateTime();
+        rec.operation = QStringLiteral("写入");
+        rec.device = QStringLiteral("欧加（OPPO/一加）设备");
+        rec.package = packageName;
+        rec.success = ok;
+        rec.message = ok ? QStringLiteral("欧加线刷完成") : QStringLiteral("欧加线刷失败");
+        rec.durationMs = elapsedMs;
+        kc::diag::FlashHistory::instance().append(rec);
+
         if (ok) {
             m_progress->setValue(100);
             m_progressLabel->setText(QStringLiteral("刷写完成"));
             success(QStringLiteral("刷写完成"));
+            kc::ui::celebrateFlashSuccess(this->window());
         } else {
             m_progressLabel->setText(QStringLiteral("刷写失败"));
         }

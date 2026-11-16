@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core/Types.h"
+// m_xmlEraseEntries 按值存放 XML 的「只擦不写」条目，需要完整定义而不能只前向声明。
+#include "storage/RawProgramParser.h"
 
 #include <QElapsedTimer>
 #include <QMainWindow>
@@ -113,6 +115,8 @@ signals:
     void backupBasebandRequested(const QString& outputDirectory);
     void readStorageInfoRequested();
     void eraseLunRequested(quint32 lun);
+    /// 格式化 LUN（保留分区表）；与 eraseLunRequested 只差「动不动 GPT」。
+    void formatDiskRequested(quint32 lun);
     void writeGptRequested(const QString& path, quint32 lun);
     void readGptToFileRequested(const QString& path, quint32 lun);
     /// 采样校验指定分区（不是完整校验，只读首尾/片边界/随机点）。
@@ -147,6 +151,11 @@ private slots:
     void chooseBasebandBackup();
     void requestStorageInfo();
     void confirmEraseLun();
+    /// 格式化磁盘（保留分区表）：清掉 LUN 里的数据区，主/备 GPT 原样留着。
+    void confirmFormatDisk();
+    /// 设备上读不到任何 GPT（空盘 / 分区表被清）时的收尾：
+    /// 明确告诉用户「这盘是空的、可以按 XML 绝对扇区直接刷」，而不是留一行协议日志。
+    void onPartitionTableUnavailable(const QString& reason);
     void writeGptFromFile();
     void readGptToFile();
     /// 「高级功能 ▾ → 字库牌子」：用本页选中的串口 + 引导程序读一次存储芯片
@@ -244,6 +253,9 @@ private:
     /// 分区表下方那条统计需要一个独立来源，否则会显示成「尚未载入分区」。
     quint64 m_xmlPlanBytes = 0;
     int m_xmlPlanEntries = 0;
+    /// XML 里「只擦不写」的条目（filename 为空，只有 LUN + 扇区范围）。
+    /// 它们排在可刷写条目之后铺进表格，勾选后走擦除路径。
+    QVector<swt::edl::RawProgramEntry> m_xmlEraseEntries;
 
     /// 分区表对比的基线快照（2026-10-31）。空 = 还没拍过快照。
     QVector<PartitionInfo> m_gptBaseline;

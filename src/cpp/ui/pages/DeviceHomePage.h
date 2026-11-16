@@ -18,7 +18,17 @@
 //   · 免BL进EDL（adb reboot edl / fastboot oem edl + reboot edl，对齐 C#
 //     BtnEnterEdl_Click：不实现读 token 免解 BL）；设备管理器（devmgmt.msc）；
 //     命令行跳转（navigationRequested("CommandConsole")）；
-//   · 自动刷新开关（5s 一轮）+ 手动刷新；UsbDeviceNotifier 插拔去抖重探。
+//   · 自动刷新常驻（5s 一轮，进页即开、退页即停，无开关按钮）；UsbDeviceNotifier 插拔去抖重探。
+//
+//  版式（2026-11-16 重做：左设备面板 + 右操作栈，一屏优先）：
+//   · 左列「本机设备」大面板（Stretch 5）：大圆形手机字形随模式着色 + 模式大字 +
+//     连接药丸 + 提示行；型号 / Android 版本 / 电量 / 分辨率四块读数砖（2×2）；
+//     下方 21 项只读读数（2 列网格，卡内滚动）；
+//   · 右列（Stretch 7）自上而下：快捷操作（6 瓦片 + Fastboot 专用一行）→
+//     就绪检查（横向双轨，单行高度）→ 最近刷机（表）→ 执行日志（默认折叠，
+//     点「展开」再看；输出仍在，只是不占一屏）；
+//   · 次要入口收进左面板标题行的「更多」菜单：命令行 › / 体检报告 / 设备管理器；
+//     解锁 BL / 查看引导状态下移到快捷操作卡底部「Fastboot 专用」行。
 //
 //  检测与快捷操作在线程池上执行（adb/fastboot 同步阻塞），结果通过 runOnUi 回
 //  UI 线程。日志区与其它页一致（LogView 线程安全 append*）。
@@ -85,12 +95,15 @@ private:
     };
 
     void buildUi();
-    /// 设备读数区（2026-10-16 重做：QTableWidget → 三列键值网格，收进一张卡）。
-    /// 返回该卡的容器控件；父级布局把它当普通 widget 挂上。
-    QWidget* buildInfoCard();
+    /// 设备读数区（2026-10-16：QTableWidget → 键值网格；2026-11-16：三列 → 两列，
+    /// 铺进左面板下半部分，不再单独成卡；卡内滚动）。返回读数容器控件。
+    QWidget* buildInfoSection();
     /// 就绪检查：平台工具 / scrcpy（后台线程探测，回 UI 线程着色）。
     void refreshReadinessAsync();
     void applyReadiness(bool toolsOk, bool scrcpyOk, const QString& toolsHint);
+    /// 下载资源包：platform-tools + scrcpy 缺什么下什么（worker 线程，
+    /// kc::tools::ensureResourcePack），完成后自动复查就绪。
+    void downloadResourcePackAsync();
     /// 最近刷机：FlashHistory 前 5 条（空表显示 EmptyState）。
     void refreshHistory();
     void refreshAsync();                      // 触发一轮检测（带去抖闸门）
@@ -109,14 +122,12 @@ private:
     void queryBootState();
     void enterEdl();
     void openDeviceManager();
-    void toggleAutoRefresh();
     void runShellAsync(const QString& program, const QStringList& args,
                        const QString& section, const QString& doneHint);
 
     Mode m_mode = Mode::None;
     bool m_detectRunning = false;
     bool m_detectPending = false;
-    bool m_autoRefreshOn = false;
     /// 连接状态粘滞：探测抖动时不让标签来回闪（模式切换立即采纳）。
     kc::UsbStateStickiness m_stickiness;
     /// 最近一次「抢 adb 服务（5037）」的结论。未连接时顶到提示行 ——
@@ -127,27 +138,28 @@ private:
     NotificationBar* m_notify = nullptr;
     QLabel* m_modeLabel = nullptr;
     QLabel* m_hintLabel = nullptr;
-    QLabel* m_dot = nullptr;
+    /// 大圆形手机字形（设备面板视觉锚点；tone 跟随模式，setModeLabel/applyMode 着色）。
+    QLabel* m_glyph = nullptr;
     /// 连接态药丸（已连接 / 未连接 / 检测中）。
     StatusPill* m_connPill = nullptr;
-    /// Hero 右侧读数砖：型号 / Android 版本。
+    /// 读数砖：型号 / Android 版本 / 电量 / 分辨率（2×2）。
     StatTile* m_modelTile = nullptr;
     StatTile* m_androidTile = nullptr;
-    /// 快捷操作卡右上角的提示：当前会走哪条通道（applyMode 里刷新）。
+    StatTile* m_batteryTile = nullptr;
+    StatTile* m_resolutionTile = nullptr;
+    /// 快捷操作卡头部动作区里的通道提示（applyMode 里刷新）。
     QLabel* m_modeNote = nullptr;
     QGridLayout* m_infoGrid = nullptr;
-    QPushButton* m_refreshButton = nullptr;
-    QPushButton* m_autoRefreshButton = nullptr;
-    /// 「命令行  ›」导航（Hero 卡动作区 · Ghost）。页头删除后归位于此。
-    QPushButton* m_consoleButton = nullptr;
 
     // ── 就绪检查 ──────────────────────────────────────────────────────────
     QPushButton* m_readinessButton = nullptr;
+    QPushButton* m_downloadPackButton = nullptr;
     StatusPill* m_toolsPill = nullptr;
     StatusPill* m_scrcpyPill = nullptr;
     QLabel* m_toolsHint = nullptr;
     QLabel* m_scrcpyHint = nullptr;
     bool m_readinessRunning = false;
+    bool m_packRunning = false;
 
     // ── 最近刷机 ──────────────────────────────────────────────────────────
     QStackedWidget* m_historyStack = nullptr;

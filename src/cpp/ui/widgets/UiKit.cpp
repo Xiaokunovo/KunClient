@@ -177,10 +177,16 @@ void Card::setCollapsible(QWidget* target)
     actions->addWidget(m_collapseBtn);
 
     connect(m_collapseBtn, &QPushButton::clicked, this, [this] {
-        m_collapsed = !m_collapsed;
-        if (m_collapseTarget) m_collapseTarget->setVisible(!m_collapsed);
-        m_collapseBtn->setText(m_collapsed ? QStringLiteral("展开") : QStringLiteral("收起"));
+        setCollapsed(!m_collapsed);
     });
+}
+
+void Card::setCollapsed(bool collapsed)
+{
+    if (!m_collapseBtn || !m_collapseTarget) return;
+    m_collapsed = collapsed;
+    m_collapseTarget->setVisible(!m_collapsed);
+    m_collapseBtn->setText(m_collapsed ? QStringLiteral("展开") : QStringLiteral("收起"));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

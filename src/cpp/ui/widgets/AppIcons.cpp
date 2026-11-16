@@ -60,11 +60,7 @@ const char* glyphData(AppIcon icon)
     // 主屏上 MtkFlash 已经占了 Chip，两个一模一样的图标并排会认错。
     case AppIcon::Memory:
         return R"SVG(M36,72H220A12,12,0,0,1,232,84V172A12,12,0,0,1,220,184H36A12,12,0,0,1,24,172V84A12,12,0,0,1,36,72ZM52,96H68V160H52ZM92,96H108V160H92ZM132,96H148V160H132ZM172,96H188V160H172Z)SVG";
-    // ── 补齐的两枚（Phosphor fill 口径）──────────────────────────────────
-    case AppIcon::Command:
-        // 四角方块 + 中心方块：⌘ 的实心简化。原字形是空心笔画，
-        // 32px 下四条细线糊成一团。
-        return R"SVG(M72,40A32,32,0,0,0,40,72a32,32,0,0,0,16,27.71V120H56A32,32,0,1,0,88,152h24v24A32,32,0,1,0,144,152h24a32,32,0,1,0,32-32,32,32,0,0,0-16-27.71V72a32,32,0,1,0-64,0v24H88A32,32,0,0,0,72,40Zm0,48a16,16,0,1,1,16-16V88Zm96-16a16,16,0,1,1,16,16H168ZM72,152a16,16,0,1,1-16,16V152Zm96,32a16,16,0,1,1,16-16v16Z)SVG";
+    // ── 补齐的一枚（Phosphor fill 口径）──────────────────────────────────
     case AppIcon::Layers:
         return R"SVG(M228,116,128,68a8,8,0,0,1-8,0L20,116a8,8,0,0,1,0-13.86l100-52a8,8,0,0,1,8,0l100,52A8,8,0,0,1,228,116Zm-12,36.14L128,196,40,152.14a8,8,0,1,0-8,13.72l100,52a8,8,0,0,0,8,0l100-52a8,8,0,1,0-8-13.72Z)SVG";
     // 六边形晶粒：MTK。Qualcomm 用的是「方形芯片 + 四周引脚」，
@@ -147,8 +143,7 @@ AppIcon appIconForKey(const QString& key)
         { QStringLiteral("About"),          AppIcon::Info },
         // ── 补：这两页原本没有映射，落到 Home ────────────────────────────
         // registerPages() 注册了它们，主屏图标网格按 key 取图标，
-        // 于是「主页 / 快捷指令 / 批量刷机」并排几个房子，剪影分不出来。
-        { QStringLiteral("Shortcuts"),      AppIcon::Command },
+        // 于是「主页 / 批量刷机」并排几个房子，剪影分不出来。
         { QStringLiteral("BatchFlash"),     AppIcon::Layers },
         { QStringLiteral("VisualFlash"),    AppIcon::PhoneScan },
     };

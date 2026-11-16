@@ -75,6 +75,10 @@ enum class ColorToken {
     ScrollHandle, ScrollHandleHover,
 };
 
+/// 主题标识。Light/Dark 是设置页可见的两档；Rainbow 是藏在关于页彩蛋里的
+/// 隐藏主题（连点版本号 7 次解锁，再点 7 次回到深色）。
+enum class ThemeId { Light = 0, Dark = 1, Rainbow = 2 };
+
 /// 设计令牌：圆角。ColorOS 17 设计语言（2026-10-14 起取代旧 4/8 两档）：
 /// 大圆角是「流体云」卡片语言的骨架，按控件体量分五档取用。
 /// 2026-11 产品风重设计：四档收到 8 / 10 / 16 / 20 / 24，
@@ -125,6 +129,14 @@ class ThemeManager : public QObject {
 
 public:
     static ThemeManager& instance();
+
+    /// 当前主题标识（含隐藏的彩虹主题）。
+    ThemeId themeId() const { return m_theme; }
+    /// 当前是否为彩虹隐藏主题。
+    bool isRainbow() const { return m_theme == ThemeId::Rainbow; }
+    /// 切到指定主题（不落盘；落盘由调用方走 QSettings appearance/theme）。
+    /// 与 setDark 一样**不**自动 refreshStyleSheet —— 调用方负责 apply()。
+    void setTheme(ThemeId id);
 
     bool isDark() const { return m_dark; }
     void setDark(bool dark);
@@ -194,6 +206,8 @@ private:
 
     /// 把 QSS 里的令牌占位符换成当前值（已并入 expandTokens，旧入口移除）。
 
+    ThemeId m_theme = ThemeId::Light;
+    /// m_theme != Light 的镜像缓存（loadTokenTable / applyAccentOverride 按深色语义派生）。
     bool m_dark = false;
     /// 用户自定义的强调色。无效 = 用主题内置的 #0A84FF。
     QColor m_accent;

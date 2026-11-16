@@ -281,7 +281,17 @@ struct Package {
         if (!maker.mkpath(QFileInfo(target).absolutePath())) return false;
         QFile file(target);
         if (!file.open(QIODevice::WriteOnly)) return false;
-        return file.write(bytes) == bytes.size();
+        if (file.write(bytes) != bytes.size()) return false;
+        file.close();
+        // 🔴 2026-11-14 排障记录：本测试在部分环境下（尤其云沙箱）出现
+        //    「discover 成功但 create 报 super_meta header 校验失败」，
+        //    而同一份字节在独立探针里完全正常。怀疑写盘后回读不一致。
+        //    这里写完立即回读比对，一旦不一致当场报出真实原因，
+        //    不让它在两步之后伪装成「解析失败」。
+        QFile verify(target);
+        if (!verify.open(QIODevice::ReadOnly)) return false;
+        const QByteArray roundtrip = verify.readAll();
+        return roundtrip == bytes;
     }
 };
 

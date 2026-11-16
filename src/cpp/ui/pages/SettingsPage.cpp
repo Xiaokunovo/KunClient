@@ -8,11 +8,11 @@
 #include "kc/update/UpdateService.h"
 #include "kc/version.h"
 #include "ui/MainShell.h"
-#include "ui/dialogs/AppealDialog.h"
-#include "ui/dialogs/LoginDialog.h"
+#include "ui/dialogs/LoginGate.h"
 #include "ui/dialogs/ThemedMessageBox.h"
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/NotificationBar.h"
+#include "ui/widgets/PetWidget.h"
 #include "ui/widgets/SegmentedControl.h"
 #include "ui/widgets/UiKit.h"
 
@@ -26,6 +26,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QFontDatabase>
 #include <QSysInfo>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -129,7 +130,7 @@ void SettingsPage::buildUi()
     // ── 外观 ───────────────────────────────────────────────────────────────
     {
         auto* card = new Card(QString::fromUtf8(u8"外观"), body);
-        card->setSubtitle(QString::fromUtf8(u8"主题与强调色，改完立即生效"));
+        card->setSubtitle(QString::fromUtf8(u8"主题与主题色，改完立即生效"));
 
         // 主题：分段控件（浅色 / 深色），比「切换 深色/浅色」按钮直观 ——
         // 按钮看不出当前处于哪一档，分段控件一眼就能看出。
@@ -151,14 +152,18 @@ void SettingsPage::buildUi()
         });
         card->bodyLayout()->addWidget(settingRow(QString::fromUtf8(u8"主题"), seg, QString(), card));
 
-        // 强调色：8 个圆点 + 选中环。圆点直径 20，靠 QSS 的 border-radius 做圆。
+        // 主题色：12 个圆点 + 选中环。圆点直径 22，靠 QSS 的 border-radius 做圆。
+        // 🔴 环、hover、近黑色芯片的常显细环一律走全局 app.qss 的 %TOKEN%，
+        //    本地只留「颜色预览」这一条（颜色本身就是要预览的量，必须字面）。
         auto* accentRow = new QWidget(card);
         auto* ah = new QHBoxLayout(accentRow);
         ah->setContentsMargins(0, 0, 0, 0);
         ah->setSpacing(8);
         const QStringList colors = {QStringLiteral("#2563EB"), QStringLiteral("#0F9D58"),
             QStringLiteral("#E8590C"), QStringLiteral("#D92D20"), QStringLiteral("#8B5CF6"),
-            QStringLiteral("#0891B2"), QStringLiteral("#111827")};
+            QStringLiteral("#0891B2"), QStringLiteral("#111827"),
+            QStringLiteral("#4F46E5"), QStringLiteral("#DB2777"), QStringLiteral("#059669"),
+            QStringLiteral("#C026D3"), QStringLiteral("#92400E")};
         for (const QString& col : colors) {
             auto* b = new QPushButton(accentRow);
             b->setFixedSize(22, 22);
@@ -167,20 +172,45 @@ void SettingsPage::buildUi()
             b->setProperty("accentHex", col);
             b->setObjectName(QStringLiteral("accentChip"));
             b->setCheckable(true);
-            b->setStyleSheet(
-                QStringLiteral("QPushButton#accentChip{background:%1;border-radius:11px;"
-                               "border:2px solid transparent;}"
-                               "QPushButton#accentChip:checked{border-color:%2;}"
-                               "QPushButton#accentChip:hover{border-color:rgba(15,23,42,.28);}")
-                    .arg(col, col));
+            // 只留背景色预览；border / hover / checked 环在 app.qss 里跟着主题走。
+            b->setStyleSheet(QStringLiteral("QPushButton#accentChip{background:%1;}").arg(col));
             connect(b, &QPushButton::clicked, this, [this, col] { applyAccentColor(QColor(col)); });
             m_accentChips.push_back(b);
             ah->addWidget(b);
         }
         ah->addStretch();
         card->bodyLayout()->addWidget(
-            settingRow(QString::fromUtf8(u8"强调色"), accentRow,
+            settingRow(QString::fromUtf8(u8"主题色"), accentRow,
                        QString::fromUtf8(u8"只影响按钮、进度条、选中态与焦点环；语义色（成功/警告/危险）不跟着变"),
+                       card));
+
+        // 界面字体：用户自选的本地 .ttf/.otf/.ttc，全应用立即生效并随启动记住。
+        // 命令行 / 日志等 monospace 区块仍走各自的等宽族，不受影响。
+        auto* fontRow = new QWidget(card);
+        auto* fontH = new QHBoxLayout(fontRow);
+        fontH->setContentsMargins(0, 0, 0, 0);
+        fontH->setSpacing(8);
+        m_fontValueLabel = new QLabel(QString::fromUtf8(u8"默认（系统字体）"), fontRow);
+        m_fontValueLabel->setObjectName(QStringLiteral("fieldValue"));
+        m_fontValueLabel->setToolTip(QStringLiteral("字体文件路径：%1")
+                                         .arg(kc::AppSettings::current().fontFilePath.isEmpty()
+                                                  ? QString::fromUtf8(u8"（空 = 系统默认）")
+                                                  : kc::AppSettings::current().fontFilePath));
+        auto* pickFontBtn = new QPushButton(QString::fromUtf8(u8"选择字体…"), fontRow);
+        setButtonRole(pickFontBtn, ButtonRole::Secondary, /*small=*/true);
+        pickFontBtn->setToolTip(QStringLiteral("从本地选择一个 .ttf / .otf / .ttc 字体文件"));
+        auto* clearFontBtn = new QPushButton(QString::fromUtf8(u8"恢复默认"), fontRow);
+        setButtonRole(clearFontBtn, ButtonRole::Ghost, /*small=*/true);
+        connect(pickFontBtn, &QPushButton::clicked, this, [this] { pickFontFile(); });
+        connect(clearFontBtn, &QPushButton::clicked, this, [this] { clearFontFile(); });
+        fontH->addWidget(m_fontValueLabel, 1);
+        fontH->addWidget(pickFontBtn);
+        fontH->addWidget(clearFontBtn);
+        // 启动时回显已存的字体（文件被删 / 损坏时退回「默认」并提示，不崩）。
+        syncFontValueLabel();
+        card->bodyLayout()->addWidget(
+            settingRow(QString::fromUtf8(u8"界面字体"), fontRow,
+                       QString::fromUtf8(u8"支持 .ttf / .otf / .ttc；界面文字立即切换，命令行与日志保持等宽"),
                        card));
 
         // 法务版本：原来单独占一张卡，其实它就是一行读数，并进外观卡更紧凑。
@@ -312,6 +342,48 @@ void SettingsPage::buildUi()
         bh->addStretch(1);
         card->bodyLayout()->addWidget(btnRow);
 
+        // 环境检测上报：唯一给这个功能的开关。默认关闭；开了才会在下次启动时
+        // 探测本机是否有抓包 / 逆向工具并匿名上报，详见使用条款 v7「五、环境检测」。
+        m_envCheck = new QCheckBox(QString::fromUtf8(u8"检测运行环境并匿名上报（启动时生效）"), card);
+        m_envCheck->setObjectName(QStringLiteral("envCheckToggle"));
+        m_envCheck->setToolTip(QString::fromUtf8(
+            u8"开启后：启动时匿名探测本机是否装有抓包 / 逆向工具\n"
+            u8"（进程名 / 系统 CA 证书 / 系统代理注册表），用于账号反作弊。\n"
+            u8"不含账号、密码、IMEI、文件内容、浏览记录，也不会影响你的刷机。\n"
+            u8"关闭后本机不再发送任何环境信息。"));
+        card->bodyLayout()->addWidget(m_envCheck);
+
+        rightCol->addWidget(card);
+    }
+
+    // ── 彩蛋（2026-11-14，趣味六件套）──────────────────────────────────────
+    {
+        auto* card = new Card(QString::fromUtf8(u8"彩蛋"), body);
+        card->setSubtitle(QString::fromUtf8(u8"纯本地的小玩意儿，不碰刷机逻辑，改完立即生效"));
+
+        m_flashCelebration = new QCheckBox(QString::fromUtf8(u8"刷机成功庆祝（彩带 + 提示音）"), card);
+        connect(m_flashCelebration, &QCheckBox::toggled, this, [this](bool on) {
+            // 只落「彩蛋」这一项：写 current() + save()，不带动刷机引擎等其它项
+            // 的未保存状态一起落盘（current() 里其余项仍是上次保存/启动值）。
+            kc::AppSettings::current().flashCelebration = on;
+            kc::AppSettings::current().save();
+        });
+        card->bodyLayout()->addWidget(m_flashCelebration);
+
+        m_petEnabled = new QCheckBox(QString::fromUtf8(u8"状态栏宠物「阿鲲」（刷机成功喂食升级）"), card);
+        connect(m_petEnabled, &QCheckBox::toggled, this, [this](bool on) {
+            kc::AppSettings::current().petEnabled = on;
+            kc::AppSettings::current().save();
+            kc::ui::PetWidget::applyEnabledFromSettings();   // 显隐当场生效
+        });
+        card->bodyLayout()->addWidget(m_petEnabled);
+
+        auto* eggHint = new QLabel(
+            QString::fromUtf8(u8"更深的彩蛋藏在「关于」页：连点版本号 7 次可以解锁一个隐藏主题。"), card);
+        eggHint->setObjectName(QStringLiteral("fieldHint"));
+        eggHint->setWordWrap(true);
+        card->bodyLayout()->addWidget(eggHint);
+
         rightCol->addWidget(card);
     }
 
@@ -352,9 +424,20 @@ void SettingsPage::buildUi()
             kc::auth::AuthSession::instance().logout();
             // 登出必须同时清掉订阅权益与闸门快照，否则会出现「没登录但功能还开着」。
             kc::billing::SubscriptionService::instance().clearForLogout();
+            if (auto* shell = MainShell::instance()) shell->refreshBrandSignature();
+            // 2026-11-14：强制登录口径 —— 退出即回到阻断式登录窗；
+            // 用户再次取消 = 退出进程（与启动闸门一致），登录成功则恢复一切。
+            if (!kc::ui::runBlockingLogin(this)) {
+                QCoreApplication::exit(0);
+                return;
+            }
+            auto& subscription = kc::billing::SubscriptionService::instance();
+            subscription.syncFromSession();
+            subscription.refresh();
             refreshAccountRow();
             refreshSubscriptionRow();
-            m_notify->notify(QString::fromUtf8(u8"已退出登录"), NotifyLevel::Info, 2000);
+            if (auto* shell = MainShell::instance()) shell->refreshBrandSignature();
+            if (m_notify) m_notify->notify(QString::fromUtf8(u8"登录成功"), NotifyLevel::Success, 2000);
         });
 
         auto* accountBtns = new QWidget(card);
@@ -441,6 +524,9 @@ void SettingsPage::loadFromSettings()
     if (m_engineThreads) m_engineThreads->setValue(s.engineThreads);
     if (m_engineCompat) m_engineCompat->setChecked(s.engineCompatMode);
     if (m_preFlashBackup) m_preFlashBackup->setChecked(s.preFlashBackup);
+    if (m_flashCelebration) m_flashCelebration->setChecked(s.flashCelebration);
+    if (m_petEnabled) m_petEnabled->setChecked(s.petEnabled);
+    if (m_envCheck) m_envCheck->setChecked(s.envCheckEnabled);
     if (m_edlPostVerify) {
         const int idx = m_edlPostVerify->findData(s.edlPostFlashVerify.trimmed().toLower());
         m_edlPostVerify->setCurrentIndex(idx >= 0 ? idx : 1);   // 缺省 = 抽样
@@ -460,6 +546,9 @@ void SettingsPage::persist()
     if (m_engineThreads) s.engineThreads = m_engineThreads->value();
     if (m_engineCompat) s.engineCompatMode = m_engineCompat->isChecked();
     if (m_preFlashBackup) s.preFlashBackup = m_preFlashBackup->isChecked();
+    if (m_flashCelebration) s.flashCelebration = m_flashCelebration->isChecked();
+    if (m_petEnabled) s.petEnabled = m_petEnabled->isChecked();
+    if (m_envCheck) s.envCheckEnabled = m_envCheck->isChecked();
     if (m_edlPostVerify) {
         const QString mode = m_edlPostVerify->currentData().toString();
         if (mode == QLatin1String("off") || mode == QLatin1String("sample") ||
@@ -473,12 +562,69 @@ void SettingsPage::persist()
     }
     s.save();
     s.applyRuntime();
+    // 宠物显隐当场生效（不等重启）：settings 已经写回 current()，这里直接照读。
+    kc::ui::PetWidget::applyEnabledFromSettings();
 }
 
 void SettingsPage::applyAndSave()
 {
     persist();
     if (m_notify) m_notify->notify(QString::fromUtf8(u8"设置已保存"), NotifyLevel::Success, 2000);
+}
+
+void SettingsPage::pickFontFile()
+{
+    const QString path = QFileDialog::getOpenFileName(
+        this, QString::fromUtf8(u8"选择界面字体"), QString(),
+        QStringLiteral("字体文件 (*.ttf *.otf *.ttc);;所有文件 (*)"));
+    if (path.isEmpty()) return;
+    const int fontId = QFontDatabase::addApplicationFont(path);
+    const QStringList families = fontId >= 0 ? QFontDatabase::applicationFontFamilies(fontId)
+                                             : QStringList();
+    if (families.isEmpty()) {
+        if (m_notify)
+            m_notify->notify(QString::fromUtf8(u8"这个文件不是有效字体，换一个再试"),
+                             NotifyLevel::Error, 4000);
+        return;
+    }
+    auto& s = kc::AppSettings::current();
+    s.fontFilePath = path;
+    s.save();
+    // apply() 里重放样式 + 用户字体，全应用立即换上新字体。
+    if (qApp) ThemeManager::instance().apply(*qApp);
+    syncFontValueLabel();
+    if (m_notify)
+        m_notify->notify(QString::fromUtf8(u8"界面字体已切换为 %1").arg(families.first()),
+                         NotifyLevel::Success, 2000);
+}
+
+void SettingsPage::clearFontFile()
+{
+    auto& s = kc::AppSettings::current();
+    if (s.fontFilePath.isEmpty()) return;   // 本来就没选过，静默返回
+    s.fontFilePath.clear();
+    s.save();
+    if (qApp) ThemeManager::instance().apply(*qApp);   // 回落系统默认
+    syncFontValueLabel();
+    if (m_notify)
+        m_notify->notify(QString::fromUtf8(u8"已恢复系统默认字体"), NotifyLevel::Success, 2000);
+}
+
+void SettingsPage::syncFontValueLabel()
+{
+    if (!m_fontValueLabel) return;
+    const QString path = kc::AppSettings::current().fontFilePath;
+    if (path.isEmpty()) {
+        m_fontValueLabel->setText(QString::fromUtf8(u8"默认（系统字体）"));
+        m_fontValueLabel->setToolTip(QString());
+        return;
+    }
+    const int fontId = QFontDatabase::addApplicationFont(path);
+    const QStringList families = fontId >= 0 ? QFontDatabase::applicationFontFamilies(fontId)
+                                             : QStringList();
+    m_fontValueLabel->setText(families.isEmpty() ? QString::fromUtf8(u8"默认（字体文件失效）")
+                                                 : families.first());
+    m_fontValueLabel->setToolTip(QStringLiteral("字体文件：%1").arg(path));
 }
 
 void SettingsPage::applyAccentColor(const QColor& c)
@@ -556,75 +702,17 @@ void SettingsPage::openLoginDialog()
         return;
     }
 
-    kc::ui::LoginDialog login(this);
-    QPointer<kc::ui::LoginDialog> guard(&login);
-
-    // 三种登录方式共用同一套结果回流：成功 → reportLoginSuccess，封禁 → 申诉入口，
-    // 其余 → 内联红字。回调捕 QPointer 而不是裸引用：登录是异步的，用户可能在
-    // 网络回包前就把窗口关了（窗口析构后裸引用必悬垂）。
-    const auto onResult = [guard](const kc::auth::LoginResult& r) {
-        if (!guard) return;
-        if (r.ok()) {
-            guard->reportLoginSuccess(r.username);
-        } else if (r.outcome == kc::auth::LoginOutcome::Banned) {
-            guard->reportAccountBanned(r.message);
-        } else {
-            guard->reportLoginFailure(r.message);
-        }
-    };
-
-    QObject::connect(&login, &kc::ui::LoginDialog::loginRequested, &login,
-                     [&session, guard, onResult](const QString& user, const QString& pass,
-                                                 bool remember) {
-                         if (!guard) return;
-                         guard->setBusy(true);
-                         session.login(user, pass, remember, onResult);
-                     });
-    QObject::connect(&login, &kc::ui::LoginDialog::keyLoginRequested, &login,
-                     [&session, guard, onResult](const QString& key, bool remember) {
-                         if (!guard) return;
-                         guard->setBusy(true);
-                         session.loginWithKey(key, remember, onResult);
-                     });
-    QObject::connect(&login, &kc::ui::LoginDialog::emailLoginRequested, &login,
-                     [&session, guard, onResult](const QString& mail, const QString& code,
-                                                 bool remember) {
-                         if (!guard) return;
-                         guard->setBusy(true);
-                         session.loginWithEmailCode(mail, code, remember, onResult);
-                     });
-    QObject::connect(&login, &kc::ui::LoginDialog::sendCodeRequested, &login,
-                     [&session, guard](const QString& mail) {
-                         if (!guard) return;
-                         session.requestEmailCode(mail, [guard](bool ok, const QString& message) {
-                             if (!guard) return;
-                             if (!ok) {
-                                 guard->reportCodeSendFailed(message);
-                             } else {
-                                 guard->showInfo(QString::fromUtf8(u8"验证码已发送，请查收邮箱"));
-                             }
-                         });
-                     });
-    QObject::connect(&login, &kc::ui::LoginDialog::appealRequested, &login,
-                     [&login](const QString& username) {
-                         kc::ui::AppealDialog appeal(username, &login);
-                         appeal.exec();
-                         if (appeal.isSubmitted()) {
-                             login.showInfo(
-                                 QString::fromUtf8(u8"申诉已提交，请等待人工复核。"));
-                         }
-                     });
-
-    if (login.exec() == QDialog::Accepted) {
-        refreshAccountRow();
-        // 登录响应里已经带了下发的 entitlement：先同步再刷新，避免等网络那几秒
-        // 被订阅闸门误拦（例如用户登录后立刻点云端功能）。
-        auto& subscription = kc::billing::SubscriptionService::instance();
-        subscription.syncFromSession();
-        subscription.refresh();
-        refreshSubscriptionRow();
-        if (m_notify) m_notify->notify(QString::fromUtf8(u8"登录成功"), NotifyLevel::Success, 2000);
-    }
+    if (!kc::ui::runBlockingLogin(this)) return;   // 用户关闭窗口 = 取消，不刷 UI
+    refreshAccountRow();
+    // 登录响应里已经带了下发的 entitlement：先同步再刷新，避免等网络那几秒
+    // 被订阅闸门误拦（例如用户登录后立刻点云端功能）。
+    auto& subscription = kc::billing::SubscriptionService::instance();
+    subscription.syncFromSession();
+    subscription.refresh();
+    refreshSubscriptionRow();
+    // 控制台个性签名随登录响应到手：顶栏品牌旁与窗口标题当场更新。
+    if (auto* shell = MainShell::instance()) shell->refreshBrandSignature();
+    if (m_notify) m_notify->notify(QString::fromUtf8(u8"登录成功"), NotifyLevel::Success, 2000);
 }
 
 } // namespace kc::ui

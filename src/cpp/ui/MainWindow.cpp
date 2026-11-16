@@ -58,6 +58,7 @@
 #include "ui/dialogs/FlashHistoryDialog.h"
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/AppIcons.h"
+#include "ui/widgets/ConfettiOverlay.h"
 #include "ui/widgets/GlassMenu.h"
 #include "ui/dialogs/ThemedMessageBox.h"
 #include "ui/pages/XiaomiEdlPage.h"
@@ -678,6 +679,7 @@ MainWindow::MainWindow(QWidget* parent, bool embedded)
     connect(this, &MainWindow::readStorageInfoRequested, m_worker,
             &EdlWorker::readStorageInfo);
     connect(this, &MainWindow::eraseLunRequested, m_worker, &EdlWorker::eraseLun);
+    connect(this, &MainWindow::formatDiskRequested, m_worker, &EdlWorker::formatDisk);
     connect(this, &MainWindow::writeGptRequested, m_worker, &EdlWorker::writeGptFile);
     connect(this, &MainWindow::readGptToFileRequested, m_worker, &EdlWorker::readGptFile);
     connect(this, &MainWindow::stopRequested, m_worker, &EdlWorker::requestStop,
@@ -702,6 +704,8 @@ MainWindow::MainWindow(QWidget* parent, bool embedded)
             this, &MainWindow::updateOverallProgress);
     connect(m_worker, &EdlWorker::deviceInfoChanged, this, &MainWindow::updateDeviceInfo);
     connect(m_worker, &EdlWorker::partitionsReady, this, &MainWindow::showPartitions);
+    connect(m_worker, &EdlWorker::partitionTableUnavailable, this,
+            &MainWindow::onPartitionTableUnavailable);
     connect(m_worker, &EdlWorker::operationFinished, this, &MainWindow::operationFinished);
     m_workerThread.start();
 
@@ -989,8 +993,12 @@ QWidget* MainWindow::buildLeftCard()
         addHeader(QStringLiteral("── 存储与分区 ──"));
         addAction(QStringLiteral("读取存储信息"), QStringLiteral("storageInfo"),
                   QStringLiteral("逐 LUN 查询 getstorageinfo：存储类型、产品型号与容量"));
-        addAction(QStringLiteral("擦除磁盘 LUN"), QStringLiteral("eraseLun"),
-                  QStringLiteral("整盘擦除左侧所选 LUN 的全部扇区（含分区表），数据不可恢复"));
+        addAction(QStringLiteral("格式化磁盘（保留分区表）"), QStringLiteral("formatDisk"),
+                  QStringLiteral("清空左侧所选 LUN 的全部数据区，主 GTP / 备份 GPT 原样保留。"
+                                 "清完设备仍能读到分区，可直接重刷固件"));
+        addAction(QStringLiteral("整盘清零（含分区表）"), QStringLiteral("eraseLun"),
+                  QStringLiteral("整盘擦除左侧所选 LUN 的全部扇区（连分区表一起清）。"
+                                 "清完必须先写回 GPT 或按 XML 绝对扇区刷机，数据不可恢复"));
         addAction(QStringLiteral("读取 GPT 文件"), QStringLiteral("readGpt"),
                   QStringLiteral("从左侧所选 LUN 的起始扇区读回 GPT，存为 .bin 文件"));
         addAction(QStringLiteral("写入 GPT 文件"), QStringLiteral("writeGpt"),
@@ -1072,6 +1080,8 @@ QWidget* MainWindow::buildLeftCard()
                     confirmClearResidualBcb();
                 } else if (action == QLatin1String("storageInfo")) {
                     requestStorageInfo();
+                } else if (action == QLatin1String("formatDisk")) {
+                    confirmFormatDisk();
                 } else if (action == QLatin1String("eraseLun")) {
                     confirmEraseLun();
                 } else if (action == QLatin1String("readGpt")) {
@@ -1587,7 +1597,7 @@ QWidget* MainWindow::makeInfoCell(const QString& title, QLabel** valueLabel)
     auto* cell = new QWidget;
     auto* layout = new QVBoxLayout(cell);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(4);
+    layout->setSpacing(2);
     auto* key = new QLabel(title, cell);
     key->setObjectName(QStringLiteral("infoKey"));
     auto* value = new QLabel(QStringLiteral("—"), cell);
@@ -1711,9 +1721,9 @@ QWidget* MainWindow::buildRightCard()
     auto* infoBody = new QWidget(card);
     infoBody->setMinimumHeight(132);   // 小屏适配：168 -> 132
     auto* infoGrid = new QGridLayout(infoBody);
-    infoGrid->setContentsMargins(14, 9, 14, 9);
-    infoGrid->setHorizontalSpacing(38);
-    infoGrid->setVerticalSpacing(8);
+    infoGrid->setContentsMargins(14, 7, 14, 7);
+    infoGrid->setHorizontalSpacing(28);
+    infoGrid->setVerticalSpacing(6);
     infoGrid->addWidget(makeInfoCell(QStringLiteral("品牌"), &m_brandValue), 0, 0);
     infoGrid->addWidget(makeInfoCell(QStringLiteral("芯片"), &m_modelValue), 0, 1);
     infoGrid->addWidget(makeInfoCell(QStringLiteral("CPUID"), &m_cpuidValue), 0, 2);
@@ -1875,10 +1885,15 @@ void MainWindow::refreshPorts()
     for (const QString& name : std::as_const(otherPorts)) appendPortItem(name, false);
 
     // 之前选中的端口若还在，尊重用户的选择（手动改过就别抢回去）。
+    // 例外：之前选的是非 9008 端口（典型是启动时唯一的主板 COM1），这次扫描
+    // 出现了 9008 —— 必须切到 9008，否则自动连接条件不成立，手动点连接也会
+    // 继续对着 COM1 等 Sahara Hello。
     int preferred = edlPorts.isEmpty() ? -1 : 0;
     for (int i = 0; i < m_portCombo->count(); ++i) {
         if (m_portCombo->itemData(i).toString() == previous) {
-            preferred = i;
+            if (edlPorts.isEmpty() || edlPorts.contains(previous, Qt::CaseInsensitive)) {
+                preferred = i;
+            }
             break;
         }
     }
@@ -2107,7 +2122,16 @@ void MainWindow::loadFirmwareXmlPaths(const QStringList& selectedPaths)
     m_firmwareDirectoryEdit->setToolTip(
         m_selectedXmlPaths.join(QLatin1Char('\n')));
 
-    if (!m_connected) {
+    // 表体有两种来源：连设备读出来的 GPT 分区，和「选择资料」载入的 XML 计划。
+    //
+    // 🔴 这里原本写的是 `if (!m_connected)` —— 只在**没连设备**时把 XML 计划铺进
+    //    表格。空盘设备（能连上、但一个 GPT 都读不到）正好落在缝隙里：连接状态下
+    //    选完资料既不铺行也不隐藏空状态，用户看到的还是「已连接，但这个 LUN 没读到
+    //    分区表」，于是「选不了文件 / 刷不了」（2026-11-14 实机反馈）。
+    //    判据要按「有没有 GPT 分区」来，不是按「连没连上」：
+    //      · 有 GPT 分区 → 保持分区表，XML 只作为刷机计划（当前行为不变）；
+    //      · 没有 GPT 分区（含空盘）→ 把 XML 计划铺进表格，用户能看见要写什么。
+    if (m_partitions.isEmpty()) {
         // ⚠ 表体被换成 rawprogram XML 条目后，行号语义就和 m_partitions 脱钩了。
         // checkedPartitions() 是「表行号 → m_partitions.at(row)」的映射，不同步
         // 清空的话，勾选 XML 行再点擦除/写入会打到上一台设备的分区列表上。
@@ -2118,8 +2142,13 @@ void MainWindow::loadFirmwareXmlPaths(const QStringList& selectedPaths)
             m_selectAllCheck->setChecked(false);
         }
         const QSignalBlocker blocker(m_partitionTable);
-        m_partitionTable->setRowCount(plan.entries.size());
-        for (int row = 0; row < plan.entries.size(); ++row) {
+        // 表格 = 可刷写条目 + 只擦不写条目。两者都要能看到，否则用户找不到
+        // 「包里明明写了要擦」的那些分区（2026-11-14 实机反馈）。
+        const int writeRows = static_cast<int>(plan.entries.size());
+        const int eraseRows = static_cast<int>(plan.eraseOnlyEntries.size());
+        m_xmlEraseEntries = plan.eraseOnlyEntries;
+        m_partitionTable->setRowCount(writeRows + eraseRows);
+        for (int row = 0; row < writeRows; ++row) {
             const RawProgramEntry& entry = plan.entries.at(row);
             const QFileInfo image(entry.sourcePath);
             const QStringList values{
@@ -2143,18 +2172,56 @@ void MainWindow::loadFirmwareXmlPaths(const QStringList& selectedPaths)
                 m_partitionTable->setItem(row, column, item);
             }
         }
+        for (int i = 0; i < eraseRows; ++i) {
+            const RawProgramEntry& entry = plan.eraseOnlyEntries.at(i);
+            const int row = writeRows + i;
+            const QStringList values{
+                QString(),
+                entry.label.isEmpty() ? QStringLiteral("(无标签)") : entry.label,
+                QStringLiteral("—（仅擦除）"),
+                formatBytes(entry.sectorCount * entry.sectorSize),
+                QStringLiteral("仅擦除")
+            };
+            for (int column = 0; column < values.size(); ++column) {
+                auto* item = new QTableWidgetItem(values.at(column));
+                item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+                if (column == 0) {
+                    // 这些行的唯一用途就是「勾上来擦」——必须可勾选。
+                    item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+                    item->setCheckState(Qt::Unchecked);
+                }
+                item->setToolTip(
+                    QStringLiteral("%1\nLUN %2 · 起始扇区 %3 · %4 扇区（%5）\n"
+                                   "XML: %6\n\n这条在 XML 里只有擦除范围、没有镜像文件。"
+                                   "勾选后点「擦除」即可按该范围清空。")
+                        .arg(entry.label.isEmpty() ? QStringLiteral("(无标签)") : entry.label)
+                        .arg(entry.lun).arg(entry.startSector).arg(entry.sectorCount)
+                        .arg(formatBytes(entry.sectorCount * entry.sectorSize),
+                             QFileInfo(entry.xmlPath).fileName()));
+                m_partitionTable->setItem(row, column, item);
+            }
+        }
         m_emptyState->hide();
 
         // 记录 XML 计划规模，供表格下方统计条使用（XML 模式下 m_partitions 为空）。
-        m_xmlPlanEntries = static_cast<int>(plan.entries.size());
+        m_xmlPlanEntries = writeRows;
         m_xmlPlanBytes = plan.totalSourceBytes;
     }
     updateCheckedCount();   // XML 载入后同步刷新统计条
-    appendLog(QStringLiteral("%1 资料已载入：%2 个 XML，%3 个可刷写条目")
-                  .arg(category).arg(plan.xmlPaths.size()).arg(plan.entries.size()));
+    if (!plan.eraseOnlyEntries.isEmpty()) {
+        appendLog(QStringLiteral("%1 资料已载入：%2 个 XML，%3 个可刷写条目，"
+                                 "%4 个仅擦除条目（勾选后可点「擦除」）")
+                      .arg(category).arg(plan.xmlPaths.size()).arg(plan.entries.size())
+                      .arg(plan.eraseOnlyEntries.size()));
+    } else {
+        appendLog(QStringLiteral("%1 资料已载入：%2 个 XML，%3 个可刷写条目")
+                      .arg(category).arg(plan.xmlPaths.size()).arg(plan.entries.size()));
+    }
     for (const QString& warning : plan.warnings) appendLog(warning);
     // 表格从空变满（或换了一包）→ 「导出分区表」两条要跟着从灰变亮。
+    // XML 只擦不写条目可能启用「擦除」按钮，这里一并重算按钮/下拉的可用性。
     updateAdvancedItems();
+    setBusy(m_busy);
 
     OplusVipPackage package;
     const auto storage = static_cast<StorageType>(m_storageCombo->currentData().toInt());
@@ -2217,6 +2284,8 @@ void MainWindow::toggleConnection()
         emit disconnectRequested();
         return;
     }
+    // 连接前再扫描一次，确保刚插上的 9008 已被自动选中。
+    refreshPorts();
     const QString port = m_portCombo->currentData().toString();
     QString programmer = m_programmerEdit->text().trimmed();
     if (port.isEmpty()) {
@@ -2250,9 +2319,29 @@ PartitionInfo MainWindow::selectedPartition(bool* ok) const
 QVector<PartitionInfo> MainWindow::checkedPartitions() const
 {
     QVector<PartitionInfo> selected;
+    // 设备分区表行：m_partitions 是权威来源。
     for (int row = 0; row < m_partitionTable->rowCount() && row < m_partitions.size(); ++row) {
         const QTableWidgetItem* item = m_partitionTable->item(row, 0);
         if (item && item->checkState() == Qt::Checked) selected.push_back(m_partitions.at(row));
+    }
+    // XML「只擦不写」行：排在「可刷写行」之后，只有 m_partitions 为空时才会铺进
+    // 表格（见 loadFirmwareXmlPaths），勾选后同样是擦除目标。
+    if (!m_partitions.isEmpty()) return selected;
+    const int eraseBase = m_xmlPlanEntries;
+    for (int i = 0; i < m_xmlEraseEntries.size(); ++i) {
+        const int row = eraseBase + i;
+        if (row >= m_partitionTable->rowCount()) break;
+        const QTableWidgetItem* item = m_partitionTable->item(row, 0);
+        if (!item || item->checkState() != Qt::Checked) continue;
+        const RawProgramEntry& entry = m_xmlEraseEntries.at(i);
+        PartitionInfo partition;
+        partition.name = entry.label.isEmpty() ? QStringLiteral("(无标签)") : entry.label;
+        partition.lun = entry.lun;
+        partition.firstLba = entry.startSector;
+        partition.sectorSizeBytes = entry.sectorSize;
+        partition.absoluteSectorRange = true;
+        partition.lastLba = entry.startSector + (entry.sectorCount > 0 ? entry.sectorCount - 1 : 0);
+        selected.push_back(partition);
     }
     return selected;
 }
@@ -2273,9 +2362,12 @@ void MainWindow::updateCheckedCount()
         } else if (m_partitions.isEmpty() && m_xmlPlanEntries > 0) {
             // XML 模式：条目是「整包要刷的清单」，没有勾选的概念，
             // 所以报条目数与合计体积，而不是「已选 N 个」。
+            // 空盘也走这一支（已连接但没有 GPT），所以文案不能写死「未连接设备」。
             m_checkedCountLabel->setText(
-                QStringLiteral("来自 XML 的刷写计划：%1 个条目 · 合计 %2（未连接设备）")
-                    .arg(m_xmlPlanEntries).arg(formatBytes(m_xmlPlanBytes)));
+                QStringLiteral("来自 XML 的刷写计划：%1 个条目 · 合计 %2%3")
+                    .arg(m_xmlPlanEntries).arg(formatBytes(m_xmlPlanBytes))
+                    .arg(m_connected ? QStringLiteral("（空盘按绝对扇区写入）")
+                                     : QStringLiteral("（未连接设备）")));
         } else if (count == 0) {
             m_checkedCountLabel->setText(
                 QStringLiteral("共 %1 个分区 · 未勾选（双击某行可单独指定镜像）").arg(total));
@@ -2297,21 +2389,28 @@ void MainWindow::updateCheckedCount()
 
 void MainWindow::refreshPartitionRowStatus(int row)
 {
-    if (row < 0 || row >= m_partitions.size()) return;
+    // XML 计划行没有对应的 PartitionInfo（m_partitions 为空），但状态列照样要能
+    // 刷新：勾选态只影响「双击选镜像」那句提示，与分区数据无关。
+    if (row < 0 || row >= m_partitionTable->rowCount()) return;
     QTableWidgetItem* statusItem = m_partitionTable->item(row, 4);
     const QTableWidgetItem* checkItem = m_partitionTable->item(row, 0);
     if (!statusItem || !checkItem) return;
     const bool checked = checkItem->checkState() == Qt::Checked;
     const bool imageSelected = row < m_partitionImagePaths.size() &&
         QFileInfo(m_partitionImagePaths.at(row)).isFile();
-    const QString& name = m_partitions.at(row).name;
-    const bool guarded = isProtectedPartitionName(name) &&
+    const bool hasGptRow = row < m_partitions.size();
+    const QString name = hasGptRow ? m_partitions.at(row).name : QString();
+    const bool guarded = hasGptRow && isProtectedPartitionName(name) &&
         m_protectPartitionsCheck && m_protectPartitionsCheck->isChecked();
 
     if (imageSelected) {
         statusItem->setText(QStringLiteral("镜像已选择"));
         statusItem->setForeground(QColor(
             m_darkTheme ? QStringLiteral("#3ddc97") : QStringLiteral("#138451")));
+    } else if (!hasGptRow) {
+        // XML 计划行：这一行不是一个「分区」，双击选镜像是给 GPT 行用的。
+        // 保留原来写好的状态（就绪 / META 免合并 / 镜像缺失），别改成误导文案。
+        return;
     } else if (checked) {
         statusItem->setText(QStringLiteral("双击选择镜像"));
         statusItem->setForeground(QColor(
@@ -2423,6 +2522,16 @@ QString MainWindow::createBackupDirectory(const QString& parent, bool* ok)
 
 void MainWindow::choosePartitionImage(int row)
 {
+    // XML 计划行没有 PartitionInfo，双击选镜像这条路走不通 —— 但也不能像以前那样
+    // 静默什么都不做（用户会觉得界面「勾不上、点不动」）。明确告诉他该点哪里。
+    if (m_partitions.isEmpty() && row >= 0 && row < m_partitionTable->rowCount()) {
+        ThemedMessageBox::information(
+            this, QStringLiteral("选择镜像"),
+            QStringLiteral("当前表格里是「rawprogram XML 的刷写计划」，不是设备分区表，"
+                           "双击选镜像只对分区表生效。\n\n"
+                           "要整包刷写直接点「写入」；要单个分区刷写，请先读取分区表。"));
+        return;
+    }
     if (m_busy || !m_connected || row < 0 || row >= m_partitions.size()) return;
     const QTableWidgetItem* checkItem = m_partitionTable->item(row, 0);
     if (!checkItem || checkItem->checkState() != Qt::Checked) {
@@ -3077,7 +3186,8 @@ void MainWindow::confirmErase()
         m_storageCombo->currentData().toInt() == static_cast<int>(StorageType::Ufs)
             ? 4096ULL : 512ULL;
     for (const PartitionInfo& partition : partitions) {
-        const quint64 bytes = partition.sectorCount() * bytesPerSector;
+        const quint64 bps = partition.sectorSizeBytes ? partition.sectorSizeBytes : bytesPerSector;
+        const quint64 bytes = partition.sectorCount() * bps;
         totalBytes = bytes > std::numeric_limits<quint64>::max() - totalBytes
             ? std::numeric_limits<quint64>::max() : totalBytes + bytes;
         names.push_back(QStringLiteral("%1 (LUN %2)").arg(partition.name).arg(partition.lun));
@@ -3314,17 +3424,41 @@ void MainWindow::confirmEraseLun()
     if (!m_connected || m_busy) return;
     const quint32 lun = m_lunCombo ? m_lunCombo->currentData().toUInt() : 0U;
     if (ThemedMessageBox::question(
-            this, QStringLiteral("擦除磁盘 LUN"),
-            QStringLiteral("将整盘擦除 LUN %1 的全部扇区（含分区表）。\n"
+            this, QStringLiteral("整盘清零（含分区表）"),
+            QStringLiteral("将整盘擦除 LUN %1 的全部扇区，**包括分区表**。\n"
+                           "清完之后设备上没有任何分区信息：要么先写回 GPT 再刷机，"
+                           "要么按 rawprogram XML 的绝对扇区直接刷。\n"
                            "该 LUN 上的所有数据都会丢失，且无法通过本工具撤销。是否继续？")
                 .arg(lun),
             QMessageBox::Yes | QMessageBox::Cancel,
             QMessageBox::Cancel) != QMessageBox::Yes) return;
-    beginFlashOperation(QStringLiteral("整盘擦除"), QStringLiteral("LUN %1").arg(lun),
+    beginFlashOperation(QStringLiteral("整盘清零"), QStringLiteral("LUN %1").arg(lun),
                         QStringLiteral("LUN %1 全部扇区").arg(lun));
     setBusy(true);
-    appendLog(QStringLiteral("正在整盘擦除 LUN %1…").arg(lun));
+    appendLog(QStringLiteral("正在整盘清零 LUN %1（含分区表）…").arg(lun));
     emit eraseLunRequested(lun);
+}
+
+void MainWindow::confirmFormatDisk()
+{
+    if (!m_connected || m_busy) return;
+    const quint32 lun = m_lunCombo ? m_lunCombo->currentData().toUInt() : 0U;
+    // 容量是格式化范围的计算前提（要按盘尾倒扣备份 GPT）。这里先在 worker 里
+    // 问；UI 侧只负责说清楚「动的是什么、不动的是什么」。
+    if (ThemedMessageBox::question(
+            this, QStringLiteral("格式化磁盘（保留分区表）"),
+            QStringLiteral("将清空 LUN %1 的数据区（含所有分区的数据），"
+                           "主 GPT 与备份 GPT 原样保留。\n"
+                           "清完之后设备仍能正常读到分区表，可以直接重刷固件；"
+                           "但分区里的内容全部丢失，且无法撤销。是否继续？")
+                .arg(lun),
+            QMessageBox::Yes | QMessageBox::Cancel,
+            QMessageBox::Cancel) != QMessageBox::Yes) return;
+    beginFlashOperation(QStringLiteral("格式化磁盘"), QStringLiteral("LUN %1").arg(lun),
+                        QStringLiteral("LUN %1 数据区（保留分区表）").arg(lun));
+    setBusy(true);
+    appendLog(QStringLiteral("正在格式化 LUN %1（保留主/备 GPT）…").arg(lun));
+    emit formatDiskRequested(lun);
 }
 
 void MainWindow::writeGptFromFile()
@@ -3945,6 +4079,28 @@ void MainWindow::updateDeviceInfo(const DeviceInfo& info)
     m_deviceSummary = parts.join(QStringLiteral(" · "));
 }
 
+void MainWindow::onPartitionTableUnavailable(const QString& reason)
+{
+    // 空盘 / 分区表被清：这不是通信失败，Firehose 会话是好的，只是没东西可读。
+    // 以前这里只在日志里留一行「未检测到 GPT 分区表」，表格保持「已连接，但这个
+    // LUN 没读到分区表」的空状态，用户看到「写入」按钮亮着、点下去却像没反应
+    // （2026-11-14 实机反馈「空盘无法选择文件 / 无法刷写」）。
+    //
+    // 现在把结论、下一步、以及**当前能不能直接刷**一次说清楚：
+    //   · 空盘完全可以用 XML 刷（XML 里是 LUN + 绝对起始扇区，不依赖设备分区表）；
+    //   · 唯一的前提是动态起始扇区（NUM_DISK_SECTORS）要能问出 LUN 容量。
+    appendLog(QStringLiteral("未检测到 GPT 分区表：%1").arg(reason));
+    m_emptyState->setText(QStringLiteral(
+        "这块盘还没有分区表（空盘或 GPT 已被清）\n\n"
+        "仍然可以直接刷机：点「选择资料」载入 rawprogram XML，\n"
+        "工具会按 XML 里的 LUN + 绝对起始扇区写入，不依赖设备上的分区表。\n"
+        "需要真正的分区表时，再用「高级功能 ▾ → 写入 GPT 文件」补上。"));
+    m_emptyState->setVisible(true);
+    // 「写入」按钮的门槛是「已连接 + 空闲」，与有没有分区表无关（见 setBusy）；
+    // 这里重算一次按钮/下拉的可用性，顺手把「依赖 GPT」的条目按新状态置灰。
+    setBusy(m_busy);
+}
+
 void MainWindow::showPartitions(const QVector<PartitionInfo>& partitions)
 {
     const QSignalBlocker tableBlocker(m_partitionTable);
@@ -3958,6 +4114,7 @@ void MainWindow::showPartitions(const QVector<PartitionInfo>& partitions)
     m_partitionTable->setRowCount(partitions.size());
     m_xmlPlanEntries = 0;   // 设备读表覆盖了 XML 计划，清掉旧统计
     m_xmlPlanBytes = 0;
+    m_xmlEraseEntries.clear();
     m_selectAllCheck->setChecked(false);
     // 细节（2026-10-31）：空状态不再是一句通用文案，按**当前所处阶段**给不同指引。
     // 原来无论连没连上、读没读到表，都显示同一句「选择 rawprogram XML 后…」，
@@ -3965,9 +4122,9 @@ void MainWindow::showPartitions(const QVector<PartitionInfo>& partitions)
     if (partitions.isEmpty()) {
         m_emptyState->setText(
             m_connected
-                ? QStringLiteral("已连接，但这个 LUN 没读到分区表\n\n"
-                                 "可能是 LUN 选错了（试试左侧切换 LUN），"
-                                 "或者这块盘本来就没有 GPT")
+                ? QStringLiteral("已连接，但设备上没有读到分区表\n\n"
+                                 "空盘 / GPT 已被清是正常状态：点「选择资料」载入 "
+                                 "rawprogram XML 就能直接刷（不依赖设备分区表）")
                 : QStringLiteral("还没有分区表\n\n"
                                  "连上设备后点「连接并读分区」，\n"
                                  "或者直接点「选择资料」载入刷机包 XML 预览"));
@@ -4033,6 +4190,17 @@ void MainWindow::operationFinished(bool success, const QString& message)
     // 这里只是消费它）。放在函数最前面：下面有若干 early branch（自动读 GPT /
     // 自动重启）会改变 m_connected，但不影响已经发生的这次操作的结果。
     recordFlashOutcome(success, message);
+
+    // 刷机成功庆祝（2026-11-14）：只对「写入类」放彩带，读 GPT / 擦除不撒花。
+    // celebrateFlashSuccess 内部查 AppSettings::flashCelebration，关了就是零开销。
+    if (success) {
+        const bool wroteSomething =
+            message.startsWith(QStringLiteral("批量写入完成")) ||
+            message.startsWith(QStringLiteral("XML 刷机完成")) ||
+            (message.startsWith(QStringLiteral("分区 ")) &&
+             message.endsWith(QStringLiteral("写入完成")));
+        if (wroteSomething) kc::ui::celebrateFlashSuccess(this->window());
+    }
 
     const bool startAutomaticGptRead = success && m_readGptAfterConnect && m_connected;
     const bool startVersionRead = success && m_connected &&
@@ -4120,7 +4288,9 @@ void MainWindow::setBusy(bool busy)
     m_readVersionButton->setEnabled(!busy && (m_connected || hasPort));
     m_backupButton->setEnabled(ready && !m_partitions.isEmpty());
     m_flashButton->setEnabled(ready);
-    m_eraseButton->setEnabled(ready && !m_partitions.isEmpty());
+    // XML「仅擦除」条目：m_partitions 是空的，但表里仍有可勾选的擦除目标。
+    const bool hasEraseTargets = !m_partitions.isEmpty() || !m_xmlEraseEntries.isEmpty();
+    m_eraseButton->setEnabled(ready && hasEraseTargets);
     m_rebootButton->setEnabled(ready);
     m_stopButton->setEnabled(busy);
     m_selectAllCheck->setEnabled(ready && !m_partitions.isEmpty());

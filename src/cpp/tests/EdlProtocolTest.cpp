@@ -46,6 +46,15 @@ public:
     int probeCount = 0;
     int writes = 0;
     int eraseCalls = 0;
+    /// 实际下发的 <erase> 条数（eraseCalls 是「进入过擦除流程」的次数，
+    /// 分片后二者不再相等 —— 大范围擦除必须是多次 eraseCommandCount）。
+    int eraseCommandCount = 0;
+    /// 每片 <erase> 的起始扇区，按下发顺序记录（分片回归用）。
+    QVector<quint64> eraseStarts;
+    /// 所有 <erase> 的 num_partition_sectors 之和（必须等于请求范围）。
+    quint64 eraseSectorsTotal = 0;
+    /// 分片回归：让第 N 片的**尾扇区**擦不掉（N 从 0 起，-1 = 关闭）。
+    int unchangedEraseTailIndex = -1;
     quint64 start = 0;
     bool isOpen() const override { return true; }
     bool writeAll(QByteArrayView bytes, int, QString*) override
@@ -66,6 +75,17 @@ public:
                 reading = false;
                 erased = true;
                 ++eraseCalls;
+                ++eraseCommandCount;
+                const quint64 eraseStart =
+                    xml.attributes().value(QLatin1String("start_sector")).toULongLong();
+                const quint64 eraseSectors =
+                    xml.attributes().value(QLatin1String("num_partition_sectors")).toULongLong();
+                eraseStarts.push_back(eraseStart);
+                eraseSectorsTotal += eraseSectors;
+                // 这一片的尾扇区：分片回归据此判断「中间片没落地」是否能被发现。
+                slicedTailSector = eraseStart + eraseSectors - 1;
+                slicedEraseIndex = eraseCommandCount - 1;
+                erasedRanges.push_back({eraseStart, slicedTailSector});
             }
         }
         return true;
@@ -118,9 +138,21 @@ public:
     }
     bool readExactly(qsizetype size, QByteArray* output, int, QString*) override
     {
+        // 分片回归：让指定片的尾扇区擦不掉（回读仍是原值）。
+        const bool sliceTailKeep = unchangedEraseTailIndex >= 0 &&
+            slicedEraseIndex == unchangedEraseTailIndex && start == slicedTailSector;
+        // 按**已下发的擦除区间**判断这个扇区是否该变成零 —— 分片后每片各自成区间，
+        // 用「全局 erased 标志」会把「中间片没擦到」这类问题掩盖掉。
+        bool coveredByErase = false;
+        for (const auto& range : erasedRanges) {
+            if (start >= range.first && start <= range.second) {
+                coveredByErase = true;
+                break;
+            }
+        }
         const bool unchanged = (start == 10 && unchangedHead) || (start == 11 && unchangedTail)
-            || (erased && delayedErase && probeCount++ == 0);
-        *output = QByteArray(size, !erased || unchanged ? '\x5a' : '\0');
+            || sliceTailKeep || (erased && delayedErase && probeCount++ == 0);
+        *output = QByteArray(size, !coveredByErase || unchanged ? '\x5a' : '\0');
         return true;
     }
 private:
@@ -128,6 +160,9 @@ private:
     bool erased = false;
     bool reading = false;
     bool rawResponse = false;
+    qint64 slicedEraseIndex = -1;
+    quint64 slicedTailSector = 0;
+    QVector<QPair<quint64, quint64>> erasedRanges;
 };
 
 void testErase()
@@ -152,8 +187,81 @@ void testErase()
         const auto result = client.erase(10, 2, 0, 512, &error);
         check(result == expected[scenario], "erase must distinguish missing baseline, unchanged sentinel and cancellation");
         check(transport.eraseCalls == 1, "erase ACK must not trigger duplicate destructive command");
+        check(transport.eraseCommandCount == 1, "a small erase must stay one single command");
         if (scenario == 6) check(error.contains(QStringLiteral("停止")), "cancelled verification must carry stopped terminal reason");
     }
+}
+
+// 擦除会把进度回调摘掉（哨兵回读不算擦除工作量），但**必须还回去**：
+// 2026-11-14 审计发现只在两条失败路径恢复了，成功路径漏掉，
+// 结果擦除之后紧接着的备份/写入进度条完全不动。这里锁住「退出时回调还在」。
+void testEraseRestoresProgressCallback()
+{
+    using Client = swt::edl::FirehoseClient;
+    constexpr quint64 sectorSize = 4096;
+    const quint64 bigSectorCount = (5ULL << 30) / sectorSize;
+    for (int scenario = 0; scenario < 2; ++scenario) {
+        std::atomic_bool cancelled{false};
+        FakeFirehose transport(cancelled);
+        transport.unchangedEraseTailIndex = scenario == 1 ? 1 : -1;
+        Client client(transport, cancelled, {}, {});
+        int progressCalls = 0;
+        client.setProgressCallback([&progressCalls](quint64, quint64) { ++progressCalls; });
+        QString error;
+        const auto first = client.erase(0, bigSectorCount, 0, sectorSize, &error);
+        check(first == (scenario == 0 ? Client::EraseOutcome::Verified
+                                      : Client::EraseOutcome::NotLanded),
+              "sliced erase fixture must reach the intended outcome");
+        // 分片路径必须真的推分片进度（回调在擦除期间是「保存一半、临时摘掉」的）。
+        check(progressCalls > 0,
+              "sliced erase must report per-slice progress while the sentinel reads stay silent");
+    }
+}
+
+// 大范围擦除必须分片：2026-11-14 实机（SM6150 / 10 GiB super）上一条 erase 直接
+// 打过去，loader 回 ACK 却只擦了前面一段，尾扇区逐字节原样 —— 校验报「假擦除」，
+// 批量擦除在第 12/86 个分区中止。分片之后每片都有自己的首/尾哨兵。
+void testLargeEraseSlicing()
+{
+    using Client = swt::edl::FirehoseClient;
+    std::atomic_bool cancelled{false};
+    FakeFirehose transport(cancelled);
+    Client client(transport, cancelled, {}, {});
+    QString error;
+    // 5 GiB @ 4096B 扇区 = 1310720 扇区 → 超过 2 GiB 单片上限，必须切成 3 片。
+    constexpr quint64 sectorSize = 4096;
+    const quint64 sectorCount = (5ULL << 30) / sectorSize;
+    const auto result = client.erase(0, sectorCount, 0, sectorSize, &error);
+    check(result == Client::EraseOutcome::Verified, "a large erase must still verify per slice");
+    check(transport.eraseCommandCount == 3,
+          "a 5 GiB erase must be split into three 2 GiB erase commands");
+    check(transport.eraseStarts.size() == 3, "each slice must be addressed separately");
+    if (transport.eraseStarts.size() == 3) {
+        check(transport.eraseStarts.at(0) == 0, "first slice starts at the partition head");
+        check(transport.eraseStarts.at(1) == (2ULL << 30) / sectorSize,
+              "second slice starts one slice in");
+        check(transport.eraseStarts.at(2) == (4ULL << 30) / sectorSize,
+              "third slice starts two slices in");
+    }
+    check(transport.eraseSectorsTotal == sectorCount,
+          "the slices together must cover exactly the requested range");
+}
+
+// 分片后「尾扇区」是**每片**的尾，不是分区尾：中间片没落地必须能被抓出来。
+void testSlicedEraseDetectsMiddleSlice()
+{
+    using Client = swt::edl::FirehoseClient;
+    std::atomic_bool cancelled{false};
+    FakeFirehose transport(cancelled);
+    transport.unchangedEraseTailIndex = 1;   // 第二片的尾扇区擦不掉
+    Client client(transport, cancelled, {}, {});
+    QString error;
+    constexpr quint64 sectorSize = 4096;
+    const quint64 sectorCount = (5ULL << 30) / sectorSize;
+    const auto result = client.erase(0, sectorCount, 0, sectorSize, &error);
+    check(result == Client::EraseOutcome::NotLanded,
+          "an un-erased middle slice tail must be reported, not hidden by the partition tail");
+    check(error.contains(QStringLiteral("未生效")), "the failure must name the un-landed erase");
 }
 
 // MiUfsProbe 的存储探测形态：loader 只打文本行，没有 storage_info JSON。
@@ -619,6 +727,9 @@ int main(int argc, char** argv)
     testStorageProbeText();
     testRangePrechecks();
     testErase();
+    testEraseRestoresProgressCallback();
+    testLargeEraseSlicing();
+    testSlicedEraseDetectsMiddleSlice();
     testStorageInfoRetriesAfterTimeout();
     testReadToleratesStaleAck();
     testTransportBuffering();

@@ -31,6 +31,8 @@
 | 2.3.5 | [2.3.5.md](2.3.5.md) | [2.3.5.update.txt](2.3.5.update.txt) |
 | 2.3.6 | [2.3.6.md](2.3.6.md) | [2.3.6.update.txt](2.3.6.update.txt) |
 | 2.3.7 | [2.3.7.md](2.3.7.md) | [2.3.7.update.txt](2.3.7.update.txt) |
+| 2.4.0 | [2.4.0.md](2.4.0.md) | [2.4.0.update.txt](2.4.0.update.txt) |
+| 3.0.0 | [3.0.0.md](3.0.0.md) | [3.0.0.update.txt](3.0.0.update.txt) |
 
 ## 命名约定
 

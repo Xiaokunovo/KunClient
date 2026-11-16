@@ -1,6 +1,6 @@
 #include "ui/dialogs/LoginDialog.h"
 
-#include "kc/config/ClientConfig.h"
+#include "kc/auth/RememberedCredentials.h"
 #include "kc/version.h"
 #include "ui/dialogs/DisclaimerDialog.h"   // 只取 LegalVersion（条款版本唯一真源）
 #include "ui/theme/Motion.h"
@@ -288,13 +288,12 @@ void LoginDialog::buildUi()
 
     cardLayout->addWidget(body, 1);
 
-    // ── 底部动作区：主按钮 + 页脚 + 服务器行，固定在卡片底部 ───────────────
+    // ── 底部动作区：主按钮 + 页脚，固定在卡片底部 ───────────────
     auto* footerWrap = new QWidget(m_card);
     auto* footerLayout = new QVBoxLayout(footerWrap);
     footerLayout->setContentsMargins(kPadH, 12, kPadH, kPadBottom);
     footerLayout->setSpacing(0);
     buildActionAndFooter(footerLayout);
-    buildServerRow(footerLayout);
     cardLayout->addWidget(footerWrap);
 
     root->addWidget(m_card, 1);
@@ -526,12 +525,17 @@ void LoginDialog::buildRememberRow(QVBoxLayout* cardLayout)
     row->setContentsMargins(0, 14, 0, 0);
     row->setSpacing(14);
 
+    // 「记住登录状态 / 下次自动登录」放在表单下方，两个勾各管一件事：
+    //   记住登录状态 = 记住密码，登录框回填（DPAPI 加密落盘，见 RememberedCredentials）；
+    //   下次自动登录 = 启动时若本地 token 未过期直接进主界面（不弹登录窗）。
     m_remember = new QCheckBox(QStringLiteral("记住登录状态"), m_rememberRow);
     m_remember->setCursor(Qt::PointingHandCursor);
+    m_remember->setToolTip(QStringLiteral("记住密码并在下次登录时自动回填（加密保存在本机）"));
     row->addWidget(m_remember);
 
     m_autoLogin = new QCheckBox(QStringLiteral("下次自动登录"), m_rememberRow);
     m_autoLogin->setCursor(Qt::PointingHandCursor);
+    m_autoLogin->setToolTip(QStringLiteral("启动时若登录状态未过期直接进入主界面，不弹登录窗"));
     row->addWidget(m_autoLogin);
     row->addStretch(1);
 
@@ -557,94 +561,6 @@ void LoginDialog::buildActionAndFooter(QVBoxLayout* cardLayout)
     m_footer->setAlignment(Qt::AlignHCenter);
     cardLayout->addSpacing(12);
     cardLayout->addWidget(m_footer);
-}
-
-void LoginDialog::buildServerRow(QVBoxLayout* cardLayout)
-{
-    // 服务器地址：C# 版藏在托盘菜单里，本版没有托盘，就放到页脚下面一行 ——
-    // 它属于「出问题时才用」的软配置，不该占表单的位置。
-    auto* wrap = new QWidget(m_card);
-    auto* col = new QVBoxLayout(wrap);
-    col->setContentsMargins(0, 8, 0, 0);
-    col->setSpacing(6);
-
-    auto* row = new QHBoxLayout;
-    row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(6);
-
-    m_serverLabel = new QLabel(wrap);
-    m_serverLabel->setObjectName(QStringLiteral("loginHint"));
-    m_serverLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    // 长地址（自建内网域名）要能省略，否则会把整行顶宽。
-    m_serverLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    row->addWidget(m_serverLabel, 1);
-
-    m_serverToggle = new QPushButton(QStringLiteral("服务器设置"), wrap);
-    m_serverToggle->setObjectName(QStringLiteral("loginBackLink"));
-    m_serverToggle->setCursor(Qt::PointingHandCursor);
-    m_serverToggle->setFocusPolicy(Qt::NoFocus);
-    row->addWidget(m_serverToggle, 0);
-    col->addLayout(row);
-
-    // 展开后的编辑区：输入框 + 保存 + 恢复默认。
-    m_serverEditor = new QWidget(wrap);
-    auto* editRow = new QHBoxLayout(m_serverEditor);
-    editRow->setContentsMargins(0, 0, 0, 0);
-    editRow->setSpacing(6);
-
-    m_serverEdit = new QLineEdit(m_serverEditor);
-    m_serverEdit->setObjectName(QStringLiteral("loginInput"));
-    m_serverEdit->setPlaceholderText(QStringLiteral("https://kunawa.cn"));
-    editRow->addWidget(m_serverEdit, 1);
-
-    m_serverSave = new QPushButton(QStringLiteral("保存"), m_serverEditor);
-    m_serverSave->setObjectName(QStringLiteral("loginSendCode"));
-    m_serverSave->setCursor(Qt::PointingHandCursor);
-    m_serverSave->setFocusPolicy(Qt::NoFocus);
-    editRow->addWidget(m_serverSave, 0);
-
-    m_serverReset = new QPushButton(QStringLiteral("恢复默认"), m_serverEditor);
-    m_serverReset->setObjectName(QStringLiteral("loginSendCode"));
-    m_serverReset->setCursor(Qt::PointingHandCursor);
-    m_serverReset->setFocusPolicy(Qt::NoFocus);
-    editRow->addWidget(m_serverReset, 0);
-
-    m_serverEditor->hide();
-    col->addWidget(m_serverEditor);
-
-    cardLayout->addWidget(wrap);
-
-    connect(m_serverToggle, &QPushButton::clicked, this, [this] {
-        const bool show = !m_serverEditor->isVisible();
-        if (show && m_serverEdit) m_serverEdit->setText(kc::ClientConfig::ServerUrl());
-        m_serverEditor->setVisible(show);
-        if (show && m_serverEdit) {
-            m_serverEdit->setFocus();
-            m_serverEdit->selectAll();
-        }
-        relayout();
-    });
-    connect(m_serverSave, &QPushButton::clicked, this, [this] {
-        const QString text = m_serverEdit ? m_serverEdit->text().trimmed() : QString();
-        if (writeServerUrl(text)) {
-            showInfo(QStringLiteral("服务器地址已保存：%1").arg(kc::ClientConfig::ServerUrl()));
-            m_serverEditor->hide();
-            relayout();
-        } else {
-            showError(QStringLiteral("这个地址不可用（远程必须是 https，或本地 / 内网地址）。"
-                                     "要连自建服务器请设置环境变量 KUNCLIENT_ALLOW_CUSTOM_SERVER=1。"));
-        }
-    });
-    connect(m_serverReset, &QPushButton::clicked, this, [this] {
-        if (writeServerUrl(QString())) {
-            showInfo(QStringLiteral("已恢复内置默认地址：%1").arg(kc::ClientConfig::ServerUrl()));
-            m_serverEditor->hide();
-            relayout();
-        }
-    });
-    connect(m_serverEdit, &QLineEdit::returnPressed, m_serverSave, &QPushButton::click);
-
-    refreshServerLabel();
 }
 
 // ── 状态机 ──────────────────────────────────────────────────────────────────
@@ -814,13 +730,11 @@ void LoginDialog::setBusy(bool busy)
     // 输入框 / 页签 / 发送验证码 / 主按钮全部禁用；关闭钮不动（见头文件）。
     const QList<QLineEdit*> inputs = {
         m_username, m_password, m_key, m_email, m_code,
-        m_serverEdit,
     };
     for (QLineEdit* edit : inputs) {
         if (edit) edit->setEnabled(!busy);
     }
-    const QList<QPushButton*> buttons = { m_forgot, m_sendCode,
-                                          m_serverToggle, m_serverSave, m_serverReset };
+    const QList<QPushButton*> buttons = { m_forgot, m_sendCode };
     for (QPushButton* btn : buttons) {
         if (btn) btn->setEnabled(!busy);
     }
@@ -890,9 +804,17 @@ void LoginDialog::reportLoginSuccess(const QString& username)
     m_lastUsername = username.trimmed().isEmpty() ? this->username() : username.trimmed();
 
     setBusy(false);
-    // 偏好落盘：下次启动回填用户名 / 勾选态。**密码不落盘**
-    // （C# 2026-10-09 的收紧口径），所以这里只存「谁」和「要不要记住」。
+    // 偏好落盘 + 凭据落盘（2026-11-14 改口径）：勾选「记住登录状态」才记用户名/
+    // 密钥/勾选态 AND 密码 —— 密码走 DPAPI 加密进 credentials.dat，不勾则删掉。
+    // 只有密码登录（Mode::Password）有密码可记；验证码 / 密钥登录 → 凭据清空。
     saveUiState();
+    {
+        const QString pass = (m_mode == Mode::Password && m_password) ? m_password->text() : QString();
+        if (m_remember && m_remember->isChecked() && !pass.isEmpty())
+            kc::auth::saveRememberedCredentials(m_lastUsername, pass);
+        else
+            kc::auth::clearRememberedCredentials();
+    }
 
     showInfo(QStringLiteral("登录成功，正在进入…"));
     emit loggedIn(m_lastUsername);
@@ -990,59 +912,6 @@ void LoginDialog::relayout()
     resize(kWindowWidth, total);
 }
 
-void LoginDialog::refreshServerLabel()
-{
-    if (!m_serverLabel) return;
-    m_serverLabel->setText(QStringLiteral("服务器：%1").arg(kc::ClientConfig::ServerUrl()));
-    m_serverLabel->setToolTip(kc::ClientConfig::ServerUrl());
-}
-
-bool LoginDialog::writeServerUrl(const QString& url)
-{
-    // 走 ClientConfig::Accept（归一化 + 主机白名单），**不是**单纯拼一下字符串：
-    // 否则「输入框里写 https://evil.example.com」会显示保存成功，但下次读取
-    // 在白名单那一关被丢掉、静默回落内置地址 —— 用户看到的是「改了没生效」。
-    const QString accepted = url.trimmed().isEmpty()
-                                 ? kc::ClientConfig::Accept(kc::ClientConfig::DefaultServerUrl())
-                                 : kc::ClientConfig::Accept(url);
-    if (accepted.isEmpty()) return false;
-
-    // 写用户级配置（%LOCALAPPDATA%\KunClientState\KunClient.config.json）。
-    // 为什么不写 exe 同目录：打包目录要干净，装在 Program Files 下也没有写权限。
-    const QString path = kc::ClientConfig::UserConfigFilePath();
-    QJsonObject obj;
-    // 保留文件里已有的其它字段（用户可能手工加过东西）。
-    {
-        QFile existing(path);
-        if (existing.open(QIODevice::ReadOnly)) {
-            const QJsonDocument doc = QJsonDocument::fromJson(existing.readAll());
-            if (doc.isObject()) obj = doc.object();
-        }
-    }
-    if (obj.isEmpty()) {
-        obj.insert(QStringLiteral("_说明"),
-                   QStringLiteral("KunClient 用户级软配置：登录框「服务器设置」修改后的地址写在这里，"
-                                  "优先级高于程序内嵌的默认值。删除本文件即恢复默认地址。"));
-    }
-    obj.insert(QStringLiteral("serverUrl"), accepted);
-
-    const QString dir = QFileInfo(path).absolutePath();
-    if (!dir.isEmpty()) QDir().mkpath(dir);
-
-    QFile out(path);
-    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        // 只读目录等场景：写不进去就是「本次也没生效」（ClientConfig 每次都现读文件），
-        // 所以必须报失败，不能假装成功。
-        return false;
-    }
-    out.write(QJsonDocument(obj).toJson(QJsonDocument::Indented));
-    out.close();
-
-    refreshServerLabel();
-    emit serverUrlChanged(accepted);
-    return true;
-}
-
 // ── 偏好 / 时钟 ─────────────────────────────────────────────────────────────
 
 void LoginDialog::loadUiState()
@@ -1053,13 +922,23 @@ void LoginDialog::loadUiState()
     const QString last = settings.value(QString::fromLatin1(kKeyLastUser)).toString();
     if (m_username && !last.isEmpty()) m_username->setText(last);
 
-    // 🔴 密码**永不回填**。老版本 C# 曾把明文密码写进 login.dat，
-    //    收紧存储后也刻意不回填 —— 否则「历史遗留的密码」会在界面上复活。
+    // 「记住登录状态」= 记住密码并回填（2026-11-14 用户口径）。
+    // 密码以 DPAPI 加密落盘在 credentials.dat，只有本机当前 Windows 账号能解密，
+    // 磁盘上永远没有明文。装回旧版 / 删掉本文件即忘记密码。
     if (m_remember)
-        m_remember->setChecked(settings.value(QString::fromLatin1(kKeyRemember), false).toBool());
+        m_remember->setChecked(settings.value(QString::fromLatin1(kKeyRemember), true).toBool());
     if (m_autoLogin)
-        m_autoLogin->setChecked(settings.value(QString::fromLatin1(kKeyAutoLogin), false).toBool());
+        m_autoLogin->setChecked(settings.value(QString::fromLatin1(kKeyAutoLogin), true).toBool());
     syncRememberEnabled();
+
+    // 回填上次的凭据（用户名 + 密码）。掩码显示，焦点默认不放密码框。
+    QString savedUser, savedPass;
+    if (kc::auth::loadRememberedCredentials(&savedUser, &savedPass)) {
+        m_lastUsername = savedUser;
+        if (m_username && !savedUser.isEmpty()) m_username->setText(savedUser);
+        if (m_password) m_password->setText(savedPass);
+        if (m_remember) m_remember->setChecked(true);   // 与落盘状态对齐
+    }
 }
 
 void LoginDialog::saveUiState()
@@ -1161,8 +1040,6 @@ void LoginDialog::showEvent(QShowEvent* event)
     setBusy(false);
     clearStatus();
     stopSendCodeCountdown();
-    if (m_serverEditor) m_serverEditor->hide();
-    refreshServerLabel();
 
     // 打开时把窗口摆到屏幕正中。放在 showEvent 而不是构造函数里：
     // 构造时窗口还没上屏，QScreen 拿到的可用区不一定是用户当前那块屏。

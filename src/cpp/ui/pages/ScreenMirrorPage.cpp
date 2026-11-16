@@ -1,12 +1,8 @@
 #include "ui/pages/ScreenMirrorPage.h"
 
 #include "kc/auth/MembershipService.h"
-#include "kc/config/AppStatePaths.h"
-#include "kc/config/ClientConfig.h"
-#include "kc/net/ChunkedDownloader.h"
-#include "kc/tools/ZipReader.h"
-#include "kc/version.h"
 #include "kc/tools/PlatformToolsManager.h"
+#include "kc/tools/ResourcePack.h"
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
@@ -17,19 +13,11 @@
 #include <QComboBox>
 #include <QDateTime>
 #include <QDir>
-#include <QDirIterator>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
-#include <QEventLoop>
-#include <QJsonDocument>
-#include <QNetworkAccessManager>
-#include <QNetworkReply>
-#include <QNetworkRequest>
-#include <QUrl>
-#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QProcess>
@@ -57,41 +45,6 @@ public:
 private:
     std::function<void()> m_fn;
 };
-
-// 递归找 scrcpy.exe（C# Directory.GetFiles(..., AllDirectories) 等价）。
-QString findScrcpyExe(const QString& dir)
-{
-    if (!QDir(dir).exists()) return {};
-    QDirIterator it(dir, { QStringLiteral("scrcpy.exe") }, QDir::Files,
-                    QDirIterator::Subdirectories);
-    return it.hasNext() ? it.next() : QString();
-}
-
-// ── 2026-11-08 本地随包优先 ────────────────────────────────────────────────
-//  scrcpy 的查找顺序（全部是纯文件系统探测，在线程池里调用也安全）：
-//    ① 缓存目录 —— 历史云端下载 / 老版本装好的
-//    ② exe/scrcpy —— 分发包把 scrcpy 解压在程序目录旁的 scrcpy/
-//    ③ exe/resources/scrcpy —— 安装版把资源收进 resources 子目录的布局
-//    ④ exe 根目录递归 —— 兼容老用户把 scrcpy 直接解压在程序目录任意位置
-//  四个都找不到才轮到云端下载。随包携带 scrcpy 后，正常安装版用户永远走不到
-//  联网那一步（11.3 MB 的下载对「点开投屏页」来说太贵了）。
-QString findLocalScrcpy()
-{
-    const QString cacheDir =
-        kc::AppStatePaths::ResolveCache(QStringLiteral("scrcpy"), QStringLiteral("scrcpy"),
-                                        QStringLiteral("scrcpy.exe"));
-    QString found = findScrcpyExe(cacheDir);
-    if (!found.isEmpty()) return found;
-
-    const QString appDir = QCoreApplication::applicationDirPath();
-    found = findScrcpyExe(QDir(appDir).filePath(QStringLiteral("scrcpy")));
-    if (!found.isEmpty()) return found;
-
-    found = findScrcpyExe(QDir(appDir).filePath(QStringLiteral("resources/scrcpy")));
-    if (!found.isEmpty()) return found;
-
-    return findScrcpyExe(appDir);
-}
 
 // C# StartScrcpyAsync 里 taskkill 不可用（process.Kill 只杀自己），
 // 这里按任务要求杀整棵进程树：scrcpy 会带起 adb 子进程，只杀根会留尾巴。
@@ -434,7 +387,7 @@ void ScreenMirrorPage::onActivated()
     // 2026-11-08：改为走统一的「本地随包优先」探测（缓存 → exe/scrcpy →
     // exe/resources/scrcpy → exe 根目录）。随包携带 scrcpy 后，安装版用户在这里
     // 直接看到「已就绪」，不会触发任何下载。
-    const QString found = findLocalScrcpy();
+    const QString found = kc::tools::findLocalScrcpy();
 
     if (!found.isEmpty()) {
         m_scrcpyPath = found;
@@ -479,112 +432,6 @@ void ScreenMirrorPage::ensureScrcpy()
     QThreadPool::globalInstance()->start(new LambdaTask([this] { ensureScrcpyCore(); }));
 }
 
-/// 从云端下载 scrcpy 并解压到 destDir。
-///
-/// ── 2026-11-04 提速：优先走静态 zip，JSON 端点只作兜底 ──────────────────────
-/// 实测（kunawa.cn，同一时刻、同一网络）：
-///   · /assets/scrcpy.zip          11.3 MB，cf-cache-status: HIT，360 KB/s
-///   · /api/v2/packages/scrcpy     15.0 MB（base64 膨胀 33%），DYNAMIC，170 KB/s
-/// 慢的原因有两条，都跟客户端无关：
-///   ① base64 让字节数多 33%；
-///   ② JSON 端点 cf-cache-status 是 DYNAMIC —— Cloudflare **不缓存**它，
-///      每个用户每次下载都回源，等于所有人挤源站带宽。
-/// 静态 zip 走 CF 边缘缓存，且没有膨胀，所以快一倍多。默认先试静态，失败再回落 JSON
-/// （老服务端 / 静态目录没放 zip 时仍能下载）。
-///
-/// 🔴 阻塞调用（内部局部 QEventLoop + 十几 MB 传输解码解压），只允许在 worker 线程跑。
-bool ScreenMirrorPage::downloadScrcpyFromCloud(const QString& destDir, QString* error)
-{
-    const QString base = kc::ClientConfig::ServerUrl();
-    if (base.isEmpty()) {
-        if (error) *error = QStringLiteral("未配置服务器地址");
-        return false;
-    }
-
-    QByteArray zipBytes;
-
-    // ── ① 静态 zip（首选：CF 边缘缓存 + 无 base64 膨胀）────────────────────
-    // 2026-11-05 加速：改走 ChunkedDownloader（HTTP/1.1 + 4 段并发 Range），
-    // 这个包约 11.3 MB，单连接被 CF 的 H2 多路复用压到 ~200 KB/s，并发后 ~500 KB/s。
-    {
-        const QString zipTmp = QDir(destDir).filePath(QStringLiteral(".scrcpy-cloud.zip"));
-        const QByteArray ua = QByteArray("KunClient/") + kc::kVersionString;
-        const auto r = kc::net::ChunkedDownloader::download(
-            base + QStringLiteral("/assets/scrcpy.zip"), zipTmp, /*parallel=*/8,
-            /*minChunkBytes=*/1 << 20, ua, /*progress=*/nullptr, /*cancelled=*/nullptr);
-        if (r.ok) {
-            QFile f(zipTmp);
-            if (f.open(QIODevice::ReadOnly)) {
-                zipBytes = f.readAll();
-                // 校验是 zip 头（PK\x03\x04）；否则不是有效压缩包，回退到 ② base64。
-                if (zipBytes.size() < 4 || !zipBytes.startsWith("PK")) zipBytes.clear();
-            }
-            QFile::remove(zipTmp);
-        }
-    }
-
-    // ── ② base64 JSON 兜底（老服务端 / 静态目录没有 zip 时）────────────────
-    if (zipBytes.isEmpty()) {
-        QNetworkAccessManager nam;
-        QNetworkRequest req{QUrl(base + QStringLiteral("/api/v2/packages/scrcpy"))};
-        req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::NoLessSafeRedirectPolicy);
-        req.setRawHeader("User-Agent", QByteArray("KunClient/") + kc::kVersionString);
-
-        QNetworkReply* reply = nam.get(req);
-        QEventLoop loop;
-        QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
-        loop.exec();
-
-        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const QNetworkReply::NetworkError netErr = reply->error();
-        const QString netErrText = reply->errorString();
-        const QByteArray body = reply->readAll();
-        reply->deleteLater();
-
-        if (netErr != QNetworkReply::NoError || status < 200 || status >= 300) {
-            if (error) *error = QStringLiteral("下载失败（HTTP %1）：%2").arg(status).arg(netErrText);
-            return false;
-        }
-
-        const QJsonDocument doc = QJsonDocument::fromJson(body);
-        if (!doc.isObject()) {
-            if (error) *error = QStringLiteral("服务器返回格式异常");
-            return false;
-        }
-        const QJsonObject root = doc.object();
-        if (!root.value(QStringLiteral("success")).toBool()) {
-            if (error) *error = root.value(QStringLiteral("message"))
-                                    .toString(QStringLiteral("服务器返回失败"));
-            return false;
-        }
-        const QByteArray b64 = root.value(QStringLiteral("data")).toString().toLatin1();
-        if (b64.isEmpty()) {
-            if (error) *error = QStringLiteral("服务器没有下发 scrcpy 包");
-            return false;
-        }
-        zipBytes = QByteArray::fromBase64(b64);
-        if (zipBytes.isEmpty()) {
-            if (error) *error = QStringLiteral("scrcpy 包解码失败（base64 损坏）");
-            return false;
-        }
-    }
-
-    // ── ③ 解压到目标目录（ZipReader 已带 zip-slip 防护与 CRC 校验）────────
-    QDir().mkpath(destDir);
-    kc::tools::ZipReader reader;
-    QString zipError;
-    if (!reader.open(zipBytes, &zipError)) {
-        if (error) *error = QStringLiteral("scrcpy 包解析失败：%1").arg(zipError);
-        return false;
-    }
-    if (reader.extractTo(destDir, QStringList(), &zipError) < 0) {
-        if (error) *error = QStringLiteral("scrcpy 包解压失败：%1").arg(zipError);
-        return false;
-    }
-    return true;
-}
-
 void ScreenMirrorPage::ensureScrcpyCore()
 {
     const qint64 started = QDateTime::currentMSecsSinceEpoch();
@@ -592,33 +439,17 @@ void ScreenMirrorPage::ensureScrcpyCore()
     // ── 2026-11-03 恢复云端下载 ────────────────────────────────────────────
     //  2.0.6 离线化时这里被砍成「只找本地」，但按钮文案还叫「下载 scrcpy」——
     //  用户点了不下载、只说「未找到」，是最误导人的那种状态。
-    //  现在按 ① 本地已有 → ② 云端下载 → ③ 程序目录兜底 的顺序来。
-    const QString scrcpyDir =
-        kc::AppStatePaths::ResolveCache(QStringLiteral("scrcpy"), QStringLiteral("scrcpy"),
-                                        QStringLiteral("scrcpy.exe"));
+    //  现在按 ① 本地已有 → ② 云端下载（findLocalScrcpy 的缓存 → exe 兜底顺序）
+    //  的顺序来；实现已收敛到 kc::tools::ResourcePack（首页「下载资源包」也共用它）。
+    QString found = kc::tools::findLocalScrcpy();
 
-    QString found = findScrcpyExe(scrcpyDir);
-
-    // ② 云端下载（服务器 /api/v2/packages/scrcpy 返回 base64 JSON，约 11.3 MB）
     if (found.isEmpty()) {
         logInfo(QStringLiteral("[投屏] 本地没有 scrcpy，开始从云端下载…"));
         QString dlError;
-        if (downloadScrcpyFromCloud(scrcpyDir, &dlError)) {
-            found = findScrcpyExe(scrcpyDir);
-            if (!found.isEmpty()) {
-                logSuccess(QStringLiteral("[投屏] scrcpy 下载完成: %1").arg(found));
-            }
+        if (kc::tools::ensureScrcpy(&found, &dlError) && !found.isEmpty()) {
+            logSuccess(QStringLiteral("[投屏] scrcpy 下载完成: %1").arg(found));
         } else if (!dlError.isEmpty()) {
             logWarning(QStringLiteral("[投屏] 云端下载失败：%1").arg(dlError));
-        }
-    }
-
-    // ③ 程序目录兜底（随包 / 绿色版用户）
-    if (found.isEmpty()) {
-        const QString appDir = QCoreApplication::applicationDirPath();
-        found = findScrcpyExe(appDir);
-        if (found.isEmpty()) {
-            found = findScrcpyExe(QDir(appDir).filePath(QStringLiteral("scrcpy")));
         }
     }
 

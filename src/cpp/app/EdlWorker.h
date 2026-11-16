@@ -68,8 +68,13 @@ public slots:
     void backupBasebandPartitions(const QString& outputDirectory);
     /// 逐 LUN getstorageinfo：上报存储类型、产品型号与各 LUN 容量（字库信息）。
     void readStorageInfo();
-    /// 整盘擦除指定 LUN（0 扇区起擦到容量末尾，分片执行 + 回读校验）。
+    /// 整盘擦除指定 LUN（0 扇区起擦到容量末尾，含分区表，分片执行 + 回读校验）。
     void eraseLun(quint32 lun);
+    /// 格式化指定 LUN：**保留分区表**（主 GPT 头部 + 备份 GPT），只清掉中间的数据区。
+    ///
+    /// 与 eraseLun 的差别只在破坏半径：eraseLun 清完设备读不到分区，必须重写 GPT
+    /// 或按 XML 绝对扇区刷；formatDisk 清完分区结构还在，直接刷包即可。
+    void formatDisk(quint32 lun);
 
     /// 检查 misc 分区里是否残留 BCB（boot-recovery / boot-fastboot）标记。
     ///

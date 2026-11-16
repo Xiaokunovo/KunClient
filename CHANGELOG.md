@@ -5,6 +5,264 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 
 ---
 
+## 3.0.0：设备主页重做 · 主题色 · 自定义界面字体（2026-11-16）
+
+> 合规收官 + UI 体系升级。改动详情见 `docs/releases/3.0.0.md`；弹窗文案见 `docs/releases/3.0.0.update.txt`。
+
+### 增加
+
+- 设备主页整页重排（左本机设备面板 + 右操作栈，整页一屏）：大圆形字形 + 模式着色；型号/Android/电量/分辨率四块读数砖；21 项只读读数三列展示；6 块快捷操作瓦片（带图标）；Fastboot 专用一行；就绪检查横向双轨；最近刷机拉满；执行日志默认折叠。
+- 设置的「强调色」更名为「主题色」：预设 7 → 12 色（新增靛蓝/玫红/翠绿/品红/暖棕）；过暗颜色自动 WCAG 校正提亮/压暗，深色主题下不再「融」进背景。
+- 设置新增「界面字体」：选择本地 .ttf / .otf / .ttc 文件即时全应用生效；「恢复默认」还原系统字体。
+- 侧栏「工具」组去掉「快捷指令」入口；数据模型保留。
+
+### 删除
+
+- 「快捷指令」编辑器页 `ShortcutsPage.{h,cpp}`、入口、`AppIcon::Command`、`shortcutsPageVisible`。
+
+### 修复
+
+- 环境检测默认改为「关闭」（老配置中显式写过 true 的一律不沿用）。新增 `AppSettings v4` 迁移把所有老配置的 `envCheckEnabled` 统一改为 `false`。
+- 设置页「诊断与日志」新增显式开关「检测运行环境匿名上报（启动时生效）」；`MainShell` 启动不再自动开。
+- 使用条款 v7（`DisclaimerDialog::LegalVersion` 6→7）：补订阅制与环境检测两节；老用户进入会强制重新阅读并同意。
+- 近黑主题色选进深色主题后点按钮无反馈 → 改为 WCAG 相对亮度自动校正（深色 L<0.28 自动提亮，浅色 L>0.78 自动压暗）。
+- 圆点选中环改为 `%ACCENT_DEEP%`（随主题），hover 改为 `%ACCENT_CHIP_HOVER%`（原写死 `rgba(15,23,42,.28)`，深色主题不可见）。
+- 随包附带完整第三方许可证：仓库新增 `THIRD_PARTY-NOTICES(.txt|-GPL-3.0.txt|-LGPL-3.0.txt|-LGPL-2.1.txt)`，`build-release.sh` 在 dist/ 依赖闸门后强制拷贝，缺文件则 fail。
+- 官网 `privacy/terms/disclaimer` 补「环境检测默认关闭」告知；FALLBACK_VERSION 改为 3.0.0。
+
+### 一屏保障 & 验证
+
+- 1152×740 / 1280×820 / 1440×900 三档无横滚、无控件被压扁（`kc-ui-layout-tests` PASS，两主题 × 三档窗口）。
+- 主题对比度合规（`kc-theme-contrast-tests` PASS）。
+
+### 主题色（2026-11-16 跟进：强调色改名主题色 + 预设扩充）
+- 设置页「强调色」更名为「**主题色**」（副标题、行标签、圆点注释同步；代码层内部标识、
+  `settings.json` 的 `accentColor` 键、theme-pack 的强调色错误文案等开发者面不动，
+  避免破坏 ThemePackTest 与已有配置）。
+- 预设新增 5 个（7 → 12）：`#4F46E5` 靛蓝、`#DB2777` 玫红、`#059669` 翠绿、
+  `#C026D3` 品红、`#92400E` 暖棕。白字压色全部 ≥4.7:1；过暗的暖棕在深色主题下由
+  「过暗自动校正」接管，不会出现"选了跟背景融一片"。
+- 生效范围不变：只影响按钮 / 进度条 / 选中态 / 焦点环；语义色不变。
+
+### 强调色（2026-11-16 跟进：近黑强调色在深色主题下「点了像没反应」）
+- 现象：深色主题选近黑 `#111827` → 主按钮 / 复选框 / 进度条与 `Bg (#0E1116)` 融成
+  一片，hover / pressed 几乎没有可感知差异，选中环（按钮自身色相）在深底上消失 ——
+  界面点了像没反应。
+- 修复一（治本）`ThemeManager::applyAccentOverride()`：派生前先按 WCAG 相对亮度
+  **自动校正**过暗 / 过亮的自定义强调色（深色主题 `L < 0.28` 自动提亮，上限 0.65；
+  浅色主题 `L > 0.78` 自动压暗）。只影响按钮 / 进度条 / 选中态等派生令牌，
+  用户 settings 里存的 hex 不篡改；默认强调色都在安全区，校正量为 0，行为不变。
+- 修复二（圆点）设置页强调色圆点的 hover / 选中环改为全局 `%LINE2%` /
+  `%ACCENT_CHIP_HOVER%` / `%ACCENT_DEEP%` 令牌（原为本地 `rgba(15,23,42,.28)` 写死色，
+  深色主题下几乎不可见，反馈无从谈起）。全部芯片常显 `%LINE2%` 细环 ——
+  近黑圆点在深底上不再"消失"；选中环用高对比的强调浓色，两套主题都可感知。
+- 自验：probe 写 `#111827` 深底截图（主按钮可读）、contrast / layout 两条测试 PASS、
+  settings.json 探针后原样恢复（SHA256 一致）。
+
+### 一屏保障
+- 1152×740 下整页不再出现滚动条（执行日志默认折叠后，右列 ≈ 快捷操作 + 就绪检查 +
+  最近刷机 + 折叠日志 ≈ 630px）；左面板读数区超高时**面板内部滚动**兜底，不拖动整页。
+- 对照：重排前整页必须滚动，且「执行日志」被裁在屏外、21 项读数只能看到一半。
+
+## 2.4.0：趣味功能六件套（2026-11-14）
+
+> 纯本地展示层，**不碰刷机协议、不联网、不弹阻塞窗**。全部默认开启（可在设置页
+> 「彩蛋」卡关掉前两项）；彩虹主题藏得很深。构建与测试状态见本条文末。
+> 发版说明：`docs/releases/2.4.0.md`；弹窗文案：`docs/releases/2.4.0.update.txt`。
+
+### 1. 刷机成功庆祝（烟花 + 双音提示音）
+- 新增 `ui/widgets/ConfettiOverlay`：写入 / 刷写成功后撒一把彩带粒子（约 90 片，
+  重力 + 正弦摆动 + 2.6 秒渐出），粒子层 `Qt::WA_TransparentForMouseEvents` 不碰鼠标。
+- 提示音 `:/sounds/chime.wav`（A5→E6，22050 Hz/16-bit）随资源编进 exe，winmm
+  `PlaySound(SND_MEMORY)` 播放，不引 Qt6::Multimedia、单文件不涨依赖。
+- 触发点：EDL 内嵌窗写入完成 / MTK「下载完成」/ Fastboot 写入流程结束 /
+  欧加线刷完成 / 小米线刷完成 / 可视刷写写入·GPT 恢复完成。擦除、读回不撒花。
+- `kc::ui::celebrateFlashSuccess(QWidget*)` 统一入口：先查 `AppSettings::flashCelebration`
+  开关（默认开），再喂宠物、放彩带、播铃声。关了开关就是零开销。
+- 「写入后校验」（MtkFlashPage `m_verifyInFlight` 分流）不触发庆祝 —— 校验不是写入。
+
+### 2. 状态栏宠物「阿鲲」
+- 新增 `ui/widgets/PetWidget`：状态栏最右端 64×22 自绘小团子（呼吸 / 眨眼 / 被戳蹦跳 /
+  爱心飘出）。经验 `QSettings pet/xp` 累计（每次庆祝 +3，25 经验升一级），
+  等级越高身体色相越彩；tooltip 显示等级 / 经验 / 距下一级。
+- 开关：设置页「彩蛋」卡 →「状态栏宠物「阿鲲」」，持久化后 `applyEnabledFromSettings()`
+  当场显隐，不等重启。
+- 经验不进 settings.json（私有状态与工具行为配置分离），清空刷机历史不清宠物等级。
+
+### 3. 刷机成就徽章（15 枚）
+- 新增 `kc/diag/Achievements`：**确定性判定**，只吃 `FlashStats`，不落「已解锁」盘 ——
+  刷机历史本身是唯一数据源，清了历史成就回滚，解释得通。
+- 15 枚：初次亮剑 / 刷机十段 / 半百老匠 / 百炼成钢 / 写入狂魔 / 手气火热（5 连胜）/
+  零翻车大师（10 连胜）/ 完美主义（≥10 次零失败）/ 夜猫子（0-5 点 ×3）/
+  周末战神（周末 ×5）/ 机海战术（3 台设备）/ 数据清道夫（擦除 ×5）/
+  XML 艺术家（×3）/ 出厂设置（×1）/ 备份达人（读回 ×5）。
+- 展示：关于页新增「刷机成就」卡（`ui/widgets/AchievementBadge` 自绘徽章：
+  解锁 = 强调渐变 + 白色字形，未解锁 = 灰底 + 锁 + 进度 x/N）。
+  页面 `onActivated()` 时整体重算。
+
+### 4. 刷机年度报告海报（Wrapped 风）
+- 新增 `kc/diag/FlashStats`（聚合：总量 / 成功率 / 写入·擦除·XML 分类 /
+  最长连胜 / 凌晨 / 周末 / 机型足迹 / 最忙的一天 / 累计耗时 / 成功率）+
+  `ui/dialogs/FlashWrappedDialog`：900×1200 竖版海报，深色渐变 + 霓虹辉光，
+  六宫格（总操作 / 成功率 / 写入 / 最长连胜 / 凌晨刷机 / 累计耗时），
+  最爱的操作、最忙的一天、机型足迹，底部一句「刷之前，记得先备份」。
+- 入口：关于页「刷机成就」卡按钮「生成刷机年度报告」→ 预览 →「保存 PNG…」/「复制成绩单」。
+- 记录为空时退化成引导文案（不画空海报）。
+- 🔴 数据口径说明：FlashHistory 原本**只**覆盖 EDL 内嵌窗。本版起 MTK / Fastboot /
+  欧加 / 小米 / 可视刷写的**写入**（含成败）也落盘；擦除 / 读回 / GPT 操作不都落 ——
+  报告底注写明「数据来自本机刷机记录」，不夸大覆盖率。
+
+### 5. 彩蛋：连点版本号 7 次 → 霓虹彩虹（隐藏主题）
+- 关于页连点 7 次（<800ms）：样式脉冲照旧 + **切到「霓虹彩虹」主题**
+  （`kRainbowTokens`：近黑深紫底 + 热粉/青/薄荷霓虹，Accent `#FF4D8D`，
+  Success `#3DFFB2`）；再连 7 次切回深色。
+- 持久化：`appearance/theme = rainbow | dark`（顶栏 ☀/☾ 主题钮会覆盖为 light/dark）。
+- 启动路径 `main.cpp` 读 `appearance/theme`；`--rainbow` CLI 探针生效。
+- 没有任何 UI 入口可见它（设置页 / 命令面板都没有），唯一钥匙是上面的彩蛋。
+- 存档：`EASTER_EGGS.md` 同步重写「版本号七连击」条目（并标注 Konami 段为历史文档）。
+
+### 6. 设备体检报告（趣味雷达图海报）
+- 新增 `ui/dialogs/HealthReportDialog`：设备主页 Hero 卡新增「体检报告」Ghost 按钮
+  （纯本地、不发新命令、只吃本页已采集的 21 项读数）。
+- 六维雷达：电量 / 补丁时鲜（安全补丁年份）/ Root 安稳度 / 存储余量（df /data）/
+  引导风险（verifiedbootstate）/ 手气指数（机型名 hash，同一台设备每次一样）。
+- 综合评分 + 一句话结论（≥88「老司机认证」… ≥60「小有疲态」/ 否则「多看两眼」），
+  海报底注写明「趣味模型，不是安全审计」。可保存 PNG。
+
+### 7. 登录恢复为强制 + 品牌签名（2026-11-14 追加）
+- 启动恢复**阻断式登录闸门**（`main.cpp`，法务闸门之后）：未登录 → 阻断式登录窗
+  挡在主界面之前，直到登陆成功或用户取消（取消 = 退出进程）；离线 / 服务器不可达
+  时用本地缓存会话放行（无缓存则停在登录窗重试）；`KC_SKIP_LOGIN=1` 或 `--screenshot`
+  探针跳过。覆盖 2.3.4「登录不再强制」口径。
+- 设置页「退出登录」后同样回到阻断式登录窗（不再停在无登录态的主界面里）。
+- 三处复用同一个 `kc::ui::runBlockingLogin()`（`ui/dialogs/LoginGate.{h,cpp}`）：
+  密码 / 密钥 / 邮箱验证码 + 验证码发送 + 申诉入口，与设置页同源。
+- 登录框**删除「服务器设置」**（地址改写入口 + 展开编辑区 + `serverUrlChanged` 信号）：
+  服务器地址固定为内置地址，不再给用户提供改动口；
+  配置文件 `KunClient.config.json` 的读取逻辑（`ClientConfig`）保留但登录框不再暴露。
+- 「记住登录状态」= 记住**密码**并在登录框回填（2026-11-14 改口径，不再代表免登）；
+  免登由「下次自动登录」勾单独负责（启动时本地 token 未过期直接进）。
+  密码以 **DPAPI（CURRENT_USER）加密**落盘 `%LOCALAPPDATA%\KunClientState\credentials.dat`，
+  只有本机当前 Windows 账号能解密，磁盘上永远没有明文；
+  登录成功时写入 / 取消勾选时删除；邮箱验证码 / 密钥登录没有密码 → 不落盘。
+  新模块 `kc/auth/RememberedCredentials.{h,cpp}`；
+  🔴 不许改回 `login.dat` 明文字段 / `QSettings` 明文存密码（C# 2026-10-09 审计的旧教训）。
+- 登录框默认勾选「记住登录状态 / 下次自动登录」；
+  「记住登录状态」→ 记住密码回填；「下次自动登录」→ 启动直接进主界面。
+  🔴 注意 TTL：服务端 JWT 有效期 24h（无续期端点），24h 后必须重新登录一次，
+  这是服务端的安全设计，不是「记住登录失效」。
+
+### 8. 设备主页：刷新改成常驻自动，删掉刷新按钮（2026-11-14 追加）
+- Hero 卡动作区删除「立即刷新」「开启自动刷新」两个按钮：
+  进页即自动检测一次 + 5 秒一轮常驻自动刷新，离页即停；
+  USB 插拔去抖重探（600ms）保持不变；
+- 就绪检查 / 最近刷机仍然每次进页刷新一次；
+- 子树变动：`DeviceHomePage::toggleAutoRefresh()` 及 `m_autoRefreshOn` /
+  `m_refreshButton` / `m_autoRefreshButton` 成员删除（Hero 区仅余「命令行 ›」「体检报告」）。
+- 品牌签名：窗口标题与应用内顶栏品牌改为 `KunClient by小坤ovo`；控制台「概览 →
+  个性签名」设置的签名（登录响应下发、落盘 `login.dat`）跟在后面
+  （`KunClient by小坤ovo · <签名>`）；离线显示最后一次缓存签名；没登录 / 没设置
+  只剩前缀、不留 dangling 分隔符；超长省略显示、完整签名挂 tooltip。
+  零服务端改动（`AuthSession` 早已落盘该字段，本版只是接了显示点）。
+
+### 9. 擦除分片修复 + 格式化磁盘（2026-11-14 追加）
+
+> 一次实机反馈（SM6150 / 128G Micron UFS / super 10 GB）：批量擦除到第 12/86 个分区
+> 就中止，报「擦除未生效：loader 回 ACK，但尾扇区数据与擦除前逐字节一致」。
+> 这不是设备坏了，是**我们的 erase 没分片**。
+
+### 9.1 大范围擦除改为分片下发（根因修复）
+- 现象：`super`（start_sector 126736，2621440 扇区 = 10 GB）擦除命令 1 秒返回 ACK，
+  首扇区已清零、尾扇区 2748175 逐字节原样 —— 设备只擦了前面一部分却照常回 ACK。
+- 根因：`FirehoseClient::erase` 把整个范围塞进**一条** `<erase>`。设备 loader 对单条
+  erase 有自己的上限，超限**不 NAK**，静默截断。整盘擦除（`eraseLun`）早就按 2 GiB
+  分片，分区擦除这条路径一直没有。
+- 修复：分片下沉到协议层，`kEraseSliceBytes = 2 GiB`，任何调用方（擦分区 / 格式化 /
+  整盘清零）都自动获得保护。日志会写明「拆成 N 片执行」。
+- **每片独立首/尾哨兵**：分片后「分区尾部」不再等于「命令尾部」，继续用整体首尾的话
+  中间几片错位根本发现不了。现在每片各读首尾扇区做基线，任一片没落地立刻报错并指出
+  是第几片。
+
+### 9.2 新增「格式化磁盘（保留分区表）」
+- 入口：EDL「高级功能 ▾ → 存储与分区 → 格式化磁盘（保留分区表）」。
+- 语义：清空所选 LUN 的数据区，**主 GPT 与备份 GPT 原样保留**。清完设备仍能读到分区，
+  可以直接重刷固件 —— 这是绝大多数「想干净重来」的人真正要的。
+- 保留范围按设备实际情况算：主 GPT 取 UFS 6 扇区 / eMMC 34 扇区；备份 GPT 优先用
+  GPT 头里的 `backupLba` 精确定位，读不到头就按同样大小从盘尾倒扣（宁可多留几个扇区，
+  也不能把备份表擦掉，否则「分区表还在」这个前提就破了）。
+- 原「擦除磁盘 LUN」改名为「**整盘清零（含分区表）**」，确认框写明清完必须先写回 GPT
+  或按 XML 绝对扇区刷机 —— 两个动作的破坏半径差一整张分区表，必须让用户看清再选。
+
+### 9.3 空盘（读不到 GPT）不再卡住「选不了文件 / 刷不了」
+- 现象：设备连得上但一个 GPT 都读不到时，选完 rawprogram XML 表格仍是空的，界面停在
+  「已连接，但这个 LUN 没读到分区表」，用户以为文件选不进去。
+- 根因：`loadFirmwareXmlPaths` 里铺表格的条件写成了 `if (!m_connected)` —— 只在**没连
+  设备**时才把 XML 计划铺进表格。空盘设备正好落在「已连接 + 没有 GPT」这条缝隙里。
+- 修复：判据改成「有没有 GPT 分区」而不是「连没连上」。没有 GPT 就把 XML 计划铺进
+  表格，并明确提示「空盘仍可直接刷：按 XML 的 LUN + 绝对起始扇区写入，不依赖设备分区表」。
+- 顺带修掉两处会让用户觉得「点不动」的地方：XML 计划行双击选镜像现在给明确说明
+  （以前静默什么都不做）；勾选态刷新不再因 `m_partitions` 为空而整个跳过。
+
+### 9.4 测试
+- `kc-edlproto-tests` 新增 `testLargeEraseSlicing`（5 GiB 必须切成 3 片、三片合起来
+  恰好覆盖请求范围）与 `testSlicedEraseDetectsMiddleSlice`（**第二片的尾扇区**擦不掉
+  必须被抓出来，不能被分区尾的假通过掩盖）。假设备改成按「已下发擦除区间」决定读到
+  什么，分片语义才算真的被覆盖。
+- `ctest`：`core-tests` / `edlproto-tests` / `funfeatures-tests` 全绿。
+  **注意**：本机 `kc-edl-flash-ui-tests` / `kc-ui-layout-tests` / 依赖 `QTemporaryDir`
+  的用例在本会话环境下跑不了 —— Qt 只装了 `windows` 平台插件、没有 `offscreen`，
+  `QTemporaryDir` 报「拒绝访问」。这些是环境限制，不是本次改动引入的。
+
+### 10. 就绪检查一键补齐：「下载资源包」（2026-11-16 追加）
+- 用户反馈「下载资源包的问题」。实测开发机 2.4.0 构建目录跑起来：platform-tools 就绪、
+  scrcpy 却显示「缺失」，卡片提示只能「去投屏页点下载 scrcpy / 重新运行安装包」——
+  用户没有就地补齐的入口。两个问题一起修：
+- **根因修复（假缺失）**：就绪探测只查缓存目录**直接子文件**，而云端下载解压出来的
+  是 `scrcpy/scrcpy-win64-v4.1/scrcpy.exe`（顶层文件夹多嵌一层），首页探测永远落空；
+  投屏页用的是带子目录递归的 `findScrcpyExe`，两口径不一致。现就绪探测统一为递归口径
+  （`kc::tools::findLocalScrcpy()`：缓存 → exe/scrcpy → exe/resources/scrcpy → exe 递归）。
+- **新增「下载资源包」按钮**（就绪检查卡标题行，主按钮；两个组件都齐时自动隐藏）：
+  缺什么下什么 —— platform-tools（随包本地复制优先 → 云端兜底：逐文件
+  `/api/v2/tools/<name>` → `/assets/tools.zip` → `/api/v2/packages/tools/file`），
+  scrcpy（`/assets/scrcpy.zip` 静态包优先 → base64 JSON `/api/v2/packages/scrcpy` 兜底）。
+  worker 线程执行（阻塞下载），进度写入执行日志，成功/失败走通知条；完成后**自动复查**
+  并刷新药丸 / 提示，按钮隐藏。弱网下按钮显示「正在下载…」并禁用「重新检查」。
+- 新增 `kc/tools/ResourcePack.{h,cpp}`：scrcpy 的「找本地 / 下载 / 解压 / 就位」与
+  platform-tools 补齐收敛为一处实现；投屏页（ScreenMirrorPage）原先的私有副本
+  （`findScrcpyExe` / `findLocalScrcpy` / `downloadScrcpyFromCloud` 成员函数）已删除、
+  改调共享实现，行为不变。
+- 新增 `--pack-check` 冒烟探针（与 `--tools-check` 同款）：缺什么补什么，stderr 输出
+  tools / scrcpy 是否就位（及是否触发了下载），exit 0/2。
+  **沙箱已实测**（LOCALAPPDATA 指向空目录、随包二进制剔除后）：
+  `tools=1(downloaded=1) scrcpy=1(downloaded=1)`，94 秒拉完 5.1 MB + 11.3 MB，
+  补齐后截图确认：两项就绪、「下载资源包」按钮自动隐藏。外部端点
+  （`/assets/tools.zip` / `/assets/scrcpy.zip` / `/api/v2/tools/*` / `/api/v2/packages/*` /
+  `/api/v2/app/version`）经 curl 与客户端探针双重验证在线、支持 Range。
+- 已知遗留（本次未动）：`%LOCALAPPDATA%\KunClientState\cache\scrcpy\.scrcpy-cloud.zip`
+  是历史上一次中断的静态包下载残留（11.3 MB），下次成功下载会覆盖并删除；cache 布局未动。
+
+### 工程
+- 工程：新增 `ui/dialogs/LoginGate.{h,cpp}`（阻断式登录窗接线层）与
+  `MainShell::refreshBrandSignature()`；设置页登录 / 退出路径收编到同一 helper。
+- CMake：`kc/diag/FlashStats.cpp` / `Achievements.cpp` / `ui/widgets/{ConfettiOverlay,PetWidget,AchievementBadge}.cpp` /
+  `ui/dialogs/{FlashWrappedDialog,HealthReportDialog,LoginGate}.cpp` 接入主目标；
+  WIN32 链 `winmm`；新测试目标 `kc-funfeatures-tests`（`tests/FunFeaturesTest.cpp`：
+  year 过滤 / 分类 / 连胜 / 凌晨 / 机型指纹 / 最忙一天 / 成就解锁与边界）。
+- AppSettings 新增 `flashCelebration`（默认 true）、`petEnabled`（默认 true），
+  缺键老配置按默认值补齐，升级安全。
+- 设置页右列插入「彩蛋」卡（两开关 + 「更深的彩蛋藏在关于页」提示），
+  两项均只落各自 flag + 当场生效，不捎带刷机引擎等未保存改动。
+- 版本号 2.3.7 → **2.4.0**：`node src/cpp/tools/set-version.js 2.4.0 --no-website`
+  （仅 C++ 三落点；官网 `FALLBACK_VERSION` 按规范跟随「线上已发布版本」，真正发布时
+  再带 `--website` 同步）。tag `v2.4.0` 未打、产物未打包上传、线上 `app_settings` 未动 ——
+  本条目记录的是**本地构建验收版**，不代表线上已发布。
+- 本批次已实测：`kc-funfeatures-tests` 32/32 通过、`flashhistory-tests`、
+  `theme-contrast-tests`、`ui-layout-tests`（全页面布局冒烟）通过；
+  离屏截图核验：关于页（成就墙）、设置页（彩蛋卡）、设备主页（体检报告入口）、
+  `--rainbow` 隐藏主题，均正常渲染。其余测试套件本批次未重跑，合入前建议全量 `ctest`。
+
+---
+
 ## 2.3.7：找回各页「主操作按钮」+ 免订阅文案统一（2026-11-13）
 
 > 纯修订版（patch）：本批全部为 2.3.6 引入的主操作按钮消失类 bug 修复 + 文案统一。

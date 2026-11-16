@@ -19,7 +19,7 @@
 //    真正的价值是**不会漏、不用记**，而不是「并行加速」。
 //
 //  🔴 本页**不碰设备**：需要设备的动作一律 emit requestDeviceAction() 转交外壳。
-//     与 ShortcutsPage 同一条路子 —— 页面拿不到内嵌 EDL 窗，也不该拿。
+//     页面拿不到内嵌 EDL 窗，也不该拿。
 // ─────────────────────────────────────────────────────────────────────────────
 
 class QLabel;
@@ -48,7 +48,7 @@ public:
     void setCurrentDevice(const QString& summary);
 
 signals:
-    /// 请求外壳执行一个设备动作（与 ShortcutsPage 同口径）。
+    /// 请求外壳执行一个设备动作。
     /// action: connect / flash / erase / reboot
     void requestDeviceAction(const QString& action, const QString& parameter);
 

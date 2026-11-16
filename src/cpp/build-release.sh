@@ -256,6 +256,14 @@ else
     log "⚠️ 找不到 tools/check-package-deps.py 或 python，跳过依赖闭包闸门"
 fi
 
+# ── 附带许可证文本：分发 Qt(LGPL-3.0) / platform-tools(Apache-2.0) / scrcpy(Apache-2.0) 的前提 ──
+NOTICES_SRC="$SRC_DIR/../.."
+for f in THIRD_PARTY-NOTICES.txt THIRD_PARTY-NOTICES-GPL-3.0.txt THIRD_PARTY-NOTICES-LGPL-3.0.txt THIRD_PARTY-NOTICES-LGPL-2.1.txt; do
+    [ -f "$NOTICES_SRC/$f" ] || fail "找不到 $NOTICES_SRC/$f —— 缺少随包许可证文本，不符合 Qt LGPL-3.0 分发条件"
+    cp -f "$NOTICES_SRC/$f" "$DIST_DIR/$f"
+done
+log "许可证文件已拷入 dist/（THIRD_PARTY-NOTICES*.txt）"
+
 # 构建目录里的那份 exe 也放一份 tls/OpenSSL：开发态直接双击 build-release/KunClient.exe
 # 时同样按 <appdir>/tls 找后端，缺了就是「无法连接服务器」（与 dist 同因）。
 mkdir -p "$BUILD_DIR/tls"

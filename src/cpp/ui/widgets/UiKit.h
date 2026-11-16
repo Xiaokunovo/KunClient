@@ -70,6 +70,9 @@ public:
     /// 进度必须一直露着：刷机中它就是这一页的心跳。
     /// 调用时机：动作区其它按钮加完之后再调，这个按钮才落在动作区最右。
     void setCollapsible(QWidget* target = nullptr);
+    /// 程序化设置折叠态（要求 setCollapsible 已调用）。设备主页的执行日志
+    /// 默认折叠：一屏优先放设备面板与操作，展开后页面滚动。
+    void setCollapsed(bool collapsed);
 
 private:
     QVBoxLayout* m_outer = nullptr;

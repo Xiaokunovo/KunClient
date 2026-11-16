@@ -479,12 +479,27 @@ int main(int argc, char* argv[])
                   << error.toStdString() << '\n';
         return 39;
     }
-    const QString eraseWarnings = erasePlan.warnings.join(QLatin1Char('\n'));
-    if (!eraseWarnings.contains(QStringLiteral("userdata")) ||
-        !eraseWarnings.contains(QStringLiteral("没有被擦除"))) {
-        std::cerr << "Empty-filename rawprogram entry was skipped silently: "
-                  << eraseWarnings.toStdString() << '\n';
+    // 2026-11-14 语义变更：filename 为空 = 「只擦不写」，不再静默丢弃，
+    // 而是收进 eraseOnlyEntries 交给 UI 展示 + 勾选擦除。之前这些分区在表格里
+    // 没有行，空盘刷机时用户找不到它们（实机反馈「有分区无法选择」）。
+    if (erasePlan.eraseOnlyEntries.size() != 1) {
+        std::cerr << "Empty-filename entry must be kept as an erase-only entry, got "
+                  << erasePlan.eraseOnlyEntries.size() << '\n';
         return 39;
+    }
+    const auto& eraseOnly = erasePlan.eraseOnlyEntries.front();
+    if (eraseOnly.label != QStringLiteral("userdata") ||
+        eraseOnly.lun != 4 || eraseOnly.startSector != 2048 ||
+        eraseOnly.sectorCount != 1024 || eraseOnly.sectorSize != 4096) {
+        std::cerr << "Erase-only entry lost its geometry (label/lun/start/sectors/size)\n";
+        return 39;
+    }
+    // 它绝不能混进可刷写清单，否则刷写路径会把它当成「镜像缺失」。
+    for (const auto& entry : erasePlan.entries) {
+        if (entry.label == QStringLiteral("userdata")) {
+            std::cerr << "Erase-only entry leaked into the write list\n";
+            return 39;
+        }
     }
 
     // 源包预检使用合成 raw / sparse / XML；不涉及设备或认证。

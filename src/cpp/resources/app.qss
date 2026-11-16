@@ -52,6 +52,9 @@ QLabel#navBrandSub {
 QLabel#navBrandVersion, QLabel#shellBrandVersion {
     color: %TEXT3%; font-size: 10.5px; padding: 0 6px;
 }
+QLabel#navBrandSignature {
+    color: %TEXT3%; font-size: 11px; padding: 0 2px;
+}
 QLabel#shellBrandMeta { color: %TEXT3%; font-size: 11px; }
 QLabel#navSection {
     color: %TEXT3%; font-size: 11px; font-weight: 600;
@@ -122,7 +125,7 @@ QFrame#statusSep { background: %LINE%; border: none; max-width: 1px; }
 QLabel#pageTitle { color: %TEXT%; font-size: 16px; font-weight: 700; }
 QLabel#statusLabel { color: %TEXT3%; font-size: 12px; }
 QLabel#statusValue { color: %TEXT%; font-weight: 600; }
-QLabel#statusDot { font-size: 14px; }
+
 
 /* ═══════════ 卡片与标题层级 ═══════════ */
 QFrame#card, QFrame#heroCard, QFrame#settingsCard, QFrame#aboutCard,
@@ -145,9 +148,19 @@ QLabel#mutedLabel, QLabel#hint, QLabel#settingsHint { color: %TEXT3%; font-size:
 QLabel#strongLabel { color: %TEXT%; font-weight: 600; }
 QLabel#updateVersionTo { color: %ACCENT_DEEP%; font-size: 18px; font-weight: 700; }
 QLabel#emptyState { color: %TEXT2%; }
-QLabel#infoKey { color: %TEXT3%; font-size: 11.5px; }
-QLabel#infoValue { color: %TEXT%; font-size: 13px; font-weight: 600; }
-QLabel#heroModeLabel { color: %TEXT%; font-size: 20px; font-weight: 700; }
+QLabel#infoKey { color: %TEXT3%; font-size: 10px; }
+QLabel#infoValue { color: %TEXT%; font-size: 11px; font-weight: 600; }
+QLabel#heroModeLabel { color: %TEXT%; font-size: 22px; font-weight: 700; }
+/* 设备主页左面板：身份区容器 + 大圆形手机字形（底色跟模式语义色走） */
+QFrame#deviceHeroPanel {
+    background: %SURFACE2%;
+    border: 1px solid %LINE_SOFT%;
+    border-radius: %R_CARD%;
+}
+QLabel#deviceGlyph { background: %SURFACE3%; border-radius: 28px; }
+QLabel#deviceGlyph[tone="ok"] { background: %OK_BG%; }
+QLabel#deviceGlyph[tone="warn"] { background: %WARN_BG%; }
+QLabel#deviceGlyph[tone="danger"] { background: %DANGER_BG%; }
 QLabel#deviceModeLabel { color: %TEXT%; font-size: 16px; font-weight: 700; }
 QLabel#deviceHintLabel { color: %TEXT2%; }
 QLabel#brandVendor { color: %TEXT%; font-size: 26px; font-weight: 700; }
@@ -172,14 +185,27 @@ QFrame#divider, QFrame#separator { background: %LINE%; border: none; max-height:
 QFrame#line, QFrame[frameShape="4"], QFrame[frameShape="5"] { color: %LINE%; }
 QFrame#shellSep { background: %LINE%; border: 0; }
 
+/* 设置页：主题色圆点。背景色是「预览色」（inline style 字面），
+   环/hover/圆角一律走令牌，随主题与自定义强调色自动换。
+   近黑圆点在深色主题下靠默认细环常显，避免看起来像「没这个选项」。 */
+QPushButton#accentChip {
+    border: 2px solid %LINE2%;
+    border-radius: 11px;
+    padding: 0;
+}
+QPushButton#accentChip:hover { border-color: %ACCENT_CHIP_HOVER%; }
+QPushButton#accentChip:checked { border-color: %ACCENT_DEEP%; }
+QPushButton#accentChip:pressed { border-color: %ACCENT%; }
+
 /* 主页快捷操作瓦片。⚠️ 高度必须在这里写 min-height：有样式表时
-   setFixedHeight() 会被 QStyleSheetStyle 忽略（历史实测）。 */
+   setFixedHeight() 会被 QStyleSheetStyle 忽略（历史实测）。
+   2026-11-16：min-height 44 → 36、行距收紧 —— 右列（操作栈）再紧凑一档。 */
 QPushButton#opTile {
     background: %SURFACE%;
     border: 1px solid %LINE%;
     border-radius: %R_CARD%;
-    padding: 8px 6px;
-    min-height: 44px;
+    padding: 6px 6px;
+    min-height: 36px;
     color: %TEXT%;
     font-size: 12px;
     font-weight: 600;
@@ -798,7 +824,7 @@ QLabel#fieldUnit { color: %TEXT3%; font-size: 11.5px; }
    🔴 禁止再拿输入框样式当按钮用（旧设置页把整条 QLineEdit 外观套在 QPushButton 上）。 */
 QPushButton#btnPrimary {
     background: %ACCENT%; border: 1px solid %ACCENT%; color: %ON_ACCENT%;
-    border-radius: %R_CTRL%; padding: 7px 16px; font-weight: 600; min-height: 20px;
+    border-radius: %R_CTRL%; padding: 6px 14px; font-weight: 600; min-height: 18px;
 }
 QPushButton#btnPrimary:hover { background: %ACCENT2%; border-color: %ACCENT2%; }
 QPushButton#btnPrimary:pressed { background: %ACCENT_PRESSED%; border-color: %ACCENT_PRESSED%; }
@@ -807,7 +833,7 @@ QPushButton#btnPrimary:disabled {
 }
 QPushButton#btnSecondary {
     background: %SURFACE%; border: 1px solid %LINE2%; color: %TEXT%;
-    border-radius: %R_CTRL%; padding: 7px 16px; font-weight: 550; min-height: 20px;
+    border-radius: %R_CTRL%; padding: 6px 14px; font-weight: 550; min-height: 18px;
 }
 QPushButton#btnSecondary:hover { background: %SURFACE2%; border-color: %LINE3%; }
 QPushButton#btnSecondary:pressed { background: %SURFACE3%; }
@@ -816,21 +842,21 @@ QPushButton#btnSecondary:disabled {
 }
 QPushButton#btnGhost {
     background: transparent; border: 1px solid transparent; color: %TEXT2%;
-    border-radius: %R_CTRL%; padding: 7px 12px; font-weight: 500; min-height: 20px;
+    border-radius: %R_CTRL%; padding: 6px 12px; font-weight: 500; min-height: 18px;
 }
 QPushButton#btnGhost:hover { background: %SURFACE2%; color: %TEXT%; }
 QPushButton#btnGhost:pressed { background: %SURFACE3%; }
 QPushButton#btnGhost:disabled { color: %TEXT_DISABLED%; }
 QPushButton#btnDanger {
     background: transparent; border: 1px solid %DANGER_BORDER%; color: %DANGER%;
-    border-radius: %R_CTRL%; padding: 7px 16px; font-weight: 600; min-height: 20px;
+    border-radius: %R_CTRL%; padding: 6px 14px; font-weight: 600; min-height: 18px;
 }
 QPushButton#btnDanger:hover { background: %DANGER_BG%; border-color: %DANGER%; }
 QPushButton#btnDanger:pressed { background: %DANGER_BG%; border-color: %DANGER_PRESSED%; }
 QPushButton#btnDanger:disabled { color: %DANGER_DISABLED%; border-color: %LINE%; }
 QPushButton#btnDangerSolid {
     background: %DANGER_SOLID%; border: 1px solid %DANGER_SOLID%; color: %ON_ACCENT%;
-    border-radius: %R_CTRL%; padding: 7px 16px; font-weight: 600; min-height: 20px;
+    border-radius: %R_CTRL%; padding: 6px 14px; font-weight: 600; min-height: 18px;
 }
 QPushButton#btnDangerSolid:hover { background: %DANGER_HOVER%; border-color: %DANGER_HOVER%; }
 QPushButton#btnDangerSolid:pressed { background: %DANGER_PRESSED%; border-color: %DANGER_PRESSED%; }
@@ -838,7 +864,7 @@ QPushButton#btnDangerSolid:disabled {
     background: %DANGER_DISABLED%; border-color: %DANGER_DISABLED%; color: %ON_ACCENT_85%;
 }
 /* 小号：表格行内、卡片头右侧 */
-QPushButton[btnSize="sm"] { padding: 4px 10px; font-size: 12px; min-height: 16px; }
+QPushButton[btnSize="sm"] { padding: 3px 9px; font-size: 12px; min-height: 15px; }
 
 /* ═══════════ 状态药丸（StatusPill）═══════════ */
 QLabel#statusPill {

@@ -307,9 +307,21 @@ bool parseVendorMetadata(const QString& path, VendorMetadata* metadata, QString*
 
 QByteArray buildMetadataImage(const VendorMetadata& metadata)
 {
-    QByteArray result(4096, '\0');
-    result.append(metadata.geometry);
-    result.append(metadata.geometry);
+    // super 起始的 LP 元数据区布局（AOSP liblp writer.cpp / utility.cpp）：
+    //   [0,      4096)   LP_PARTITION_RESERVED_BYTES —— 保留区，写零
+    //   [4096,   8192)   主 geometry（GetPrimaryGeometryOffset = 保留区大小）
+    //   [8192,  12288)   备份 geometry
+    //   [12288, …)       元数据 slot：主 ×slotCount + 备 ×slotCount
+    //
+    // 🔴 注意这里的 `QByteArray(4096, '\0')` **不是多余的**，也不是「多垫一份
+    //    geometry」：super_meta.raw 文件从 geometry 起头（解析侧 readVendorMetadata
+    //    用 headerOffset = 4096 指的是该文件内 metadata header 的位置），而写进
+    //    super 分区时必须先有 LP_PARTITION_RESERVED_BYTES 那段保留区。
+    //    2026-11-14 审计曾误判这一行为错误布局，核对 liblp 后确认原样正确，
+    //    此处保留代码原状并补上说明，避免后来者再"修"一次。
+    QByteArray result(4096, '\0');          // LP_PARTITION_RESERVED_BYTES
+    result.append(metadata.geometry);        // 主 geometry  [4096, 8192)
+    result.append(metadata.geometry);        // 备份 geometry [8192, 12288)
     QByteArray padded(static_cast<qsizetype>(metadata.metadataMaxSize), '\0');
     std::memcpy(padded.data(), metadata.metadataBlob.constData(),
                 static_cast<size_t>(qMin(padded.size(), metadata.metadataBlob.size())));
@@ -545,6 +557,24 @@ bool DynamicSuperPlanner::create(const QString& programXmlPath, const QString& d
                     "动态分区 extent 未按 4096 块对齐：%1（偏移 %2，长度 %3）")
                         .arg(image.partitionName)
                         .arg(mapped.physicalOffset).arg(mapped.byteCount);
+                return false;
+            }
+            // 🔴 2026-11-14 审计：上面只保证了「不越过 super 尾部」，没保证
+            //    「不压到 LP 元数据区」。liblp 的 writer 会拒掉 first_logical_sector
+            //    之前的数据（ValidateAndSerializeMetadata 里 total_reserved >
+            //    first_logical_sector 即失败），而我们此前完全没读这个字段 ——
+            //    一个 targetData = 0 的 extent 能通过全部对齐与上界检查，随后把
+            //    镜像数据写到 super 开头，**覆盖 geometry 与 metadata slot**，
+            //    整块 super 从此挂不上（fastbootd / lpmake 都会判损坏）。
+            //    下界直接用 metadataImage 的长度：它就是「保留区 + 主/备 geometry
+            //    + 两侧 slot」的精确总长，比再拼一遍常量更不容易走岔。
+            const quint64 metadataRegionBytes =
+                static_cast<quint64>(plan->metadataImage.size());
+            if (mapped.physicalOffset < metadataRegionBytes) {
+                if (error) *error = QStringLiteral(
+                    "动态分区 extent 落在 LP 元数据区：%1（偏移 %2 < 元数据区 %3）")
+                        .arg(image.partitionName)
+                        .arg(mapped.physicalOffset).arg(metadataRegionBytes);
                 return false;
             }
             logicalOffset += mapped.byteCount;

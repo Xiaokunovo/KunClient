@@ -16,9 +16,11 @@
 #include "kc/security/EnvReportService.h"
 #include "kc/net/ApiClient.h"
 #include "kc/tools/PlatformToolsManager.h"
+#include "kc/tools/ResourcePack.h"
 #include "kc/version.h"
 #include "ui/MainShell.h"
 #include "ui/dialogs/AnimatedDialog.h"
+#include "ui/dialogs/LoginGate.h"
 #include "ui/dialogs/DisclaimerDialog.h"
 #include "ui/dialogs/EraseConfirmDialog.h"
 #include "ui/dialogs/FlashHistoryDialog.h"
@@ -204,16 +206,23 @@ int main(int argc, char** argv)
     //    析构顺序会变成「QApplication 先死、QSettings 后死」，而 QSettings 析构时
     //    会写注册表 —— 此时 QApplication 已析构，Qt 内部状态被访问即为悬空
     //    （实测退出时 0xC0000005）。这里收进 {} 让它先于 app 析构。
+    QString appearanceTheme;
     bool dark = false;
     {
         QSettings st(QStringLiteral("KunAwa"), QStringLiteral("KunClient"));
+        appearanceTheme = st.value(QStringLiteral("appearance/theme")).toString();
         dark = st.value(QStringLiteral("appearance/darkTheme"), false).toBool();
     }
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--light") == 0) dark = false;
-        if (std::strcmp(argv[i], "--dark") == 0) dark = true;
+        if (std::strcmp(argv[i], "--light") == 0) { appearanceTheme = QString::fromLatin1("light"); dark = false; }
+        if (std::strcmp(argv[i], "--dark") == 0) { appearanceTheme = QString::fromLatin1("dark"); dark = true; }
+        if (std::strcmp(argv[i], "--rainbow") == 0) appearanceTheme = QString::fromLatin1("rainbow");
     }
-    kc::ui::ThemeManager::instance().setDark(dark);
+    // 隐藏主题：彩蛋解锁后 appearance/theme=rainbow。非彩虹时走 light/dark 二态。
+    if (appearanceTheme == QStringLiteral("rainbow"))
+        kc::ui::ThemeManager::instance().setTheme(kc::ui::ThemeId::Rainbow);
+    else
+        kc::ui::ThemeManager::instance().setDark(dark);
     const QColor accent(kc::AppSettings::current().accentColor);
     if (accent.isValid()) kc::ui::ThemeManager::instance().setAccent(accent);
     kc::ui::ThemeManager::instance().apply(app);
@@ -298,6 +307,23 @@ int main(int argc, char** argv)
         return ok ? 0 : 2;
     }
 
+    // 探针：--pack-check（资源包一键补齐冒烟）：缺什么补什么，
+    // 验证「就绪检查 → 下载资源包」这条链路能从云端把 platform-tools / scrcpy 拉齐。
+    // 成功 exit 0、失败 exit 2，明细打到 stderr。
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--pack-check") != 0) continue;
+        const auto r = kc::tools::ensureResourcePack(nullptr, [](const QString& line) {
+            std::fprintf(stderr, "[pack] %s\n", line.toUtf8().constData());
+        });
+        std::fprintf(stderr, "[pack] tools=%d(downloaded=%d) scrcpy=%d(downloaded=%d)%s%s\n",
+                     r.toolsOk ? 1 : 0, r.toolsAttempted ? 1 : 0,
+                     r.scrcpyOk ? 1 : 0, r.scrcpyAttempted ? 1 : 0,
+                     r.error.isEmpty() ? "" : " error=",
+                     r.error.isEmpty() ? "" : r.error.toUtf8().constData());
+        std::fflush(stderr);
+        return (r.toolsOk && r.scrcpyOk) ? 0 : 2;
+    }
+
     // 探针：--sig-check（服务端签名契约冒烟；排查「登录提示请升级客户端」用）
     //  先握手，再向 /api/v2/login 发一个空 JSON：
     //    · 400 → 签名/协议被服务端接受，拦的是「请输入用户名和密码」业务校验（正常）；
@@ -343,11 +369,26 @@ int main(int argc, char** argv)
         kc::AppSettings::current().save();
     }
 
-    // 登录态：**不再强制登录**（2026-11-08 用户要求）。启动时只静默恢复上次登录：
-    //   · 恢复成功 → 云端更新 / 云端驱动等请求自动带 Bearer，和以前一样；
-    //   · 没登录 / 恢复失败 → 照样进主界面，刷机、工具、投屏等离线功能全部可用。
-    // 需要登录或换号时去「设置 → 账号」点「登录」；注册页已移除。
-    kc::auth::AuthSession::instance().restore();
+    // 登录态：**强制登录**（2026-11-14 用户要求恢复强制，覆盖 2.3.4 的可选口径）。
+    //   · 未登录 → 阻断式登录窗挡在主界面之前，直到登陆成功或用户取消（取消 = 退出进程）；
+    //   · 离线 / 服务器不可达 → 用本地缓存会话放行（restore 纯本地，不碰网络）；
+    //     无缓存则停在登录窗重试（可退出），不假装成功、不静默进入；
+    //   · 「下次自动登录」（登录框勾选，落 QSettings login/autoLogin，默认开）：记住登录
+    //     且 token 未过期 → 直接进主界面；关掉它则每次都要显式登录；
+    //   · 法务闸门在登录之前（沿用）；KC_SKIP_LOGIN=1 或 --screenshot 跳过（CI / 截图探针）。
+    {
+        kc::auth::AuthSession::instance().restore();
+        const bool skipLogin =
+            qEnvironmentVariable("KC_SKIP_LOGIN").compare(QLatin1String("1"), Qt::CaseInsensitive) == 0
+            || !screenshotPath.isEmpty();
+        const QSettings loginSettings(QStringLiteral("KunAwa"), QStringLiteral("KunClient"));
+        const bool autoLogin =
+            loginSettings.value(QStringLiteral("login/autoLogin"), true).toBool();
+        const bool canAutoEnter = kc::auth::AuthSession::instance().isLoggedIn() && autoLogin;
+        if (!skipLogin && !canAutoEnter) {
+            if (!kc::ui::runBlockingLogin(nullptr)) return 0;
+        }
+    }
 
     // 订阅：QApplication 之后、MainShell 之前启动 —— 先读本地快照同步闸门
     // （离线也能用），再异步刷新；MainShell 的顶栏胶囊/拦截弹窗靠它的信号驱动。

@@ -80,6 +80,8 @@ inline QString stateKey(SessionState state)
     return QStringLiteral("unknown");
 }
 
+// 注意：PartitionInfo 里的 sectorSizeBytes / absoluteSectorRange 由 rawprogram XML
+// 的「仅擦除」条目填写，用于在擦除时按包定义逐条目处理。普通 GPT 分区两个字段都不设。
 struct PartitionInfo {
     QString name;
     QString typeGuid;
@@ -88,6 +90,11 @@ struct PartitionInfo {
     quint64 firstLba = 0;
     quint64 lastLba = 0;
     quint64 attributes = 0;
+    // 0 = 由工具按存储类型决定（UFS 4096 / eMMC 512）。
+    quint64 sectorSizeBytes = 0;
+    // true = 扇区范围直接来自 rawprogram XML 的绝对扇区：空盘容量未知时，
+    //        越过「容量未知不得下发 erase」的门禁，与 rawprogram 绝对扇区写入同一策略。
+    bool absoluteSectorRange = false;
 
     [[nodiscard]] quint64 sectorCount() const
     {

@@ -117,12 +117,37 @@ bool RawProgramParser::parse(const QStringList& xmlPaths, RawProgramPlan* plan, 
             entry.startSectorExpression = attribute(attrs, "start_sector");
             entry.sparse = parseBoolean(attribute(attrs, "sparse"));
             if (entry.filename.isEmpty()) {
-                const QString eraseLabel = entry.label.isEmpty()
-                    ? QStringLiteral("(无标签)")
-                    : entry.label;
-                if (!skippedEraseLabels.contains(eraseLabel, Qt::CaseInsensitive)) {
+                // 「只擦不写」条目：保留下来交给 UI 展示 / 勾选擦除，不丢。
+                // 注意这里**不能**走下面的镜像校验（没有文件可查），但扇区字段
+                // 仍然要解析出来 —— 擦除范围全靠它们。
+                RawProgramEntry eraseEntry;
+                eraseEntry.xmlPath = xmlPath;
+                eraseEntry.label = entry.label;
+                eraseEntry.startSectorExpression = entry.startSectorExpression;
+                eraseEntry.startSectorResolved = true;   // 绝对扇区才保留
+                quint32 eraseSectorSize = 0;
+                quint64 eraseStart = 0;
+                quint64 eraseSectors = 0;
+                quint32 eraseLun = 0;
+                const bool hasGeometry =
+                    parseU32(attribute(attrs, "SECTOR_SIZE_IN_BYTES"), &eraseSectorSize) &&
+                    eraseSectorSize > 0 &&
+                    parseU32(attribute(attrs, "physical_partition_number"), &eraseLun) &&
+                    parseUnsigned(attribute(attrs, "start_sector"), &eraseStart) &&
+                    parseUnsigned(attribute(attrs, "num_partition_sectors"), &eraseSectors) &&
+                    eraseSectors > 0;
+                if (!hasGeometry) {
+                    // 连范围都拼不出来的条目没法做成擦除动作，记一条警告即可。
+                    const QString eraseLabel = entry.label.isEmpty()
+                        ? QStringLiteral("(无标签)") : entry.label;
                     skippedEraseLabels.push_back(eraseLabel);
+                    continue;
                 }
+                eraseEntry.sectorSize = eraseSectorSize;
+                eraseEntry.lun = eraseLun;
+                eraseEntry.startSector = eraseStart;
+                eraseEntry.sectorCount = eraseSectors;
+                plan->eraseOnlyEntries.push_back(std::move(eraseEntry));
                 continue;
             }
 

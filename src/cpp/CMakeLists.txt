@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 #  工具链：MSYS2 MinGW64 GCC 16.x + Qt6 (系统级安装于 mingw64/)
 # ─────────────────────────────────────────────────────────────────────────────
 
-project(KunClient VERSION 2.3.7 LANGUAGES CXX)
+project(KunClient VERSION 3.0.0 LANGUAGES CXX)
 
 # ── KC_FORCE_STATIC_DEPS：单文件构建开关 ─────────────────────────────────────
 #  让 find_library 优先选静态 .a（否则 MinGW 默认先命中 .dll.a 导入库，
@@ -256,6 +256,8 @@ set(KC_CORE_SOURCES
     kc/billing/SubscriptionGate.h   kc/billing/SubscriptionGate.cpp
     kc/billing/SubscriptionService.h kc/billing/SubscriptionService.cpp
     kc/auth/MembershipService.h     kc/auth/MembershipService.cpp
+    # 记住账号（2026-11-14）：DPAPI 加密落盘，不存明文密码
+    kc/auth/RememberedCredentials.h kc/auth/RememberedCredentials.cpp
     # FDL 签名数据的解析口径（十六进制 / Base64）：纯本地，FdlAuthDialog 与
     # XiaomiEdlPage 共用。服务器关停不影响它 —— 签名是用户手工粘贴的。
     kc/auth/SignCodec.h             kc/auth/SignCodec.cpp
@@ -267,6 +269,10 @@ set(KC_CORE_SOURCES
     kc/security/EnvReportService.h  kc/security/EnvReportService.cpp
     # 刷机记录（2026-10-29）：每次写入/擦除/回读的成败落盘 + CSV 导出
     kc/diag/FlashHistory.h          kc/diag/FlashHistory.cpp
+    # 刷机年度报告聚合（2026-11-14）：写入/擦除/连胜/机型足迹，纯统计
+    kc/diag/FlashStats.h            kc/diag/FlashStats.cpp
+    # 成就徽章判定（2026-11-14）：只吃 FlashStats，不落「已解锁」盘
+    kc/diag/Achievements.h          kc/diag/Achievements.cpp
     # 刷机前自动备份（GPT + 关键分区，2026-10-31）：纯逻辑，不碰设备/UI
     kc/diag/PreFlashBackup.h        kc/diag/PreFlashBackup.cpp
     # 一键诊断包：最近日志 + system-info.txt → zip（依赖下面的 ZipWriter）
@@ -280,6 +286,7 @@ set(KC_CORE_SOURCES
     # 快捷指令的数据模型 / 文本序列化 / 执行编排（纯逻辑，只依赖 QtCore）
     kc/tools/ShortcutModel.h        kc/tools/ShortcutModel.cpp
     kc/tools/PlatformToolsManager.h kc/tools/PlatformToolsManager.cpp
+    kc/tools/ResourcePack.h        kc/tools/ResourcePack.cpp
     # 「引导未上报分区大小」补偿链：换二进制 / 加 --force 逐个重试
     kc/tools/FastbootSizeFallback.h kc/tools/FastbootSizeFallback.cpp
     # adb 侧读真实 GPT：dd 磁盘头 → GptParser（fastboot 协议没有读分区命令）
@@ -318,6 +325,11 @@ set(UI_SOURCES
     ui/widgets/ToolMenu.h         ui/widgets/ToolMenu.cpp
     ui/widgets/SegmentedControl.h ui/widgets/SegmentedControl.cpp
     ui/widgets/TableEmptyHint.h   ui/widgets/TableEmptyHint.cpp
+    # 刷机成功庆祝（2026-11-14）：彩带粒子浮层 + 提示音（winmm，系统 DLL）+ 宠物喂养
+    ui/widgets/ConfettiOverlay.h  ui/widgets/ConfettiOverlay.cpp
+    ui/widgets/PetWidget.h        ui/widgets/PetWidget.cpp
+    # 成就徽章自绘控件（2026-11-14）：圆形徽章 + AppIcons 字形，解锁/未解锁两态
+    ui/widgets/AchievementBadge.h ui/widgets/AchievementBadge.cpp
     ui/pages/BasePage.h             ui/pages/BasePage.cpp
     ui/pages/EdlFlashPage.h         ui/pages/EdlFlashPage.cpp
     ui/pages/DeviceHomePage.h       ui/pages/DeviceHomePage.cpp
@@ -336,7 +348,6 @@ set(UI_SOURCES
     ui/pages/XiaomiFastbootPage.h   ui/pages/XiaomiFastbootPage.cpp
     ui/pages/VisualFlashPage.h      ui/pages/VisualFlashPage.cpp
     ui/pages/MtkFlashPage.h         ui/pages/MtkFlashPage.cpp
-    ui/pages/ShortcutsPage.h        ui/pages/ShortcutsPage.cpp
     ui/pages/BatchFlashPage.h       ui/pages/BatchFlashPage.cpp
 )
 
@@ -360,6 +371,12 @@ set(DIALOG_SOURCES
     ui/dialogs/PackageImageListDialog.h    ui/dialogs/PackageImageListDialog.cpp
     ui/dialogs/CheckoutDialog.h     ui/dialogs/CheckoutDialog.cpp
     ui/dialogs/SubscriptionUpsellDialog.h ui/dialogs/SubscriptionUpsellDialog.cpp
+    # 刷机年度报告海报（2026-11-14）：吃 FlashStats 画 Wrapped 式竖版海报，可存 PNG
+    ui/dialogs/FlashWrappedDialog.h  ui/dialogs/FlashWrappedDialog.cpp
+    # 设备体检报告（2026-11-14）：六维雷达 + 综合评分，只吃页面已采集读数
+    ui/dialogs/HealthReportDialog.h  ui/dialogs/HealthReportDialog.cpp
+    # 登录门禁（2026-11-14）：未订阅/未登录时的软门禁弹窗
+    ui/dialogs/LoginGate.h            ui/dialogs/LoginGate.cpp
     # 订阅操作窗：订阅页删除后，续费/兑换/试用/订单都在这里（状态栏右下角点开）
     ui/dialogs/SubscriptionDialog.h  ui/dialogs/SubscriptionDialog.cpp
 )
@@ -449,7 +466,7 @@ if(WIN32)
     # cfgmgr32：MTK 设备枚举用 CM_Get_Parent 读父设备。
     # mfplat/mfreadwrite/mfuuid：视频动态背景走 Windows Media Foundation 解码
     # （MFStartup / IMFSourceReader / RGB32 输出），不需要 Qt6::Multimedia。
-    target_link_libraries(KunClient PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid)
+    target_link_libraries(KunClient PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid winmm)
     if(KC_FORCE_STATIC_DEPS)
         # ── 静态依赖按拓扑序前置（依赖者在前，被依赖者在后）──────────────────
         #  Qt 传递依赖（freetype/openssl/…）会被 CMake 放到链接行末尾，其自身依赖
@@ -1020,7 +1037,7 @@ if(BUILD_TESTING)
     target_link_libraries(kc-mtk-merge-ui-tests PRIVATE
         Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS} z)
     if(WIN32)
-        target_link_libraries(kc-mtk-merge-ui-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid)
+        target_link_libraries(kc-mtk-merge-ui-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid winmm)
     endif()
     if(MSVC)
         target_compile_options(kc-mtk-merge-ui-tests PRIVATE /W4 /permissive- /utf-8)
@@ -1045,7 +1062,7 @@ if(BUILD_TESTING)
     target_link_libraries(kc-edl-flash-ui-tests PRIVATE
         Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS} z)
     if(WIN32)
-        target_link_libraries(kc-edl-flash-ui-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid)
+        target_link_libraries(kc-edl-flash-ui-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid winmm)
     endif()
     if(MSVC)
         target_compile_options(kc-edl-flash-ui-tests PRIVATE /W4 /permissive- /utf-8)
@@ -1053,6 +1070,24 @@ if(BUILD_TESTING)
         target_compile_options(kc-edl-flash-ui-tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME edl-flash-ui-tests COMMAND kc-edl-flash-ui-tests)
+
+    # 趣味功能纯逻辑测试（2026-11-14）：FlashStats 聚合 / 成就判定。
+    # 只链 Qt6::Core —— 不碰界面、不碰刷机，纯统计与规则。
+    add_executable(kc-funfeatures-tests
+        tests/FunFeaturesTest.cpp
+        kc/diag/FlashStats.cpp
+        kc/diag/Achievements.cpp
+        kc/diag/FlashHistory.cpp
+        kc/config/AppStatePaths.cpp
+    )
+    target_include_directories(kc-funfeatures-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-funfeatures-tests PRIVATE Qt6::Core bcrypt ${KC_COMPRESSION_LIBS})
+    if(MSVC)
+        target_compile_options(kc-funfeatures-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-funfeatures-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME funfeatures-tests COMMAND kc-funfeatures-tests)
 
     # 全站布局冒烟（2026-11 产品风重设计）：20 页 × 双主题 × 三种窗口尺寸，
     # 断言「每页有标题 / 无横向滚动 / 无控件被压扁 / 无控件超出窗口」。
@@ -1070,7 +1105,7 @@ if(BUILD_TESTING)
     target_link_libraries(kc-ui-layout-tests PRIVATE
         Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS} z)
     if(WIN32)
-        target_link_libraries(kc-ui-layout-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid)
+        target_link_libraries(kc-ui-layout-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid winmm)
     endif()
     if(MSVC)
         target_compile_options(kc-ui-layout-tests PRIVATE /W4 /permissive- /utf-8)
@@ -1459,3 +1494,4 @@ if(MINGW)
         -Wl,--gc-sections
         -static -static-libgcc -static-libstdc++)
 endif()
+

@@ -5,9 +5,11 @@
 #include "kc/mtk/MtkWorker.h"
 #include "kc/mtk/ScatterParser.h"
 #include "storage/GptParser.h"
+#include "kc/diag/FlashHistory.h"
 #include "ui/ShellStatus.h"
 #include "ui/dialogs/ThemedMessageBox.h"
 #include "ui/theme/ThemeManager.h"
+#include "ui/widgets/ConfettiOverlay.h"
 #include "ui/widgets/LogView.h"
 #include "ui/widgets/NotificationBar.h"
 #include "ui/widgets/TableEmptyHint.h"
@@ -865,9 +867,9 @@ QWidget* MtkFlashPage::buildRightCard()
     //    下半部分对不齐。这里补到 3 行并把高度对齐。
     infoBody->setMinimumHeight(132);
     auto* infoGrid = new QGridLayout(infoBody);
-    infoGrid->setContentsMargins(14, 9, 14, 9);
-    infoGrid->setHorizontalSpacing(38);
-    infoGrid->setVerticalSpacing(8);
+    infoGrid->setContentsMargins(14, 7, 14, 7);
+    infoGrid->setHorizontalSpacing(28);
+    infoGrid->setVerticalSpacing(6);
     infoGrid->addWidget(makeInfoCell(QStringLiteral("端口"), &m_infoPortValue), 0, 0);
     infoGrid->addWidget(makeInfoCell(QStringLiteral("分区数"), &m_infoPartCountValue), 0, 1);
     infoGrid->addWidget(makeInfoCell(QStringLiteral("DA"), &m_infoDaValue), 0, 2);
@@ -1905,6 +1907,22 @@ void MtkFlashPage::ensureWorker()
         setBusy(false);
         if (ok) {
             success(message);
+            // 「刷机年度报告」的数据源：MTK 写入成功也落一条（EDL 页有同样口径；
+            // 只记写入类，读回/校验/擦除这些过程不进历史）。
+            if (wasWrite) {
+                kc::diag::FlashRecord rec;
+                rec.time = QDateTime::currentDateTime();
+                rec.operation = QStringLiteral("写入");
+                rec.device = m_connectedComPort.isEmpty()
+                    ? QStringLiteral("MTK 设备")
+                    : QStringLiteral("MTK · %1 · %2").arg(m_deviceStageName, m_connectedComPort);
+                rec.package = QStringLiteral("MTK 线刷");
+                rec.success = true;
+                rec.message = message;
+                rec.durationMs = 0;
+                kc::diag::FlashHistory::instance().append(rec);
+                kc::ui::celebrateFlashSuccess(this->window());
+            }
             m_taskProgressBar->setValue(1000);
             m_totalProgressBar->setValue(1000);
             m_taskProgressText->setText(QStringLiteral("当前任务  100.0%"));
@@ -1931,6 +1949,20 @@ void MtkFlashPage::ensureWorker()
             }
         } else {
             const QString text = message.isEmpty() ? QStringLiteral("操作中止") : message;
+            // 失败也落一条（success=false）：年度报告的成功率要吃到失败样本。
+            if (wasWrite) {
+                kc::diag::FlashRecord rec;
+                rec.time = QDateTime::currentDateTime();
+                rec.operation = QStringLiteral("写入");
+                rec.device = m_connectedComPort.isEmpty()
+                    ? QStringLiteral("MTK 设备")
+                    : QStringLiteral("MTK · %1 · %2").arg(m_deviceStageName, m_connectedComPort);
+                rec.package = QStringLiteral("MTK 线刷");
+                rec.success = false;
+                rec.message = text;
+                rec.durationMs = 0;
+                kc::diag::FlashHistory::instance().append(rec);
+            }
             error(text);
             m_stateBanner->setText(text);
         }

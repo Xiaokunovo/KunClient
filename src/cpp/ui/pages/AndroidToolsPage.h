@@ -51,7 +51,7 @@ public:
 
 private:
     void buildUi();
-    /// 1152 宽下三栏放不下：左「工具选择」收成横条，参数 / 日志改上下堆叠。
+    /// 窄窗口下两栏放不下：参数与日志改上下堆叠。
     void resizeEvent(QResizeEvent* event) override;
 
     // ── UI 线程入口（校验输入 → 弹对话框 → 线程池跑核心）────────────────
@@ -115,12 +115,9 @@ private:
     QVector<QPushButton*> m_busyButtons;
     QAtomicInt m_busy{0};
 
-    // ── 版式（2026-11 产品风重排：左工具选择 / 中参数执行 / 右日志）────────
+    // ── 版式（2026-11 产品风重排：左 2×3 工具网格 / 右日志可收起）────────
     QBoxLayout* m_bodyLayout = nullptr;
-    Card* m_selectorCard = nullptr;
-    QBoxLayout* m_selectorBody = nullptr;
     QScrollArea* m_toolsScroll = nullptr;
-    QVector<QPushButton*> m_toolNavButtons;
 };
 
 } // namespace kc::ui

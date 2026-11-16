@@ -14,7 +14,7 @@ export const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL ?? "2089449185@qq
 // 接口不可用时的兜底下载地址。🔴 必须用带版本号的文件名：
 // /assets/KunClient.exe 被 Cloudflare 缓存成旧 .NET 包且无 purge 权限，复用等于发不出去。
 // 版本号要跟线上现行版本对齐（发版时由 src/cpp/tools/set-version.js 一并写入）。
-export const FALLBACK_DOWNLOAD = "/assets/KunClient-2.3.7.exe";
+export const FALLBACK_DOWNLOAD = "/assets/KunClient-Setup-3.0.0.exe";
 
 export const NAV_LINKS = [
   { href: "/", label: "首页" },
@@ -189,9 +189,9 @@ export interface VersionInfo {
 }
 
 export const FALLBACK_VERSION: VersionInfo = {
-  version: "2.3.7",
-  buildDate: "",
-  changelog: "",
+  version: "3.0.0",
+  buildDate: "2026-11-16",
+  changelog: "本次更新（3.0.0，2026-11-16）：设备主页重做 + 合规收官\n\n【增加】\n· 设备主页全新版式，一屏装下\n· 「主题色」预设扩到 12 色\n· 新增「界面字体」，选文件即时生效\n\n【删除】\n· 「快捷指令」编排功能下线\n\n【修复】\n· 环境检测默认关闭，想开见设置 › 诊断与日志\n· 使用条款升级 v7，老用户需重读同意\n· 近黑主题色不再融进深色背景\n· 随包附带 Qt 等第三方许可证\n\n【已知问题】\n· MTK 相关仍未真机验证",
   downloadUrl: FALLBACK_DOWNLOAD,
   forceUpdate: false,
 };
@@ -226,9 +226,8 @@ export const FALLBACK_SITE: SiteInfo = {
   trialDays: 0,
   priceNote: "",
   version: FALLBACK_VERSION.version,
-  // 静态兜底默认「关闭下载」（fail-closed）：/api/site/info 回来之前先不展示下载入口，
-  // 内测期在首屏 / 无 JS 场景下也不会把下载露出去；接口一回来即以服务端为准。
-  downloadEnabled: false,
+  // 静态兜底默认「开放下载」（v3.0.0：正式发版）；接口一回来仍以服务端 /api/site/info 为准。
+  downloadEnabled: true,
 };
 
 /** 官网下载关闭时的对外文案（控制台「运营 › 官网展示 › 官网下载」关掉后显示这两句）。 */

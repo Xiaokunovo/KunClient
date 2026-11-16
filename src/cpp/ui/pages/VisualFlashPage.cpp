@@ -2,9 +2,11 @@
 
 #include "kc/auth/MembershipService.h"
 #include "ui/ShellStatus.h"
+#include "kc/diag/FlashHistory.h"
 #include "kc/tools/AdbGptReader.h"
 #include "kc/tools/FastbootSizeFallback.h"
 #include "kc/tools/PlatformToolsManager.h"
+#include "ui/widgets/ConfettiOverlay.h"
 #include "ui/widgets/AppIcons.h"
 #include "ui/widgets/TableEmptyHint.h"
 #include "ui/widgets/ToolMenu.h"
@@ -588,6 +590,15 @@ void VisualFlashPage::restoreGpt()
                 success(QStringLiteral("GPT恢复完成，建议重启设备"));
                 m_progress->setValue(100);
                 m_progressLabel->setText(QStringLiteral("GPT恢复完成"));
+                kc::diag::FlashRecord rec;
+                rec.time = QDateTime::currentDateTime();
+                rec.operation = QStringLiteral("GPT 写入");
+                rec.device = QStringLiteral("可视刷写设备");
+                rec.success = true;
+                rec.message = QStringLiteral("GPT 恢复完成");
+                rec.durationMs = QDateTime::currentMSecsSinceEpoch() - started;
+                kc::diag::FlashHistory::instance().append(rec);
+                kc::ui::celebrateFlashSuccess(this->window());
             } else {
                 logError(QStringLiteral("[可视刷写] GPT恢复失败: %1").arg(err));
                 m_progressLabel->setText(QStringLiteral("GPT恢复失败"));
@@ -757,7 +768,26 @@ void VisualFlashPage::writeSelected()
                 logSuccess(QStringLiteral("[可视刷写] 写入完成: %1").arg(partition));
                 m_progress->setValue(100);
                 m_progressLabel->setText(QStringLiteral("进度: 100%"));
+                kc::diag::FlashRecord rec;
+                rec.time = QDateTime::currentDateTime();
+                rec.operation = QStringLiteral("写入");
+                rec.device = QStringLiteral("可视刷写设备");
+                rec.package = partition;
+                rec.success = true;
+                rec.message = QStringLiteral("写入完成: %1").arg(partition);
+                rec.durationMs = QDateTime::currentMSecsSinceEpoch() - started;
+                kc::diag::FlashHistory::instance().append(rec);
+                kc::ui::celebrateFlashSuccess(this->window());
             } else {
+                kc::diag::FlashRecord rec;
+                rec.time = QDateTime::currentDateTime();
+                rec.operation = QStringLiteral("写入");
+                rec.device = QStringLiteral("可视刷写设备");
+                rec.package = partition;
+                rec.success = false;
+                rec.message = err;
+                rec.durationMs = QDateTime::currentMSecsSinceEpoch() - started;
+                kc::diag::FlashHistory::instance().append(rec);
                 logError(QStringLiteral("[可视刷写] 写入失败: %1").arg(err));
                 m_progressLabel->setText(QStringLiteral("写入失败"));
             }
@@ -864,6 +894,18 @@ void VisualFlashPage::writePartition(const QString& name)
             if (!guard) return;
             if (ok) logSuccess(QStringLiteral("[可视刷写] 写入完成: %1").arg(name));
             else logError(QStringLiteral("[可视刷写] 写入失败: %1").arg(err));
+            if (ok) {
+                kc::diag::FlashRecord rec;
+                rec.time = QDateTime::currentDateTime();
+                rec.operation = QStringLiteral("写入");
+                rec.device = QStringLiteral("可视刷写设备");
+                rec.package = name;
+                rec.success = true;
+                rec.message = QStringLiteral("写入完成: %1").arg(name);
+                rec.durationMs = QDateTime::currentMSecsSinceEpoch() - started;
+                kc::diag::FlashHistory::instance().append(rec);
+                kc::ui::celebrateFlashSuccess(this->window());
+            }
             m_progressLabel->setText(ok ? QStringLiteral("写入完成") : QStringLiteral("写入失败"));
             ShellStatus::endTask();
             logView()->appendFooter(

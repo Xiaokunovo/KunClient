@@ -3,7 +3,10 @@
 #include "kc/auth/MembershipService.h"
 #include "kc/tools/PlatformToolsManager.h"
 #include "ui/ShellStatus.h"
+#include "ui/widgets/ConfettiOverlay.h"
 #include "ui/widgets/LogView.h"
+
+#include "kc/diag/FlashHistory.h"
 #include "ui/widgets/NotificationBar.h"
 #include "ui/widgets/UiKit.h"
 
@@ -614,11 +617,13 @@ void XiaomiFastbootPage::flashCore(const QString& scriptPath, const QString& scr
         setStage(QStringLiteral("已停止"));
         return;
     }
-    if (r.exitCode == 0 && !failedSeen) {
+    const bool xiaomiOk = (r.exitCode == 0 && !failedSeen);
+    if (xiaomiOk) {
         setProgress(100);
         setStage(QStringLiteral("刷写完成"));
         logSuccess(QStringLiteral("[小米线刷] 线刷完成"));
         success(QStringLiteral("线刷完成，设备将自动重启"));
+        kc::ui::celebrateFlashSuccess(this->window());
     } else {
         setStage(QStringLiteral("刷写失败"));
         const QString reason = failedSeen ? QStringLiteral("脚本输出含 FAILED")
@@ -628,11 +633,22 @@ void XiaomiFastbootPage::flashCore(const QString& scriptPath, const QString& scr
         error(QStringLiteral("线刷失败（%1）").arg(reason));
     }
 
+    {
+        // 落一条刷机记录（年度报告 / 成就的数据源），成败都记。
+        kc::diag::FlashRecord rec;
+        rec.time = QDateTime::currentDateTime();
+        rec.operation = QStringLiteral("写入");
+        rec.device = QStringLiteral("小米设备");
+        rec.package = QFileInfo(scriptPath).fileName();
+        rec.success = xiaomiOk;
+        rec.message = xiaomiOk ? QStringLiteral("小米线刷完成") : QStringLiteral("小米线刷失败");
+        rec.durationMs = QDateTime::currentMSecsSinceEpoch() - started;
+        kc::diag::FlashHistory::instance().append(rec);
+    }
     const double seconds = (QDateTime::currentMSecsSinceEpoch() - started) / 1000.0;
     logView()->appendFooter(
         QStringLiteral("%1, 耗时: %2秒")
-            .arg((r.exitCode == 0 && !failedSeen && !r.cancelled) ? QStringLiteral("完成")
-                                                                  : QStringLiteral("失败"),
+            .arg(xiaomiOk ? QStringLiteral("完成") : QStringLiteral("失败"),
                  QString::number(seconds, 'f', 2)));
 }
 

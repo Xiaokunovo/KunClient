@@ -142,6 +142,7 @@ AppSettings AppSettings::load()
                     if (v.isBool()) s.islandLiteMotion = v.toBool();
                 }
                 str({"accentColor", "AccentColor"}, s.accentColor);
+                str({"fontFilePath", "FontFilePath"}, s.fontFilePath);
                 str({"glassPreset", "GlassPreset"}, s.glassPreset);
                 dbl({"glassTint", "GlassTint"}, s.glassTint);
                 dbl({"glassFrost", "GlassFrost"}, s.glassFrost);
@@ -198,9 +199,14 @@ AppSettings AppSettings::load()
                     const QJsonValue v = r.get({"preFlashBackup", "PreFlashBackup"});
                     if (v.isBool()) s.preFlashBackup = v.toBool();
                 }
+                // 彩蛋（2026-11-14）
                 {
-                    const QJsonValue v = r.get({"shortcutsPageVisible", "ShortcutsPageVisible"});
-                    if (v.isBool()) s.shortcutsPageVisible = v.toBool();
+                    const QJsonValue v = r.get({"flashCelebration", "FlashCelebration"});
+                    if (v.isBool()) s.flashCelebration = v.toBool();
+                }
+                {
+                    const QJsonValue v = r.get({"petEnabled", "PetEnabled"});
+                    if (v.isBool()) s.petEnabled = v.toBool();
                 }
             }
         }
@@ -225,6 +231,14 @@ void AppSettings::migrate()
         // —— 所以 <=0 一律升到新默认；之后用户若调回 0，以他的值为准。
         if (backgroundBlur <= 0) backgroundBlur = 24;
         settingsVersion = 3;
+    }
+
+    if (settingsVersion < 4) {
+        // v4（合规修复）：envCheckEnabled 默认从「开」改为「关」。
+        // 无论老配置里显式写过什么，都不再沿用 —— 没人给过单独同意。
+        // 用户想用风控，必须在设置页「诊断与日志」里自己打开（需重启）。
+        envCheckEnabled = false;
+        settingsVersion = 4;
     }
 }
 
@@ -251,6 +265,7 @@ void AppSettings::save() const
     o["islandColumns"] = islandColumns;
     o["islandLiteMotion"] = islandLiteMotion;
     o["accentColor"] = accentColor;
+    o["fontFilePath"] = fontFilePath;
     o["glassPreset"] = glassPreset;
     o["glassTint"] = glassTint;
     o["glassFrost"] = glassFrost;
@@ -275,7 +290,9 @@ void AppSettings::save() const
     o["focusFlashMode"] = focusFlashMode;
     o["consoleWidgets"] = consoleWidgets;
     o["preFlashBackup"] = preFlashBackup;
-    o["shortcutsPageVisible"] = shortcutsPageVisible;
+    // 彩蛋（2026-11-14）
+    o["flashCelebration"] = flashCelebration;
+    o["petEnabled"] = petEnabled;
 
     QFile f(AppStatePaths::Combine(settingsFileName()));
     if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;

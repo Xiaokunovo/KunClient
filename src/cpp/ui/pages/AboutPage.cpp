@@ -1,22 +1,31 @@
 #include "ui/pages/AboutPage.h"
 
 #include "kc/version.h"
+#include "kc/diag/FlashHistory.h"
+#include "kc/diag/FlashStats.h"
+#include "kc/diag/Achievements.h"
+#include "ui/dialogs/FlashWrappedDialog.h"
 #include "ui/theme/ThemeManager.h"
+#include "ui/widgets/AchievementBadge.h"
 #include "ui/widgets/UiKit.h"
 #include "ui/widgets/NotificationBar.h"
 
+#include <QApplication>
 #include <QColor>
+#include <QDate>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QFile>
 #include <QFormLayout>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPixmap>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSettings>
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
@@ -209,6 +218,36 @@ void AboutPage::buildUi()
 
     static_cast<QVBoxLayout*>(versionCard->layout())->addLayout(versionForm);
 
+    // ── 刷机成就（2026-11-14）───────────────────────────────────────
+    //  全部由本机 FlashHistory 推导：清了历史成就回滚，不留「解锁了找不到依据」
+    //  的悬案。badge 按 achievementTable() 顺序摆网格，onActivated 时整体重算。
+    auto* achCard = makeCard(QStringLiteral("刷机成就"));
+    m_achievementSummary = new QLabel(achCard);
+    m_achievementSummary->setObjectName(QStringLiteral("subtitle"));
+    m_achievementSummary->setWordWrap(true);
+    static_cast<QVBoxLayout*>(achCard->layout())->addWidget(m_achievementSummary);
+
+    auto* badgeGrid = new QGridLayout;
+    badgeGrid->setContentsMargins(0, 0, 0, 0);
+    badgeGrid->setSpacing(4);
+    const int badgeCount = kc::diag::achievementTable().size();
+    for (int i = 0; i < badgeCount; ++i) {
+        auto* badge = new AchievementBadge(achCard);
+        badgeGrid->addWidget(badge, i / 5, i % 5, Qt::AlignCenter);
+        m_achievementBadges.append(badge);
+    }
+    static_cast<QVBoxLayout*>(achCard->layout())->addLayout(badgeGrid);
+
+    auto* wrappedBtn = new QPushButton(QStringLiteral("生成刷机年度报告"), achCard);
+    wrappedBtn->setObjectName(QStringLiteral("primaryButton"));
+    wrappedBtn->setCursor(Qt::PointingHandCursor);
+    connect(wrappedBtn, &QPushButton::clicked, this, [this] {
+        FlashWrappedDialog dialog(this);
+        dialog.exec();
+    });
+    static_cast<QVBoxLayout*>(achCard->layout())->addWidget(wrappedBtn, 0, Qt::AlignLeft);
+    refreshAchievements();
+
     // ── 检查更新：已随更新功能移除（停更离线版 2.0.6，服务器关停）──────────
 
     // ── 鸣谢 / 反馈人员 ──────────────────────────────────────────────────
@@ -269,6 +308,7 @@ void AboutPage::buildUi()
     // 顺序：左列「关于工具」= 版本 → 免责；右列「关于人」= 联系方式 → 鸣谢 → 反馈人员。
     // 先「这是什么东西」「责任边界」，再看「怎么找到我们」「谁帮了忙」。
     leftCol->addWidget(versionCard);
+    leftCol->addWidget(achCard);
     leftCol->addWidget(legalCard);
     leftCol->addStretch(1);
     rightCol->addWidget(contactCard);
@@ -335,6 +375,53 @@ void AboutPage::triggerVersionEgg()
     m_versionLabel->setStyleSheet(
         QStringLiteral("color: %1; font-weight: 700;").arg(accent.name()));
     m_versionPulseTimer->start(kVersionPulseOnMs);
+
+    // ── 2026-11-14：连点 7 次兼任「霓虹彩虹」隐藏主题开关 ─────────────────
+    //  第一次 7 连击：切到 Rainbow（隐藏主题，没有任何 UI 入口）；
+    //  再连 7 次：回到深色。QSettings appearance/theme 持久化，重启后生效。
+    //  顶栏主题切换钮仍然有效（点它 = setDark，回到浅/深二态并盖掉 rainbow）。
+    auto& theme = ThemeManager::instance();
+    const bool toRainbow = !theme.isRainbow();
+    theme.setTheme(toRainbow ? ThemeId::Rainbow : ThemeId::Dark);
+    if (qApp) theme.apply(*qApp);
+    {
+        QSettings st(QStringLiteral("KunAwa"), QStringLiteral("KunClient"));
+        st.setValue(QStringLiteral("appearance/theme"),
+                    toRainbow ? QStringLiteral("rainbow") : QStringLiteral("dark"));
+        st.setValue(QStringLiteral("appearance/darkTheme"), true);
+    }
+    if (m_notify) {
+        m_notify->notify(toRainbow ? QStringLiteral("彩蛋已触发：霓虹彩虹主题上线（再连点 7 次恢复深色）")
+                                   : QStringLiteral("彩蛋已触发：回到深色主题"),
+                         NotifyLevel::Success, 5000);
+    }
+}
+
+void AboutPage::onActivated()
+{
+    refreshAchievements();
+}
+
+void AboutPage::refreshAchievements()
+{
+    if (!m_achievementSummary || m_achievementBadges.isEmpty()) return;
+
+    const auto records = kc::diag::FlashHistory::instance().records();
+    const auto stats = kc::diag::analyzeFlashHistory(records, 0);   // 成就看全部历史
+    const auto statuses = kc::diag::evaluateAchievements(stats);
+
+    int unlocked = 0;
+    for (const auto& s : statuses) if (s.unlocked) ++unlocked;
+
+    m_achievementSummary->setText(
+        QStringLiteral("全部由本机刷机记录推导，不联网 · 累计 %1 次操作 · 成功率 %2% · 已解锁 %3 / %4")
+            .arg(stats.total)
+            .arg(stats.successRate(), 0, 'f', 1)
+            .arg(unlocked)
+            .arg(statuses.size()));
+
+    for (int i = 0; i < m_achievementBadges.size() && i < statuses.size(); ++i)
+        m_achievementBadges[i]->setStatus(statuses[i]);
 }
 
 QFrame* AboutPage::makeCard(const QString& title)

@@ -29,8 +29,6 @@ enum class AppIcon {
     Toolbox, Monitor, Grid, Folder, Terminal, Download, Gear, Info,
     /// 内存/字库模组（「小米字库牌子」页）：带插槽的长条，区别于 MtkFlash 的 Chip。
     Memory,
-    /// 四角方块 + 中心方块（⌘ 的实心简化）：快捷指令。
-    Command,
     /// 叠层：批量刷机。
     Layers,
     /// 六边形晶粒：MTK。主屏上 Qualcomm 已经占了「方形芯片」，

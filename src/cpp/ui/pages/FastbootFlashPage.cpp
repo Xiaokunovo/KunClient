@@ -6,7 +6,10 @@
 #include "kc/tools/PlatformToolsManager.h"
 #include "ui/ShellStatus.h"
 #include "ui/theme/ThemeManager.h"
+#include "ui/widgets/ConfettiOverlay.h"
 #include "ui/widgets/LogView.h"
+
+#include "kc/diag/FlashHistory.h"
 #include "ui/widgets/NotificationBar.h"
 #include "ui/widgets/UiKit.h"
 
@@ -869,6 +872,7 @@ void FastbootFlashPage::flashSelectedCore(const QVector<int>& targets, bool adbM
 
     // 状态栏双进度条：批量写入 = 总进度按分区数推进；fastboot 无分区内部进度 → -1 收起第二条。
     ShellStatus::beginTask(QStringLiteral("写入选中"));
+    int okCount = 0;
     for (int idx = 0; idx < targets.size(); ++idx) {
         const int i = targets.at(idx);
         const Row row = m_rows.at(i);
@@ -916,6 +920,7 @@ void FastbootFlashPage::flashSelectedCore(const QVector<int>& targets, bool adbM
 
         logView()->appendOperation(label, ok);
         if (ok) {
+            ++okCount;
             logSuccess(QStringLiteral("[Fastboot] %1 刷写成功").arg(row.name));
         } else {
             logError(QStringLiteral("[Fastboot] %1 刷写失败，请确认设备处于 Fastboot 模式且镜像与机型匹配").arg(row.name));
@@ -924,11 +929,25 @@ void FastbootFlashPage::flashSelectedCore(const QVector<int>& targets, bool adbM
 
     // 任务收尾：进度停 100%，任务名/分区名保留（对齐 C# ShellStatus.EndTask）。
     ShellStatus::endTask();
-    const double seconds = (QDateTime::currentMSecsSinceEpoch() - started) / 1000.0;
+    const qint64 elapsedMs = QDateTime::currentMSecsSinceEpoch() - started;
+    const double seconds = elapsedMs / 1000.0;
+    const int targetCount = targets.size();
     logView()->appendFooter(QStringLiteral("完成, 耗时: %1秒").arg(seconds, 0, 'f', 2));
-    runOnUi([this] {
+    runOnUi([this, okCount, targetCount, elapsedMs] {
         setBusy(false);
         success(QStringLiteral("写入流程结束"));
+        // 落一条刷机记录（年度报告 / 成就的数据源）。
+        kc::diag::FlashRecord rec;
+        rec.time = QDateTime::currentDateTime();
+        rec.operation = QStringLiteral("写入");
+        rec.device = QStringLiteral("fastboot 设备");
+        rec.package = QStringLiteral("fastboot 线刷");
+        rec.partitions = QStringLiteral("%1 个分区").arg(targetCount);
+        rec.success = okCount > 0;
+        rec.message = QStringLiteral("%1/%2 个分区写入成功").arg(okCount).arg(targetCount);
+        rec.durationMs = elapsedMs;
+        kc::diag::FlashHistory::instance().append(rec);
+        if (okCount > 0) kc::ui::celebrateFlashSuccess(this->window());
     });
 }
 

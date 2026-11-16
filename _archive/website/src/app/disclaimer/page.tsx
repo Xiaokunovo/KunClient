@@ -6,7 +6,7 @@ export const metadata = {
   description: "使用 KunClient 刷机工具的风险提示、合法使用范围、可能触犯的法律责任与刑事风险说明。",
 };
 
-const UPDATED = "2026-11-12";
+const UPDATED = "2026-11-16";
 
 export default function DisclaimerPage() {
   return (
@@ -24,6 +24,12 @@ export default function DisclaimerPage() {
         本工具采用<strong>订阅制</strong>：订阅（月度 / 年度）后即可在订阅期限内使用全部功能，
         不设会员等级、卡密或一次性买断；未订阅账号无法使用全部功能。
         本工具不提供任何形式的兼容性保证，也不承诺任何特定设备、机型或固件版本一定可以刷写成功。
+      </p>
+      <p>
+        本工具含一项<strong>可选的</strong>环境安全检测（探测本机抓包 / 逆向工具进程名、
+        系统 CA 证书与系统代理配置，用于账号风控），<strong>默认不开启</strong>；
+        只有在您于「设置 › 诊断与日志」显式打开「检测运行环境并匿名上报」后，它才会在下一次启动时运行；
+        关闭后不再检测、不再上报。采集口径与误报申诉路径详见《<a href="/privacy/">隐私政策</a>》第七节。
       </p>
 
       <h2>二、设备归属与合法授权</h2>

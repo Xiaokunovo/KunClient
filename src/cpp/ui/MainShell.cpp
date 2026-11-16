@@ -25,12 +25,12 @@
 #include "ui/pages/PayloadPage.h"
 #include "ui/pages/ScreenMirrorPage.h"
 #include "ui/pages/SettingsPage.h"
-#include "ui/pages/ShortcutsPage.h"
 #include "ui/dialogs/SubscriptionDialog.h"
 #include "ui/pages/VisualFlashPage.h"
 #include "ui/pages/XiaomiFastbootPage.h"
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/AppIcons.h"
+#include "ui/widgets/PetWidget.h"
 #include "ui/widgets/ToolProgressBar.h"
 #include "ui/widgets/UiKit.h"
 
@@ -52,6 +52,7 @@
 #include <QScrollArea>
 #include <QSettings>
 #include <QShortcut>
+#include <QFontMetrics>
 #include <QSizePolicy>
 #include <QStackedWidget>
 #include <QStyle>
@@ -122,7 +123,7 @@ QLabel* statusValue(const QString& text, const char* personality = nullptr)
 MainShell::MainShell(QWidget* parent) : QMainWindow(parent)
 {
     s_instance = this;
-    setWindowTitle(QStringLiteral("KunClient"));
+    setWindowTitle(QStringLiteral("KunClient by小坤ovo"));
     resize(1280, 820);
     // 🔴 最小窗口不是随便定的：240 导航 + 2×28 页边距 + 各页最小内容宽。
     //    以前定 1024×680，而 EDL / MTK 这类双栏页的最小内容宽就有 1000+，
@@ -141,7 +142,28 @@ MainShell::MainShell(QWidget* parent) : QMainWindow(parent)
     //    main.cpp 的优先级是「CLI 参数 > 持久化设置」，ThemeManager 里已经是
     //    最终结果，这里只需跟随；同时不落盘（避免把命令行覆盖写进用户设置）。
     m_darkTheme = ThemeManager::instance().isDark();
-    applyThemeInternal(m_darkTheme, /*persist=*/false);
+    if (ThemeManager::instance().isRainbow()) {
+        // 彩虹隐藏主题：main.cpp 已经按 Rainbow 令牌 apply 过了。这里若再走
+        // applyThemeInternal → setDark(true)，会把彩虹直接盖回深色（setDark
+        // 是浅/深二态入口）。只补图标与导航色，不动主题、不落盘。
+        refreshNavIcons();
+        if (m_themeToggle) {
+            m_themeToggle->setText(QStringLiteral("☀"));
+            m_themeToggle->setToolTip(QStringLiteral("彩虹主题（隐藏）——点一下回到浅色"));
+        }
+    } else {
+        applyThemeInternal(m_darkTheme, /*persist=*/false);
+    }
+    // 彩蛋改主题（AboutPage 连点版本号 7 次 → 彩虹）不经过 applyThemeInternal，
+    // 这里跟一拍：顶栏主题钮图标 + 导航图标颜色不至于停留在旧主题。
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this](bool dark) {
+        m_darkTheme = dark;
+        if (m_themeToggle) {
+            m_themeToggle->setText(dark ? QStringLiteral("☀") : QStringLiteral("☾"));
+            m_themeToggle->setToolTip(dark ? QStringLiteral("切到浅色") : QStringLiteral("切到深色"));
+        }
+        refreshNavIcons();
+    });
 
     connect(&ShellStatus::instance(), &ShellStatus::changed, this, [this] { syncShellStatus(); },
             Qt::QueuedConnection);
@@ -183,6 +205,10 @@ MainShell::MainShell(QWidget* parent) : QMainWindow(parent)
 
     // 默认落在第一页（组顺序里排最前的那组）。
     if (!m_pages.isEmpty()) showPage(0);
+
+    // 品牌签名：窗口标题 + 顶栏品牌旁（KunClient by小坤ovo [· 签名]）。
+    // 启动时 main.cpp 已完成 restore()，这里直接读一次即可。
+    refreshBrandSignature();
 
     // Ctrl+K 命令面板：22 页全塞进侧栏之后，「找页」比「点页」快得多。
     auto* paletteShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+K")), this);
@@ -247,14 +273,20 @@ QWidget* MainShell::buildTopBar()
     lay->setContentsMargins(16, 0, 16, 0);
     lay->setSpacing(10);
 
-    // 品牌
-    m_brandName = new QLabel(QStringLiteral("KunClient"), bar);
+    // 品牌：KunClient by小坤ovo —— 控制台个性签名（登录响应下发，落盘缓存，
+    // 离线可见最后一次签名）跟在后面，见 refreshBrandSignature()。
+    m_brandName = new QLabel(QStringLiteral("KunClient by小坤ovo"), bar);
     m_brandName->setObjectName(QStringLiteral("navBrand"));
     lay->addWidget(m_brandName);
 
     m_brandVersion = new QLabel(QString::fromLatin1(kc::kVersionString), bar);
     m_brandVersion->setObjectName(QStringLiteral("navBrandVersion"));
     lay->addWidget(m_brandVersion);
+
+    m_brandSignature = new QLabel(bar);
+    m_brandSignature->setObjectName(QStringLiteral("navBrandSignature"));
+    m_brandSignature->setVisible(false);   // 无签名不占位
+    lay->addWidget(m_brandSignature);
 
     // 面包屑：分组 / 页名 —— 工具型界面要能一眼看出「我在哪」。
     lay->addSpacing(8);
@@ -428,6 +460,13 @@ QWidget* MainShell::buildStatusBar()
     m_subChip->installEventFilter(this);
     h->addWidget(m_subChip);
 
+    // ── 组⑤ 宠物「阿鲲」（2026-11-14）─────────────────────────────────
+    //  纯自绘小团子：每次刷写成功长一口经验（+3），25 经验一级。
+    //  开关在设置页「彩蛋」卡；关了就 setVisible(false)，整格收起不占布局。
+    h->addWidget(vline("statusGroupSep"));
+    m_pet = new PetWidget(row);
+    h->addWidget(m_pet);
+
     v->addWidget(row);
     return bar;
 }
@@ -577,12 +616,6 @@ void MainShell::registerPages()
     // ── 工具组 ─────────────────────────────────────────────────────────────
     addPage(QStringLiteral("CommandConsole"), QStringLiteral("命令行"), QStringLiteral("tools"),
             new CommandConsolePage(this), false, QStringLiteral("adb / fastboot 命令直通"));
-    {
-        auto* shortcuts = new ShortcutsPage(this);
-        m_shortcutsPage = shortcuts;
-        addPage(QStringLiteral("Shortcuts"), QStringLiteral("快捷指令"), QStringLiteral("tools"),
-                shortcuts, false, QStringLiteral("常用流程编排成一键步骤"));
-    }
     addPage(QStringLiteral("CloudDriver"), QStringLiteral("云端驱动"), QStringLiteral("tools"),
             new CloudDriverPage(this), false, QStringLiteral("云端驱动库与本地缓存"));
 
@@ -678,6 +711,31 @@ void MainShell::refreshPageHeader()
     // 也因此不再生效，但保留作为以后恢复页头时的现成挂点。
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+//  品牌签名（2026-11-14）
+// ─────────────────────────────────────────────────────────────────────────────
+void MainShell::refreshBrandSignature()
+{
+    // 控制台「概览 → 个性签名」设置的签名随登录响应下发、落盘 login.dat，
+    // 离线 / 服务器不可达时显示最后一次的缓存签名；没登录 / 没设置 → 只剩
+    // "KunClient by小坤ovo"，不留 dangling 分隔符。
+    const QString sig = kc::auth::AuthSession::instance().signature().trimmed();
+    setWindowTitle(sig.isEmpty() ? QStringLiteral("KunClient by小坤ovo")
+                                 : QStringLiteral("KunClient by小坤ovo · ") + sig);
+    if (!m_brandSignature) return;
+    if (sig.isEmpty()) {
+        m_brandSignature->setText(QString());
+        m_brandSignature->setToolTip(QString());
+        m_brandSignature->setVisible(false);
+        return;
+    }
+    // 最长显示 ~170px 后省略；完整签名挂 tooltip。
+    m_brandSignature->setText(m_brandSignature->fontMetrics().elidedText(
+        sig, Qt::ElideRight, 170));
+    m_brandSignature->setToolTip(sig);
+    m_brandSignature->setVisible(true);
+}
+
 void MainShell::refreshBreadcrumb()
 {
     if (!m_breadcrumb) return;
@@ -712,6 +770,10 @@ void MainShell::applyThemeInternal(bool dark, bool persist)
     if (persist) {
         QSettings st(QStringLiteral("KunAwa"), QStringLiteral("KunClient"));
         st.setValue(QStringLiteral("appearance/darkTheme"), dark);
+        // 用户显式选了浅/深 → 顺带把隐藏主题键覆盖掉，否则重启后
+        // 启动路径看到 appearance/theme="rainbow" 会把用户的选择盖走。
+        st.setValue(QStringLiteral("appearance/theme"),
+                    dark ? QStringLiteral("dark") : QStringLiteral("light"));
     }
     if (m_themeToggle)
         m_themeToggle->setText(dark ? QStringLiteral("☀") : QStringLiteral("☾"));

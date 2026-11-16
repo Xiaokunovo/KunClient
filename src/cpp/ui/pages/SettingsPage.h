@@ -38,9 +38,17 @@ private:
     void applyAndSave();
     void applyAccentColor(const QColor& c);
     void syncAccentChips();
+    /// 「界面字体」：从本地选一个字体文件（.ttf/.otf/.ttc）并立即全应用生效。
+    void pickFontFile();
+    /// 「恢复默认」：清空已选字体，回到系统默认并立即生效。
+    void clearFontFile();
+    /// 回显已存字体（启动时 + 选择/恢复后刷新标签与 tooltip）。
+    void syncFontValueLabel();
     void refreshAccountRow();
     /// 账号卡里的「订阅状态」行：状态文案 + 配色全部来自 SubscriptionService。
     void refreshSubscriptionRow();
+    /// 「诊断与日志」：环境检测上报开关（显式同意）。默认关。
+    QCheckBox* m_envCheck = nullptr;
 
 private:
     NotificationBar* m_notify = nullptr;
@@ -51,12 +59,17 @@ private:
     QHBoxLayout* m_cols = nullptr;
 
     QVector<QPushButton*> m_accentChips;
+    /// 界面字体当前值的显示标签（设置页「界面字体」行，跟随设置读写）。
+    QLabel* m_fontValueLabel = nullptr;
 
     // 刷机引擎
     QComboBox* m_engineBaud = nullptr;
     QSpinBox* m_engineThreads = nullptr;
     QCheckBox* m_engineCompat = nullptr;
     QCheckBox* m_preFlashBackup = nullptr;
+    // 彩蛋（2026-11-14）
+    QCheckBox* m_flashCelebration = nullptr;
+    QCheckBox* m_petEnabled = nullptr;
     // EDL 通信/校验（2026-11-08 接线：此前只能改 settings.json）
     QComboBox* m_edlPostVerify = nullptr;
     QSpinBox* m_edlEraseWait = nullptr;

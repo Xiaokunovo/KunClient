@@ -8,4 +8,8 @@
         <file alias="logo.png">logo.png</file>
         <file alias="logo-badge.png">logo-badge.png</file>
     </qresource>
+    <!-- 刷机成功提示音（2026-11-14）：A5→E6 双音铃声，winmm PlaySound(SND_MEMORY) 播放 -->
+    <qresource prefix="/sounds">
+        <file alias="chime.wav">sounds/chime.wav</file>
+    </qresource>
 </RCC>

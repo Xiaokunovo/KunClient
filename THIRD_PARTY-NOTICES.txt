@@ -1,0 +1,320 @@
+KunClient — 第三方组件许可证 / Third-Party Notices
+====================================================
+
+本文件随 KunClient 分发（同时入库，位于仓库根目录）。
+This file is distributed with KunClient and kept in the repository root.
+
+重要须知 / IMPORTANT
+───────────────────
+
+1. KunClient 自身代码以 MIT 许可证发布（见 LICENSE 文件）。
+   KunClient itself is licensed under MIT (see LICENSE).
+
+2. 本发行包内含 Qt 6（LGPL-3.0）、OpenSSL、FFmpeg（LGPL-2.1+）、
+   platform-tools（Apache-2.0）等动态链接的开源组件。这些组件**未经过修改**
+   按原样随包分发；它们分别受下述或附带许可证文本约束。
+   This distribution bundles dynamically-linked open-source components
+   (Qt 6 under LGPL-3.0, OpenSSL, FFmpeg under LGPL-2.1+, platform-tools
+   under Apache-2.0) which are redistributed **unmodified**. Each is
+   subject to its own license (see below / attached texts).
+
+3. KunClient 以**动态链接**方式使用 Qt 6（构建时链接系统/MSYS2 提供的 Qt 6.5+，
+   分发包仅随带 Qt 的 DLL 文件，不包含 Qt 的静态库）。由此：
+   （a）作为最终用户，您有权自行替换 Qt DLL 为接口兼容的版本重新链接本软件；
+   （b）Qt 的源代码可从上游获取：https://github.com/qt/qt6 （对应版本 6.7.x / 6.8.x）。
+   Qt is used via dynamic linking; users may replace Qt DLLs with
+   interface-compatible builds. Qt source is available from upstream
+   (version used: Qt 6.x series, matching the bundled Qt6Core.dll).
+
+4. 关于固件：本工具**不随包分发**任何设备固件、分区镜像或厂商引导程序。
+   用户刷入的所有固件文件（payload、rawprogram、scatter、super 等）均由用户自行提供，
+   本工具仅负责解析与写入；本工具也不含 Qualcomm / MediaTek / OPPO / 小米等厂商的
+   专有二进制引导。
+
+5. 关于 scrcpy：scrcpy 为 Genymobile 以 Apache-2.0 发布的开源投屏工具
+   （https://github.com/Genymobile/scrcpy），随包提供的是其可执行文件副本。
+
+6. 平台工具：platform-tools（adb / fastboot）由 Google 以 Apache-2.0 发布，
+   随包分发；见下。
+
+7. 本文件不构成法律意见。若对许可证文本有任何疑问，请以各组件自身协议为准。
+
+
+组件清单 / Component inventory
+==============================
+
+Qt 6（Qt6Core / Qt6Gui / Qt6Network / Qt6SerialPort / Qt6Widgets / Qt6Tls 等）
+  许可证：LGPL-3.0            版权：The Qt Company Ltd.
+  来源：  https://github.com/qt/qt6
+  说明：  LGPLv3 或您自行编译的 Qt 版本替换（动态链接）。
+
+qwindows / qmodernwindowsstyle / qcertonlybackend / qopensslbackend / qschannelbackend
+  许可证：LGPL-3.0            版权：The Qt Company Ltd.（Qt 插件）
+
+OpenSSL 3（libssl-3-x64 / libcrypto-3-x64）
+  许可证：Apache-2.0          版权：OpenSSL Project Authors
+  来源：  https://github.com/openssl/openssl
+
+Android platform-tools（platform-tools/adb.exe, fastboot.exe, AdbWinApi.dll, AdbWinUsbApi.dll）
+  许可证：Apache-2.0          版权：Google Inc.
+  来源：  https://developer.android.com/tools/releases/platform-tools
+
+scrcpy + scrcpy-server（scrcpy/scrcpy.exe, scrcpy/scrcpy-server）
+  许可证：Apache-2.0          版权：Genymobile
+  来源：  https://github.com/Genymobile/scrcpy
+  其包含的 libusb（LGPL-2.1）：https://libusb.info/
+
+FFmpeg（如随包提供 avcodec / avformat / avutil / swresample，MSYS2 默认构建）
+  许可证：LGPL-2.1+           版权：FFmpeg team
+  来源：  https://github.com/FFmpeg/FFmpeg
+  说明：  使用 MSYS2 的 LGPL 构建（无 --enable-gpl、无 --enable-nonfree），
+          未启用任何 GPL 解码器/编码器；按 LGPL-2.1+ 分发。
+
+ICU（libicudt78 / libicuin78 / libicuuc78）
+  许可证：ICU License          版权：Unicode, Inc. & and others
+  来源：  https://github.com/unicode-org/icu
+
+harfbuzz
+  许可证：MIT                  版权：The HarfBuzz Authors
+  来源：  https://github.com/harfbuzz/harfbuzz
+
+freetype
+  许可证：FTL（或 GPL-with-font-exception，由使用者选择）
+  版权：  The FreeType Project AUTHORS
+  来源：  https://github.com/freetype/freetype
+
+graphite2
+  许可证：MPL-2.0              版权：SIL International
+  来源：  https://github.com/silnrsi/graphite
+
+brotli（brotlicommon / brotlidec）
+  许可证：MIT                  版权：Google Inc.
+  来源：  https://github.com/google/brotli
+
+zstd
+  许可证：BSD 3-Clause（双授权 BSD/GPL）
+  版权：  Facebook, Inc. and contributors
+  来源：  https://github.com/facebook/zstd
+
+pcre2
+  许可证：BSD 3-Clause（PCRE2 License）
+  版权：  Philip Hazel and the PCRE2 Contributors
+  来源：  https://github.com/PCRE2Project/pcre2
+
+double-conversion
+  许可证：BSD 3-Clause
+  版权：  Google Inc.
+  来源：  https://github.com/google/double-conversion
+
+md4c（libmd4c）
+  许可证：MIT                  版权：Martin Mitáš
+  来源：  https://github.com/mity/md4c
+
+glib（libglib-2.0-0）
+  许可证：LGPL-2.1             版权：The GNOME Project
+  来源：  https://gitlab.gnome.org/GNOME/glib
+
+libiconv（libiconv-2）
+  许可证：LGPL-2.1               版权：Free Software Foundation
+  来源：  https://www.gnu.org/software/libiconv/
+
+libintl（libintl-8，GETTEXT 的运行时组件）
+  许可证：LGPL-2.1               版权：Free Software Foundation
+  来源：  https://www.gnu.org/software/gettext/
+
+libpng（libpng16-16）
+  许可证：libpng license        版权：Glenn Randers-Pehrson and the PNG Group
+  来源：  https://github.com/pnggroup/libpng
+
+bzip2（libbz2-1）
+  许可证：BSD-like              版权：Julian R. Seward
+  来源：  https://gitlab.com/bzip2/bzip2
+
+b2（libb2-1，BLAKE2）
+  许可证：CC0-1.0               版权：The BLAKE2 team
+  来源：  https://blake2.net/
+
+zlib（zlib1）
+  许可证：zlib license           版权：Jean-loup Gailly and Mark Adler
+  来源：  https://zlib.net/
+
+lzma（liblzma-5）
+  许可证：Public Domain（部分子模块 LGPL-2.1）
+  版权：  The Tukaani Project
+  来源：  https://github.com/tukaani-project/xz
+
+GCC 运行时库（libgcc_s_seh-1 / libstdc++-6 / libwinpthread-1）
+  许可证：GPL-3.0（仅在其运行时对程序提供支持的特殊例外场景下
+          「GPL + GCC Runtime Library Exception」）
+  版权：  Free Software Foundation
+  来源：  https://gcc.gnu.org/
+
+SDL3
+  许可证：zlib license           版权：The SDL authors
+  来源：  https://github.com/libsdl-org/SDL
+
+
+Apache License 2.0
+==================
+
+Apache License
+Version 2.0, January 2004
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+
+Full text: https://www.apache.org/licenses/LICENSE-2.0.txt
+（本附件同时以独立文件随分发包提供完整原文：THIRD_PARTY-NOTICES-APACHE-2.0.txt，
+以及 scrcpy 自身随包附带的 scrcpy/LICENSE.txt。）
+
+
+MIT License
+===========
+
+The following components are provided under the MIT License:
+
+  Copyright (c) 2026 KunClient contributors
+  (bundled third-party components below retain their own copyright notices)
+  - MD4C                MIT         Inventory
+  - harfbuzz            MIT         Inventory
+
+The MIT License text (used by MD4C and harfbuzz):
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+
+zlib License
+============
+
+zlib License text:
+
+  Copyright (C) 1995-2017 Jean-loup Gailly and Mark Adler
+
+  This software is provided "as-is", without any express or implied
+  warranty. In no event will the authors be held liable for any damages
+  arising from the use of this software.
+
+  Permission is granted to anyone to use this software for any purpose,
+  including commercial applications, and to alter it and redistribute it
+  freely, subject to the following restrictions:
+
+  1. The origin of this software must not be misrepresented; you must not
+     claim that you wrote the original software. If you use this software in
+     a product, an acknowledgment in the product documentation would be
+     appreciated but is not required.
+
+  2. Altered source versions must be plainly marked as such, and must not be
+     misrepresented as being the original software.
+
+  3. This notice may not be removed or altered from any source distribution.
+
+
+BSD 3-Clause License
+====================
+
+The following components are provided under the BSD 3-Clause License:
+zstd, pcre2, double-conversion, libzstd.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are met:
+
+  1. Redistributions of source code must retain the above copyright notice,
+     this list of conditions and the following disclaimer.
+
+  2. Redistributions in binary form must reproduce the above copyright notice,
+     this list of conditions and the following disclaimer in the documentation
+     and/or other materials provided with the distribution.
+
+  3. Neither the name of the copyright holder nor the names of its contributors
+     may be used to endorse or promote products derived from this software
+     without specific prior written permission.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+  AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+  IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+  DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+  FOR ANY INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+  (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+  LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+  ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+  SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+Full text: https://opensource.org/licenses/BSD-3-Clause
+
+
+LGPL Licenses
+=============
+
+The following components are provided under the terms of GNU LGPL:
+  - Qt 6 libraries (Core / Gui / Network / SerialPort / Widgets / Tls) and
+    first-party Qt plugins: LGPL-3.0 (text included in
+    THIRD_PARTY-NOTICES-LGPL-3.0.txt and THIRD_PARTY-NOTICES-GPL-3.0.txt)
+  - glib, libiconv, libintl: LGPL-2 / LGPL-2.1
+    (text included in THIRD_PARTY-NOTICES-LGPL-2.1.txt)
+  - libusb (via scrcpy): LGPL-2.1
+  - FFmpeg shared libraries: LGPL-2.1+
+    (MSYS2 default build, no GPL components enabled; as redistributed here
+     in unmodified form — source for these libraries is available from
+     https://github.com/FFmpeg/FFmpeg)
+
+GCC Runtime Library Exception
+-----------------------------
+
+  GCC 运行时（libgcc_s_seh-1 / libstdc++-6 / libwinpthread-1）以
+  「GPL-3.0 + GCC Runtime Library Exception」分发。该例外明确允许
+  以任何方式（包括闭源）链接 GCC 运行时库而无需按 GPLv3 发布链接后的程序。
+
+  例外全文见：https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html
+
+
+其他许可证的简要说明 / Other licenses
+======================================
+
+MPL-2.0          graphite2      https://www.mozilla.org/en-US/MPL/2.0/
+FTL              freetype       https://freetype.org/freetype2/docs/FTL.TXT
+                                 （FreeType Library License：非常接近 BSD，也可选 GPL-with-font-exception）
+CC0-1.0          libb2-1        https://creativecommons.org/publicdomain/zero/1.0/
+ICU License      ICU (unicode)  https://github.com/unicode-org/icu/blob/main/LICENSE
+libpng license   libpng16-16    https://github.com/pnggroup/libpng/blob/libpng16/LICENSE.md
+bzip2 license    libbz2-1       https://gitlab.com/bzip2/bzip2/-/raw/master/LICENSE
+Public Domain    liblzma-5      https://github.com/tukaani-project/xz/blob/master/COPYING
+ISC              (未随包检出独立 ISC 组件)
+
+Android platform-tools
+  Some platform-tools binaries are provided by Google under Apache-2.0
+  (https://developer.android.com/tools/releases/platform-tools). Google
+  trademarks belong to Google Inc. — no trademark license is granted by
+  this distribution.
+
+scrcpy
+  Copyright (c) Genymobile and contributors. Apache-2.0.
+  https://github.com/Genymobile/scrcpy
+  This distribution redistributes the unmodified scrcpy executable and
+  scrcpy-server under the same license.
+

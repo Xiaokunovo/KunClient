@@ -114,8 +114,6 @@ signals:
     void forgotPasswordRequested(const QString& username);
     /// 账号被封，宿主可弹申诉窗。
     void appealRequested(const QString& username);
-    /// 服务器地址被用户改掉并已写入用户级软配置。
-    void serverUrlChanged(const QString& url);
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -133,7 +131,6 @@ private:
     void buildStatusBanner(QVBoxLayout* cardLayout);
     void buildRememberRow(QVBoxLayout* cardLayout);
     void buildActionAndFooter(QVBoxLayout* cardLayout);
-    void buildServerRow(QVBoxLayout* cardLayout);
 
     // ── 状态机 ────────────────────────────────────────────────────────────
     void applyMode(Mode mode, bool animate);
@@ -149,10 +146,6 @@ private:
     int formCapHeight() const;
     /// 当前屏幕的可用高度（决定表单区上限与整窗上限）。
     int availableHeight() const;
-
-    // ── 软配置 ────────────────────────────────────────────────────────────
-    void refreshServerLabel();
-    bool writeServerUrl(const QString& url);
 
     // ── 偏好 / 时钟 ───────────────────────────────────────────────────────
     void loadUiState();
@@ -202,13 +195,6 @@ private:
 
     QPushButton* m_action = nullptr;
     QLabel* m_footer = nullptr;
-
-    QLabel* m_serverLabel = nullptr;
-    QPushButton* m_serverToggle = nullptr;
-    QWidget* m_serverEditor = nullptr;
-    QLineEdit* m_serverEdit = nullptr;
-    QPushButton* m_serverSave = nullptr;
-    QPushButton* m_serverReset = nullptr;
 
     QTimer* m_clock = nullptr;
     /// 忙碌态看门狗：宿主（AuthSession）迟迟不回话时不能把用户锁死在「正在登录…」。

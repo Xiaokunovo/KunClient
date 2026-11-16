@@ -6,8 +6,9 @@
 //  移植自 v1.x C# 客户端 ScreenMirrorPage.{xaml,xaml.cs}。
 //  C# 原页核心（此处保留）：
 //   · scrcpy 就绪：缓存目录 %LOCALAPPDATA%\KunClientState\cache\scrcpy 递归探测
-//     scrcpy.exe；缺失时从服务器下载 scrcpy.zip（二进制端点 /api/packages/scrcpy/file
-//     → base64 回落 /api/packages/scrcpy），解压后再探测（跨会话保留）；
+//     scrcpy.exe；缺失时从服务器下载 scrcpy.zip（静态包 /assets/scrcpy.zip →
+//     base64 回落 /api/v2/packages/scrcpy），解压后再探测（跨会话保留）。
+//     下载/探测实现在 kc/tools/ResourcePack.{h,cpp}，与首页「下载资源包」共用；
 //   · 启动：DETACHED 进程（scrcpy 开自己的窗口，不 waitForFinished）；
 //     参数：--max-size / --video-bit-rate / --max-fps / --audio-codec=aac 或
 //     --no-audio / --stay-awake / --crop / --record / --fullscreen / --otg /
@@ -69,8 +70,6 @@ private:
     void buildUi();
     void ensureScrcpy();                       // UI 线程触发
     void ensureScrcpyCore();                   // 线程池
-    /// 从云端下载并解压 scrcpy 到 destDir。阻塞，只能在线程池里调。
-    bool downloadScrcpyFromCloud(const QString& destDir, QString* error);
     void startScrcpy(const QString& mode, const QString& recordPath, bool fullscreen);
     void startScrcpyCore(const MirrorSettings& s, const QString& recordPath, bool fullscreen);
     void stopScrcpy();

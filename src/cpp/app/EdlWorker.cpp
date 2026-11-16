@@ -284,7 +284,28 @@ bool resolvePatchExpression(QString expression, quint64 diskSectors, QString* re
         match = token.match(expression);
     }
     *resolved = expression.trimmed();
-    return !resolved->contains(QStringLiteral("NUM_DISK_SECTORS"), Qt::CaseInsensitive);
+    if (resolved->contains(QStringLiteral("NUM_DISK_SECTORS"), Qt::CaseInsensitive)) {
+        return false;
+    }
+    // 🔴 2026-11-14 审计：这里以前只保证「NUM_DISK_SECTORS 被换掉」，其余文本
+    //    原样返回，而调用方会把它**直接拼进 Firehose 的 XML 属性**
+    //    （<patch ... start_sector="…" value="…" />）。于是一个写成
+    //    `value="abc"` / `start_sector="5&quot; foo=&quot;bar"` 的 rawprogram/patch
+    //    就能把任意文本带进命令报文，轻则设备解析失败、重则改掉别的属性。
+    //    取值只可能是扇区号或补丁值，因此这里**fail-closed**：只放行纯十进制，
+    //    以及 Qualcomm 工具常见的 0x 十六进制写法（转成十进制再交出去）。
+    static const QRegularExpression decimalPattern(QStringLiteral("^[0-9]+$"));
+    static const QRegularExpression hexPattern(QStringLiteral("^0[xX]([0-9a-fA-F]+)$"));
+    if (decimalPattern.match(*resolved).hasMatch()) return true;
+    const QRegularExpressionMatch hex = hexPattern.match(*resolved);
+    if (hex.hasMatch()) {
+        bool ok = false;
+        const qulonglong parsed = hex.captured(1).toULongLong(&ok, 16);
+        if (!ok) return false;
+        *resolved = QString::number(parsed);
+        return true;
+    }
+    return false;
 }
 
 bool parseUnsignedText(QString text, quint64* value)
@@ -844,20 +865,25 @@ void EdlWorker::readPartitionTable()
             reinterpret_cast<const uchar*>(gpt.constData() + sectorSize() + 32));
         if (backupLba > 0 && backupLba < std::numeric_limits<quint64>::max()) {
             const quint64 gptSectors = backupLba + 1;
-            // M-13：与 getstorageinfo 交叉验证，取较小值并告警。读分区表开头清过
-            // m_lunSectorCounts，所以这里必须现场问一次 —— 旧写法查缓存永远 miss，
-            // 等于没有交叉校验。
+            // Loader getstorageinfo is the authoritative capacity source;
+            // GPT backupLba is only a cross-check for logging. Vendor
+            // 'placeholder GPT + patch0' firmware images ship a stale
+            // backupLba smaller than real capacity, so patch0 expands the
+            // placeholder GPT afterwards. Taking min() poisons the cache
+            // and blocks all reflash preflight checks from then on.
             quint64 chosen = gptSectors;
             quint64 infoBytes = 0;
             QString infoError;
             if (m_firehose->getStorageInfo(lun, &infoBytes, &infoError) &&
                 infoBytes >= sectorSize()) {
                 const quint64 infoSectors = infoBytes / sectorSize();
-                if (infoSectors > 0 && infoSectors != gptSectors) {
-                    chosen = qMin(infoSectors, gptSectors);
-                    emit logMessage(QStringLiteral(
-                        "LUN%1 容量不一致：getstorageinfo=%2 扇区, GPT backupLba+1=%3 扇区，取较小值 %4")
-                        .arg(lun).arg(infoSectors).arg(gptSectors).arg(chosen));
+                if (infoSectors > 0) {
+                    chosen = infoSectors;
+                    if (infoSectors != gptSectors) {
+                        emit logMessage(QStringLiteral(
+                        "LUN%1 capacity mismatch: loader=%2 sectors, GPT backupLba+1=%3 sectors; using loader")
+                                .arg(lun).arg(infoSectors).arg(gptSectors));
+                    }
                 }
             }
             m_lunSectorCounts.insert(lun, chosen);
@@ -2063,25 +2089,79 @@ void EdlWorker::flashXml(const QStringList& xmlPaths, bool allowProtected, bool 
     const QRegularExpression rawprogramName(
         QStringLiteral("^rawprogram([0-9]+)\\.xml$"),
         QRegularExpression::CaseInsensitiveOption);
-    for (const QString& xmlPath : plan.xmlPaths) {
-        const QFileInfo xmlInfo(xmlPath);
-        const QRegularExpressionMatch match = rawprogramName.match(xmlInfo.fileName());
-        if (!match.hasMatch()) continue;
-        const QString patchPath = xmlInfo.dir().filePath(
-            QStringLiteral("patch%1.xml").arg(match.captured(1)));
-        if (QFileInfo::exists(patchPath) &&
-            !patchPaths.contains(patchPath, Qt::CaseInsensitive)) {
+    const auto addPatch = [&](const QDir& dir, quint32 lun) {
+        const QString patchPath = dir.filePath(QStringLiteral("patch%1.xml").arg(lun));
+        if (!patchPaths.contains(patchPath, Qt::CaseInsensitive) && QFileInfo::exists(patchPath)) {
             patchPaths.push_back(patchPath);
         }
+    };
+    for (const QString& xmlPath : plan.xmlPaths) {
+        const QDir xmlDirectory(QFileInfo(xmlPath).absolutePath());
+        // patchN.xml 的 N 是 **LUN 号**，不是 rawprogram 的文件名序号。
+        // rawprogram_unsparse0.xml 这类「非标准命名」也会覆盖 LUN 0 —— 只按文件名
+        // 匹配会漏掉 patch0.xml（真实包：联想 QPST，LUN 0 只有 unsparse 这一个文件，
+        // LUN 1..5 才有标准命名的 rawprogram1..5.xml）。以 plan 里的 physical
+        // partition_number 为准找 patch，两个口径都覆盖。
+        QSet<quint32> lunsFromXml;
+        for (const RawProgramEntry& entry : plan.entries) {
+            if (entry.xmlPath == xmlPath) lunsFromXml.insert(entry.lun);
+        }
+        for (const RawProgramEntry& entry : plan.eraseOnlyEntries) {
+            if (entry.xmlPath == xmlPath) lunsFromXml.insert(entry.lun);
+        }
+        for (quint32 lun : lunsFromXml) addPatch(xmlDirectory, lun);
+        const QRegularExpressionMatch match = rawprogramName.match(QFileInfo(xmlPath).fileName());
+        if (match.hasMatch()) addPatch(xmlDirectory, match.captured(1).toUInt());
     }
 
     int appliedPatches = 0;
+    QStringList skippedPatches;
     for (const QString& patchPath : patchPaths) {
         emit logMessage(QStringLiteral("Patch：%1").arg(QFileInfo(patchPath).fileName()));
+        // 先嗅探：LUN 容量未知时，含 NUM_DISK_SECTORS 的 DISK patch 无法下发。
+        // rawprogram 已经写完，这里再 fail 只会把「刷完了」显示成「刷失败」。
+        // 跳过这类 patch，结束时统一提示用户先读 GPT 让容量就位。
+        QString patchContent;
+        {
+            QFile probe(patchPath);
+            if (!probe.open(QIODevice::ReadOnly)) {
+                restoreProgress();
+                fail(QStringLiteral("打开 Patch XML 失败：%1").arg(patchPath), false);
+                return;
+            }
+            patchContent = QString::fromUtf8(probe.readAll());
+        }
+        const QRegularExpression diskPatchPattern(
+            QStringLiteral("<patch\\b[^>]*filename=\"DISK\"[^>]*>"),
+            QRegularExpression::CaseInsensitiveOption);
+        const QRegularExpression lunPattern(
+            QStringLiteral("physical_partition_number=\"([0-9]+)\""),
+            QRegularExpression::CaseInsensitiveOption);
+        bool needsCapacity = false;
+        quint32 patchLun = 0;
+        bool lunParsed = false;
+        for (auto it = diskPatchPattern.globalMatch(patchContent); it.hasNext();) {
+            const QString element = it.next().captured(0);
+            if (element.contains(QStringLiteral("NUM_DISK_SECTORS"), Qt::CaseInsensitive)) {
+                needsCapacity = true;
+            }
+            const QRegularExpressionMatch lunMatch = lunPattern.match(element);
+            if (lunMatch.hasMatch()) {
+                patchLun = lunMatch.captured(1).toUInt();
+                lunParsed = true;
+            }
+        }
+        if (needsCapacity && lunParsed) {
+            quint64 scratch = 0;
+            if (!resolveLunCapacity(patchLun, &scratch)) {
+                skippedPatches.push_back(patchPath);
+                continue;
+            }
+        }
         QFile patchFile(patchPath);
         if (!patchFile.open(QIODevice::ReadOnly)) {
             restoreProgress();
-            fail(QStringLiteral("打开 Patch XML 失败：%1").arg(patchFile.errorString()), false);
+            fail(QStringLiteral("打开 Patch XML 失败：%1").arg(patchPath), false);
             return;
         }
         QXmlStreamReader reader(&patchFile);
@@ -2179,21 +2259,39 @@ void EdlWorker::flashXml(const QStringList& xmlPaths, bool allowProtected, bool 
     else if (!verifySummary.isEmpty() && verifySummary != QStringLiteral("已关闭"))
         emit logMessage(QStringLiteral("刷后校验未完成：%1（不影响本次刷写结果）")
                             .arg(verifySummary));
+    if (!skippedPatches.isEmpty()) {
+        emit logMessage(QStringLiteral(
+            "警告：%1 个 patch 因 LUN 容量未知未应用；写入已完成但 GPT 修复未生效。"
+            "请先读取分区表（或连接设备后重新刷写）让容量就位")
+                            .arg(skippedPatches.size()));
+    }
     finish(doneMsg);
 }
 
 bool EdlWorker::validateEraseRange(const PartitionInfo& partition, QString* error)
 {
+    const quint64 bytesPerSector =
+        partition.sectorSizeBytes ? partition.sectorSizeBytes : sectorSize();
     const quint64 requested = partition.sectorCount();
-    if (requested == 0 || partition.lastLba < partition.firstLba || sectorSize() == 0 ||
-        requested > std::numeric_limits<quint64>::max() / sectorSize()) {
+    if (requested == 0 || partition.lastLba < partition.firstLba || bytesPerSector == 0 ||
+        requested > std::numeric_limits<quint64>::max() / bytesPerSector) {
         if (error) {
             *error = QStringLiteral("分区 %1 的范围为空、倒置或字节长度溢出，已拒绝操作").arg(partition.name);
         }
         return false;
     }
     quint64 capacity = 0;
-    if (!resolveLunCapacity(partition.lun, &capacity) || capacity == 0) {
+    const bool capacityKnown = resolveLunCapacity(partition.lun, &capacity) && capacity > 0;
+    if (!capacityKnown) {
+        if (partition.absoluteSectorRange) {
+            // rawprogram XML absolute sectors are part of the package, same policy as
+            // absolute-start-sector rawprogram writes on blank LUNs.
+            emit logMessage(QStringLiteral(
+                "LUN %1 capacity unknown; erasing XML absolute range [%2, %3] (%4 sectors)")
+                                .arg(partition.lun).arg(partition.firstLba)
+                                .arg(partition.lastLba).arg(requested));
+            return true;
+        }
         if (error) {
             *error = QStringLiteral(
                 "无法确定 LUN %1 的容量，已中止擦除 %2（不允许在容量未知时下发 erase）")
@@ -2208,7 +2306,7 @@ bool EdlWorker::validateEraseRange(const PartitionInfo& partition, QString* erro
                 "请求擦除 [%4, %5)（%6 扇区 / %7）")
                 .arg(partition.name).arg(partition.lun).arg(capacity)
                 .arg(partition.firstLba).arg(partition.firstLba + requested)
-                .arg(requested).arg(describeBytes(requested * sectorSize()));
+                .arg(requested).arg(describeBytes(requested * bytesPerSector));
         }
         return false;
     }
@@ -2226,12 +2324,13 @@ void EdlWorker::erasePartition(const PartitionInfo& partition)
     }
 
     setState(SessionState::Erasing, QStringLiteral("擦除 %1").arg(partition.name));
-    const quint64 totalBytes = partition.sectorCount() * sectorSize();
+    const quint64 bytesPerSector = partition.sectorSizeBytes ? partition.sectorSizeBytes : sectorSize();
+    const quint64 totalBytes = partition.sectorCount() * bytesPerSector;
     emit progressChanged(0, totalBytes);
     emit overallProgressChanged(0, totalBytes);
 
     const FirehoseClient::EraseOutcome outcome = m_firehose->erase(
-        partition.firstLba, partition.sectorCount(), partition.lun, sectorSize(),
+        partition.firstLba, partition.sectorCount(), partition.lun, static_cast<quint32>(bytesPerSector),
         &error, partition.name, partition.name + QStringLiteral(".bin"));
     if (outcome == FirehoseClient::EraseOutcome::Failed) {
         fail(error);
@@ -2291,7 +2390,8 @@ void EdlWorker::runErasePartitions(const QVector<PartitionInfo>& partitions)
 {
     quint64 plannedBytes = 0;
     for (const PartitionInfo& partition : partitions) {
-        const quint64 bytes = partition.sectorCount() * sectorSize();
+        const quint64 bytesPerSector = partition.sectorSizeBytes ? partition.sectorSizeBytes : sectorSize();
+        const quint64 bytes = partition.sectorCount() * bytesPerSector;
         plannedBytes = bytes > std::numeric_limits<quint64>::max() - plannedBytes
             ? std::numeric_limits<quint64>::max()
             : plannedBytes + bytes;
@@ -2317,7 +2417,8 @@ void EdlWorker::runErasePartitions(const QVector<PartitionInfo>& partitions)
             return;
         }
         const PartitionInfo& partition = partitions.at(index);
-        const quint64 bytes = partition.sectorCount() * sectorSize();
+        const quint64 bytesPerSector = partition.sectorSizeBytes ? partition.sectorSizeBytes : sectorSize();
+        const quint64 bytes = partition.sectorCount() * bytesPerSector;
         emit progressChanged(doneBytes, plannedBytes);
         // TMF 风格操作行（Start Erase xxx.... → OK）
         const QString opBody = QStringLiteral("擦除 %1（%2/%3，LUN %4，%5 扇区）")
@@ -2333,7 +2434,7 @@ void EdlWorker::runErasePartitions(const QVector<PartitionInfo>& partitions)
         };
         QString error;
         const FirehoseClient::EraseOutcome outcome = m_firehose->erase(
-            partition.firstLba, partition.sectorCount(), partition.lun, sectorSize(),
+            partition.firstLba, partition.sectorCount(), partition.lun, static_cast<quint32>(bytesPerSector),
             &error, partition.name, partition.name + QStringLiteral(".bin"));
         if (outcome == FirehoseClient::EraseOutcome::Failed) {
             opEnd(false);
@@ -2868,53 +2969,139 @@ void EdlWorker::eraseLun(quint32 lun)
     }
     setState(SessionState::Erasing, QStringLiteral("擦除 LUN %1（整盘）").arg(lun));
     const quint64 totalBytes = sectors * sectorSize();
-    // 整盘按 2 GiB 分片：loader 对超大 num_partition_sectors 的支持不一致，
-    // 分片同时让「停止」有机会在片间生效（单条命令一旦下去就停不下来）。
-    quint64 sliceSectors = (2ULL << 30) / sectorSize();
-    if (sliceSectors == 0) sliceSectors = sectors;
     emit progressChanged(0, totalBytes);
     emit overallProgressChanged(0, 1);
     m_firehose->setProgressCallback([this](quint64 current, quint64 total) {
         emit progressChanged(current, total);
     });
 
+    // 分片交给协议层：FirehoseClient::erase 会按 2 GiB 切片并逐片做首/尾哨兵
+    // 校验。以前这里自己切一遍，两处口径迟早走岔（分区擦除就一直没分片，
+    // 10 GiB 的 super 因此「ACK 了却没擦到尾部」）。
     const QString label = QStringLiteral("LUN %1").arg(lun);
     const QString filename = QStringLiteral("lun%1.bin").arg(lun);
-    quint64 doneSectors = 0;
-    quint64 unverified = 0;
-    while (doneSectors < sectors) {
-        if (m_cancelled.load(std::memory_order_relaxed)) {
-            fail(QStringLiteral("操作已停止（已擦除 %1 / %2）")
-                     .arg(describeBytes(doneSectors * sectorSize()),
-                          describeBytes(totalBytes)),
-                 false);
-            return;
-        }
-        const quint64 count = qMin<quint64>(sliceSectors, sectors - doneSectors);
-        QString error;
-        const FirehoseClient::EraseOutcome outcome = m_firehose->erase(
-            doneSectors, count, lun, sectorSize(), &error, label, filename);
-        if (outcome == FirehoseClient::EraseOutcome::Failed) {
-            fail(QStringLiteral("擦除 LUN %1 失败（已完成 %2）：%3")
-                     .arg(lun).arg(describeBytes(doneSectors * sectorSize())).arg(error));
-            return;
-        }
-        if (outcome == FirehoseClient::EraseOutcome::NotLanded) {
-            fail(QStringLiteral("已擦除 %1 后中止（LUN %2）——%3")
-                     .arg(describeBytes(doneSectors * sectorSize())).arg(lun).arg(error),
-                 false);
-            return;
-        }
-        if (outcome == FirehoseClient::EraseOutcome::Unverified) ++unverified;
-        doneSectors += count;
-        emit progressChanged(doneSectors * sectorSize(), totalBytes);
+    QString error;
+    const FirehoseClient::EraseOutcome outcome = m_firehose->erase(
+        0, sectors, lun, sectorSize(), &error, label, filename);
+    if (outcome == FirehoseClient::EraseOutcome::Failed) {
+        fail(QStringLiteral("擦除 LUN %1 失败：%2").arg(lun).arg(error));
+        return;
     }
-    finish(QStringLiteral("LUN %1 整盘擦除完成（%2）%3")
+    if (outcome == FirehoseClient::EraseOutcome::NotLanded) {
+        fail(QStringLiteral("整盘擦除 LUN %1 未落地——%2").arg(lun).arg(error), false);
+        return;
+    }
+    emit progressChanged(totalBytes, totalBytes);
+    emit overallProgressChanged(1, 1);
+    // 分区表（如果这一盘有的话）已经跟着没了：缓存必须作废，否则界面还挂着
+    // 一串「分区」实际上扇区全是 0，用户点擦除/备份会打到空气上。
+    m_currentPartitions.clear();
+    m_lunSectorCounts.remove(lun);
+    m_lunCapacityUnavailable.remove(lun);
+    emit partitionsReady(QVector<PartitionInfo>{});
+    finish(QStringLiteral("LUN %1 整盘擦除完成（%2，含分区表）%3")
                .arg(lun)
                .arg(describeBytes(totalBytes))
-               .arg(unverified == 0
-                        ? QStringLiteral("（全部已回读校验）")
-                        : QStringLiteral("（其中 %1 个分片未校验）").arg(unverified)));
+               .arg(outcome == FirehoseClient::EraseOutcome::Unverified
+                        ? QStringLiteral("（部分分片未校验）")
+                        : QStringLiteral("（全部已回读校验）")));
+}
+
+void EdlWorker::formatDisk(quint32 lun)
+{
+    // 「格式化磁盘（保留分区表）」：分区表原样留着，把分区数据区整段清掉。
+    //
+    // 为什么单开一个动作：「擦除磁盘 LUN」连 GPT 一起清，清完设备就读不到分区，
+    // 要么立刻重写 GPT、要么按 XML 绝对扇区硬刷；而绝大多数「想干净重来」的人
+    // 只想清数据、让分区结构还在。两件事的破坏半径差一整张分区表，必须分开给。
+    if (!ensureReady(QStringLiteral("格式化磁盘"))) return;
+    quint64 sectors = 0;
+    if (!resolveLunCapacity(lun, &sectors) || sectors == 0) {
+        fail(QStringLiteral("无法获取 LUN %1 的容量——请先读取 GPT 分区表，"
+                            "或确认该 LUN 存在").arg(lun),
+             false);
+        return;
+    }
+    setState(SessionState::Erasing, QStringLiteral("格式化 LUN %1（保留分区表）").arg(lun));
+
+    // 保留区：主 GPT 头部 + 备份 GPT。
+    //   主 GPT：UFS 6 扇区 / eMMC 34 扇区（= 读分区表时读的那一段）；
+    //   备份 GPT：优先按 GPT 头里的 backupLba 精确定位，读不到头就按同样大小
+    //   从盘尾倒扣 —— 宁可多留几个扇区，也不能把备份表擦掉（那等于摔坏了
+    //   「分区表还在」这个前提，用户下次读表会一头雾水）。
+    quint64 headKeep = (m_storage == StorageType::Ufs) ? 6ULL : 34ULL;
+    quint64 tailKeep = headKeep;
+    QByteArray header;
+    QString headerError;
+    if (m_firehose->readToByteArray(&header, 1, 1, lun, sectorSize(), &headerError,
+                                    QStringLiteral("PrimaryGPT"),
+                                    QStringLiteral("gpt_main%1.bin").arg(lun)) &&
+        header.size() == static_cast<qsizetype>(sectorSize()) &&
+        header.mid(0, 8) == QByteArrayLiteral("EFI PART")) {
+        const quint64 backupLba = qFromLittleEndian<quint64>(header.constData() + 32);
+        if (backupLba > headKeep && backupLba < sectors) {
+            tailKeep = sectors - backupLba;
+        }
+    } else {
+        emit logMessage(QStringLiteral(
+            "格式化：未能从 LBA1 读到有效的 GPT 头（%1），按默认大小保留首尾保留区")
+                            .arg(headerError));
+    }
+    // 🔴 backupLba 是**设备返回的字段**，刚才只做了「在盘内」的粗校验。它能
+    //    把 tailKeep 顶到接近整盘（备份表写在盘头附近）或压到 1 扇区（贴着
+    //    盘尾），两种都会让「保留分区表」这句话失真：前者几乎什么都没擦，
+    //    后者会把备份 GPT 的后半截一起擦掉。GPT 规范里备份表是从 backupLba
+    //    到盘尾的一整段，正常就是 33/34 扇区量级，因此这里给一个合理上界：
+    //    超过 headKeep 的 8 倍（eMMC 34×8=272 扇区）一律按默认值处理并告警。
+    const quint64 maxTailKeep = qMax<quint64>(headKeep * 8, 64);
+    if (tailKeep > maxTailKeep) {
+        emit logMessage(QStringLiteral(
+            "格式化：GPT 头里的 backupLba 异常（会保留 %1 扇区，超过合理上界 %2），"
+            "已按默认 %3 扇区保留盘尾")
+                            .arg(tailKeep).arg(maxTailKeep).arg(headKeep));
+        tailKeep = headKeep;
+    }
+    if (headKeep >= sectors || tailKeep >= sectors - headKeep) {
+        fail(QStringLiteral("LUN %1 太小（%2 扇区），保留分区表后没有可格式化的范围")
+                 .arg(lun).arg(sectors),
+             false);
+        return;
+    }
+    const quint64 startSector = headKeep;
+    const quint64 usableSectors = sectors - headKeep - tailKeep;
+    const quint64 totalBytes = usableSectors * sectorSize();
+    emit logMessage(QStringLiteral(
+        "格式化 LUN %1：保留首 %2 扇区（主 GPT）与尾 %3 扇区（备份 GPT），"
+        "擦除 %4 ~ %5（%6）")
+                        .arg(lun).arg(headKeep).arg(tailKeep)
+                        .arg(startSector).arg(startSector + usableSectors - 1)
+                        .arg(describeBytes(totalBytes)));
+    emit progressChanged(0, totalBytes);
+    emit overallProgressChanged(0, 1);
+    m_firehose->setProgressCallback([this](quint64 current, quint64 total) {
+        emit progressChanged(current, total);
+    });
+
+    QString error;
+    const FirehoseClient::EraseOutcome outcome = m_firehose->erase(
+        startSector, usableSectors, lun, sectorSize(), &error,
+        QStringLiteral("LUN %1").arg(lun), QStringLiteral("lun%1.bin").arg(lun));
+    if (outcome == FirehoseClient::EraseOutcome::Failed) {
+        fail(QStringLiteral("格式化 LUN %1 失败：%2").arg(lun).arg(error));
+        return;
+    }
+    if (outcome == FirehoseClient::EraseOutcome::NotLanded) {
+        fail(QStringLiteral("格式化 LUN %1 未落地——%2").arg(lun).arg(error), false);
+        return;
+    }
+    emit progressChanged(totalBytes, totalBytes);
+    emit overallProgressChanged(1, 1);
+    finish(QStringLiteral("LUN %1 格式化完成（%2，分区表已保留）%3")
+               .arg(lun)
+               .arg(describeBytes(totalBytes))
+               .arg(outcome == FirehoseClient::EraseOutcome::Unverified
+                        ? QStringLiteral("（部分分片未校验）")
+                        : QStringLiteral("（全部已回读校验）")));
 }
 
 void EdlWorker::writeGptFile(const QString& path, quint32 lun)

@@ -6,7 +6,7 @@ export const metadata = {
   description: "使用 KunClient 桌面刷机工具及配套账号服务的权利义务约定、使用禁区与法律责任。",
 };
 
-const UPDATED = "2026-11-12";
+const UPDATED = "2026-11-16";
 
 export default function TermsPage() {
   return (
@@ -194,6 +194,11 @@ export default function TermsPage() {
         我们按照《<a href="/privacy/">隐私政策</a>》处理您的个人信息。
         您在本机处理的固件、镜像与设备数据不会上传至我们的服务器，我们不对其承担保管责任，
         请您自行做好重要数据的备份。
+      </p>
+      <p>
+        本工具含一项<strong>可选的</strong>环境安全检测（探测本机抓包 / 逆向工具、系统 CA 证书与系统代理配置，
+        用于账号风控与滥用识别），<strong>默认不开启</strong>，仅在您于「设置 › 诊断与日志」显式打开后才会运行；
+        采集口径、匿名方式与误报申诉路径详见《<a href="/privacy/">隐私政策</a>》第七节。
       </p>
 
       <h2>十、服务的变更、中断与终止</h2>

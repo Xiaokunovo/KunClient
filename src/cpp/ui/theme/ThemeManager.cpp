@@ -3,11 +3,16 @@
 #include <QApplication>
 #include <QDebug>
 #include <QFile>
+#include <QFontDatabase>
 #include <QPair>
 #include <QPalette>
+#include <QStringList>
 #include <QVector>
 
+#include "kc/config/AppSettings.h"
+
 #include <algorithm>
+#include <cmath>
 
 namespace kc::ui {
 namespace {
@@ -35,6 +40,16 @@ QColor darken(const QColor& c, qreal amount) { return mixColor(c, Qt::black, amo
 QColor tintToward(const QColor& c, const QColor& bg, qreal amount)
 {
     return mixColor(bg, c, std::clamp(amount, 0.0, 1.0));
+}
+
+/// 相对亮度（WCAG 2.x）：0 = 纯黑，1 = 纯白。
+qreal relativeLuminance(const QColor& c)
+{
+    const auto channel = [](int v) {
+        qreal s = v / 255.0;
+        return s <= 0.04045 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * channel(c.red()) + 0.7152 * channel(c.green()) + 0.0722 * channel(c.blue());
 }
 
 // ═════════ 深色主题（产品风 · 石墨台面）═════════
@@ -216,6 +231,96 @@ const TokenEntry kLightTokens[] = {
     {ColorToken::ScrollHandleHover, "Theme.ScrollHandleHover", 0xB30F172A},
 };
 
+// ═════════ 隐藏主题「霓虹彩虹」（2026-11-14）════════════════════════════════
+//  没有任何 UI 入口——只有关于页彩蛋（连点版本号 7 次）能解锁，解锁状态
+//  由 QSettings appearance/theme="rainbow" 持久化。配色口径：近黑深紫底 +
+//  糖果系霓虹（热粉主 / 青 cyan 辅 / 薄荷绿 success），Glow 辉光感靠
+//  AccentSoft / AccentSubtle 的半透明粉撑起来。对比度目标与深色同级
+//  （Text ≥ 12:1，TextFaint ≥ 4.5:1）。
+const TokenEntry kRainbowTokens[] = {
+    {ColorToken::Bg,              "Theme.Bg",              0xFF120A1F},
+    {ColorToken::BgTint,          "Theme.BgTint",          0xB2120A1F},
+    {ColorToken::Surface,         "Theme.Surface",         0xFF1B1128},
+    {ColorToken::SurfaceAlt,      "Theme.SurfaceAlt",      0xFF221631},
+    {ColorToken::SurfaceElevated, "Theme.SurfaceElevated", 0xFF2A1D3D},
+    {ColorToken::CardBg,          "Theme.CardBg",          0xFF1B1128},
+    {ColorToken::CardBorder,      "Theme.CardBorder",      0xFF33244D},
+    {ColorToken::Text,            "Theme.TextPrimary",     0xFFF2ECFA},
+    {ColorToken::TextMuted,       "Theme.TextSecondary",   0xFFBBAEDB},
+    {ColorToken::TextFaint,       "Theme.TextTertiary",    0xFF9D91C0},
+    {ColorToken::TextDisabled,    "Theme.TextDisabled",    0xFF6B5E93},
+    {ColorToken::Border,          "Theme.Border",          0xFF33244D},
+    {ColorToken::BorderSubtle,    "Theme.BorderSubtle",    0xFF2A1F42},
+    {ColorToken::Accent,          "Theme.Accent",          0xFFFF4D8D},
+    {ColorToken::Accent2,         "Theme.Accent2",         0xFF4DD7FF},
+    {ColorToken::AccentText,      "Theme.AccentText",      0xFF26020F},
+    {ColorToken::AccentText2,     "Theme.AccentText2",     0xFF8FE9FF},
+    {ColorToken::AccentSubtle,    "Theme.AccentSubtle",    0xFF2A1530},
+    {ColorToken::AccentSoft,      "Theme.AccentSoft",      0x33FF4D8D},
+    {ColorToken::AccentHover,     "Theme.AccentHover",     0xFFFF6BA3},
+    {ColorToken::AccentPressed,   "Theme.AccentPressed",   0xFFE33A79},
+    {ColorToken::AccentTint,      "Theme.AccentTint",      0xFF241530},
+    {ColorToken::AccentChipHover, "Theme.AccentChipHover", 0x59BBAEDB},
+    {ColorToken::Hover,           "Theme.Hover",           0xFF261833},
+    {ColorToken::Press,           "Theme.Press",           0xFF2E1F3F},
+    {ColorToken::Surface2,        "Theme.Surface2",        0xFF221631},
+    {ColorToken::Surface3,        "Theme.Surface3",        0xFF2A1D3D},
+    {ColorToken::Control,         "Theme.Control",         0xFF221631},
+    {ColorToken::Track,           "Theme.Track",           0xFF2E2145},
+    {ColorToken::InputBg,         "Theme.InputBg",         0xFF221631},
+    {ColorToken::InputBorder,     "Theme.InputBorder",     0xFF3E2C5E},
+    {ColorToken::InputHover,      "Theme.InputHover",      0xFF54407E},
+    {ColorToken::InputFocus,      "Theme.InputFocus",      0xFF4DD7FF},
+    {ColorToken::LineStrong,      "Theme.LineStrong",      0xFF3E2C5E},
+    {ColorToken::LineHover,       "Theme.LineHover",       0xFF54407E},
+    {ColorToken::LineSoft,        "Theme.LineSoft",        0xFF2A1F42},
+    {ColorToken::Grid,            "Theme.GridLineStrong",  0xFF2E2145},
+    {ColorToken::GridSoft,        "Theme.GridSoft",        0xFF251A38},
+    {ColorToken::Success,         "Theme.Success",         0xFF3DFFB2},
+    {ColorToken::SuccessBg,       "Theme.SuccessBg",       0xFF0E2B21},
+    {ColorToken::Warning,         "Theme.Warning",         0xFFFFD84D},
+    {ColorToken::WarningBg,       "Theme.WarningBg",       0xFF2E250E},
+    {ColorToken::WarningText,     "Theme.WarningText",     0xFFFFD84D},
+    {ColorToken::WarnBorder,      "Theme.WarnBorder",      0xFF6E5A17},
+    {ColorToken::WarnStrong,      "Theme.WarnStrong",      0xFFFFD84D},
+    {ColorToken::Danger,          "Theme.Danger",          0xFFFF5C5C},
+    {ColorToken::DangerBg,        "Theme.DangerBg",        0xFF2E0F1A},
+    {ColorToken::DangerSolid,     "Theme.DangerSolid",     0xFFFF4D4D},
+    {ColorToken::DangerHover,     "Theme.DangerHover",     0xFFFF7676},
+    {ColorToken::DangerPressed,   "Theme.DangerPressed",   0xFFE03333},
+    {ColorToken::DangerDisabled,  "Theme.DangerDisabled",  0xFF7A3636},
+    {ColorToken::DangerBorder,    "Theme.DangerBorder",    0xFF662A2A},
+    {ColorToken::Ok,              "Theme.OkGreen",         0xFF3DFFB2},
+    {ColorToken::OkBg,            "Theme.OkGreenBg",       0xFF0E2B21},
+    {ColorToken::OkHover,         "Theme.OkHover",         0xFF6BFFCE},
+    {ColorToken::OkDisabled,      "Theme.OkDisabled",      0xFF245C44},
+    {ColorToken::Info,            "Theme.Info",            0xFF4DD7FF},
+    {ColorToken::InfoBg,          "Theme.InfoBg",          0xFF0F2A38},
+    {ColorToken::LogInfo,         "Theme.LogInfo",         0xFF8FE9FF},
+    {ColorToken::LogSuccess,      "Theme.LogSuccess",      0xFF3DFFB2},
+    {ColorToken::LogWarning,      "Theme.LogWarning",      0xFFFFD84D},
+    {ColorToken::LogError,        "Theme.LogError",        0xFFFF5C5C},
+    {ColorToken::ProgTrack,       "Theme.ProgTrack",       0xFF2E2145},
+    {ColorToken::ProgressText,    "Theme.ProgressText",    0xFFFFFFFF},
+    {ColorToken::PanelHeadBg,     "Theme.PanelHeadBg",     0xFF221631},
+    {ColorToken::GridLine,        "Theme.GridLine",        0xFF2E2145},
+    {ColorToken::TabStripBg,      "Theme.TabStripBg",      0xFF1B1128},
+    {ColorToken::StatusBarBg,     "Theme.StatusBarBg",     0xFF150D22},
+    {ColorToken::BtnBorder,       "Theme.BtnBorder",       0xFF3E2C5E},
+    {ColorToken::BtnText,         "Theme.BtnText",         0xFF8FE9FF},
+    {ColorToken::BtnHoverBg,      "Theme.BtnHoverBg",      0xFF261833},
+    {ColorToken::GroupHeader,     "Theme.GroupHeader",     0xFFBBAEDB},
+    {ColorToken::GlassEdgeTop,    "Theme.GlassEdgeTop",    0x4DFFFFFF},
+    {ColorToken::GlassEdgeBottom, "Theme.GlassEdgeBottom", 0x59000000},
+    {ColorToken::GlassSolid,      "Theme.GlassSolid",      0xF2221631},
+    {ColorToken::ShadowColor,     "Theme.ShadowColor",     0x7A000000},
+    {ColorToken::RowHover,        "Theme.RowHover",        0xFF261833},
+    {ColorToken::RowSelected,     "Theme.RowSelected",     0xFF2A1A3E},
+    {ColorToken::Overlay,         "Theme.Overlay",         0xF21B1128},
+    {ColorToken::ScrollHandle,    "Theme.ScrollHandle",    0x73BBAEDB},
+    {ColorToken::ScrollHandleHover, "Theme.ScrollHandleHover", 0xB3BBAEDB},
+};
+
 } // namespace
 
 ThemeManager& ThemeManager::instance() {
@@ -228,8 +333,10 @@ ThemeManager::ThemeManager() {
 }
 
 void ThemeManager::loadTokenTable() {
-    const TokenEntry* table = m_dark ? kDarkTokens : kLightTokens;
-    const size_t count = m_dark ? (sizeof(kDarkTokens) / sizeof(kDarkTokens[0]))
+    const TokenEntry* table = m_theme == ThemeId::Rainbow ? kRainbowTokens
+                            : m_dark ? kDarkTokens : kLightTokens;
+    const size_t count = m_theme == ThemeId::Rainbow ? (sizeof(kRainbowTokens) / sizeof(kRainbowTokens[0]))
+                       : m_dark ? (sizeof(kDarkTokens) / sizeof(kDarkTokens[0]))
                                 : (sizeof(kLightTokens) / sizeof(kLightTokens[0]));
     m_byKey.clear();
     for (size_t i = 0; i < count; ++i) {
@@ -246,6 +353,18 @@ void ThemeManager::applyAccentOverride()
     if (!m_accent.isValid()) return;
 
     const QColor a = m_accent;
+    // 2026-11-16：过暗 / 过亮的自定义强调色自动往「可读」方向校正：
+    //   · 深色主题选近黑（#111827）→ 主按钮跟 Bg 融成一片，进度条几乎不可见，
+    //     选中环也不透明到看不见 —— 界面点了像没反应。自动提亮到可读亮度；
+    //   · 浅色主题选接近白的亮黄 → 同理压暗。
+    // 只影响「派生出来的按钮面 / 进度条 / 选中态」；用户 settings 里存的 hex 不篡改。
+    // 默认强调色都在安全区间里，校正量为 0，行为不变。
+    QColor base = a;
+    const qreal L = relativeLuminance(a);
+    if (m_dark && L < 0.28)
+        base = lighten(a, std::clamp((0.28 - L) * 2.0, 0.0, 0.65));
+    else if (!m_dark && L > 0.78)
+        base = darken(a, std::clamp((L - 0.78) * 0.7, 0.0, 0.45));
     // 直接写 token 表：它是 QSS 占位符的取值来源，也是 colorByKey 的来源
     // （下面统一把字符串表重建一次，避免两处不一致）。
     const auto setToken = [this](ColorToken token, const QColor& c) {
@@ -254,28 +373,30 @@ void ThemeManager::applyAccentOverride()
 
     // 深色主题：主色偏亮（压在深底上要够跳），派生色一律往亮走。
     // 浅色主题：主色要压暗（压在白底上要够沉），「深一档」是往下压。
-    const QColor accent2 = m_dark ? lighten(a, 0.30) : lighten(a, 0.14);
-    const QColor hover = m_dark ? lighten(a, 0.14) : darken(a, 0.06);
-    const QColor pressed = m_dark ? darken(a, 0.10) : darken(a, 0.16);
-    const QColor text2 = m_dark ? lighten(a, 0.52) : darken(a, 0.20);
-    const QColor subtle = m_dark ? tintToward(a, QColor(0x0E, 0x11, 0x16), 0.18)
-                                 : tintToward(a, Qt::white, 0.12);
+    const QColor accent2 = m_dark ? lighten(base, 0.30) : lighten(base, 0.14);
+    const QColor hover = m_dark ? lighten(base, 0.14) : darken(base, 0.06);
+    const QColor pressed = m_dark ? darken(base, 0.10) : darken(base, 0.16);
+    const QColor text2 = m_dark ? lighten(base, 0.52) : darken(base, 0.20);
+    const QColor subtle = m_dark ? tintToward(base, QColor(0x0E, 0x11, 0x16), 0.18)
+                                 : tintToward(base, Qt::white, 0.12);
 
-    setToken(ColorToken::Accent, a);
+    setToken(ColorToken::Accent, base);
     setToken(ColorToken::Accent2, accent2);
     setToken(ColorToken::AccentHover, hover);
     setToken(ColorToken::AccentPressed, pressed);
     setToken(ColorToken::AccentText2, text2);
     setToken(ColorToken::AccentSubtle, subtle);
-    setToken(ColorToken::AccentSoft, QColor(a.red(), a.green(), a.blue(), 0x33));
-    setToken(ColorToken::InputFocus, a);
-    setToken(ColorToken::Info, a);
+    setToken(ColorToken::AccentSoft, QColor(base.red(), base.green(), base.blue(), 0x33));
+    setToken(ColorToken::InputFocus, base);
+    setToken(ColorToken::Info, base);
     setToken(ColorToken::InfoBg, subtle);
 
     // 字符串表同步（colorByKey / 自绘控件取色都走它）。
     // 键名与 token 的对应关系在 token 表里，这里按 token 反查一次即可。
-    const TokenEntry* table = m_dark ? kDarkTokens : kLightTokens;
-    const size_t count = m_dark ? (sizeof(kDarkTokens) / sizeof(kDarkTokens[0]))
+    const TokenEntry* table = m_theme == ThemeId::Rainbow ? kRainbowTokens
+                            : m_dark ? kDarkTokens : kLightTokens;
+    const size_t count = m_theme == ThemeId::Rainbow ? (sizeof(kRainbowTokens) / sizeof(kRainbowTokens[0]))
+                       : m_dark ? (sizeof(kDarkTokens) / sizeof(kDarkTokens[0]))
                                 : (sizeof(kLightTokens) / sizeof(kLightTokens[0]));
     for (size_t i = 0; i < count; ++i) {
         const TokenEntry& e = table[i];
@@ -406,8 +527,15 @@ QString ThemeManager::expandTokens(const QString& qss) const
 }
 
 void ThemeManager::setDark(bool dark) {
-    if (m_dark == dark) return;
-    m_dark = dark;
+    // setDark 是「浅色 / 深色」二态入口：调用方（主题切换钮、设置页）不需要知道
+    // 彩蛋隐藏主题的存在，它们点一下 = 回到普通主题。想进彩虹主题走 setTheme()。
+    setTheme(dark ? ThemeId::Dark : ThemeId::Light);
+}
+
+void ThemeManager::setTheme(ThemeId id) {
+    if (m_theme == id) return;
+    m_theme = id;
+    m_dark = (id != ThemeId::Light);   // 彩虹主题在调色板 / 强调色派生上按深色处理
     loadTokenTable();
     emit themeChanged(m_dark);
 }
@@ -422,7 +550,29 @@ void ThemeManager::apply(QApplication& app) {
     // 2026-11：单一模板 app.qss。深色不另存一份规则，只换令牌值。
     QFile f(QStringLiteral(":/styles/app.qss"));
     if (f.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        const QString expanded = expandTokens(QString::fromUtf8(f.readAll()));
+        QString expanded = expandTokens(QString::fromUtf8(f.readAll()));
+        // 用户字体（设置页「界面字体」）：以 **QSS 注入**而不是 QApplication::setFont
+        // —— QApplication::setFont 的文档原话：「不要和 QSS 一起用；字体的全局定制
+        // 要用 font 这个 QSS 属性」。注入通用选择器后，选/恢复字体 = 一次 repolish，
+        // 所有 widget 立即吃到新字体，不需要重启。
+        const QString fontPath = kc::AppSettings::current().fontFilePath;
+        if (!fontPath.isEmpty()) {
+            // 同一文件只注册一次（addApplicationFont 会真加进去，反复 apply 会堆积条目）。
+            static QString s_cachedPath;
+            static QStringList s_cachedFamilies;
+            if (s_cachedPath != fontPath) {
+                const int fontId = QFontDatabase::addApplicationFont(fontPath);
+                s_cachedFamilies = fontId >= 0 ? QFontDatabase::applicationFontFamilies(fontId)
+                                               : QStringList();
+                s_cachedPath = fontPath;
+            }
+            if (!s_cachedFamilies.isEmpty()) {
+                // 字体族名不可能真带双引号，去掉防止把注入的规则弄坏。
+                QString fam = s_cachedFamilies.first();
+                fam.replace(QLatin1Char('"'), QLatin1String(" "));
+                expanded += QStringLiteral("\nQWidget { font-family: \"%1\"; }\n").arg(fam);
+            }
+        }
         app.setStyleSheet(expanded);
         // 🔴 展开残留自检：模板里有占位符没被表覆盖 = 样式里出现字面 "%FOO%"，
         //    Qt 会静默忽略整条声明（表现为「这条规则没生效」而没有任何报错）。
@@ -455,6 +605,8 @@ void ThemeManager::apply(QApplication& app) {
     pal.setColor(QPalette::Text, color(ColorToken::Text));
     pal.setColor(QPalette::Button, color(ColorToken::Surface));
     app.setPalette(pal);
+    // 用户字体在上面的 QSS 注入里处理（font-family 通用选择器），这里不再 setFont ——
+    // Qt 文档明确要求别把 setFont 和 QSS 混用。
     // 加载失败时保留既有样式，绝不抛。
 }
 

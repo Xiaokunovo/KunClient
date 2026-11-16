@@ -42,7 +42,6 @@ class BasePage;
 class SettingsPage;
 class StatusPill;
 class ToolProgressBar;
-class ShortcutsPage;
 class BatchFlashPage;
 
 class MainShell : public QMainWindow {
@@ -92,6 +91,10 @@ public:
     /// 探针/自动化：以**非模态**方式建窗并返回（exec() 会阻塞事件循环，
     /// 无头 dump 拿不到控制权）。调用方负责 show()/deleteLater()。
     QWidget* createSubscriptionDialogForProbe();
+
+    /// 刷新品牌签名（窗口标题 + 顶栏品牌旁）：KunClient by小坤ovo [· 签名]。
+    /// 登录成功 / 退出登录 / 启动恢复后调用 —— 签名来自登录响应（AuthSession）。
+    void refreshBrandSignature();
 
 protected:
     /// 顶栏订阅胶囊的点击（QFrame 没有 clicked 信号，走 eventFilter）。
@@ -147,6 +150,7 @@ private:
     QLabel* m_breadcrumb = nullptr;
     QLabel* m_brandName = nullptr;
     QLabel* m_brandVersion = nullptr;
+    QLabel* m_brandSignature = nullptr;   ///< 控制台个性签名（无签名隐藏；见 refreshBrandSignature）
     QFrame* m_deviceChip = nullptr;
     QLabel* m_chipMode = nullptr;
     QLabel* m_chipId = nullptr;
@@ -196,11 +200,11 @@ private:
     QVector<PageEntry> m_pages;
     QHash<QString, QPointer<QToolButton>> m_navButtons;
     QHash<QString, QString> m_navGroupLabels;   ///< 导航分组标题（用于折叠时清空）
+    class PetWidget* m_pet = nullptr;           ///< 状态栏宠物「阿鲲」（2026-11-14）
     bool m_darkTheme = false;
     bool m_focusFlash = false;
     bool m_navCollapsed = false;
 
-    ShortcutsPage* m_shortcutsPage = nullptr;
     BatchFlashPage* m_batchFlashPage = nullptr;
     /// 设置页指针：订阅页 / 订阅引导的「登录」按钮复用它那套 LoginDialog 接线。
     SettingsPage* m_settingsPage = nullptr;
