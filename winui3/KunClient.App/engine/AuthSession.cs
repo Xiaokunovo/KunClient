@@ -141,16 +141,64 @@ internal sealed class AuthSession
             ["username"] = (username ?? string.Empty).Trim(),
             ["password"] = password ?? string.Empty,
             ["app"] = "client",
-        }, (username ?? string.Empty).Trim().Length == 0 || string.IsNullOrEmpty(password),
+        }, string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password) ? "请输入用户名和密码" : null,
            remember, generation: ++_loginGeneration)
         .GetAwaiter().GetResult();
 
+    /// <summary>密钥登录（/api/v2/auth/key-login）。key 形如 KUN-XXXX-XXXX-XXXX，Trim 后原样发送。</summary>
+    public LoginResult LoginWithKey(string key, bool remember)
+        => LoginCoreAsync("/api/v2/auth/key-login", new JsonObject
+        {
+            ["key"] = (key ?? string.Empty).Trim(),
+            ["app"] = "client",
+        }, string.IsNullOrWhiteSpace(key) ? "请输入密钥" : null,
+           remember, generation: ++_loginGeneration)
+        .GetAwaiter().GetResult();
+
+    /// <summary>邮箱验证码登录（/api/v2/auth/code-login）。先从 /api/v2/auth/send-code 拿验证码。</summary>
+    public LoginResult LoginWithEmailCode(string email, string code, bool remember)
+        => LoginCoreAsync("/api/v2/auth/code-login", new JsonObject
+        {
+            ["email"] = (email ?? string.Empty).Trim(),
+            ["code"] = (code ?? string.Empty).Trim(),
+            ["app"] = "client",
+        }, string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(code) ? "请输入邮箱和验证码" : null,
+           remember, generation: ++_loginGeneration)
+        .GetAwaiter().GetResult();
+
+    /// <summary>发送邮箱登录验证码（/api/v2/auth/send-code，type=login）。成功返回 ok + 空 Error。</summary>
+    public async Task<(bool Ok, string Error)> RequestEmailCodeAsync(string email)
+    {
+        string mail = (email ?? string.Empty).Trim();
+        if (mail.Length == 0 || !mail.Contains('@') || mail.EndsWith("@", StringComparison.Ordinal))
+            return (false, "请输入正确的邮箱");
+
+        try
+        {
+            _api.SetBaseUrl(ServerConfig.ServerUrl());
+            var (hsOk, hsErr) = await _api.HandshakeAsync().ConfigureAwait(false);
+            if (!hsOk) return (false, string.IsNullOrEmpty(hsErr) ? "无法连接服务器" : hsErr);
+
+            byte[] body = Encoding.UTF8.GetBytes(new JsonObject
+            {
+                ["email"] = mail,
+                ["type"] = "login",
+                ["app"] = "client",
+            }.ToJsonString());
+
+            ApiClient.ApiResult res = await _api.PostAsync("/api/v2/auth/send-code", body).ConfigureAwait(false);
+            if (res.Ok) return (true, string.Empty);
+            return (false, string.IsNullOrEmpty(res.Error) ? "验证码发送失败，请稍后重试" : res.Error);
+        }
+        catch (Exception ex) { return (false, ex.Message); }
+    }
+
     private async Task<LoginResult> LoginCoreAsync(string path, JsonObject body,
-        bool localInvalid, bool remember, long generation, bool retried = false)
+        string? invalidMessage, bool remember, long generation, bool retried = false)
     {
         // ── 本地校验：不发请求就知道结果的，别浪费一次网络往返 ──
-        if (localInvalid)
-            return new LoginResult { Outcome = LoginOutcome.Invalid, Message = "请输入用户名和密码" };
+        if (invalidMessage is not null)
+            return new LoginResult { Outcome = LoginOutcome.Invalid, Message = invalidMessage };
 
         // 防重复提交（登录按钮/回车连点）
         if (_loginInFlight && DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - _loginStartedMs < LoginInFlightTimeoutMs)

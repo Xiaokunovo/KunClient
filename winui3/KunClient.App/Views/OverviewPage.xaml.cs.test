@@ -1,0 +1,119 @@
+using System.Linq;
+using System.Threading.Tasks;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using KunClient.WinUI.Engine;
+
+namespace KunClient.WinUI.Views;
+
+/// <summary>
+/// 概览（设备主页）—— 真实化：ADB / FASTBOOT 实时探测、刷机记录（本地）、订阅状态（本地缓存）、
+/// 快捷入口直接跳对应页。Qualcomm 9008 需到 EDL 页连接.
+/// </summary>
+public sealed partial class OverviewPage : Page
+{
+    private readonly Adb _adb = new();
+    private readonly Fastboot _fastboot = new();
+
+    public OverviewPage()
+    {
+        InitializeComponent();
+        RefreshHistory();
+        RefreshSub();
+        Loaded += async (_, _) => await RefreshDevicesAsync();
+    }
+
+    private void QuickAction_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string key } && key.Length > 0)
+            NavigateTo(key);
+    }
+
+    private static void NavigateTo(string key)
+    {
+        if (Application.Current is KunClient.WinUI.App app &&
+            app.CurrentWindow is KunClient.WinUI.MainWindow main)
+        {
+            main.NavigateKey(key);
+        }
+    }
+
+    // ── 刷机记录（本地 flash-history.json）─────────────────────────
+    private void RefreshHistory()
+    {
+        var list = FlashHistory.LoadAll();
+        HistoryValue.Text = list.Count.ToString();
+        if (list.Count == 0)
+        {
+            HistoryLast.Text = "尚无刷机记录";
+            return;
+        }
+        FlashHistoryEntry e = list[0];
+        string result = e.Result switch
+        {
+            "ok" => "成功",
+            "fail" => "失败",
+            _ => e.Result,
+        };
+        string summary = e.Summary.Length > 40 ? e.Summary[..40] + "…" : e.Summary;
+        HistoryLast.Text = $"最近：{e.Tool} · {result} · {summary}";
+    }
+
+    // ── 订阅状态（本地缓存；不出网络）────────────────────────────
+    private void RefreshSub()
+    {
+        var auth = CliBridge.ReadAuth();
+        if (auth.Licensed)
+        {
+            SubValue.Text = "已授权";
+            SubDetail.Text = string.IsNullOrEmpty(auth.VipExpireAt) ? "长期有效" : $"到期：{auth.VipExpireAt}";
+            return;
+        }
+        if (auth.LoggedIn)
+        {
+            SubValue.Text = "未订阅";
+            SubDetail.Text = "已登录，基础功能可用 · 去「订阅」解锁全部刷机能力";
+            return;
+        }
+        SubValue.Text = "未登录";
+        SubDetail.Text = "去「订阅」页登录可解锁全部功能";
+    }
+
+    // ── ADB / FASTBOOT 实时探测 ────────────────────────────────────
+    //   不用 ConfigureAwait(false)：await 回到 UI 上下文，SetChip 写 UI 才安全
+    private async Task RefreshDevicesAsync()
+    {
+        try
+        {
+            List<AdbDevice> devices = await _adb.ListDevicesAsync();
+            SetChip(AdbChip, devices.Count == 0
+                ? "ADB · 未检测到设备"
+                : devices.Count == 1
+                    ? $"ADB · 已连接（{devices[0].Serial}）"
+                    : $"ADB · 检测到 {devices.Count} 台设备",
+                devices.Count > 0);
+        }
+        catch { SetChip(AdbChip, "ADB · 检测失败（见命令行）", false); }
+
+        try
+        {
+            List<FastbootDevice> devices = await _fastboot.ListDevicesAsync();
+            SetChip(FastbootChip, devices.Count == 0
+                ? "FASTBOOT · 未检测到设备"
+                : devices.Count == 1
+                    ? $"FASTBOOT · 已连接（{devices[0].Serial}）"
+                    : $"FASTBOOT · 检测到 {devices.Count} 台设备",
+                devices.Count > 0);
+        }
+        catch { SetChip(FastbootChip, "FASTBOOT · 检测失败（见命令行）", false); }
+    }
+
+    private void SetChip(TextBlock chip, string text, bool connected)
+    {
+        chip.Text = text;
+        chip.Foreground = (Brush)(connected
+            ? Application.Current.Resources["AccentBrush"]
+            : Application.Current.Resources["TextFaintBrush"]);
+    }
+}

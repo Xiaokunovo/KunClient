@@ -25,8 +25,8 @@ public sealed partial class OnePlusFlashPage : Page
     private sealed class Tool : ToolShell
     {
         private readonly TextBox _fileBox = new() { PlaceholderText = ".ofp / .ops / .ozip / .zip 线刷包", IsReadOnly = true };
-        private readonly TextBlock _progressLabel = new() { FontSize = 11, Foreground = (Brush)Application.Current.Resources["TextMutedBrush"] };
-        private readonly TextBlock _romKind = new() { FontSize = 11, Foreground = (Brush)Application.Current.Resources["TextFaintBrush"], TextWrapping = TextWrapping.Wrap };
+        private readonly TextBlock _progressLabel = new() { FontSize = 11, Foreground = (Brush)UiTheme.Res["TextMutedBrush"] };
+        private readonly TextBlock _romKind = new() { FontSize = 11, Foreground = (Brush)UiTheme.Res["TextFaintBrush"], TextWrapping = TextWrapping.Wrap };
         private volatile bool _cancel;
 
         public Tool() : base("欧加线刷", "一加 / OPPO / 真我 线刷包一键刷写（edl / fastboot 自动分流）")
@@ -41,7 +41,7 @@ public sealed partial class OnePlusFlashPage : Page
             {
                 Text = "刷写包文件",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             });
             var row = new Grid { ColumnSpacing = 6 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -70,8 +70,8 @@ public sealed partial class OnePlusFlashPage : Page
             var start = new Button
             {
                 Content = "开始刷写（高风险：会重写分区）",
-                Background = (Brush)Application.Current.Resources["AccentBrush"],
-                Foreground = (Brush)Application.Current.Resources["AccentTextBrush"],
+                Background = (Brush)UiTheme.Res["AccentBrush"],
+                Foreground = (Brush)UiTheme.Res["AccentTextBrush"],
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
             start.Click += async (_, _) => await StartAsync();
@@ -139,7 +139,12 @@ public sealed partial class OnePlusFlashPage : Page
                 FlashHistory.Append("oneplus",
                     ok ? $"刷入 {System.IO.Path.GetFileName(file)}" : $"刷入 {System.IO.Path.GetFileName(file)} 失败",
                     ok ? "ok" : "fail");
-            }
+
+                if (ok)
+                {
+                    PetService.AddXp(3);
+                    SoundPlayer.PlayFlashSuccessIfEnabled();
+                }            }
             finally { SetBusy(false, "就绪"); }
         }
 

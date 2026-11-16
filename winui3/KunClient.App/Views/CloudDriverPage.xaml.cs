@@ -52,7 +52,7 @@ public sealed partial class CloudDriverPage : Page
             load.Click += async (_, _) => await LoadListAsync();
             panel.Children.Add(load);
 
-            panel.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerBrush"] });
+            panel.Children.Add(new Border { Height = 1, Background = (Brush)UiTheme.Res["DividerBrush"] });
             panel.Children.Add(_list);
             panel.Children.Add(_downloadButton);
             panel.Children.Add(_extractButton);
@@ -68,7 +68,7 @@ public sealed partial class CloudDriverPage : Page
             SetBusy(true, "加载中…");
             try
             {
-                var (ok, error, body) = await SubscriptionService.Instance.ListCloudDriversAsync().ConfigureAwait(false);
+                var (ok, error, body) = await SubscriptionService.Instance.ListCloudDriversAsync();
                 if (!ok)
                 {
                     _status.Text = "加载失败：" + error;
@@ -134,8 +134,10 @@ public sealed partial class CloudDriverPage : Page
 
         private static bool IsExtractable(string name)
         {
+            // bsdtar/tar.exe 只可靠支持 .zip 和 .7z；.exe/.msi/.inf 可下载但不可"解压"，
+            // 避免点到时跑一次注定失败的 tar。
             string ext = Path.GetExtension(name).ToLowerInvariant();
-            return ext is ".zip" or ".7z" or ".exe" or ".msi" or ".inf";
+            return ext is ".zip" or ".7z";
         }
 
         private DriverEntry? Selected()
@@ -157,7 +159,7 @@ public sealed partial class CloudDriverPage : Page
                 string baseUrl = ServerConfig.ServerUrl();
                 using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
                 using var req = new HttpRequestMessage(HttpMethod.Get, baseUrl + item.Url);
-                req.Headers.UserAgent.ParseAdd("KunClient/2.4.0");
+                req.Headers.UserAgent.ParseAdd("KunClient/3.0.0");
                 using var resp = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead).ConfigureAwait(false);
                 if (!resp.IsSuccessStatusCode) { Log($"下载失败 HTTP {(int)resp.StatusCode}"); return; }
 

@@ -46,26 +46,26 @@ public sealed partial class AppManagerPage : Page
             refresh.Click += async (_, _) => await RefreshListAsync();
             panel.Children.Add(refresh);
 
-            panel.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerBrush"] });
+            panel.Children.Add(new Border { Height = 1, Background = (Brush)UiTheme.Res["DividerBrush"] });
             panel.Children.Add(new TextBlock { Text = "包列表（*点击选中*）", FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"] });
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"] });
             _list.SelectionChanged += async (_, _) => await OnSelectionChangedAsync();
             panel.Children.Add(_list);
 
             panel.Children.Add(new TextBlock { Text = "版本", FontSize = 11,
-                Foreground = (Brush)Application.Current.Resources["TextMutedBrush"] });
+                Foreground = (Brush)UiTheme.Res["TextMutedBrush"] });
             _ver.Text = "-";
             _ver.FontFamily = new FontFamily("Consolas");
             panel.Children.Add(_ver);
 
             panel.Children.Add(new TextBlock { Text = "路径", FontSize = 11,
-                Foreground = (Brush)Application.Current.Resources["TextMutedBrush"] });
+                Foreground = (Brush)UiTheme.Res["TextMutedBrush"] });
             _path.Text = "-";
             _path.FontFamily = new FontFamily("Consolas");
             _path.TextWrapping = TextWrapping.Wrap;
             panel.Children.Add(_path);
 
-            panel.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerBrush"] });
+            panel.Children.Add(new Border { Height = 1, Background = (Brush)UiTheme.Res["DividerBrush"] });
 
             var uninstall = new Button { Content = "卸载选中", HorizontalAlignment = HorizontalAlignment.Stretch };
             uninstall.Click += async (_, _) => await DoAsync("卸载",
@@ -209,7 +209,7 @@ public sealed partial class FileTransferPage : Page
             {
                 Text = "远程目录",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             });
             panel.Children.Add(_remote);
             _remote.TextChanged += async (_, _) => await RefreshAsync();
@@ -222,12 +222,12 @@ public sealed partial class FileTransferPage : Page
             {
                 Text = "过滤文件名",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             });
             panel.Children.Add(_search);
             _search.TextChanged += (_, _) => ApplyFilter();
 
-            panel.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerBrush"] });
+            panel.Children.Add(new Border { Height = 1, Background = (Brush)UiTheme.Res["DividerBrush"] });
             _list.SelectionChanged += (_, _) => { };
             panel.Children.Add(_list);
 

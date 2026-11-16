@@ -37,7 +37,7 @@ public sealed partial class SubscriptionPage : Page
         PlanLine.Text = licensedOrActive
             ? $"到期：{(string.IsNullOrEmpty(snap.PeriodEnd) ? (string.IsNullOrEmpty(snap.VipExpireAt) ? "长期" : snap.VipExpireAt) : snap.PeriodEnd)} · 状态：{snap.Status}"
             : "订阅后解锁云端固件下载、驱动库与诊断上报";
-        ExtrasLine.Text = $"用户：{snap.UserName}（{snap.Role}） · 角色权威：{snap.VipLevelLabel} · 天数：{snap.DaysLeft}";
+        ExtrasLine.Text = $"用户：{snap.UserName}（{snap.RoleLabel}） · 角色权威：{snap.VipLevelLabel} · 天数：{snap.DaysLeft}";
         PlansInfo.Text = snap.PlanName.Length > 0
             ? $"计划：{snap.PlanName}（{snap.PlanCode}） · {(snap.PeriodEnd.Length > 0 ? $"到期：{snap.PeriodEnd}" : "未到期 / 试用")}"
             : "准入状态由服务端决定；请先完成开通（README §9）或联系客服。";
@@ -48,6 +48,34 @@ public sealed partial class SubscriptionPage : Page
         RefreshButton.IsEnabled = false;
         try { await RefreshAsync(); }
         finally { RefreshButton.IsEnabled = true; }
+    }
+
+    private async void TrialButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!CliBridge.ReadAuth().LoggedIn)
+        {
+            TrialHint.Text = "请先登录后再开通试用";
+            return;
+        }
+
+        TrialButton.IsEnabled = false;
+        TrialButton.Content = "开通中…";
+        TrialHint.Text = string.Empty;
+        try
+        {
+            var (ok, message) = await Task.Run(() => CliBridge.StartTrial());
+            TrialHint.Text = ok ? $"试用开通成功：{message}" : $"开通失败：{message}";
+            if (ok) await RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            TrialHint.Text = "异常：" + ex.Message;
+        }
+        finally
+        {
+            TrialButton.IsEnabled = true;
+            TrialButton.Content = "开通免费试用";
+        }
     }
 
     private async void RedeemButton_Click(object sender, RoutedEventArgs e)

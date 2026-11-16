@@ -3,167 +3,529 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
-    <Grid Background="{ThemeResource AppBackgroundBrush}" Padding="12">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="330" />
-            <ColumnDefinition Width="*" />
-        </Grid.ColumnDefinitions>
+    <!-- ═══════════════════════════════════════════════════════════════════
+         EDL 页 —— 1:1 回归 C++ 老版（third_party/swt-edl/src/ui/MainWindow.cpp）
+         左卡：刷机界面 tabs / 串口+存储 / 分区表 / 资料目录 / 编程器+模式
+                / 芯片组+查找分区 / 选项 / 操作
+         右卡：操作日志 / 设备信息 3×4 / 状态横幅 / 当前+总体进度 + 停止/重启
+         底部：33 高 footer（提示 + 协议状态 + 连接状态）
+         ═══════════════════════════════════════════════════════════════════ -->
+    <Page.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="EdlBannerBgBrush" Color="#EFF6FF" />
+                    <SolidColorBrush x:Key="EdlBannerBorderBrush" Color="#BFDBFE" />
+                    <SolidColorBrush x:Key="EdlBannerTextBrush" Color="#1D4ED8" />
+                    <SolidColorBrush x:Key="EdlTableHeaderBrush" Color="#F1F4F8" />
+                    <SolidColorBrush x:Key="EdlDangerBrush" Color="#C92F37" />
+                    <SolidColorBrush x:Key="EdlOkBrush" Color="#138451" />
+                    <SolidColorBrush x:Key="EdlWarnBrush" Color="#A96C09" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="EdlBannerBgBrush" Color="#284464" />
+                    <SolidColorBrush x:Key="EdlBannerBorderBrush" Color="#345477" />
+                    <SolidColorBrush x:Key="EdlBannerTextBrush" Color="#65ADF4" />
+                    <SolidColorBrush x:Key="EdlTableHeaderBrush" Color="#292F36" />
+                    <SolidColorBrush x:Key="EdlDangerBrush" Color="#FF6872" />
+                    <SolidColorBrush x:Key="EdlOkBrush" Color="#3DDC97" />
+                    <SolidColorBrush x:Key="EdlWarnBrush" Color="#F4C95D" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
 
-        <!-- ══════════ 左栏：刷机配置 ══════════ -->
-        <Border Grid.Column="0" Background="{ThemeResource SurfaceBrush}"
-                CornerRadius="{StaticResource CardCorner}" Padding="16" Margin="0,0,12,0">
-            <ScrollViewer>
-                <StackPanel Spacing="10">
-                    <TextBlock Text="刷机配置" Style="{ThemeResource TitleTextBlockStyle}" />
-                    <TextBlock Text="连接 9008 设备后读取分区表" Foreground="{ThemeResource TextMutedBrush}" FontSize="12" />
+            <Style x:Key="EdlKeyTextStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="11" />
+                <Setter Property="Foreground" Value="{ThemeResource TextFaintBrush}" />
+            </Style>
 
-                    <TextBlock Text="端口" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
-                    <Grid ColumnSpacing="6">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <ComboBox x:Name="PortCombo" Grid.Column="0" HorizontalAlignment="Stretch" PlaceholderText="选择或输入 COMx" />
-                        <Button x:Name="RefreshPortsButton" Grid.Column="1" Content="刷新" Click="RefreshPortsButton_Click" />
-                    </Grid>
+            <Style x:Key="EdlValueTextStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                <Setter Property="IsTextSelectionEnabled" Value="True" />
+            </Style>
 
-                    <TextBlock Text="存储" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
-                    <ComboBox x:Name="StorageCombo" SelectedIndex="0" HorizontalAlignment="Stretch">
-                        <ComboBoxItem Content="UFS" />
-                        <ComboBoxItem Content="eMMC" />
-                    </ComboBox>
+            <Style x:Key="EdlDangerButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderBrush" Value="{ThemeResource EdlDangerBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="Foreground" Value="{ThemeResource EdlDangerBrush}" />
+                <Setter Property="CornerRadius" Value="7" />
+            </Style>
 
-                    <TextBlock Text="Firehose 编程器" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
-                    <Grid ColumnSpacing="6">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <TextBox x:Name="ProgrammerBox" Grid.Column="0" PlaceholderText="Firehose 编程器 (.mbn/.elf/.melf)" />
-                        <Button x:Name="BrowseProgrammerButton" Grid.Column="1" Content="浏览" Click="BrowseProgrammerButton_Click" />
-                    </Grid>
+            <Style x:Key="EdlTabTextStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+            </Style>
 
-                    <CheckBox x:Name="KeepUserDataCheck" Content="保留用户数据（跳过 userdata）" />
+            <Style x:Key="EdlHeaderTextStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="11" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
+                <Setter Property="VerticalAlignment" Value="Center" />
+                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            </Style>
+        </ResourceDictionary>
+    </Page.Resources>
 
-                    <TextBlock Text="固件目录（含 boot.img 等）" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
-                    <Grid ColumnSpacing="6">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <TextBox x:Name="RomDirBox" Grid.Column="0" PlaceholderText="固件目录（含 boot.img / vendor_boot.img 等）" IsReadOnly="True" />
-                        <Button x:Name="RomDirButton" Grid.Column="1" Content="浏览" Click="RomDirButton_Click" />
-                        <Button x:Name="RomMatchButton" Grid.Column="2" Content="匹配" Click="RomMatchButton_Click" />
-                    </Grid>
+    <Grid Background="{ThemeResource AppBackgroundBrush}" Padding="10,8,10,0">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
 
-                    <Button x:Name="ConnectButton" Content="连接设备" Click="ConnectButton_Click"
-                            Background="{ThemeResource AccentBrush}" Foreground="{ThemeResource AccentTextBrush}"
-                            HorizontalAlignment="Stretch" />
-
-                    <TextBlock Text="设备信息" FontSize="13" Margin="0,8,0,0" />
-                    <Grid ColumnSpacing="8" RowSpacing="4">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-
-                        <TextBlock Grid.Row="0" Grid.Column="0" Text="品牌" Foreground="{ThemeResource TextFaintBrush}" />
-                        <TextBlock Grid.Row="0" Grid.Column="1" x:Name="InfoBrand" Text="-" />
-                        <TextBlock Grid.Row="1" Grid.Column="0" Text="芯片" Foreground="{ThemeResource TextFaintBrush}" />
-                        <TextBlock Grid.Row="1" Grid.Column="1" x:Name="InfoChip" Text="-" />
-                        <TextBlock Grid.Row="2" Grid.Column="0" Text="CPUID" Foreground="{ThemeResource TextFaintBrush}" />
-                        <TextBlock Grid.Row="2" Grid.Column="1" x:Name="InfoCpuId" Text="-" />
-                        <TextBlock Grid.Row="3" Grid.Column="0" Text="存储" Foreground="{ThemeResource TextFaintBrush}" />
-                        <TextBlock Grid.Row="3" Grid.Column="1" x:Name="InfoStorage" Text="-" />
-                        <TextBlock Grid.Row="4" Grid.Column="0" Text="版本" Foreground="{ThemeResource TextFaintBrush}" />
-                        <TextBlock Grid.Row="4" Grid.Column="1" x:Name="InfoVersion" Text="-" />
-                        <TextBlock Grid.Row="5" Grid.Column="0" Text="端口" Foreground="{ThemeResource TextFaintBrush}" />
-                        <TextBlock Grid.Row="5" Grid.Column="1" x:Name="InfoPort" Text="-" />
-                    </Grid>
-                </StackPanel>
-            </ScrollViewer>
+        <!-- ══════════ 顶部快捷条（C++ quickBar，高 38）══════════ -->
+        <Border Grid.Row="0" Height="38" Margin="0,0,0,6"
+                Background="{ThemeResource SurfaceBrush}"
+                CornerRadius="{StaticResource CardCorner}" Padding="14,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Qualcomm 9008 · EDL 刷写"
+                           FontSize="12" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextMutedBrush}" />
+                <Button x:Name="FdlButton" Grid.Column="1" Content="FDL 进入 EDL"
+                        Click="FdlButton_Click" FontSize="12" Padding="12,4"
+                        ToolTipService.ToolTip="小米 fastboot 通道：取 token → 卡密求签 → stage → oem edl，直接进 9008"
+                        DoubleTapped="FdlButton_DoubleTapped" />
+            </Grid>
         </Border>
 
-        <!-- ══════════ 右栏：分区表 + 操作 + 进度 + 日志 ══════════ -->
-        <Grid Grid.Column="1">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="*" />
-                <RowDefinition Height="Auto" />
-            </Grid.RowDefinitions>
+        <!-- ══════════ 左右 50/50（C++ splitter 554/565）══════════ -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
 
-            <Border Grid.Row="0" Background="{ThemeResource SurfaceBrush}"
-                    CornerRadius="{StaticResource CardCorner}" Padding="14">
+            <!-- ═══════════════ 左卡：配置 + 分区表 ═══════════════ -->
+            <Border Grid.Column="0"
+                    Background="{ThemeResource SurfaceBrush}"
+                    BorderBrush="{ThemeResource DividerBrush}" BorderThickness="1"
+                    CornerRadius="{StaticResource CardCorner}">
                 <Grid>
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="40" />
                         <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <!-- cardTabs：刷机界面（active）/ 其他界面（disabled） -->
+                    <Grid Grid.Row="0" Padding="17,0,0,0" ColumnSpacing="20"
+                          BorderBrush="{ThemeResource DividerBrush}" BorderThickness="0,0,0,1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Height="40" Padding="10,0"
+                                BorderBrush="{ThemeResource AccentBrush}" BorderThickness="0,0,0,3">
+                            <TextBlock Text="刷机界面" Style="{StaticResource EdlTabTextStyle}"
+                                       FontWeight="SemiBold" Foreground="{ThemeResource AccentBrush}" />
+                        </Border>
+                        <Border Grid.Column="1" Height="40" Padding="10,0" Opacity="0.5">
+                            <TextBlock Text="其他界面" Style="{StaticResource EdlTabTextStyle}"
+                                       Foreground="{ThemeResource TextFaintBrush}" />
+                        </Border>
+                    </Grid>
+
+                    <!-- 内容体：bodyLayout margins 10,3,10,0 / spacing 8 -->
+                    <Grid Grid.Row="1" Margin="10,3,10,10" RowSpacing="8">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- 串口 / 自动扫描 / 存储 -->
+                        <Grid Grid.Row="0" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="82" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="串口" FontSize="12"
+                                       VerticalAlignment="Center" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <ComboBox x:Name="PortCombo" Grid.Column="1" MinWidth="120"
+                                      HorizontalAlignment="Stretch" FontSize="12" />
+                            <CheckBox x:Name="AutoScanCheck" Grid.Column="2" Content="自动扫描"
+                                      IsChecked="True" FontSize="12" MinWidth="0"
+                                      Click="AutoScanCheck_Click" />
+                            <TextBlock Grid.Column="4" Text="存储" FontSize="12"
+                                       VerticalAlignment="Center" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <ComboBox x:Name="StorageCombo" Grid.Column="5" Width="82" SelectedIndex="0" FontSize="12">
+                                <ComboBoxItem Content="UFS" />
+                                <ComboBoxItem Content="eMMC" />
+                            </ComboBox>
+                        </Grid>
+
+                        <!-- 分区表：5 列（勾选 / 分区名 / 文件名 / 大小 / 状态） -->
+                        <Grid Grid.Row="1" MinHeight="260">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="32" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+
+                            <Border Grid.Row="0" Background="{ThemeResource EdlTableHeaderBrush}"
+                                    BorderBrush="{ThemeResource DividerBrush}" BorderThickness="1,1,1,0"
+                                    CornerRadius="8,8,0,0">
+                                <Grid Padding="8,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="34" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="84" />
+                                        <ColumnDefinition Width="92" />
+                                    </Grid.ColumnDefinitions>
+                                    <CheckBox x:Name="SelectAllCheck" Grid.Column="0"
+                                              MinWidth="0" Width="18" Height="18" Padding="0"
+                                              VerticalAlignment="Center" HorizontalAlignment="Center"
+                                              Click="SelectAllCheck_Click"
+                                              ToolTipService.ToolTip="全选 / 全不选" />
+                                    <TextBlock Grid.Column="1" Text="分区名" Style="{StaticResource EdlHeaderTextStyle}" />
+                                    <TextBlock Grid.Column="2" Text="文件名" Style="{StaticResource EdlHeaderTextStyle}" />
+                                    <TextBlock Grid.Column="3" Text="大小" Style="{StaticResource EdlHeaderTextStyle}" />
+                                    <TextBlock Grid.Column="4" Text="状态" Style="{StaticResource EdlHeaderTextStyle}" />
+                                </Grid>
+                            </Border>
+
+                            <Border Grid.Row="1" Background="{ThemeResource Surface2Brush}"
+                                    BorderBrush="{ThemeResource DividerBrush}" BorderThickness="1,0,1,1"
+                                    CornerRadius="0,0,8,8">
+                                <Grid>
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                                        <StackPanel x:Name="TablePanel" />
+                                    </ScrollViewer>
+                                    <TextBlock x:Name="EmptyTableHint"
+                                               Text="选择 rawprogram XML 后，这里会显示分区镜像&#10;&#10;连接设备后可双击分区选择独立镜像"
+                                               TextAlignment="Center" TextWrapping="Wrap"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               FontSize="12" Foreground="{ThemeResource TextFaintBrush}"
+                                               IsHitTestVisible="False" />
+                                    <TextBlock x:Name="SelectedCountText" Visibility="Collapsed" />
+                                </Grid>
+                            </Border>
+                        </Grid>
+
+                        <!-- 资料目录 -->
+                        <Grid Grid.Row="2" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="RomDirBox" Grid.Column="0" IsReadOnly="True"
+                                     PlaceholderText="双击选择 rawprogram XML..." FontSize="12"
+                                     DoubleTapped="RomDirBox_DoubleTapped"
+                                     Tapped="RomDirBox_Tapped" />
+                            <Button x:Name="RomDirButton" Grid.Column="1" Content="选择资料"
+                                    Click="RomDirButton_Click" FontSize="12" Padding="12,4" />
+                        </Grid>
+
+                        <!-- 编程器 + 模式 -->
+                        <Grid Grid.Row="3" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="82" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="ProgrammerBox" Grid.Column="0"
+                                     PlaceholderText="双击选择 firehose 文件..."
+                                     FontSize="12" DoubleTapped="ProgrammerBox_DoubleTapped"
+                                     Tapped="ProgrammerBox_Tapped" />
+                            <TextBlock Grid.Column="1" Text="模式" FontSize="12" FontWeight="Bold"
+                                       VerticalAlignment="Center" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <ComboBox x:Name="ModeCombo" Grid.Column="2" Width="82" SelectedIndex="0" FontSize="12">
+                                <ComboBoxItem Content="EDL" />
+                            </ComboBox>
+                        </Grid>
+
+                        <!-- 芯片组 + 查找分区 -->
+                        <Grid Grid.Row="4" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox x:Name="ChipsetCombo" Grid.Column="0" HorizontalAlignment="Stretch"
+                                      FontSize="12" SelectedIndex="0">
+                                <ComboBoxItem Content="官方高通芯片（Qualcomm EDL）" />
+                            </ComboBox>
+                            <Button x:Name="ConnectButton" Grid.Column="1" Content="查找分区"
+                                    Click="ConnectButton_Click" FontSize="12" Padding="12,4" />
+                        </Grid>
+
+                        <!-- 选项 -->
+                        <StackPanel Grid.Row="5" Orientation="Horizontal" Spacing="8">
+                            <CheckBox x:Name="AutoRebootCheck" Content="自动重启" FontSize="12" MinWidth="0"
+                                      Click="OptionCheck_Click"
+                                      ToolTipService.ToolTip="读取或写入分区完成后自动重启进系统" />
+                            <CheckBox x:Name="VipCheck" Content="OPPO VIP" FontSize="12" MinWidth="0"
+                                      Click="OptionCheck_Click"
+                                      ToolTipService.ToolTip="执行 Digest → Verify → Sign → SHA-256 → Configure 流程" />
+                            <Button x:Name="VipBrowseButton" Content="VIP 包…" FontSize="11" MinWidth="0" Padding="8,2"
+                                    Click="VipBrowseButton_Click" VerticalAlignment="Center"
+                                    ToolTipService.ToolTip="手动选择 OPPO VIP 包目录（自动识别 Programmer + Digest + Sign）" />
+                            <CheckBox x:Name="GenerateXmlCheck" Content="生成 XML" FontSize="12" MinWidth="0" IsChecked="True"
+                                      Click="OptionCheck_Click"
+                                      ToolTipService.ToolTip="备份所选分区后，按 LUN 生成可再次刷写的 rawprogram XML" />
+                            <CheckBox x:Name="ProtectPartitionsCheck" Content="保护分区" FontSize="12" MinWidth="0" IsChecked="True"
+                                      Click="OptionCheck_Click"
+                                      ToolTipService.ToolTip="保护校准、基带指纹及 OPLUS NV 分区；写入和擦除时默认跳过" />
+                            <CheckBox x:Name="ReadInfoCheck" Content="读取信息" FontSize="12" MinWidth="0" IsChecked="True"
+                                      Click="OptionCheck_Click"
+                                      ToolTipService.ToolTip="读取 GPT 后自动解析系统版本、Android 版本与安全补丁" />
+                        </StackPanel>
+
+                        <!-- 操作按钮 -->
+                        <Grid Grid.Row="6" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Button x:Name="ReadGptButton" Grid.Column="0" Content="读取分区表"
+                                    Click="ReadGptButton_Click" FontSize="12" Padding="8,4"
+                                    HorizontalAlignment="Stretch" />
+                            <Button x:Name="ReadVerButton" Grid.Column="1" Content="读取版本"
+                                    Click="ReadVerButton_Click" FontSize="12" Padding="8,4"
+                                    HorizontalAlignment="Stretch" />
+                            <Button x:Name="BackupButton" Grid.Column="2" Content="读取分区"
+                                    Click="BackupButton_Click" FontSize="12" Padding="8,4"
+                                    HorizontalAlignment="Stretch" />
+                            <Button x:Name="EraseButton" Grid.Column="3" Content="擦除分区"
+                                    Click="EraseButton_Click" FontSize="12" Padding="8,4"
+                                    HorizontalAlignment="Stretch" />
+                            <Button x:Name="WriteButton" Grid.Column="4" Content="写入分区"
+                                    Click="WriteButton_Click" FontSize="12" Padding="8,4"
+                                    HorizontalAlignment="Stretch"
+                                    Style="{StaticResource PrimaryButtonStyle}" />
+                            <Button x:Name="XmlFlashButton" Grid.Column="5" Content="XML 刷入"
+                                    Click="XmlFlashButton_Click" FontSize="12" Padding="8,4"
+                                    HorizontalAlignment="Stretch"
+                                    Style="{StaticResource PrimaryButtonStyle}"
+                                    ToolTipService.ToolTip="选择 rawprogram*.xml（可多选），一键刷写整包固件（含 sparse / 动态 super / patch XML）" />
+                        </Grid>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- ═══════════════ 右卡：日志 + 设备信息 + 进度 ═══════════════ -->
+            <Border Grid.Column="2"
+                    Background="{ThemeResource SurfaceBrush}"
+                    BorderBrush="{ThemeResource DividerBrush}" BorderThickness="1"
+                    CornerRadius="{StaticResource CardCorner}">
+                <Grid Margin="0,0,0,10">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="40" />
+                        <RowDefinition Height="*" MinHeight="160" />
+                        <RowDefinition Height="43" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <TextBlock Grid.Row="0" Text="分区表" Style="{ThemeResource TitleTextBlockStyle}" />
-                    <TextBlock Grid.Row="1" Text="勾选分区后写入" FontSize="12"
-                               Foreground="{ThemeResource TextMutedBrush}" />
+                    <!-- 日志头 -->
+                    <Grid Grid.Row="0" Padding="14,0,11,0"
+                          BorderBrush="{ThemeResource DividerBrush}" BorderThickness="0,0,0,1">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="操作日志" FontSize="14" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" Foreground="{ThemeResource TextPrimaryBrush}" />
+                        <ToggleButton x:Name="DebugButton" Grid.Column="1" Content="Debug"
+                                      Click="DebugButton_Click" FontSize="11" Padding="10,3"
+                                      VerticalAlignment="Center" Margin="0,0,6,0"
+                                      ToolTipService.ToolTip="开启后显示 Firehose 原始帧 / 底层命令等调试日志" />
+                        <Button x:Name="ClearLogButton" Grid.Column="2" Content="清空"
+                                Click="ClearLogButton_Click" FontSize="11" Padding="10,3"
+                                VerticalAlignment="Center" />
+                    </Grid>
 
-                    <Grid Grid.Row="2" Margin="0,10,0,0">
-                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                        <Grid Grid.Row="0" Padding="8,6" Background="{ThemeResource Surface2Brush}" CornerRadius="{StaticResource ControlCorner}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="36" /><ColumnDefinition Width="44" /><ColumnDefinition Width="56" />
-                                <ColumnDefinition Width="*" /><ColumnDefinition Width="96" /><ColumnDefinition Width="84" /><ColumnDefinition Width="84" />
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Grid.Column="0" Text="选" FontSize="12" />
-                            <TextBlock Grid.Column="1" Text="#" FontSize="12" />
-                            <TextBlock Grid.Column="2" Text="LUN" FontSize="12" />
-                            <TextBlock Grid.Column="3" Text="分区" FontSize="12" />
-                            <TextBlock Grid.Column="4" Text="起始" FontSize="12" />
-                            <TextBlock Grid.Column="5" Text="大小" FontSize="12" />
-                            <TextBlock Grid.Column="6" Text="状态" FontSize="12" />
-                        </Grid>
-                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-                            <StackPanel x:Name="TablePanel" />
-                        </ScrollViewer>
-                        <StackPanel Grid.Row="2" x:Name="EmptyTableHint" Spacing="4" Padding="20" HorizontalAlignment="Center">
-                            <TextBlock Text="还没有分区表" HorizontalAlignment="Center" />
-                            <TextBlock Text="连接设备后点击「读分区表」" HorizontalAlignment="Center"
-                                       Foreground="{ThemeResource TextMutedBrush}" FontSize="12" />
+                    <!-- 日志体 -->
+                    <TextBox x:Name="LogBox" Grid.Row="1" IsReadOnly="True" AcceptsReturn="True"
+                             TextWrapping="Wrap" FontFamily="Consolas" FontSize="11"
+                             Margin="8,8,8,0" Padding="8" MaxHeight="280"
+                             Background="{ThemeResource Surface2Brush}" BorderThickness="0"
+                             CornerRadius="8" ScrollViewer.VerticalScrollBarVisibility="Auto" />
+
+                    <!-- 设备信息头 -->
+                    <Border Grid.Row="2" Padding="14,0" BorderBrush="{ThemeResource DividerBrush}"
+                            BorderThickness="0,0,0,1">
+                        <TextBlock Text="设备信息" FontSize="14" FontWeight="SemiBold"
+                                   VerticalAlignment="Center" Foreground="{ThemeResource TextPrimaryBrush}" />
+                    </Border>
+
+                    <!-- 设备信息 3×4 -->
+                    <Grid Grid.Row="3" MinHeight="168" Padding="14,9" ColumnSpacing="38" RowSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <StackPanel Grid.Row="0" Grid.Column="0" Spacing="4">
+                            <TextBlock Text="品牌" Style="{StaticResource EdlKeyTextStyle}" />
+                            <TextBlock x:Name="InfoBrand" Text="-" Style="{StaticResource EdlValueTextStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="0" Grid.Column="1" Spacing="4">
+                            <TextBlock Text="芯片" Style="{StaticResource EdlKeyTextStyle}" />
+                            <TextBlock x:Name="InfoChip" Text="-" Style="{StaticResource EdlValueTextStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="0" Grid.Column="2" Spacing="4">
+                            <TextBlock Text="CPUID" Style="{StaticResource EdlKeyTextStyle}" />
+                            <TextBlock x:Name="InfoCpuId" Text="-" Style="{StaticResource EdlValueTextStyle}" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="1" Grid.Column="0" Spacing="4">
+                            <TextBlock Text="用户区大小" Style="{StaticResource EdlKeyTextStyle}" />
+                            <TextBlock x:Name="InfoStorage" Text="-" Style="{StaticResource EdlValueTextStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                            <TextBlock Text="当前模式" Style="{StaticResource EdlKeyTextStyle}" />
+                            <TextBlock x:Name="InfoMode" Text="-" Style="{StaticResource EdlValueTextStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Grid.Column="2" Spacing="4">
+                            <TextBlock Text="存储型号" Style="{StaticResource EdlKeyTextStyle}" />
+                            <TextBlock x:Name="InfoModel" Text="-" Style="{StaticResource EdlValueTextStyle}" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="2" Grid.Column="0" Spacing="4">
+                            <TextBlock Text="设备名称" Style="{StaticResource EdlKeyTextStyle}" />
+                            <TextBlock x:Name="InfoProduct" Text="-" Style="{StaticResource EdlValueTextStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="1" Spacing="4">
+                            <TextBlock Text="Android" Style="{StaticResource EdlKeyTextStyle}" />
+                            <TextBlock x:Name="InfoAndroid" Text="-" Style="{StaticResource EdlValueTextStyle}" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="2" Grid.Column="2" Spacing="4">
+                            <TextBlock Text="系统版本" Style="{StaticResource EdlKeyTextStyle}" />
+                            <TextBlock x:Name="InfoVersion" Text="-" Style="{StaticResource EdlValueTextStyle}" />
+                        </StackPanel>
+
+                        <StackPanel Grid.Row="3" Grid.Column="0" Spacing="4">
+                            <TextBlock Text="安全补丁" Style="{StaticResource EdlKeyTextStyle}" />
+                            <TextBlock x:Name="InfoSecurity" Text="-" Style="{StaticResource EdlValueTextStyle}" />
                         </StackPanel>
                     </Grid>
 
-                    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" Padding="0,10,0,0">
-                        <CheckBox x:Name="SelectAllCheck" Content="全选" Click="SelectAllCheck_Click" />
-                        <TextBlock x:Name="SelectedCountText" Text="已选 0 项" VerticalAlignment="Center"
+                    <!-- 状态横幅（高 36，margin 0,10） -->
+                    <Border Grid.Row="4" Height="36" Margin="0,10"
+                            Background="{ThemeResource EdlBannerBgBrush}"
+                            BorderBrush="{ThemeResource EdlBannerBorderBrush}" BorderThickness="1"
+                            CornerRadius="7" Padding="12,0">
+                        <TextBlock x:Name="StageText" Text="连接设备后即可开始操作"
+                                   FontSize="12" VerticalAlignment="Center"
+                                   Foreground="{ThemeResource EdlBannerTextBrush}"
+                                   TextTrimming="CharacterEllipsis" />
+                    </Border>
+
+                    <!-- 进度区：当前任务 + 速率 / 总体进度 + 重启 + 停止 -->
+                    <Grid Grid.Row="5" Margin="0,9,12,0" ColumnSpacing="9" RowSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Height="24">
+                            <Border Background="{ThemeResource DividerBrush}" CornerRadius="6" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition x:Name="TaskFillCol" Width="0*" />
+                                    <ColumnDefinition x:Name="TaskRestCol" Width="1*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Background="{ThemeResource AccentBrush}" CornerRadius="6" />
+                            </Grid>
+                            <TextBlock x:Name="TaskProgressText" Text="当前任务  0.0%"
+                                       FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       IsHitTestVisible="False"
+                                       Foreground="{ThemeResource TextMutedBrush}" />
+                        </Grid>
+                        <TextBlock x:Name="SpeedText" Grid.Row="0" Grid.Column="2" Grid.ColumnSpan="2"
+                                   Text="速度  0.00 MB/s" FontSize="11" MinWidth="116"
+                                   HorizontalAlignment="Right" VerticalAlignment="Center"
                                    Foreground="{ThemeResource TextMutedBrush}" />
-                        <TextBlock Text="   |   " VerticalAlignment="Center" Foreground="{ThemeResource TextFaintBrush}" />
-                        <Button x:Name="ReadGptButton" Content="读分区表" Click="ReadGptButton_Click" />
-                        <Button x:Name="BackupButton" Content="备份选中" Click="BackupButton_Click"
-                            ToolTipService.ToolTip="把勾选的分区原样读出保存到桌面 KunBackup 目录" />
-    <Button x:Name="ReadVerButton" Content="读版本" Click="ReadVerButton_Click" />
-                        <Button x:Name="FdlButton" Content="FDL 进入 EDL" Click="FdlButton_Click" ToolTipService.ToolTip="Fastboot oem edl / stage + oem edl（小米 FDL 流程）" />
-                        <Button x:Name="EraseButton" Content="擦除" Click="EraseButton_Click" />
-                        <Button x:Name="WriteButton" Content="写入" Click="WriteButton_Click" />
-                        <Button x:Name="OneClickButton" Content="一键刷机" Click="OneClickButton_Click"
-                                Background="{ThemeResource AccentBrush}" Foreground="{ThemeResource AccentTextBrush}" />
-                        <Button x:Name="StopButton" Content="停止" Click="StopButton_Click" IsEnabled="False" />
-                    </StackPanel>
 
-                    <StackPanel Grid.Row="4" Orientation="Horizontal" Spacing="12" Padding="0,10,0,0">
-                        <TextBlock Text="总进度" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource TextMutedBrush}" />
-                        <Border Width="200" Height="14" Background="{ThemeResource Surface3Brush}" CornerRadius="7">
-                            <Border x:Name="TotalProgressFill" Width="0" Height="14"
-                                    Background="{ThemeResource AccentBrush}" CornerRadius="7"
-                                    HorizontalAlignment="Left" />
-                        </Border>
-                        <TextBlock Text="分区" FontSize="12" VerticalAlignment="Center" Foreground="{ThemeResource TextMutedBrush}" />
-                        <Border Width="200" Height="14" Background="{ThemeResource Surface3Brush}" CornerRadius="7">
-                            <Border x:Name="PartProgressFill" Width="0" Height="14"
-                                    Background="{ThemeResource AccentBrush}" CornerRadius="7"
-                                    HorizontalAlignment="Left" />
-                        </Border>
-                        <TextBlock x:Name="StageText" Text="就绪" FontSize="12" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Grid>
-            </Border>
+                        <Grid Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Height="24">
+                            <Border Background="{ThemeResource DividerBrush}" CornerRadius="6" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition x:Name="TotalFillCol" Width="0*" />
+                                    <ColumnDefinition x:Name="TotalRestCol" Width="1*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Background="{ThemeResource AccentBrush}" CornerRadius="6" />
+                            </Grid>
+                            <TextBlock x:Name="TotalProgressText" Text="总体进度  0.0%"
+                                       FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       IsHitTestVisible="False"
+                                       Foreground="{ThemeResource TextMutedBrush}" />
+                        </Grid>
 
-            <Border Grid.Row="1" Margin="0,12,0,0" Background="{ThemeResource SurfaceBrush}"
-                    CornerRadius="{StaticResource CardCorner}" Padding="12" Height="170">
-                <Grid>
-                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                    <TextBlock Grid.Row="0" Text="操作日志" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
-                    <TextBox Grid.Row="1" x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True"
-                             TextWrapping="Wrap" FontFamily="Consolas" FontSize="11" />
+                        <Button x:Name="RebootButton" Grid.Row="1" Grid.Column="2"
+                                Content="重启设备  ▾" FontSize="12" Padding="10,4" IsEnabled="False">
+                            <Button.Flyout>
+                                <MenuFlyout Placement="Top">
+                                    <MenuFlyoutItem Text="重启到系统" Click="RebootSystem_Click" />
+                                    <MenuFlyoutItem Text="重启到 9008" Click="RebootEdl_Click" />
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
+                        <Button x:Name="StopButton" Grid.Row="1" Grid.Column="3"
+                                Content="■  停止" Click="StopButton_Click" IsEnabled="False"
+                                FontSize="12" Padding="12,4"
+                                Style="{StaticResource EdlDangerButtonStyle}" />
+                    </Grid>
                 </Grid>
             </Border>
         </Grid>
+
+        <!-- ══════════ 底部 footer（高 33）══════════ -->
+        <Border Grid.Row="2" Height="33" Margin="0,6,0,0"
+                Background="{ThemeResource SurfaceBrush}"
+                CornerRadius="{StaticResource CardCorner}" Padding="14,0,13,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="40" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="遇到长时间无响应时，请耐心等待，避免重复操作"
+                           FontSize="11" VerticalAlignment="Center"
+                           Foreground="{ThemeResource EdlDangerBrush}" />
+                <TextBlock x:Name="ProtocolStatusText" Grid.Column="1" Text="协议通信状态：正常"
+                           FontSize="11" VerticalAlignment="Center"
+                           Foreground="{ThemeResource EdlOkBrush}" />
+                <TextBlock x:Name="FooterStatusText" Grid.Column="3" Text="●  等待连接"
+                           FontSize="11" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFaintBrush}" />
+            </Grid>
+        </Border>
     </Grid>
 </Page>

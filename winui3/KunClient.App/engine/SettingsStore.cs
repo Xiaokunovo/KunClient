@@ -14,10 +14,53 @@ internal static class SettingsStore
 {
     private static readonly object Sync = new();
 
-    private static string Dir => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KunClient");
+    /// <summary>
+    /// 设置目录解析一次：优先 %LOCALAPPDATA%\KunClient；若该目录对进程不可写
+    /// （部分受管环境 / 安全软件会拦截），依次回退到 Roaming、程序目录、临时目录，
+    /// 保证主题、刷机选项等设置仍能持久化。
+    /// </summary>
+    private static readonly Lazy<string> DirLazy = new(ResolveDir, isThreadSafe: true);
+
+    private static string Dir => DirLazy.Value;
 
     private static string FilePath => Path.Combine(Dir, "kunclient-settings.json");
+
+    private static string ResolveDir()
+    {
+        string local = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "KunClient");
+        string[] candidates =
+        {
+            local,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "KunClient"),
+            Path.Combine(AppContext.BaseDirectory, "data"),
+            Path.Combine(Path.GetTempPath(), "KunClient"),
+        };
+
+        foreach (string dir in candidates)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string probe = Path.Combine(dir, ".write-probe");
+                File.WriteAllText(probe, "1");
+                File.Delete(probe);
+
+                // 旧位置已有设置（且可读）：迁移到当前可写目录，避免「读旧写新」分裂
+                string oldFile = Path.Combine(local, "kunclient-settings.json");
+                string newFile = Path.Combine(dir, "kunclient-settings.json");
+                if (!string.Equals(dir, local, StringComparison.OrdinalIgnoreCase) &&
+                    File.Exists(oldFile) && !File.Exists(newFile))
+                {
+                    try { File.Copy(oldFile, newFile); } catch { }
+                }
+                return dir;
+            }
+            catch { }
+        }
+
+        return local;   // 全部不可写：沿用旧路径（Save 静默失败，不影响主流程）
+    }
 
     private sealed class Bag
     {
@@ -48,7 +91,7 @@ internal static class SettingsStore
             File.WriteAllText(tmp, JsonSerializer.Serialize(bag, JsonOptions));
             File.Move(tmp, FilePath, overwrite: true);
         }
-        catch { /* 设置写失败仅吞掉——主流程已保证不丢数据（下次读仍有默认） */ }
+        catch { /* 写失败静默：设置不丢主流程，读路径仍有默认值 */ }
     }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -104,6 +147,21 @@ internal static class SettingsStore
     public const string OpEraseSentinelWaitMs = "edl/eraseSentinelWaitMs";
     public const string EngineMtkBaud = "engine/mtkBaud";
     public const string EngineCompatMode = "engine/compatMode";
+
+    // ── 彩蛋 / 趣味（Qt AppSettings petEnabled / appearance）──────────────────
+
+    public const string PetEnabled = "pet/enabled";
+    public const string PetXp = "pet/xp";
+    public const string FlashSound = "sound/flash";
+
+
+    public static bool GetPetEnabled()   => GetBool(PetEnabled, true);
+    public static int GetPetXp()         => GetInt(PetXp, 0);
+    public static bool GetFlashSound()   => GetBool(FlashSound, true);
+
+    public static void SetPetEnabled(bool v)     => Set(PetEnabled, v);
+    public static void SetPetXp(int v)           => Set(PetXp, v);
+    public static void SetFlashSound(bool v)     => Set(FlashSound, v);
 
     public static bool GetPreFlashBackup()     => GetBool(OpPreFlashBackup, false);
     public static bool GetAutoReboot()         => GetBool(OpAutoReboot, false);

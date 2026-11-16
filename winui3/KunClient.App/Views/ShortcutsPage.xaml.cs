@@ -42,7 +42,7 @@ public sealed partial class ShortcutsPage : Page
             {
                 Text = "指令列表",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             });
             panel.Children.Add(_list);
             _list.SelectionChanged += (_, _) => UpdateDetails();

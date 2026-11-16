@@ -52,8 +52,8 @@ public sealed partial class VisualFlashPage : Page
             var read = new Button
             {
                 Content = "读取 GPT（adb root + dd）",
-                Background = (Brush)Application.Current.Resources["AccentBrush"],
-                Foreground = (Brush)Application.Current.Resources["AccentTextBrush"],
+                Background = (Brush)UiTheme.Res["AccentBrush"],
+                Foreground = (Brush)UiTheme.Res["AccentTextBrush"],
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
             read.Click += async (_, _) => await ReadGptAsync();
@@ -63,17 +63,17 @@ public sealed partial class VisualFlashPage : Page
             {
                 Text = "分区（Ctrl+多选）",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
                 Margin = new Thickness(0, 8, 0, 0),
             });
             panel.Children.Add(_list);
 
-            panel.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerBrush"] });
+            panel.Children.Add(new Border { Height = 1, Background = (Brush)UiTheme.Res["DividerBrush"] });
             panel.Children.Add(new TextBlock
             {
                 Text = "GPT 操作",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             });
             var backup = new Button { Content = "备份 GPT 到 .bin", HorizontalAlignment = HorizontalAlignment.Stretch };
             backup.Click += (_, _) => BackupGptAsync();
@@ -85,12 +85,12 @@ public sealed partial class VisualFlashPage : Page
             rawprogram.Click += (_, _) => GenerateRawprogramAsync();
             panel.Children.Add(rawprogram);
 
-            panel.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerBrush"] });
+            panel.Children.Add(new Border { Height = 1, Background = (Brush)UiTheme.Res["DividerBrush"] });
             panel.Children.Add(new TextBlock
             {
                 Text = "分区导出 / 刷入",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             });
             var pull = new Button { Content = "导出选中分区到目录…", HorizontalAlignment = HorizontalAlignment.Stretch };
             pull.Click += (_, _) => _ = ExportSelectedAsync();
@@ -108,7 +108,7 @@ public sealed partial class VisualFlashPage : Page
             flash.Click += (_, _) => _ = FlashSelectedAsync();
             panel.Children.Add(flash);
 
-            panel.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerBrush"] });
+            panel.Children.Add(new Border { Height = 1, Background = (Brush)UiTheme.Res["DividerBrush"] });
             panel.Children.Add(_progressText);
         }
 

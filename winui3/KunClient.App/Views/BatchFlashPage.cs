@@ -34,7 +34,7 @@ public sealed partial class BatchFlashPage : Page
             {
                 Text = "已检测到的 fastboot 设备（多选后批量刷入）",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             });
             _devices.Items.Add("（未检测，点击下方按钮）");
             panel.Children.Add(_devices);
@@ -47,7 +47,7 @@ public sealed partial class BatchFlashPage : Page
             {
                 Text = "ROM 目录（含 .img 的官方刷机包）",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
                 Margin = new Thickness(0, 10, 0, 0),
             });
             panel.Children.Add(_romDirBox);
@@ -59,7 +59,7 @@ public sealed partial class BatchFlashPage : Page
             {
                 Text = "要刷入的镜像（可多选）",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
                 Margin = new Thickness(0, 10, 0, 0),
             });
             panel.Children.Add(_partitions);
@@ -67,8 +67,8 @@ public sealed partial class BatchFlashPage : Page
             var flash = new Button
             {
                 Content = "按顺序依次刷入",
-                Background = (Brush)Application.Current.Resources["AccentBrush"],
-                Foreground = (Brush)Application.Current.Resources["AccentTextBrush"],
+                Background = (Brush)UiTheme.Res["AccentBrush"],
+                Foreground = (Brush)UiTheme.Res["AccentTextBrush"],
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 Margin = new Thickness(0, 10, 0, 0),
             };

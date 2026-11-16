@@ -207,12 +207,13 @@ public sealed partial class AndroidToolsPage : Page
         if (path.Length == 0 || !File.Exists(path)) { Log("请先选择文件"); return; }
 
         SetBusy(true, "校验中…");
-        Log($"$ 校验 {System.IO.Path.GetFileName(path)}（{ChecksumAlgo}）");
+        ChecksumService.HashAlgo algo = ChecksumAlgo;   // UI 线程先取好，别在 Task.Run 里读下拉框
+        Log($"$ 校验 {System.IO.Path.GetFileName(path)}（{algo}）");
         try
         {
-            var (r, err) = await Task.Run(() => ChecksumService.VerifyFile(path, ChecksumAlgo));
+            var (r, err) = await Task.Run(() => ChecksumService.VerifyFile(path, algo));
             if (r.Hash.Length == 0) { Log("校验失败：" + (err ?? "读取失败")); SetBusy(false, "就绪"); return; }
-            ChecksumResultText.Text = $"{ChecksumService.AlgorithmName(ChecksumAlgo).ToUpperInvariant()} = {r.Hash}";
+            ChecksumResultText.Text = $"{ChecksumService.AlgorithmName(algo).ToUpperInvariant()} = {r.Hash}";
             Log("hash: " + r.Hash);
 
             if (File.Exists(r.ChecksumFile))
@@ -236,15 +237,16 @@ public sealed partial class AndroidToolsPage : Page
 
         string file = System.IO.Path.GetFileName(path);
         SetBusy(true, "计算中：" + file);
-        Log($"$ 生成校验文件 {ChecksumService.FileSuffix(ChecksumAlgo)}: {file}");
+        ChecksumService.HashAlgo algo = ChecksumAlgo;   // UI 线程先取好
+        Log($"$ 生成校验文件 {ChecksumService.FileSuffix(algo)}: {file}");
         try
         {
-            string hash = await Task.Run(() => ChecksumService.HashFile(path, ChecksumAlgo, out string? err));
+            string hash = await Task.Run(() => ChecksumService.HashFile(path, algo, out string? err));
             if (hash.Length == 0) { Log("计算失败"); SetBusy(false, "就绪"); return; }
-            string checkFile = System.IO.Path.ChangeExtension(path, ChecksumService.FileSuffix(ChecksumAlgo));
+            string checkFile = System.IO.Path.ChangeExtension(path, ChecksumService.FileSuffix(algo));
             string content = ChecksumService.FormatLine(hash, file) + "\n";
             await File.WriteAllTextAsync(checkFile, content, new UTF8Encoding(false));
-            ChecksumResultText.Text = $"{ChecksumService.AlgorithmName(ChecksumAlgo).ToUpperInvariant()} = {hash}";
+            ChecksumResultText.Text = $"{ChecksumService.AlgorithmName(algo).ToUpperInvariant()} = {hash}";
             Log("已写入：" + checkFile);
         }
         finally { SetBusy(false, "就绪"); }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="3.0.0.0" name="KunClient.WinUI.KunClient" type="win32" />
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings xmlns="http://schemas.microsoft.com/win/2006/01/contextManifest">
+      <dpiAwareness xmlns="http://schemas.microsoft.com/win/2005/01/dpiAware" value="PerMonitorV2" />
+      <longPathAware>true</longPathAware>
+    </windowsSettings>
+  </application>
+</assembly>

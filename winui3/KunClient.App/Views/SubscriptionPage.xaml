@@ -31,6 +31,16 @@
 
                 <Border Background="{ThemeResource SurfaceBrush}" CornerRadius="{StaticResource CardCorner}" Padding="18">
                     <StackPanel Spacing="10">
+                        <TextBlock Text="免费试用" Style="{ThemeResource TitleTextBlockStyle}" />
+                        <TextBlock Text="每个账号限一次；试用期间解锁全部订阅权益（到期后自动回到未订阅，无需取消）。"
+                                   FontSize="11" Foreground="{ThemeResource TextMutedBrush}" TextWrapping="Wrap" />
+                        <Button x:Name="TrialButton" Content="开通免费试用" Click="TrialButton_Click" HorizontalAlignment="Left" />
+                        <TextBlock x:Name="TrialHint" Text="" FontSize="12" Foreground="{ThemeResource TextMutedBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <Border Background="{ThemeResource SurfaceBrush}" CornerRadius="{StaticResource CardCorner}" Padding="18">
+                    <StackPanel Spacing="10">
                         <TextBlock Text="兑换码" Style="{ThemeResource TitleTextBlockStyle}" />
                         <TextBox x:Name="RedeemCodeBox" PlaceholderText="粘贴兑换码" />
                         <Button x:Name="RedeemButton" Content="兑换" Click="RedeemButton_Click" HorizontalAlignment="Left" />

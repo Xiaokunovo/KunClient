@@ -15,6 +15,12 @@
             <SolidColorBrush x:Key="AccentBrush" Color="#2563EB" />
             <SolidColorBrush x:Key="AccentTextBrush" Color="#FFFFFF" />
             <SolidColorBrush x:Key="DividerBrush" Color="#E4E7EC" />
+            <SolidColorBrush x:Key="OkBgBrush" Color="#F0FDF4" />
+            <SolidColorBrush x:Key="OkBorderBrush" Color="#BBF7D0" />
+            <SolidColorBrush x:Key="OkTextBrush" Color="#166534" />
+            <SolidColorBrush x:Key="ErrBgBrush" Color="#FEF2F2" />
+            <SolidColorBrush x:Key="ErrBorderBrush" Color="#FECACA" />
+            <SolidColorBrush x:Key="ErrTextBrush" Color="#991B1B" />
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Dark">
@@ -28,11 +34,26 @@
             <SolidColorBrush x:Key="AccentBrush" Color="#6EA8FF" />
             <SolidColorBrush x:Key="AccentTextBrush" Color="#06121F" />
             <SolidColorBrush x:Key="DividerBrush" Color="#2A313B" />
+            <SolidColorBrush x:Key="OkBgBrush" Color="#052E16" />
+            <SolidColorBrush x:Key="OkBorderBrush" Color="#14532D" />
+            <SolidColorBrush x:Key="OkTextBrush" Color="#86EFAC" />
+            <SolidColorBrush x:Key="ErrBgBrush" Color="#450A0A" />
+            <SolidColorBrush x:Key="ErrBorderBrush" Color="#7F1D1D" />
+            <SolidColorBrush x:Key="ErrTextBrush" Color="#FCA5A5" />
         </ResourceDictionary>
 
     </ResourceDictionary.ThemeDictionaries>
 
     <CornerRadius x:Key="CardCorner">12</CornerRadius>
     <CornerRadius x:Key="ControlCorner">8</CornerRadius>
+
+    <!-- 主操作按钮（强调色底；XAML/代码两侧都可用） -->
+    <Style x:Key="PrimaryButtonStyle" TargetType="Button">
+        <Setter Property="Background" Value="{ThemeResource AccentBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource AccentTextBrush}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Padding" Value="16,8,16,8" />
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
 
 </ResourceDictionary>

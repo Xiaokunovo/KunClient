@@ -14,6 +14,12 @@ public partial class App : Application
     /// <summary>当前主窗口（供 FileOpenPicker/FolderPicker 的 InitializeWithWindow 使用）。</summary>
     internal Window? CurrentWindow => window;
 
+    /// <summary>
+    /// 主窗口构造期就登记，保证构造里路由页面时 UiTheme / 主题资源已能取到正确主题
+    /// （OnLaunched 里 `window = new MainWindow()` 要等构造函数返回才赋值）。
+    /// </summary>
+    internal void AttachWindow(Window w) => window = w;
+
     public App()
     {
         InitializeComponent();
@@ -42,24 +48,16 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         window = new MainWindow();
-        window.Activate();
+        ApplySavedTheme();
 
-        // 恢复持久化的主题（Light/Dark/System；System 时不强制切换）。
-        // 重要：必须等 window.Activated 之后再改 RequestedTheme —— 在 unpackaged
-        // 环境里，提前修改会遇到 COM 层 0x80073d54（bad_cast on combase）。
-        window.Activated += (_, __) =>
-        {
-            string? savedTheme = Engine.SettingsStore.GetString("theme");
-            if (savedTheme == "Light") Application.Current.RequestedTheme = ApplicationTheme.Light;
-            else if (savedTheme == "Dark") Application.Current.RequestedTheme = ApplicationTheme.Dark;
-        };
+        window.Activate();
 
         if (Environment.GetEnvironmentVariable("KC_WINUI_SELFTEST") == "1")
         {
             // 释放测试：2 秒后关窗（不再调用 App.Exit，避免本机 WinUI 3 运行时
             // 在 Exit 阶段触发 COM 层 0x80073d54/bad_cast；窗口 Close 足够触发终结）
             var timer = DispatcherQueue.GetForCurrentThread().CreateTimer();
-            timer.Interval = TimeSpan.FromSeconds(2);
+            timer.Interval = TimeSpan.FromSeconds(4);
             timer.IsRepeating = false;
             timer.Tick += (_, _) =>
             {
@@ -69,4 +67,30 @@ public partial class App : Application
             timer.Start();
         }
     }
+
+    /// <summary>把已保存的主题应用到根元素（Application.RequestedTheme 在窗口创建后设置不生效）。</summary>
+    internal void ApplySavedTheme()
+    {
+        string? savedTheme = Engine.SettingsStore.GetString("theme");
+        ApplyTheme(savedTheme switch
+        {
+            "Light" => ElementTheme.Light,
+            "Dark" => ElementTheme.Dark,
+            _ => ElementTheme.Default,
+        });
+    }
+
+    /// <summary>切换客户端 + 系统标题栏主题（Settings 页也会调用）。</summary>
+    internal void ApplyTheme(ElementTheme theme)
+    {
+        if (window?.Content is FrameworkElement root) root.RequestedTheme = theme;
+        if (window is MainWindow mainWindow) mainWindow.ApplyTitleBarTheme(ResolveDark(theme));
+    }
+
+    internal static bool ResolveDark(ElementTheme theme) => theme switch
+    {
+        ElementTheme.Dark => true,
+        ElementTheme.Light => false,
+        _ => Application.Current.RequestedTheme == ApplicationTheme.Dark,
+    };
 }

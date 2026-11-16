@@ -10,17 +10,19 @@ namespace KunClient.WinUI.Engine;
 public static class CliBridge
 {
     /// <summary>当前应用版本（汇报给服务器；对应 kc::version 的 kVersionString）</summary>
-    public const string CurrentVersion = "2.4.0";
+    public const string CurrentVersion = "3.0.0";
 
     public sealed record AuthSnapshot(
         bool LoggedIn, string UserName, string Role, string VipLevel,
-        string VipLevelLabel, string VipExpireAt, bool Licensed, string Reason);
+        string VipLevelLabel, string VipExpireAt, bool Licensed, string Reason,
+        string Signature, string RoleLabel = "");
 
     public sealed record SubSnapshot(
         bool LoggedIn, string UserName, string Role, string VipLevel,
         string VipLevelLabel, string VipExpireAt, bool Licensed, string Reason,
         string Status, string PlanCode, string PlanName, int DaysLeft,
-        string PeriodEnd, bool TrialEligible, bool TrialUsed, bool IsTrial, bool IsActive);
+        string PeriodEnd, bool TrialEligible, bool TrialUsed, bool IsTrial, bool IsActive,
+        string RoleLabel = "");
 
     private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
@@ -38,7 +40,9 @@ public static class CliBridge
             VipLevelLabel: loggedIn ? auth.VipLevelLabel() : string.Empty,
             VipExpireAt: loggedIn ? auth.VipExpireAt() : string.Empty,
             Licensed: loggedIn && auth.Licensed(),
-            Reason: loggedIn ? auth.EntitlementReason() : string.Empty);
+            Reason: loggedIn ? auth.EntitlementReason() : string.Empty,
+            Signature: loggedIn ? auth.Signature : string.Empty,
+            RoleLabel: loggedIn ? auth.RoleLabel() : string.Empty);
     }
 
     public static SubSnapshot ReadSubscription()
@@ -70,7 +74,8 @@ public static class CliBridge
             TrialEligible: ent.TrialEligible,
             TrialUsed: ent.TrialUsed,
             IsTrial: ent.IsTrial,
-            IsActive: ent.IsActive);
+            IsActive: ent.IsActive,
+            RoleLabel: loggedIn ? auth.RoleLabel() : string.Empty);
     }
 
     private static string PeriodEndText(Entitlement ent)
@@ -95,6 +100,39 @@ public static class CliBridge
 
         string outcome = r.IsAuthRejection ? "rejected" : r.IsNetworkFailure ? "network" : "unknown";
         return (r.Ok, r.Message, outcome, r.Code, r.Username, r.Role);
+    }
+
+    public static (bool Ok, string Message, string Outcome, string Code, string UserName, string Role)
+        LoginWithKey(string key, bool remember)
+    {
+        LoginResult r;
+        try { r = AuthSession.Instance.LoginWithKey(key, remember); }
+        catch (Exception ex) { return (false, ex.Message, "exception", string.Empty, string.Empty, string.Empty); }
+
+        string outcome = r.IsAuthRejection ? "rejected" : r.IsNetworkFailure ? "network" : "unknown";
+        return (r.Ok, r.Message, outcome, r.Code, r.Username, r.Role);
+    }
+
+    public static (bool Ok, string Message, string Outcome, string Code, string UserName, string Role)
+        LoginWithEmailCode(string email, string code, bool remember)
+    {
+        LoginResult r;
+        try { r = AuthSession.Instance.LoginWithEmailCode(email, code, remember); }
+        catch (Exception ex) { return (false, ex.Message, "exception", string.Empty, string.Empty, string.Empty); }
+
+        string outcome = r.IsAuthRejection ? "rejected" : r.IsNetworkFailure ? "network" : "unknown";
+        return (r.Ok, r.Message, outcome, r.Code, r.Username, r.Role);
+    }
+
+    public static (bool Ok, string Message) RequestEmailCode(string email)
+    {
+        try
+        {
+            var t = AuthSession.Instance.RequestEmailCodeAsync(email);
+            var (ok, err) = t.GetAwaiter().GetResult();
+            return (ok, ok ? string.Empty : err);
+        }
+        catch (Exception ex) { return (false, ex.Message); }
     }
 
     public static (bool Ok, string Message, string PlanName, string PeriodEnd)

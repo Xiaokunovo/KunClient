@@ -35,7 +35,7 @@ public sealed partial class ScreenMirrorPage : Page
             {
                 Text = "设备状态",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             });
             _status.Text = "未检测设备";
             _status.FontFamily = new FontFamily("Consolas");
@@ -54,12 +54,12 @@ public sealed partial class ScreenMirrorPage : Page
             stop.Click += (_, _) => StopAsync();
             panel.Children.Add(stop);
 
-            panel.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerBrush"] });
+            panel.Children.Add(new Border { Height = 1, Background = (Brush)UiTheme.Res["DividerBrush"] });
             panel.Children.Add(new TextBlock
             {
                 FontSize = 11,
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = (Brush)Application.Current.Resources["TextMutedBrush"],
+                Foreground = (Brush)UiTheme.Res["TextMutedBrush"],
                 Text = "scrcpy client 需要单独下载（https://github.com/Genymobile/scrcpy）。把它放到 "
                     + "E:\\flashtool\\tools\\scrcpy\\scrcpy.exe 或 tools\\scrcpy 目录内任意位置，本页会自动检测并启动。",
             });

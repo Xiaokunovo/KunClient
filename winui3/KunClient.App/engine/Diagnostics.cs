@@ -43,7 +43,7 @@ internal static class Diagnostics
             sb.AppendLine($"生成时间：{now}");
             sb.AppendLine($"操作系统：{os} ({osArch})");
             sb.AppendLine($".NET 运行时：{framework}");
-            sb.AppendLine($"工具版本：2.4.0");
+            sb.AppendLine($"工具版本：3.0.0");
             sb.AppendLine($"内部引擎版本：{TryTryEngineVersion()}");
             sb.AppendLine();
             sb.AppendLine("账号 / 订阅");
@@ -130,7 +130,7 @@ internal static class Diagnostics
             });
         }
 
-        string build = "2.4.0";
+        string build = "3.0.0";
         string trimmedNote = note?.Length > 500 ? note[..500] : (note ?? "");
         var meta = new JsonObject
         {

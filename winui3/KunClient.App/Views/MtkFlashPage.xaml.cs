@@ -40,7 +40,7 @@ public sealed partial class MtkFlashPage : Page
         private readonly TextBox _scatterBox = new() { PlaceholderText = "scatter.txt / .xml", IsReadOnly = true };
         private readonly TextBox _daBox = new() { PlaceholderText = "MTK DA 文件（MTK_AllInOne_DA.bin / MTK_DA_*.bin；不捆绑，需用户提供）" };
         private readonly TextBlock _deviceInfo = new() { TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas"), FontSize = 12 };
-        private readonly TextBlock _protectedHint = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)Application.Current.Resources["TextMutedBrush"] };
+        private readonly TextBlock _protectedHint = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = (Brush)UiTheme.Res["TextMutedBrush"] };
         private readonly StackPanel _partPanel = new() { Spacing = 2 };
         private readonly CheckBox _verifyCheck = new() { Content = "写入后回读逐字节校验", IsChecked = true };
         private readonly CheckBox _protectCheck = new() { Content = "保护 BINREGION / PROTECTED 分区（勾选时跳过）", IsChecked = true };
@@ -90,7 +90,7 @@ public sealed partial class MtkFlashPage : Page
             {
                 FontSize = 10,
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
                 Text = "DA（Download Agent）由设备厂商/第三方提供，仓库不附带。需与芯片的 hw code 匹配（DA 目录里有 MTK_AllInOne_DA.bin 或 MTK_DA_*.bin）。",
             });
 
@@ -114,8 +114,8 @@ public sealed partial class MtkFlashPage : Page
             var connect = new Button
             {
                 Content = "连接（BROM → DA）",
-                Background = (Brush)Application.Current.Resources["AccentBrush"],
-                Foreground = (Brush)Application.Current.Resources["AccentTextBrush"],
+                Background = (Brush)UiTheme.Res["AccentBrush"],
+                Foreground = (Brush)UiTheme.Res["AccentTextBrush"],
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
             connect.Click += async (_, _) => await ConnectAsync();
@@ -151,7 +151,7 @@ public sealed partial class MtkFlashPage : Page
         {
             Text = text,
             FontSize = 12,
-            Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+            Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             Margin = new Thickness(0, 8, 0, 0),
         };
 
@@ -232,7 +232,7 @@ public sealed partial class MtkFlashPage : Page
                 Text = FormatSize((long)row.Part.Size),
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = (Brush)Application.Current.Resources["TextMutedBrush"],
+                Foreground = (Brush)UiTheme.Res["TextMutedBrush"],
             };
             Grid.SetColumn(size, 2);
             grid.Children.Add(size);
@@ -243,7 +243,7 @@ public sealed partial class MtkFlashPage : Page
                 Text = row.Part.FileExists ? "就位" : "无镜像",
                 FontSize = 11,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = (Brush)Application.Current.Resources[row.Part.FileExists ? "AccentBrush" : "TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res[row.Part.FileExists ? "AccentBrush" : "TextFaintBrush"],
             };
             Grid.SetColumn(status, 3);
             grid.Children.Add(status);
@@ -624,6 +624,7 @@ public sealed partial class MtkFlashPage : Page
 
                 Log("[MTK] 刷入流程结束");
                 FlashHistory.Append("mtk", $"刷入 {targets.Count} 个分区：{string.Join(",", targets.Select(t => t.Part.Name))}", "ok");
+                PetService.AddXp(3); SoundPlayer.PlayFlashSuccessIfEnabled();
             }
             finally { SetBusy(false, "就绪"); }
         }

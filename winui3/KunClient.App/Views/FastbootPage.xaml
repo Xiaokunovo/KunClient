@@ -63,10 +63,11 @@
                     <TextBlock Text="常用命令" FontSize="12" Foreground="{ThemeResource TextFaintBrush}" Margin="0,6,0,0" />
                     <Grid ColumnSpacing="6" RowSpacing="6">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                        <Button x:Name="RebootBootloaderButton" Grid.Column="0" Content="重启到 Bootloader" Click="RebootBootloaderButton_Click" HorizontalAlignment="Stretch" />
-                        <Button x:Name="SetActiveAButton" Grid.Column="1" Content="set-active a" Click="SetActiveAButton_Click" HorizontalAlignment="Stretch" />
-                        <Button x:Name="VbmetaButton" Grid.Column="0" Content="禁用 verity" Click="VbmetaButton_Click" HorizontalAlignment="Stretch" />
-                        <Button x:Name="GetvarButton" Grid.Column="1" Content="getvar all" Click="GetvarButton_Click" HorizontalAlignment="Stretch" />
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                        <Button x:Name="RebootBootloaderButton" Grid.Row="0" Grid.Column="0" Content="重启到 Bootloader" Click="RebootBootloaderButton_Click" HorizontalAlignment="Stretch" />
+                        <Button x:Name="SetActiveAButton" Grid.Row="0" Grid.Column="1" Content="set-active a" Click="SetActiveAButton_Click" HorizontalAlignment="Stretch" />
+                        <Button x:Name="VbmetaButton" Grid.Row="1" Grid.Column="0" Content="禁用 verity" Click="VbmetaButton_Click" HorizontalAlignment="Stretch" />
+                        <Button x:Name="GetvarButton" Grid.Row="1" Grid.Column="1" Content="getvar all" Click="GetvarButton_Click" HorizontalAlignment="Stretch" />
                     </Grid>
 
                     <Button x:Name="ConnectButton" Content="刷新并连接" Click="ConnectButton_Click"

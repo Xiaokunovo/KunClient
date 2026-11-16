@@ -25,7 +25,7 @@ internal abstract class ToolShell
     {
         IsReadOnly = true,
         AcceptsReturn = true,
-        TextWrapping = TextWrapping.Wrap,
+        TextWrapping = TextWrapping.NoWrap,
         FontFamily = new FontFamily("Consolas"),
         FontSize = 12,
     };
@@ -34,25 +34,25 @@ internal abstract class ToolShell
     {
         Text = "就绪",
         FontSize = 12,
-        Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+        Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
         VerticalAlignment = VerticalAlignment.Center,
     };
 
     private readonly TextBlock _title = new()
     {
-        Style = (Style)Application.Current.Resources["TitleTextBlockStyle"],
+        Style = (Style)UiTheme.Res["TitleTextBlockStyle"],
     };
 
     private readonly TextBlock _subtitle = new()
     {
         FontSize = 12,
-        Foreground = (Brush)Application.Current.Resources["TextMutedBrush"],
+        Foreground = (Brush)UiTheme.Res["TextMutedBrush"],
     };
 
     private readonly TextBlock _licenseHint = new()
     {
         FontSize = 11,
-        Foreground = (Brush)Application.Current.Resources["TextMutedBrush"],
+        Foreground = (Brush)UiTheme.Res["TextMutedBrush"],
         TextWrapping = TextWrapping.Wrap,
         Margin = new Thickness(0, 10, 0, 0),
         Text = "工具执行成功/失败由 adb / fastboot / 本地解压器原样返回；不调用网络下载。",
@@ -183,8 +183,8 @@ internal abstract class ToolShell
 
         var leftCard = new Border
         {
-            Background = (Brush)Application.Current.Resources["SurfaceBrush"],
-            CornerRadius = (CornerRadius)Application.Current.Resources["CardCorner"],
+            Background = (Brush)UiTheme.Res["SurfaceBrush"],
+            CornerRadius = (CornerRadius)UiTheme.Res["CardCorner"],
             Padding = new Thickness(14),
             Margin = new Thickness(0, 0, 12, 0),
             Child = bodyScroll,
@@ -192,8 +192,8 @@ internal abstract class ToolShell
 
         var rightCard = new Border
         {
-            Background = (Brush)Application.Current.Resources["SurfaceBrush"],
-            CornerRadius = (CornerRadius)Application.Current.Resources["CardCorner"],
+            Background = (Brush)UiTheme.Res["SurfaceBrush"],
+            CornerRadius = (CornerRadius)UiTheme.Res["CardCorner"],
             Padding = new Thickness(12),
         };
 
@@ -210,7 +210,7 @@ internal abstract class ToolShell
         {
             Text = "操作日志",
             FontSize = 12,
-            Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+            Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             VerticalAlignment = VerticalAlignment.Center,
         };
         headerRow.Children.Add(headerLabel);
@@ -232,7 +232,7 @@ internal abstract class ToolShell
         {
             Text = "",
             FontSize = 11,
-            Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+            Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             VerticalAlignment = VerticalAlignment.Center,
         };
         tipRow.Children.Add(tip);
@@ -245,7 +245,7 @@ internal abstract class ToolShell
 
         var root = new Grid
         {
-            Background = (Brush)Application.Current.Resources["AppBackgroundBrush"],
+            Background = (Brush)UiTheme.Res["AppBackgroundBrush"],
             Padding = new Thickness(12),
         };
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(420) });

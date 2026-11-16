@@ -49,10 +49,11 @@ internal sealed class Adb
                 trimmed.Contains("offline", StringComparison.Ordinal)) continue;
 
             // 格式：SERIAL\tdevice product:x model:y device:z transport_id:1
+            //   adb -l 输出 serial 后会有一排对齐空格，先 TrimStart 再判断 rest 起始词
             int tab = trimmed.IndexOfAny(new[] { ' ', '\t' });
             if (tab <= 0) continue;
             string serial = trimmed[..tab];
-            string rest = trimmed[(tab + 1)..];
+            string rest = trimmed[(tab + 1)..].TrimStart();
             if (!rest.StartsWith("device", StringComparison.Ordinal)) continue;
 
             string model = Getkv(rest, "model:");

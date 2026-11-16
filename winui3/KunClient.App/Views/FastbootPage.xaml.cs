@@ -101,7 +101,7 @@ public sealed partial class FastbootPage : Page
                 Text = text,
                 FontSize = 12,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = (Brush)Application.Current.Resources[faint ? "TextFaintBrush" : "TextPrimaryBrush"],
+                Foreground = (Brush)UiTheme.Res[faint ? "TextFaintBrush" : "TextPrimaryBrush"],
             };
             Grid.SetColumn(tb, col);
             return tb;
@@ -172,6 +172,7 @@ public sealed partial class FastbootPage : Page
                 SetDeviceInfo("-", "-", "-", "-", "-", "未连接");
                 Log("fastboot: 未检测到设备（进 Bootloader/Fastboot 再刷新）");
                 StageText.Text = "未连接";
+                UiNotify("未检测到 fastboot 设备（进 Bootloader/Fastboot 后重试）", true);
                 return;
             }
 
@@ -322,10 +323,10 @@ public sealed partial class FastbootPage : Page
     private async Task FlashSelectedAsync()
     {
         if (_busy) return;
-        if (!_connected) { Log("请先连接 fastboot 设备"); return; }
+        if (!_connected) { Log("请先连接 fastboot 设备"); UiNotify("请先连接 fastboot 设备", true); return; }
 
         var targets = _rows.Where(r => r.Selected).ToList();
-        if (targets.Count == 0) { Log("未勾选任何分区"); return; }
+        if (targets.Count == 0) { Log("未勾选任何分区"); UiNotify("请先勾选要刷写的分区", true); return; }
         foreach (var row in targets)
         {
             if (string.IsNullOrEmpty(row.ImagePath) || !File.Exists(row.ImagePath))
@@ -372,8 +373,9 @@ public sealed partial class FastbootPage : Page
                     if (row.StatusRef is not null) row.StatusRef.Text = "已写入";
                     Log($"  {partition} OK");
                     FlashHistory.Append("fastboot", $"flash {partition}", "ok");
+                PetService.AddXp(3); SoundPlayer.PlayFlashSuccessIfEnabled();
                 }
-                else { if (row.StatusRef is not null) row.StatusRef.Text = "失败"; Log("  写入失败：" + r.Text.Trim()); FlashHistory.Append("fastboot", $"flash {partition} 失败：{r.Text.Trim()}", "fail"); break; }
+                else { if (row.StatusRef is not null) row.StatusRef.Text = "失败"; Log("  写入失败：" + r.Text.Trim()); FlashHistory.Append("fastboot", $"flash {partition} 失败：{r.Text.Trim()}", "fail"); UiNotify($"fastboot 写入 {partition} 失败：{r.Text.Trim()}", true); break; }
                 SetTotalProgress((int)((100.0 * (i + 1)) / total));
             }
         }
@@ -383,9 +385,9 @@ public sealed partial class FastbootPage : Page
     private async void EraseButton_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        if (!_connected) { Log("请先连接 fastboot 设备"); return; }
+        if (!_connected) { Log("请先连接 fastboot 设备"); UiNotify("请先连接 fastboot 设备", true); return; }
         var targets = _rows.Where(r => r.Selected).ToList();
-        if (targets.Count == 0) { Log("未勾选任何分区"); return; }
+        if (targets.Count == 0) { Log("未勾选任何分区"); UiNotify("请先勾选要擦除的分区", true); return; }
 
         var dlg = new ContentDialog
         {
@@ -412,6 +414,7 @@ public sealed partial class FastbootPage : Page
                     r.Ok ? $"erase {partition}" : $"erase {partition} 失败：{r.Text.Trim()}",
                     r.Ok ? "ok" : "fail");
                 if (row.StatusRef is not null) row.StatusRef.Text = r.Ok ? "已擦除" : "失败";
+                if (!r.Ok) UiNotify($"fastboot 擦除 {partition} 失败：{r.Text.Trim()}", true);
             }
         }
         finally { SetBusy(false, "就绪"); }
@@ -499,6 +502,13 @@ public sealed partial class FastbootPage : Page
     private async void ConnectButton_Click(object sender, RoutedEventArgs e) => await RefreshDeviceAsync();
 
     // ════════════════════ 通用 ════════════════════
+    // 给本页操作失败 / 设备未检测到的轻提示（Toast 由 MainWindow 持有，避免跨页引用）。
+    private void UiNotify(string message, bool isError = true)
+    {
+        if (Application.Current is KunClient.WinUI.App app && app.CurrentWindow is KunClient.WinUI.MainWindow main)
+            main.ShowToast(message, isError);
+    }
+
     private void SetBusy(bool busy, string stage)
     {
         _busy = busy;

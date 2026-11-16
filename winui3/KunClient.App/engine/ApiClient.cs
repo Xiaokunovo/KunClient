@@ -29,7 +29,7 @@ namespace KunClient.WinUI.Engine;
 
 internal sealed class ApiClient
 {
-    private const string UserAgent = "KunClient/2.4.0";
+    private const string UserAgent = "KunClient/3.0.0";
     private static readonly byte[] Aad = Encoding.ASCII.GetBytes("KunClient-ENC-v1");
     private static readonly byte[] InfoC2s = Encoding.ASCII.GetBytes("kunclient-enc-v1/c2s");
     private static readonly byte[] InfoS2c = Encoding.ASCII.GetBytes("kunclient-enc-v1/s2c");
@@ -104,7 +104,6 @@ internal sealed class ApiClient
         try
         {
             using var req = NewRequest(HttpMethod.Post, _baseUrl + "/api/v2/client/handshake");
-            req.Headers.TryAddWithoutValidation("Content-Type", "application/json");
             req.Content = new StringContent("{}", Encoding.UTF8, "application/json");
 
             using HttpResponseMessage resp = await _http.SendAsync(req).ConfigureAwait(false);
@@ -317,7 +316,6 @@ internal sealed class ApiClient
     public async Task<ApiResult> PostAsync(string path, byte[] jsonBody)
     {
         using var req = NewRequest(HttpMethod.Post, _baseUrl + path);
-        req.Headers.TryAddWithoutValidation("Content-Type", "application/json");
 
         // 🔴 加密必须在签名之前：sigGuard 对**收到的原始报文**算 sha256，签名覆盖密文信封
         byte[] wireBody = jsonBody;

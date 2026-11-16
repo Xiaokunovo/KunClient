@@ -5,87 +5,334 @@
 
     <Grid Background="{ThemeResource AppBackgroundBrush}">
         <ScrollViewer>
-            <StackPanel Padding="20,16" Spacing="16" MaxWidth="1100">
+            <StackPanel Padding="16,12" Spacing="14">
 
-                <!-- ── Hero：设备卡 ─────────────────────────────── -->
-                <Border Background="{ThemeResource SurfaceBrush}"
-                        CornerRadius="{StaticResource CardCorner}"
-                        Padding="20,18">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Spacing="6">
-                            <TextBlock Text="设备主页" Style="{ThemeResource TitleTextBlockStyle}" FontSize="22" />
-                            <TextBlock Text="连接 9008 / fastboot / ADB 设备后，这里展示模式、分区表与一键流程入口。"
-                                       TextWrapping="Wrap"
-                                       Foreground="{ThemeResource TextMutedBrush}" />
-                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
-                                <Border CornerRadius="8" Padding="8,3" Background="{ThemeResource Surface2Brush}">
-                                    <TextBlock Text="EDL · 等待连接" FontSize="12"
-                                               Foreground="{ThemeResource TextFaintBrush}" />
-                                </Border>
-                                <Border CornerRadius="8" Padding="8,3" Background="{ThemeResource Surface2Brush}">
-                                    <TextBlock Text="未授权 / 未刷写" FontSize="12"
-                                               Foreground="{ThemeResource TextFaintBrush}" />
-                                </Border>
-                            </StackPanel>
-                        </StackPanel>
-                        <Button Grid.Column="1" VerticalAlignment="Center"
-                                Click="QuickAction_Click"
-                                ToolTipService.ToolTip="（骨架）连接设备、读分区表">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xE72E;" FontSize="15" />
-                                <TextBlock Text="连接并读分区表" />
-                            </StackPanel>
-                        </Button>
-                    </Grid>
-                </Border>
-
-                <!-- ── 快捷入口 4 格 ───────────────────────────── -->
-                <Grid ColumnSpacing="12">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Button Grid.Column="0" Height="84" HorizontalAlignment="Stretch" Click="QuickAction_Click" ToolTipService.ToolTip="EDL 一键流程（骨架）">
-                        <StackPanel HorizontalAlignment="Center" Spacing="4"><FontIcon Glyph="&#xE8F5;" FontSize="18" Foreground="{ThemeResource AccentBrush}" /><TextBlock Text="EDL 刷机向导" /></StackPanel>
-                    </Button>
-                    <Button Grid.Column="1" Height="84" HorizontalAlignment="Stretch" Click="QuickAction_Click" ToolTipService.ToolTip="备份分区（骨架）">
-                        <StackPanel HorizontalAlignment="Center" Spacing="4"><FontIcon Glyph="&#xE896;" FontSize="18" Foreground="{ThemeResource AccentBrush}" /><TextBlock Text="备份分区" /></StackPanel>
-                    </Button>
-                    <Button Grid.Column="2" Height="84" HorizontalAlignment="Stretch" Click="QuickAction_Click" ToolTipService.ToolTip="选择固件目录（骨架）">
-                        <StackPanel HorizontalAlignment="Center" Spacing="4"><FontIcon Glyph="&#xE8B5;" FontSize="18" Foreground="{ThemeResource AccentBrush}" /><TextBlock Text="选择固件" /></StackPanel>
-                    </Button>
-                    <Button Grid.Column="3" Height="84" HorizontalAlignment="Stretch" Click="QuickAction_Click" ToolTipService.ToolTip="固件下载（骨架）">
-                        <StackPanel HorizontalAlignment="Center" Spacing="4"><FontIcon Glyph="&#xE896;" FontSize="18" Foreground="{ThemeResource AccentBrush}" /><TextBlock Text="固件下载" /></StackPanel>
-                    </Button>
-                </Grid>
-
-                <!-- ── 任务 / 传输 两组读数 ─────────────────────── -->
+                <!-- ───────── 两列式布局（较旧版大改）───────── -->
                 <Grid ColumnSpacing="12">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="340" />
                     </Grid.ColumnDefinitions>
+
+                    <!-- ════════ 左列：设备卡（Qt 版信息口径，新版式）════════ -->
                     <Border Grid.Column="0" Background="{ThemeResource SurfaceBrush}"
-                            CornerRadius="{StaticResource CardCorner}" Padding="16">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="当前任务" Foreground="{ThemeResource TextFaintBrush}" />
-                            <TextBlock Text="—" FontSize="26" FontWeight="Bold" />
-                            <TextBlock Text="尚未开始任何任务" Foreground="{ThemeResource TextMutedBrush}" />
+                            CornerRadius="{StaticResource CardCorner}" Padding="18">
+                        <StackPanel Spacing="12">
+                            <!-- 顶部：大图标 + 型号 / 序列号 / 状态 chip -->
+                            <StackPanel Orientation="Horizontal" Spacing="16">
+                                <Border Width="88" Height="88" CornerRadius="16"
+                                        Background="{ThemeResource Surface2Brush}">
+                                    <FontIcon Glyph="&#xE969;" FontSize="42" HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" Foreground="{ThemeResource AccentBrush}" />
+                                </Border>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock x:Name="DeviceModel" Text="设备主页"
+                                               Style="{ThemeResource TitleTextBlockStyle}" FontSize="22" />
+                                    <TextBlock x:Name="DeviceSerial" Text="未连接设备"
+                                               FontSize="12" Foreground="{ThemeResource TextFaintBrush}" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
+                                        <Border CornerRadius="8" Padding="8,3" Background="{ThemeResource Surface2Brush}">
+                                            <TextBlock x:Name="AdbChip" Text="ADB · 未检测" FontSize="12"
+                                                       Foreground="{ThemeResource TextFaintBrush}" />
+                                        </Border>
+                                        <Border CornerRadius="8" Padding="8,3" Background="{ThemeResource Surface2Brush}">
+                                            <TextBlock x:Name="FastbootChip" Text="FASTBOOT · 未检测" FontSize="12"
+                                                       Foreground="{ThemeResource TextFaintBrush}" />
+                                        </Border>
+                                        <Border CornerRadius="8" Background="{ThemeResource Surface2Brush}">
+                                            <Button x:Name="RefreshDevicesButton" Content="↻ 检测" FontSize="12"
+                                                    Background="Transparent" BorderThickness="0"
+                                                    Padding="10,3" Click="RefreshDevicesButton_Click" />
+                                        </Border>
+                                    </StackPanel>
+                                </StackPanel>
+                                <Button VerticalAlignment="Center" Click="QuickAction_Click" Tag="EdlFlash"
+                                        ToolTipService.ToolTip="进入 EDL 刷机页（Sahara 握手后自动读分区表）">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <FontIcon Glyph="&#xE72E;" FontSize="15" />
+                                        <TextBlock Text="连接并读分区" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+
+                            <!-- 设备信息：6 格（2 列 × 3 行），全部走真实 ADB 探测 -->
+                            <Grid ColumnSpacing="10" RowSpacing="10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <Border Grid.Column="0" Grid.Row="0" CornerRadius="10" Padding="12,10"
+                                        Background="{ThemeResource Surface2Brush}">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="安卓版本" FontSize="11" Foreground="{ThemeResource TextFaintBrush}" />
+                                        <TextBlock x:Name="AndroidValue" Text="—" FontSize="18" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" Grid.Row="0" CornerRadius="10" Padding="12,10"
+                                        Background="{ThemeResource Surface2Brush}">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="安全补丁" FontSize="11" Foreground="{ThemeResource TextFaintBrush}" />
+                                        <TextBlock x:Name="SecurityValue" Text="—" FontSize="18" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="0" Grid.Row="1" CornerRadius="10" Padding="12,10"
+                                        Background="{ThemeResource Surface2Brush}">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="电池电量" FontSize="11" Foreground="{ThemeResource TextFaintBrush}" />
+                                        <TextBlock x:Name="BatteryValue" Text="—" FontSize="18" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" Grid.Row="1" CornerRadius="10" Padding="12,10"
+                                        Background="{ThemeResource Surface2Brush}">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="存储空间" FontSize="11" Foreground="{ThemeResource TextFaintBrush}" />
+                                        <TextBlock x:Name="StorageValue" Text="—" FontSize="18" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="0" Grid.Row="2" CornerRadius="10" Padding="12,10"
+                                        Background="{ThemeResource Surface2Brush}">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="Root 状态" FontSize="11" Foreground="{ThemeResource TextFaintBrush}" />
+                                        <TextBlock x:Name="RootValue" Text="—" FontSize="18" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Border>
+                                <Border Grid.Column="1" Grid.Row="2" CornerRadius="10" Padding="12,10"
+                                        Background="{ThemeResource Surface2Brush}">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="设备品牌 / 型号" FontSize="11" Foreground="{ThemeResource TextFaintBrush}" />
+                                        <TextBlock x:Name="BrandValue" Text="—" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
                         </StackPanel>
                     </Border>
-                    <Border Grid.Column="1" Background="{ThemeResource SurfaceBrush}"
-                            CornerRadius="{StaticResource CardCorner}" Padding="16">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="传输" Foreground="{ThemeResource TextFaintBrush}" />
-                            <TextBlock Text="— MB/s" FontSize="26" FontWeight="Bold" />
-                            <TextBlock Text="连接设备后显示速率 / 总量 / 百分比" Foreground="{ThemeResource TextMutedBrush}" />
-                        </StackPanel>
-                    </Border>
+
+                    <!-- ════════ 右列：订阅 / 记录 / 快捷入口（竖排）════════ -->
+                    <StackPanel Grid.Column="1" Spacing="12">
+                        <Border Background="{ThemeResource SurfaceBrush}"
+                                CornerRadius="{StaticResource CardCorner}" Padding="16">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="订阅状态" Foreground="{ThemeResource TextFaintBrush}" />
+                                <TextBlock x:Name="SubValue" Text="—" FontSize="22" FontWeight="Bold" />
+                                <TextBlock x:Name="SubDetail" Text="本地订阅缓存未读取到"
+                                           Foreground="{ThemeResource TextMutedBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                        <Border Background="{ThemeResource SurfaceBrush}"
+                                CornerRadius="{StaticResource CardCorner}" Padding="16">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="刷机记录" Foreground="{ThemeResource TextFaintBrush}" />
+                                <TextBlock x:Name="HistoryValue" Text="—" FontSize="22" FontWeight="Bold" />
+                                <TextBlock x:Name="HistoryLast" Text="尚无刷机记录"
+                                           Foreground="{ThemeResource TextMutedBrush}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                        <Border Background="{ThemeResource SurfaceBrush}"
+                                CornerRadius="{StaticResource CardCorner}" Padding="16">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="快捷入口" Foreground="{ThemeResource TextFaintBrush}" />
+                                <Button HorizontalAlignment="Stretch" Height="56" Click="QuickAction_Click" Tag="EdlFlash"
+                                        ToolTipService.ToolTip="进入 EDL 刷机向导：连接 → 读 GPT → 勾选分区 → 写入">
+                                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE8F5;" FontSize="18" Foreground="{ThemeResource AccentBrush}" />
+                                        <TextBlock Text="EDL 刷机向导" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+                                <Button HorizontalAlignment="Stretch" Height="56" Click="QuickAction_Click" Tag="EdlFlash"
+                                        ToolTipService.ToolTip="勾选分区后一键写入（支持预备份）">
+                                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE896;" FontSize="18" Foreground="{ThemeResource AccentBrush}" />
+                                        <TextBlock Text="备份分区" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+                                <Button HorizontalAlignment="Stretch" Height="56" Click="QuickAction_Click" Tag="EdlFlash"
+                                        ToolTipService.ToolTip="选择固机目录（含 boot.img / super_*.img 等）">
+                                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                        <FontIcon Glyph="&#xE8B5;" FontSize="18" Foreground="{ThemeResource AccentBrush}" />
+                                        <TextBlock Text="选择固机目录" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
                 </Grid>
+
+                <!-- ───────── 快捷指令（一键发送 / 一键复制）───────── -->
+                <Border Background="{ThemeResource SurfaceBrush}"
+                        CornerRadius="{StaticResource CardCorner}" Padding="16">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <TextBlock Text="快捷指令" Foreground="{ThemeResource TextFaintBrush}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="「运行」即下发 · 「复制」进剪贴板" FontSize="11"
+                                       HorizontalAlignment="Right" VerticalAlignment="Center"
+                                       Foreground="{ThemeResource TextFaintBrush}" />
+                        </Grid>
+                        <Grid ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- ADB -->
+                            <StackPanel Grid.Column="0" Spacing="8">
+                                <TextBlock Text="ADB" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{ThemeResource AccentBrush}" />
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock Text="重启到系统" FontSize="13" />
+                                        <TextBlock Text="adb reboot" FontFamily="Consolas" FontSize="11"
+                                                   Foreground="{ThemeResource TextFaintBrush}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="复制" FontSize="12" MinWidth="56"
+                                            Tag="adb reboot" Click="CopyCommand_Click" />
+                                    <Button Grid.Column="2" Content="运行" FontSize="12" MinWidth="56"
+                                            Tag="adb:" Click="RunDeviceCommand_Click"
+                                            ToolTipService.ToolTip="adb reboot" />
+                                </Grid>
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock Text="重启到 Bootloader" FontSize="13" />
+                                        <TextBlock Text="adb reboot bootloader" FontFamily="Consolas" FontSize="11"
+                                                   Foreground="{ThemeResource TextFaintBrush}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="复制" FontSize="12" MinWidth="56"
+                                            Tag="adb reboot bootloader" Click="CopyCommand_Click" />
+                                    <Button Grid.Column="2" Content="运行" FontSize="12" MinWidth="56"
+                                            Tag="adb:bootloader" Click="RunDeviceCommand_Click"
+                                            ToolTipService.ToolTip="adb reboot bootloader" />
+                                </Grid>
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock Text="重启到 Recovery" FontSize="13" />
+                                        <TextBlock Text="adb reboot recovery" FontFamily="Consolas" FontSize="11"
+                                                   Foreground="{ThemeResource TextFaintBrush}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="复制" FontSize="12" MinWidth="56"
+                                            Tag="adb reboot recovery" Click="CopyCommand_Click" />
+                                    <Button Grid.Column="2" Content="运行" FontSize="12" MinWidth="56"
+                                            Tag="adb:recovery" Click="RunDeviceCommand_Click"
+                                            ToolTipService.ToolTip="adb reboot recovery" />
+                                </Grid>
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock Text="重启到 9008（EDL）" FontSize="13" />
+                                        <TextBlock Text="adb reboot edl" FontFamily="Consolas" FontSize="11"
+                                                   Foreground="{ThemeResource TextFaintBrush}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="复制" FontSize="12" MinWidth="56"
+                                            Tag="adb reboot edl" Click="CopyCommand_Click" />
+                                    <Button Grid.Column="2" Content="运行" FontSize="12" MinWidth="56"
+                                            Tag="adb:edl" Click="RunDeviceCommand_Click"
+                                            ToolTipService.ToolTip="部分机型支持（多数小米 / 一加 / Y700）" />
+                                </Grid>
+                            </StackPanel>
+
+                            <!-- FASTBOOT -->
+                            <StackPanel Grid.Column="1" Spacing="8">
+                                <TextBlock Text="FASTBOOT" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{ThemeResource AccentBrush}" />
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock Text="重启到系统" FontSize="13" />
+                                        <TextBlock Text="fastboot reboot" FontFamily="Consolas" FontSize="11"
+                                                   Foreground="{ThemeResource TextFaintBrush}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="复制" FontSize="12" MinWidth="56"
+                                            Tag="fastboot reboot" Click="CopyCommand_Click" />
+                                    <Button Grid.Column="2" Content="运行" FontSize="12" MinWidth="56"
+                                            Tag="fastboot:" Click="RunDeviceCommand_Click"
+                                            ToolTipService.ToolTip="fastboot reboot" />
+                                </Grid>
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock Text="重启 Bootloader" FontSize="13" />
+                                        <TextBlock Text="fastboot reboot bootloader" FontFamily="Consolas" FontSize="11"
+                                                   Foreground="{ThemeResource TextFaintBrush}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="复制" FontSize="12" MinWidth="56"
+                                            Tag="fastboot reboot bootloader" Click="CopyCommand_Click" />
+                                    <Button Grid.Column="2" Content="运行" FontSize="12" MinWidth="56"
+                                            Tag="fastboot:bootloader" Click="RunDeviceCommand_Click"
+                                            ToolTipService.ToolTip="fastboot reboot bootloader" />
+                                </Grid>
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock Text="重启到 9008（EDL）" FontSize="13" />
+                                        <TextBlock Text="fastboot reboot edl" FontFamily="Consolas" FontSize="11"
+                                                   Foreground="{ThemeResource TextFaintBrush}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="复制" FontSize="12" MinWidth="56"
+                                            Tag="fastboot reboot edl" Click="CopyCommand_Click" />
+                                    <Button Grid.Column="2" Content="运行" FontSize="12" MinWidth="56"
+                                            Tag="fastboot:edl" Click="RunDeviceCommand_Click"
+                                            ToolTipService.ToolTip="多数高通机型支持" />
+                                </Grid>
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center" Spacing="1">
+                                        <TextBlock Text="小米系进 9008" FontSize="13" />
+                                        <TextBlock Text="fastboot oem edl" FontFamily="Consolas" FontSize="11"
+                                                   Foreground="{ThemeResource TextFaintBrush}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="复制" FontSize="12" MinWidth="56"
+                                            Tag="fastboot oem edl" Click="CopyCommand_Click" />
+                                    <Button Grid.Column="2" Content="运行" FontSize="12" MinWidth="56"
+                                            Tag="fastboot:oem-edl" Click="RunDeviceCommand_Click"
+                                            ToolTipService.ToolTip="小米 / Redmi / POCO 通用" />
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock Text="9008（EDL 模式）不走 ADB / Fastboot；请到「EDL 刷机向导」页连接。标准流程：开机 →「↻ 检测」→ 选固机目录 → 勾选分区 → 备份 → 写入。"
+                                   FontSize="11" TextWrapping="Wrap"
+                                   Foreground="{ThemeResource TextMutedBrush}" />
+                    </StackPanel>
+                </Border>
 
             </StackPanel>
         </ScrollViewer>

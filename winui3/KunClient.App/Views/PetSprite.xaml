@@ -1,0 +1,72 @@
+<UserControl
+    x:Class="KunClient.WinUI.Views.PetSprite"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- 阿鲲：设计尺寸 64×22 矢量绘制，整页无位图。
+         全部静态几何写死；动画只动 Data 为空的变换（Scale / Translate / Opacity）。 -->
+    <Canvas x:Name="Stage" Width="64" Height="22" Background="Transparent">
+
+        <!-- 整只阿鲲（呼吸 + 戳戳的整体变换都在这里） -->
+        <Canvas x:Name="PetBody" RenderTransformOrigin="0.25,0.64">
+            <Canvas.RenderTransform>
+                <CompositeTransform x:Name="BodyTransform" ScaleX="1" ScaleY="1" TranslateX="0" TranslateY="0" />
+            </Canvas.RenderTransform>
+
+            <Canvas x:Name="EarLayer">
+                <Path x:Name="EarL" StrokeThickness="1.1"
+                      Data="M 9.3,9.8 L 12.87,1.46 L 15.15,9.27 Z" />
+                <Path x:Name="EarR" StrokeThickness="1.1"
+                      Data="M 20.7,9.8 L 17.13,1.46 L 14.85,9.27 Z" />
+                <Path x:Name="InnerEarL" Fill="#FF9FB8"
+                      Data="M 10.77,8.83 L 12.64,4.18 L 14.24,8.99 Z" />
+                <Path x:Name="InnerEarR" Fill="#FF9FB8"
+                      Data="M 19.23,8.83 L 17.36,4.18 L 15.76,8.99 Z" />
+            </Canvas>
+
+            <Ellipse x:Name="BodyEllipse" StrokeThickness="1.1"
+                     Width="15.5" Height="14" Canvas.Left="7.25" Canvas.Top="6.94" />
+
+            <!-- 眼睛：开 / 闭 两组 -->
+            <Canvas x:Name="EyesOpenLayer">
+                <Ellipse x:Name="EyeL" Fill="#241F2E" Width="2.7" Height="3.2"
+                         Canvas.Left="10.61" Canvas.Top="12.02" />
+                <Ellipse x:Name="EyeR" Fill="#241F2E" Width="2.7" Height="3.2"
+                         Canvas.Left="16.69" Canvas.Top="12.02" />
+                <Ellipse x:Name="HighlightL" Fill="#FFFFFF" Opacity="0.85" Width="0.9" Height="1.0"
+                         Canvas.Left="9.21" Canvas.Top="11.33" />
+                <Ellipse x:Name="HighlightR" Fill="#FFFFFF" Opacity="0.85" Width="0.9" Height="1.0"
+                         Canvas.Left="15.31" Canvas.Top="11.33" />
+            </Canvas>
+            <Canvas x:Name="EyesBlinkLayer" Visibility="Collapsed">
+                <!-- 弧线三段式：向下弧（近似半椭圆），起止同水平线 -->
+                <Path x:Name="BlinkL" Stroke="#241F2E" StrokeThickness="1.3" Fill="Transparent"
+                      Data="M 5.72,9.5 A 3.2,2.3 0 0 1 12.2,9.5" />
+                <Path x:Name="BlinkR" Stroke="#241F2E" StrokeThickness="1.3" Fill="Transparent"
+                      Data="M 16.08,9.5 A 3.2,2.3 0 0 1 22.56,9.5" />
+            </Canvas>
+
+            <!-- 腮红 -->
+            <Ellipse x:Name="CheekL" Fill="#FF8FA6" Opacity="0.51" Width="3.0" Height="2.0"
+                     Canvas.Left="6.86" Canvas.Top="12.9" />
+            <Ellipse x:Name="CheekR" Fill="#FF8FA6" Opacity="0.51" Width="3.0" Height="2.0"
+                     Canvas.Left="18.28" Canvas.Top="12.9" />
+
+            <!-- 嘴：w 形 -->
+            <Path x:Name="Mouth" Stroke="#241F2E" StrokeThickness="1.1" Fill="Transparent"
+                  Data="M 12.4,17.2 Q 13.65,18.4 15,17.2 Q 16.35,18.4 17.6,17.2" />
+
+            <!-- 爱心路径（代码驱动位置与透明度） -->
+            <Path x:Name="Heart1" Fill="#FF5C8A" Opacity="0"
+                  Data="M 15,8.3 C 11.5,3.7 13.4,0.7 15,3.1 C 16.6,0.7 18.5,3.7 15,8.3 Z" />
+            <Path x:Name="Heart2" Fill="#FF5C8A" Opacity="0"
+                  Data="M 8.35,7.1 C 4.85,2.5 6.75,-0.5 8.35,1.9 C 9.95,-0.5 11.85,2.5 8.35,7.1 Z" />
+            <Path x:Name="Heart3" Fill="#FF5C8A" Opacity="0"
+                  Data="M 21.65,7.1 C 18.15,2.5 20.05,-0.5 21.65,1.9 C 23.25,-0.5 25.15,2.5 21.65,7.1 Z" />
+        </Canvas>
+
+        <!-- 等级标识（另置：不影响身体 transform） -->
+        <TextBlock x:Name="LevelText" Canvas.Left="28" Canvas.Top="3"
+                   Text="Lv.1" FontSize="9" FontWeight="Bold"
+                   Foreground="#5E6A78" />
+    </Canvas>
+</UserControl>

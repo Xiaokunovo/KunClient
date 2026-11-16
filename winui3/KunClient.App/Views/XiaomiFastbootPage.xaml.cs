@@ -36,10 +36,10 @@ public sealed partial class XiaomiFastbootPage : Page
         private readonly TextBlock _romHint = new()
         {
             FontSize = 11,
-            Foreground = (Brush)Application.Current.Resources["TextMutedBrush"],
+            Foreground = (Brush)UiTheme.Res["TextMutedBrush"],
             TextWrapping = TextWrapping.Wrap,
         };
-        private readonly TextBlock _progressText = new() { FontSize = 11, Foreground = (Brush)Application.Current.Resources["TextMutedBrush"], Text = "就绪" };
+        private readonly TextBlock _progressText = new() { FontSize = 11, Foreground = (Brush)UiTheme.Res["TextMutedBrush"], Text = "就绪" };
         private readonly TextBlock _deviceHint = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap };
         private readonly ComboBox _modeCombo = new() { SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         private volatile bool _cancel;
@@ -53,7 +53,7 @@ public sealed partial class XiaomiFastbootPage : Page
             foreach (var (label, _) in Scripts) _modeCombo.Items.Add(new ComboBoxItem { Content = label });
             _romHint.Text = "未选择刷机包。请先「选目录」或「选 .tgz/.tar.gz」。";
             _deviceHint.Text = "设备：未检测（fastboot 模式）";
-            _deviceHint.Foreground = (Brush)Application.Current.Resources["TextMutedBrush"];
+            _deviceHint.Foreground = (Brush)UiTheme.Res["TextMutedBrush"];
         }
 
         protected override void BuildLeft(StackPanel panel)
@@ -62,7 +62,7 @@ public sealed partial class XiaomiFastbootPage : Page
             {
                 Text = "刷机包",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             });
             var row = new Grid { ColumnSpacing = 6 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -81,13 +81,13 @@ public sealed partial class XiaomiFastbootPage : Page
 
             panel.Children.Add(_romHint);
 
-            panel.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerBrush"] });
+            panel.Children.Add(new Border { Height = 1, Background = (Brush)UiTheme.Res["DividerBrush"] });
 
             panel.Children.Add(new TextBlock
             {
                 Text = "设备（fastboot）",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             });
             _deviceHint.Text = "设备：未检测";
             panel.Children.Add(_deviceHint);
@@ -99,7 +99,7 @@ public sealed partial class XiaomiFastbootPage : Page
             {
                 Text = "模式",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
                 Margin = new Thickness(0, 8, 0, 0),
             });
             panel.Children.Add(_modeCombo);
@@ -108,19 +108,19 @@ public sealed partial class XiaomiFastbootPage : Page
             {
                 Text = "分区清单（从 flash_all*.bat 解析）",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
                 Margin = new Thickness(0, 8, 0, 0),
             });
             panel.Children.Add(_partitionList);
 
-            panel.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerBrush"] });
+            panel.Children.Add(new Border { Height = 1, Background = (Brush)UiTheme.Res["DividerBrush"] });
             panel.Children.Add(_progressText);
 
             var flash = new Button
             {
                 Content = "开始刷入（高风险 · 重写分区）",
-                Background = (Brush)Application.Current.Resources["AccentBrush"],
-                Foreground = (Brush)Application.Current.Resources["AccentTextBrush"],
+                Background = (Brush)UiTheme.Res["AccentBrush"],
+                Foreground = (Brush)UiTheme.Res["AccentTextBrush"],
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
             flash.Click += async (_, _) => await StartFlashAsync();
@@ -306,7 +306,10 @@ public sealed partial class XiaomiFastbootPage : Page
                 _progressText.Text = rc == 0 ? "刷入完成" : _progressText.Text;
                 Log(rc == 0 ? "[小米线刷] 刷入完成" : $"[小米线刷] 脚本退出码 {rc}（失败即停）");
                 if (rc == 0)
+                {
                     FlashHistory.Append("xiaomi-fastboot", $"执行 {System.IO.Path.GetFileName(bat)}", "ok");
+                    PetService.AddXp(3); SoundPlayer.PlayFlashSuccessIfEnabled();
+                }
                 else
                     FlashHistory.Append("xiaomi-fastboot", $"{System.IO.Path.GetFileName(bat)} 退出码 {rc}", "fail");
             }

@@ -33,7 +33,7 @@ public sealed partial class Y700RootPage : Page
             {
                 Text = "设备信息",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             });
             _info.Text = "点击下方按钮检测";
             _info.FontFamily = new FontFamily("Consolas");
@@ -53,18 +53,18 @@ public sealed partial class Y700RootPage : Page
             };
             panel.Children.Add(reboot);
 
-            panel.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerBrush"] });
+            panel.Children.Add(new Border { Height = 1, Background = (Brush)UiTheme.Res["DividerBrush"] });
             panel.Children.Add(new TextBlock
             {
                 Text = "Root 提示",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             });
             panel.Children.Add(new TextBlock
             {
                 FontSize = 11,
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = (Brush)Application.Current.Resources["TextMutedBrush"],
+                Foreground = (Brush)UiTheme.Res["TextMutedBrush"],
                 Text = "Y700 Root 需要先解锁 bootloader（fastboot flashing unlock），然后进入 fastboot 刷入"
                     + " Magisk boot.img（Magisk 官网下载）。本页不自动执行（非破坏性操作需要用户明确选择镜像）。",
             });
@@ -104,19 +104,19 @@ public sealed partial class Y700DownloadPage : Page
             {
                 Text = "固件下载说明",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             });
             panel.Children.Add(new TextBlock
             {
                 FontSize = 11,
                 TextWrapping = TextWrapping.Wrap,
-                Foreground = (Brush)Application.Current.Resources["TextMutedBrush"],
+                Foreground = (Brush)UiTheme.Res["TextMutedBrush"],
                 Text = "Y700 固件不在应用内提供直连下载（版权与版本随 Lenovo 变更）。请通过：\n"
                     + "1) Lenovo 官方渠道：BIOS 连续按 F10 进入固件菜单后按屏幕提示下载对应型号固件\n"
                     + "2) 或手动下载 services-package.zip → 用 OTA 卡刷 / fastboot flash 完整包\n"
                     + "3) 需要专业支持：联系 Lenovo Legion 售后 / 官方服务点",
             });
-            panel.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerBrush"] });
+            panel.Children.Add(new Border { Height = 1, Background = (Brush)UiTheme.Res["DividerBrush"] });
 
             var open = new Button { Content = "打开 Lenovo 官方服务下载页…", HorizontalAlignment = HorizontalAlignment.Stretch };
             open.Click += async (_, _) =>

@@ -15,12 +15,54 @@ internal static class AppStatePaths
     private static string LocalAppData =>
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 
-    /// <summary>%LOCALAPPDATA%\KunClientState（返回前确保已存在；失败静默同 Qt）。</summary>
-    public static string Root()
+    private static readonly Lazy<string> RootLazy = new(ResolveRoot, isThreadSafe: true);
+
+    /// <summary>状态目录（优先 %LOCALAPPDATA%\KunClientState，不可写时回退到用户可写位置）。</summary>
+    public static string Root() => RootLazy.Value;
+
+    private static string ResolveRoot()
     {
-        string dir = Path.Combine(LocalAppData, DirName);
-        try { Directory.CreateDirectory(dir); } catch { /* 目录不可写时调用方自行容错 */ }
-        return dir;
+        string local = Path.Combine(LocalAppData, DirName);
+        string[] candidates =
+        {
+            local,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), DirName),
+            Path.Combine(AppContext.BaseDirectory, "data", DirName),
+            Path.Combine(Path.GetTempPath(), DirName),
+        };
+
+        foreach (string dir in candidates)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string probe = Path.Combine(dir, ".write-probe");
+                File.WriteAllText(probe, "1");
+                File.Delete(probe);
+
+                // 回退时把旧目录里的登录态/订阅缓存/历史迁移过来（只复制，不删除）
+                if (!string.Equals(dir, local, StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        if (Directory.Exists(local))
+                        {
+                            foreach (string file in Directory.GetFiles(local))
+                            {
+                                string target = Path.Combine(dir, Path.GetFileName(file));
+                                if (!File.Exists(target)) File.Copy(file, target);
+                            }
+                        }
+                    }
+                    catch { }
+                }
+                return dir;
+            }
+            catch { }
+        }
+
+        try { Directory.CreateDirectory(local); } catch { }
+        return local;
     }
 
     public static string Combine(string fileName) => Path.Combine(Root(), fileName);

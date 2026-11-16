@@ -41,7 +41,7 @@ internal sealed class FdlFlow
         {
             Text = "设备管理器里显示 “Qualcomm HS-USB QDLoader 9008” 后，再回到 EDL 页面连接。",
             FontSize = 12,
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextMutedBrush"],
+            Foreground = (Microsoft.UI.Xaml.Media.Brush)UiTheme.Res["TextMutedBrush"],
             TextWrapping = TextWrapping.Wrap,
         });
 
@@ -62,7 +62,7 @@ internal sealed class FdlFlow
 
         // blob section（锁机才显示）
         _blobSection = new StackPanel { Spacing = 6, Visibility = Visibility.Collapsed };
-        _blobSection.Children.Add(new TextBlock { Text = "token blob（getvar token 输出；只读）", FontSize = 12, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFaintBrush"] });
+        _blobSection.Children.Add(new TextBlock { Text = "token blob（getvar token 输出；只读）", FontSize = 12, Foreground = (Microsoft.UI.Xaml.Media.Brush)UiTheme.Res["TextFaintBrush"] });
         var blobRow = new Grid { ColumnSpacing = 6 };
         blobRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         blobRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -78,7 +78,7 @@ internal sealed class FdlFlow
         _readBlobButton.Click += async (_, _) => await ReadBlobAsync();
         _blobSection.Children.Add(_readBlobButton);
 
-        _blobSection.Children.Add(new TextBlock { Text = "sig（粘贴；只粘签名，不粘 blob）", FontSize = 12, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFaintBrush"] });
+        _blobSection.Children.Add(new TextBlock { Text = "sig（粘贴；只粘签名，不粘 blob）", FontSize = 12, Foreground = (Microsoft.UI.Xaml.Media.Brush)UiTheme.Res["TextFaintBrush"] });
         _sigBox = new TextBox
         {
             PlaceholderText = "十六进制（0x30A3EF…）或 Base64（cX8j…）—— 从 FDL Auth / 签名工具拿到的 sig",
@@ -92,10 +92,10 @@ internal sealed class FdlFlow
         _blobSection.Children.Add(_sigBox);
         panel.Children.Add(_blobSection);
 
-        _hint = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextMutedBrush"], Text = "" };
+        _hint = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = (Microsoft.UI.Xaml.Media.Brush)UiTheme.Res["TextMutedBrush"], Text = "" };
         panel.Children.Add(_hint);
 
-        panel.Children.Add(new TextBlock { Text = "执行日志", FontSize = 12, Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFaintBrush"] });
+        panel.Children.Add(new TextBlock { Text = "执行日志", FontSize = 12, Foreground = (Microsoft.UI.Xaml.Media.Brush)UiTheme.Res["TextFaintBrush"] });
         _logBox = new TextBox
         {
             IsReadOnly = true,
@@ -112,8 +112,8 @@ internal sealed class FdlFlow
         {
             Content = "执行 FDL",
             IsEnabled = false,
-            Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AccentBrush"],
-            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AccentTextBrush"],
+            Background = (Microsoft.UI.Xaml.Media.Brush)UiTheme.Res["AccentBrush"],
+            Foreground = (Microsoft.UI.Xaml.Media.Brush)UiTheme.Res["AccentTextBrush"],
         };
         _runButton.Click += async (_, _) => await RunAsync();
         var cancelButton = new Button { Content = "取消" };

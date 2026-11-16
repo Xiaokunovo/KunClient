@@ -60,7 +60,7 @@ public sealed partial class CommandConsolePage : Page
     {
         var grid = new Grid
         {
-            Background = (Brush)Application.Current.Resources["AppBackgroundBrush"],
+            Background = (Brush)UiTheme.Res["AppBackgroundBrush"],
             Padding = new Thickness(12),
         };
         grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -69,8 +69,8 @@ public sealed partial class CommandConsolePage : Page
 
         var outputCard = new Border
         {
-            Background = (Brush)Application.Current.Resources["SurfaceBrush"],
-            CornerRadius = (CornerRadius)Application.Current.Resources["CardCorner"],
+            Background = (Brush)UiTheme.Res["SurfaceBrush"],
+            CornerRadius = (CornerRadius)UiTheme.Res["CardCorner"],
             Padding = new Thickness(4),
             Child = _output,
         };
@@ -79,7 +79,7 @@ public sealed partial class CommandConsolePage : Page
 
         _hint.Text = "";
         _hint.FontSize = 11;
-        _hint.Foreground = (Brush)Application.Current.Resources["TextMutedBrush"];
+        _hint.Foreground = (Brush)UiTheme.Res["TextMutedBrush"];
         _hint.Margin = new Thickness(4, 4, 4, 0);
         _hint.TextWrapping = TextWrapping.Wrap;
         grid.Children.Add(_hint);
@@ -87,8 +87,8 @@ public sealed partial class CommandConsolePage : Page
 
         var inputCard = new Border
         {
-            Background = (Brush)Application.Current.Resources["SurfaceBrush"],
-            CornerRadius = (CornerRadius)Application.Current.Resources["CardCorner"],
+            Background = (Brush)UiTheme.Res["SurfaceBrush"],
+            CornerRadius = (CornerRadius)UiTheme.Res["CardCorner"],
             Padding = new Thickness(10),
             Margin = new Thickness(0, 8, 0, 0),
         };
@@ -196,7 +196,7 @@ public sealed partial class CommandConsolePage : Page
 
         try
         {
-            await Task.WhenAny(tcs.Task, Task.Delay(Timeout.Infinite, cts.Token)).ConfigureAwait(false);
+            await Task.WhenAny(tcs.Task, Task.Delay(Timeout.Infinite, cts.Token));
         }
         catch (OperationCanceledException) { /* 已取消 */ }
 

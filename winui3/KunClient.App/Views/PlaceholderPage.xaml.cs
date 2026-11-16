@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml.Controls;
+﻿using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 
 namespace KunClient.WinUI.Views;
@@ -34,8 +34,6 @@ public sealed partial class PlaceholderPage : Page
         "MtkFlash"       => "MTK",
         "BatchFlash"     => "批量刷机",
         "AndroidTools"   => "安卓工具",
-        "Y700Root"       => "一键 Root",
-        "Y700Download"   => "固件下载",
         "ScreenMirror"   => "投屏",
         "AppManager"     => "应用管理",
         "FileTransfer"   => "文件传输",

@@ -22,6 +22,7 @@ public sealed partial class SettingsPage : Page
             "Dark" => "当前主题：深色",
             _ => "当前主题：跟随系统",
         };
+        MarkActiveThemeButton(theme ?? "System");
     }
 
     private void LoadEverything()
@@ -48,7 +49,27 @@ public sealed partial class SettingsPage : Page
         // FDL 命令
         LoadFdlCommands();
         ReloadHistoryCount();
+
+        // 彩蛋
+        PetEnabledCheck.IsChecked = SettingsStore.GetPetEnabled();
+        FlashSoundCheck.IsChecked = SettingsStore.GetFlashSound();
     }
+
+    // ── 彩蛋 ─────────────────────────────────────────────
+
+    private void PetEnabledCheck_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsStore.SetPetEnabled(PetEnabledCheck.IsChecked == true);
+        if (Application.Current is KunClient.WinUI.App app &&
+            app.CurrentWindow is KunClient.WinUI.MainWindow main)
+        {
+            main.RefreshPetVisibility();
+        }
+        SaveHint.Text = PetEnabledCheck.IsChecked == true ? "阿鲲上线：状态栏右边见" : "阿鲲已下线（XP 还在）";
+    }
+
+    private void FlashSoundCheck_Click(object sender, RoutedEventArgs e)
+        => SettingsStore.SetFlashSound(FlashSoundCheck.IsChecked == true);
 
     // ── 主题 ───────────────────────────────────────────────
 
@@ -65,14 +86,39 @@ public sealed partial class SettingsPage : Page
 
     private void ApplyTheme(ApplicationTheme theme, string label)
     {
-        Application.Current.RequestedTheme = theme;
-        SettingsStore.Set("theme", label switch
+        string saved = label switch
         {
             "浅色" => "Light",
             "深色" => "Dark",
             _ => "System",
+        };
+        SettingsStore.Set("theme", saved);
+
+        // 根元素 + 系统标题栏一起切换（Application.RequestedTheme 启动后设置无效）
+        ((App)Application.Current).ApplyTheme(saved switch
+        {
+            "Light" => ElementTheme.Light,
+            "Dark" => ElementTheme.Dark,
+            _ => ElementTheme.Default,
         });
         SaveHint.Text = $"已切换到{label}（已保存）";
+        MarkActiveThemeButton(saved);
+    }
+
+    // ── 当前主题可视化标记（选中的主题按钮加强调边框 + 表面色底）──────────────
+    private void MarkActiveThemeButton(string savedTheme)
+    {
+        var (b1, b2, b3) = (ThemeLightButton, ThemeDarkButton, ThemeSystemButton);
+        var (k1, k2, k3) = ("Light", "Dark", "System");
+        var res = Resources;
+        Apply(b1, string.Equals(savedTheme, k1, StringComparison.OrdinalIgnoreCase));
+        Apply(b2, string.Equals(savedTheme, k2, StringComparison.OrdinalIgnoreCase));
+        Apply(b3, string.Equals(savedTheme, k3, StringComparison.OrdinalIgnoreCase));
+
+        void Apply(Button btn, bool active)
+        {
+            btn.Style = (Microsoft.UI.Xaml.Style)res[active ? "ThemeChoiceActiveStyle" : "ThemeChoiceIdleStyle"];
+        }
     }
 
     // ── 刷机保护（立即持久化）────────────────────────────────

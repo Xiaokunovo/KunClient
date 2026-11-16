@@ -24,7 +24,7 @@ public sealed partial class PayloadPage : Page
         private readonly TextBox _payloadBox = new() { PlaceholderText = "payload.bin / .zip 解包后的 payload.bin", IsReadOnly = true };
         private readonly ListBox _partitions = new() { SelectionMode = SelectionMode.Multiple, MinHeight = 300, FontFamily = new FontFamily("Consolas"), FontSize = 12 };
         private readonly TextBox _saveDirBox = new() { PlaceholderText = "提取目录（默认：payload.bin 同目录/extracted）", IsReadOnly = true };
-        private readonly TextBlock _info = new() { FontSize = 11, Foreground = (Brush)Application.Current.Resources["TextMutedBrush"] };
+        private readonly TextBlock _info = new() { FontSize = 11, Foreground = (Brush)UiTheme.Res["TextMutedBrush"] };
 
         private string? _payload;
         private string? _saveDir;
@@ -53,12 +53,12 @@ public sealed partial class PayloadPage : Page
             _info.Text = "未解析";
             panel.Children.Add(_info);
 
-            panel.Children.Add(new Border { Height = 1, Background = (Brush)Application.Current.Resources["DividerBrush"] });
+            panel.Children.Add(new Border { Height = 1, Background = (Brush)UiTheme.Res["DividerBrush"] });
             panel.Children.Add(new TextBlock
             {
                 Text = "分区列表（Ctrl+多选后提取）",
                 FontSize = 12,
-                Foreground = (Brush)Application.Current.Resources["TextFaintBrush"],
+                Foreground = (Brush)UiTheme.Res["TextFaintBrush"],
             });
             panel.Children.Add(_partitions);
 
@@ -79,8 +79,8 @@ public sealed partial class PayloadPage : Page
             var extractAll = new Button
             {
                 Content = "提取全部",
-                Background = (Brush)Application.Current.Resources["AccentBrush"],
-                Foreground = (Brush)Application.Current.Resources["AccentTextBrush"],
+                Background = (Brush)UiTheme.Res["AccentBrush"],
+                Foreground = (Brush)UiTheme.Res["AccentTextBrush"],
                 HorizontalAlignment = HorizontalAlignment.Stretch,
             };
             extractAll.Click += async (_, _) => await ExtractAsync(selectedOnly: false);
