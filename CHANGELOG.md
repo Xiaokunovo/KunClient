@@ -5,6 +5,19 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 
 ---
 
+## 3.0.3：GUI 安装快捷方式修复（2026-11-17）
+
+> 补丁版本。改动详情见 `docs/releases/3.0.3.md`；弹窗文案见 `docs/releases/3.0.3.update.txt`。
+
+### 修复
+
+- **GUI 双击安装后没有任何快捷方式**——`_beginthreadex` 拉起的解压工作线程里 COM 从未初始化，
+  `CoCreateInstance(CLSID_ShellLink)` 直接 `CO_E_NOTINITIALIZED`，桌面/开始菜单两个快捷方式全部落空；
+  静默安装不受影响（走主线程，COM 已初始化）。现已在工作线程内 `CoInitializeEx`（含 `CoUninitialize`）。
+- 快捷方式创建流程逐步检查 HRESULT（CoCreateInstance/SetPath/.../Save），失败带阶段名+错误码；
+  瞬态失败重试一次；`SHGetKnownFolderPath` 失败时回退 `%APPDATA%\...\Programs` / `%USERPROFILE%\Desktop`。
+- 快捷方式失败不下沉到日志：GUI 完成页直接告知原因；静默模式写日志。
+
 ## 3.0.2：自动更新链路修复（2026-11-17）
 
 > 补丁版本。改动详情见 `docs/releases/3.0.2.md`；弹窗文案见 `docs/releases/3.0.2.update.txt`。

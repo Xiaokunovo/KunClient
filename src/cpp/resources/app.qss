@@ -280,15 +280,21 @@ QPlainTextEdit#consoleView, QTextEdit#consoleView {
 }
 QLabel#consoleEmptyHint { color: %TEXT3%; font-size: 12px; padding: 0 16px; }
 QLabel#consoleHint { color: %TEXT3%; }
+/* 日志区：固定「暗色控制台面」（#10141F），深浅主题下都是这块——
+   日志天生要有「诊断仪器」的质感，纯白底怎么看都像一张表单。
+   前景色常量见 ui/widgets/LogView.cpp 顶部的 kPane* 调色板。 */
 QTextEdit#logTextEdit {
-    background: %SURFACE%;
-    border: 1px solid %LINE%; border-radius: %R_CTRL%;
-    margin: 0; padding: 9px;
+    background: #10141F;
+    color: #D9E4F2;
+    selection-background-color: #2E4B6A;
+    selection-color: #FFFFFF;
+    border: 1px solid #1E2836; border-radius: %R_CTRL%;
+    margin: 0; padding: 4px 10px;
 }
 QTextBrowser, QPlainTextEdit#log, QTextEdit#log {
     background: %SURFACE2%; border: 1px solid %LINE%; border-radius: %R_CTRL%;
 }
-QLabel#logEmptyHint { color: %TEXT3%; font-size: 11px; padding: 0 16px; }
+QLabel#logEmptyHint { color: #8794A8; font-size: 11px; padding: 0 16px; }
 QLabel#tableEmptyHintLabel { color: %TEXT3%; font-size: 12px; padding: 0 8px; }
 QLabel#listEmptyHintLabel { color: %TEXT3%; font-size: 12px; padding: 0 12px; }
 

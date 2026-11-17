@@ -212,6 +212,36 @@ std::wstring localAppDataDir()
     return knownFolder(FOLDERID_LocalAppData);
 }
 
+/// %XXX% 展开（包 SHGetKnownFolderPath 的兜底通道）。空/失败返回空串。
+std::wstring expandEnv(const std::wstring& pattern)
+{
+    const DWORD size = ExpandEnvironmentStringsW(pattern.c_str(), nullptr, 0);
+    if (size <= 1) return {};
+    std::wstring buffer(size, L'\0');
+    const DWORD written = ExpandEnvironmentStringsW(pattern.c_str(), buffer.data(), static_cast<DWORD>(buffer.size()));
+    if (written == 0) return {};
+    if (!buffer.empty() && buffer.back() == L'\0') buffer.pop_back();
+    return normalizeDirPath(buffer);
+}
+
+/// 开始菜单 Programs 目录。knownFolder 失败时用 %APPDATA% 兜底（Windows 固定布局）。
+std::wstring programsFolder()
+{
+    std::wstring programs = knownFolder(FOLDERID_Programs);
+    if (!programs.empty()) return programs;
+    programs = expandEnv(L"%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs");
+    return programs;
+}
+
+/// 桌面目录。knownFolder 失败时用 %USERPROFILE%\Desktop 兜底。
+std::wstring desktopFolder()
+{
+    std::wstring desktop = knownFolder(FOLDERID_Desktop);
+    if (!desktop.empty()) return desktop;
+    desktop = expandEnv(L"%USERPROFILE%\\Desktop");
+    return desktop;
+}
+
 std::wstring defaultInstallDir()
 {
     const std::wstring local = localAppDataDir();
@@ -470,67 +500,101 @@ void removeUninstallEntries()
 
 // ── 快捷方式 ────────────────────────────────────────────────────────────────
 
-/// 用 IShellLink + IPersistFile 写 .lnk。参数都显式给全（工作目录、图标），
-/// 否则资源管理器里双击可能因为工作目录不对而找不到 <exe 目录>\ 下的随包资源。
-bool createShortcut(const std::wstring& lnkPath, const std::wstring& target,
-                    const std::wstring& workingDir, const std::wstring& description)
+/// 把 .lnk 完整写一遍。任何一步失败都返回带 stage 与 HRESULT 的原因字符串；
+/// 成功返回空串。
+std::wstring createShortcut(const std::wstring& lnkPath, const std::wstring& target,
+                            const std::wstring& workingDir, const std::wstring& description)
 {
+    const auto hexHr = [](HRESULT hr) {
+        wchar_t buf[16] = {};
+        swprintf(buf, 16, L"0x%08X",
+                 static_cast<unsigned>(static_cast<unsigned long long>(hr) & 0xffffffffull));
+        return std::wstring(buf);
+    };
+    const auto fail = [&hexHr](const wchar_t* stage, HRESULT hr) -> std::wstring {
+        return std::wstring(stage) + L" 失败（" + hexHr(hr) + L"）";
+    };
+
     IShellLinkW* link = nullptr;
     HRESULT hr = CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER,
                                   IID_IShellLinkW, reinterpret_cast<void**>(&link));
-    if (FAILED(hr) || link == nullptr) return false;
+    if (FAILED(hr) || link == nullptr) return fail(L"CoCreateInstance(ShellLink)", hr);
 
-    bool ok = false;
-    link->SetPath(target.c_str());
-    link->SetWorkingDirectory(workingDir.c_str());
-    link->SetDescription(description.c_str());
-    link->SetIconLocation(target.c_str(), 0);
-    link->SetShowCmd(SW_SHOWNORMAL);
+    hr = link->SetPath(target.c_str());
+    if (FAILED(hr)) { link->Release(); return fail(L"SetPath", hr); }
+    hr = link->SetWorkingDirectory(workingDir.c_str());
+    if (FAILED(hr)) { link->Release(); return fail(L"SetWorkingDirectory", hr); }
+    hr = link->SetDescription(description.c_str());
+    if (FAILED(hr)) { link->Release(); return fail(L"SetDescription", hr); }
+    hr = link->SetIconLocation(target.c_str(), 0);
+    if (FAILED(hr)) { link->Release(); return fail(L"SetIconLocation", hr); }
+    hr = link->SetShowCmd(SW_SHOWNORMAL);
+    if (FAILED(hr)) { link->Release(); return fail(L"SetShowCmd", hr); }
 
     IPersistFile* file = nullptr;
-    if (SUCCEEDED(link->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&file)))
-        && file != nullptr) {
-        ok = SUCCEEDED(file->Save(lnkPath.c_str(), TRUE));
-        file->Release();
+    hr = link->QueryInterface(IID_IPersistFile, reinterpret_cast<void**>(&file));
+    if (FAILED(hr) || file == nullptr) {
+        link->Release();
+        return fail(L"QueryInterface(IPersistFile)", hr);
     }
+    hr = file->Save(lnkPath.c_str(), TRUE);
+    file->Release();
     link->Release();
-    return ok;
+    if (FAILED(hr)) return fail(L"Save", hr);
+    return {};
 }
 
-/// 开始菜单快捷方式路径：%APPDATA%\Microsoft\Windows\Start Menu\Programs\KunClient.lnk
+/// 开始菜单快捷方式路径：<Programs>\KunClient.lnk（Programs 解析失败走 %APPDATA% 兜底）
 std::wstring startMenuLinkPath()
 {
-    const std::wstring programs = knownFolder(FOLDERID_Programs);
+    const std::wstring programs = programsFolder();
     if (programs.empty()) return {};
     return joinPath(programs, std::wstring(kAppName) + L".lnk");
 }
 
 std::wstring desktopLinkPath()
 {
-    const std::wstring desktop = knownFolder(FOLDERID_Desktop);
+    const std::wstring desktop = desktopFolder();
     if (desktop.empty()) return {};
     return joinPath(desktop, std::wstring(kAppName) + L".lnk");
 }
 
 /// 快捷方式创建失败**不算**安装失败：目标机器上文件夹可能被组策略重定向甚至
-/// 不可写，但程序本体已经装好了，用户从安装目录也能启动。只记日志。
-void createShortcuts(const std::wstring& installDir, bool desktop, bool startMenu)
+/// 不可写，但程序本体已经装好了，用户从安装目录也能启动。
+/// 返回问题摘要：全部成功则空；否则每行一条是人类可读的失败项——
+/// 驱动 installThread 在 GUI 完成时弹出警告（静默模式只进日志）。
+std::wstring createShortcuts(const std::wstring& installDir, bool desktop, bool startMenu)
 {
     const std::wstring exe = joinPath(installDir, kAppExe);
     const std::wstring workingDir = installDir;
+    const wchar_t* const description = L"KunClient 刷机工具";
+    std::wstring problems;
 
-    if (startMenu) {
-        const std::wstring lnk = startMenuLinkPath();
-        if (lnk.empty() || !createShortcut(lnk, exe, workingDir, L"KunClient 刷机工具")) {
-            logLine(L"警告: 无法创建开始菜单快捷方式");
+    const auto one = [&](bool wanted, const wchar_t* what, std::wstring (*pathFn)()) {
+        if (!wanted) return;
+        const std::wstring lnk = pathFn();
+        if (lnk.empty()) {
+            problems += what + std::wstring(L"：无法定位目录（SHGetKnownFolderPath 与环境变量兜底都失败）\n");
+            logLine(std::wstring(L"警告: ") + what + L" 目录解析失败");
+            return;
         }
-    }
-    if (desktop) {
-        const std::wstring lnk = desktopLinkPath();
-        if (lnk.empty() || !createShortcut(lnk, exe, workingDir, L"KunClient 刷机工具")) {
-            logLine(L"警告: 无法创建桌面快捷方式");
+        std::wstring why = createShortcut(lnk, exe, workingDir, description);
+        if (!why.empty()) {
+            // 瞬态占用（杀软/索引服务锁住 .lnk）常见——再试一次
+            Sleep(250);
+            why = createShortcut(lnk, exe, workingDir, description);
         }
-    }
+        if (why.empty()) {
+            logLine(std::wstring(L"创建快捷方式: ") + lnk);
+            return;
+        }
+        problems += what + std::wstring(L"：") + why + L"\n";
+        logLine(std::wstring(L"警告: ") + what + L" " + why);
+    };
+
+    one(startMenu, L"开始菜单快捷方式", &startMenuLinkPath);
+    one(desktop, L"桌面快捷方式", &desktopLinkPath);
+    return problems;
 }
 
 void removeShortcuts()
@@ -733,8 +797,10 @@ bool writeUninstallerCopy(const std::wstring& installDir)
 
 /// 安装主体：解 payload → 写卸载器 → 建快捷方式 → 写注册表。
 /// **不启动程序**（调用方决定）。返回 false 时 *error 是给人看的中文原因。
+/// *shortcutWarning（可空）：快捷方式创建失败的人类可读摘要；成功为空。
+/// 安装不因此失败——但必须让调用方能向用户/日志显式说明，别再静默无声。
 bool performInstall(const InstallRequest& request, ProgressFn progress, void* progressUser,
-                    std::wstring* error)
+                    std::wstring* error, std::wstring* shortcutWarning)
 {
     const std::wstring dir = normalizeDirPath(request.installDir);
     if (dir.empty()) {
@@ -830,7 +896,9 @@ bool performInstall(const InstallRequest& request, ProgressFn progress, void* pr
     //       正确的取舍：装完就报告成功，把「注册表/快捷方式没写成」作为警告写进日志，
     //       并且让主程序靠**文件标记**识别安装版（见 UpdateService::detectInstallation），
     //       这样即使没有注册表，云端更新也能正常工作。
-    createShortcuts(dir, request.desktopShortcut, request.startMenuShortcut);
+    const std::wstring shortcutProblems =
+        createShortcuts(dir, request.desktopShortcut, request.startMenuShortcut);
+    if (shortcutWarning) *shortcutWarning = shortcutProblems;
 
     std::wstring registryError;
     if (!writeUninstallEntries(dir, estimated, &registryError)) {
@@ -1093,6 +1161,18 @@ void applyFont(HWND control)
 /// 用户以为卡死就强杀了，装到一半的目录就留在那里。
 unsigned __stdcall installThread(void* parameter)
 {
+    // 🔴 COM 必须在**这个工作线程**里初始化：快捷方式(IShellLink)和 SHGetKnownFolderPath
+    //    都依赖它。此前 CoInitializeEx 只在主线程跑了，工作线程裸奔——
+    //    CoCreateInstance(CLSID_ShellLink) 直接 CO_E_NOTINITIALIZED，快捷方式一个都没建出来
+    //    （2026-11-17 实测：GUI 双击装完桌面/开始菜单都没有，静默路径却能建——
+    //    静默路径是在主线程跑的，COM 在）。这就是全部原因。
+    const HRESULT comResult = CoInitializeEx(nullptr,
+        COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const bool comReady = SUCCEEDED(comResult);
+    if (!comReady) {
+        logLine(L"警告: 安装工作线程 COM 初始化失败，快捷方式无法创建");
+    }
+
     auto* wizard = static_cast<Wizard*>(parameter);
 
     struct ProgressContext {
@@ -1120,11 +1200,13 @@ unsigned __stdcall installThread(void* parameter)
     request.silent = false;
 
     std::wstring error;
-    const bool ok = performInstall(request, progress, &context, &error);
+    std::wstring shortcutWarning;
+    const bool ok = performInstall(request, progress, &context, &error, &shortcutWarning);
 
-    auto* result = new std::wstring(std::move(error));
+    auto* result = new std::wstring(ok ? std::move(shortcutWarning) : std::move(error));
     PostMessageW(wizard->window, WM_APP_FINISHED, ok ? 1u : 0u,
                  reinterpret_cast<LPARAM>(result));
+    if (comReady) CoUninitialize();
     return 0;
 }
 
@@ -1358,7 +1440,7 @@ LRESULT CALLBACK wizardProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
     case WM_APP_FINISHED: {
         const bool ok = wParam != 0;
         auto* errorPtr = reinterpret_cast<std::wstring*>(lParam);
-        const std::wstring error = errorPtr ? *errorPtr : std::wstring();
+        const std::wstring text = errorPtr ? *errorPtr : std::wstring();
         delete errorPtr;
 
         wizard->installing = false;
@@ -1371,7 +1453,7 @@ LRESULT CALLBACK wizardProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 
         if (!ok) {
             setStatus(L"安装失败。");
-            MessageBoxW(window, error.empty() ? L"安装失败。" : error.c_str(),
+            MessageBoxW(window, text.empty() ? L"安装失败。" : text.c_str(),
                         L"KunClient 安装程序", MB_ICONERROR | MB_OK);
             enableControls(true);
             return 0;
@@ -1379,8 +1461,15 @@ LRESULT CALLBACK wizardProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
 
         wizard->completed = true;
         setStatus(L"安装完成。");
+        // 成功但有快捷方式警告：把原因直接说到用户脸上（绝不闷声）。
+        std::wstring msg = L"KunClient 已安装完成。\n\n";
+        if (!text.empty()) {
+            msg += L"提示：快捷方式没建成，原因——\n" + text
+                 + L"\n可以从安装目录直接运行 KunClient.exe。\n\n";
+        }
+        msg += L"是否立即启动？";
         const int answer = MessageBoxW(
-            window, L"KunClient 已安装完成。\n\n是否立即启动？", L"KunClient 安装程序",
+            window, msg.c_str(), L"KunClient 安装程序",
             MB_ICONINFORMATION | MB_YESNO);
         const bool launched = (answer == IDYES) && launchApp(wizard->installDir);
         if (answer == IDYES && !launched) {
@@ -1595,7 +1684,12 @@ int runSilentInstall(const Options& options)
         error = L"无法定位默认安装目录（%LOCALAPPDATA% 读取失败）\n"
                 L"请用 /D=<路径> 显式指定安装目录。";
     }
-    const bool ok = error.empty() && performInstall(request, nullptr, nullptr, &error);
+    std::wstring shortcutWarning;
+    const bool ok = error.empty() && performInstall(request, nullptr, nullptr, &error, &shortcutWarning);
+    if (ok && !shortcutWarning.empty()) {
+        // 静默模式不弹窗（自动更新路径），但日志要写清楚——排障全靠它。
+        logLine(L"快捷方式警告（静默安装）：" + shortcutWarning);
+    }
     if (!ok) {
         reportError(error.empty() ? L"静默安装失败" : error, true);
         return 1;

@@ -156,7 +156,7 @@ void AboutPage::buildUi()
         name->setObjectName(QStringLiteral("brandVendor"));
         textCol->addWidget(name);
 
-        auto* subtitle = new QLabel(QStringLiteral("高通 EDL 线刷工具 · 完全离线可用"), hero);
+        auto* subtitle = new QLabel(QStringLiteral("高通 EDL · 联发科 BROM 一站式刷写"), hero);
         subtitle->setObjectName(QStringLiteral("subtitle"));
         textCol->addWidget(subtitle);
 
@@ -213,6 +213,14 @@ void AboutPage::buildUi()
     website->setOpenExternalLinks(true);
     website->setTextInteractionFlags(Qt::TextBrowserInteraction);
     versionForm->addRow(QStringLiteral("官网:"), website);
+
+    // 使用许可（2026-11-17）：此前页面完全不提订阅，对付费用户不算诚实。
+    // 链接直指用户协议条款页，不做站内二次页面。
+    auto* license = new QLabel(
+        QStringLiteral("<a href=\"https://kunawa.cn/terms\">订阅制 · 官网购买</a>"), versionCard);
+    license->setOpenExternalLinks(true);
+    license->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    versionForm->addRow(QStringLiteral("使用许可:"), license);
 
     auto* author = new QLabel(QStringLiteral("小坤ovo"), versionCard);
     versionForm->addRow(QStringLiteral("作者:"), author);
@@ -310,10 +318,19 @@ void AboutPage::buildUi()
                        "包括但不限于设备无法开机、数据丢失、失去保修等。使用本工具即表示"
                        "您已了解并接受上述风险，并自行承担相应后果。")
         + QStringLiteral("\n"));
+    // 法律文本直连官网 —— 关于页是用户最常停留的页面，条款入口应该就在眼前。
+    auto* legalLinks = new QLabel(
+        QStringLiteral("<a href=\"https://kunawa.cn/terms\">《用户协议》</a> · "
+                       "<a href=\"https://kunawa.cn/privacy\">《隐私政策》</a> · "
+                       "<a href=\"https://kunawa.cn/disclaimer\">《免责声明》</a>"), legalCard);
+    legalLinks->setObjectName(QStringLiteral("subtitle"));
+    legalLinks->setOpenExternalLinks(true);
+    legalLinks->setTextInteractionFlags(Qt::TextBrowserInteraction);
     auto* warning = new QLabel(QStringLiteral("请在操作前务必备份重要数据。"), legalCard);
     warning->setWordWrap(true);
     auto* legalLayout = static_cast<QVBoxLayout*>(legalCard->layout());
     legalLayout->addWidget(disclaimer);
+    legalLayout->addWidget(legalLinks);
     legalLayout->addWidget(warning);
 
     // ── 版权行 ───────────────────────────────────────────────────────────
@@ -460,7 +477,5 @@ QFrame* AboutPage::makeCard(const QString& title)
     layout->addWidget(label);
     return card;
 }
-
-// checkForUpdate() 已随更新功能移除（停更离线版 2.0.6，服务器关停）。
 
 } // namespace kc::ui

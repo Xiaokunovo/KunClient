@@ -34,17 +34,29 @@ QSet<LogView*>& liveViews() {
 
 const char* kKeyDebugVisible = "log/debugVisible";
 
-/// 把级别映射到主题令牌色。LOG 用的级别色与 DesignTokens 的 Theme.Log* 同值。
-QColor levelColor(const ThemeManager& tm, LogLevel level) {
+/// 固定的「暗色控制台面」调色板。为什么不读主题令牌：日志这块要在深浅主题里都保持
+/// 「黑底亮字」——主题里的 Log* 颜色是给面色板设背景用的，直接搬进来在浅色主题会融。
+/// 这里所有颜色都在 #10141F 上验过 WCAG 对比度充足（除 trace 本身故意弱化）。
+constexpr QRgb kPaneBackground = 0xFF10141F;
+constexpr QRgb kPaneBody       = 0xFFD9E4F2;   // 正文（亮）
+constexpr QRgb kPaneDim        = 0xFF8A94A8;   // 时间戳 / 次要信息
+constexpr QRgb kPaneInfo       = 0xFF8ABDFF;   // Info / Section / Footer（品牌蓝浅变体）
+constexpr QRgb kPaneOk         = 0xFF3DDC97;   // 成功
+constexpr QRgb kPaneWarn       = 0xFFF4C95D;   // 警告
+constexpr QRgb kPaneErr        = 0xFFF47C7C;   // 错误
+constexpr QRgb kPaneTrace      = 0xFF6A7A92;   // 详细档（故意弱化）
+
+QColor levelColor(LogLevel level) {
+    (void)level;
     switch (level) {
-        case LogLevel::Ok:      return tm.color(ColorToken::LogSuccess);
-        case LogLevel::Warning: return tm.color(ColorToken::LogWarning);
-        case LogLevel::Error:   return tm.color(ColorToken::LogError);
-        case LogLevel::Trace:   return tm.color(ColorToken::TextFaint);
+        case LogLevel::Ok:      return QColor(kPaneOk);
+        case LogLevel::Warning: return QColor(kPaneWarn);
+        case LogLevel::Error:   return QColor(kPaneErr);
+        case LogLevel::Trace:   return QColor(kPaneTrace);
         case LogLevel::Section:
-        case LogLevel::Footer:  return tm.color(ColorToken::LogInfo);
+        case LogLevel::Footer:  return QColor(kPaneInfo);
         case LogLevel::Info:
-        default:                return tm.color(ColorToken::LogInfo);
+        default:                return QColor(kPaneInfo);
     }
 }
 
@@ -82,6 +94,7 @@ LogLevel displayLevel(LogLevel level, bool hasStatus, bool statusOk) {
 }
 
 /// 级别符号：一列 1 个字符，充当整篇日志的「脊椎」。
+/// Info/Trace 用圆点——硬 `·` 在小字号下几乎看不见，`●` 饱满但不抢戏。
 QString levelGlyph(LogLevel level) {
     switch (level) {
         case LogLevel::Ok:      return QStringLiteral("✓");
@@ -91,7 +104,7 @@ QString levelGlyph(LogLevel level) {
         case LogLevel::Footer:  return QStringLiteral("▪");
         case LogLevel::Trace:   return QStringLiteral("·");
         case LogLevel::Info:
-        default:                return QStringLiteral("·");
+        default:                return QStringLiteral("●");
     }
 }
 
@@ -283,9 +296,8 @@ bool LogView::patchOpenOperation(const PendingOpStatus& op) {
         return false;
     }
 
-    const ThemeManager& tm = ThemeManager::instance();
-    const QColor dim = tm.color(ColorToken::Text).darker(165);
-    const QColor accent = levelColor(tm, op.ok ? LogLevel::Ok : LogLevel::Error);
+    const QColor dim(kPaneDim);
+    const QColor accent = levelColor(op.ok ? LogLevel::Ok : LogLevel::Error);
 
     QTextCursor cur(block);
     cur.movePosition(QTextCursor::EndOfBlock);
@@ -527,15 +539,13 @@ void LogView::flush() {
 }
 
 void LogView::renderLine(const Line& line) {
-    const ThemeManager& tm = ThemeManager::instance();
     QTextCursor cur(m_edit->document());
     cur.movePosition(QTextCursor::End);
 
-    const QColor bodyColor0 = tm.color(ColorToken::Text);
-    const QColor dim = bodyColor0.darker(165);
-    const QColor rule = tm.color(ColorToken::BorderSubtle);
+    const QColor bodyColor0(kPaneBody);
+    const QColor dim(kPaneDim);
     const LogLevel shown = displayLevel(line.level, line.hasStatus, line.statusOk);
-    const QColor accent = levelColor(tm, shown);
+    const QColor accent = levelColor(shown);
 
     auto insert = [&cur](const QString& text, const QColor& color, bool bold) {
         if (text.isEmpty()) return;
@@ -576,13 +586,13 @@ void LogView::renderLine(const Line& line) {
         bf.setTopMargin(14);
         bf.setBottomMargin(5);
         QColor band = accent;
-        band.setAlpha(24);
+        band.setAlpha(38);
         bf.setBackground(band);
         startBlock(bf);
         insert(stamp, dim, false);
         insert(QStringLiteral("  "), dim, false);
         insert(gap, dim, false);
-        insert(QStringLiteral("  "), dim, false);
+        insert(QStringLiteral(" │ "), dim, false);
         insert(levelGlyph(line.level), accent, true);
         insert(QStringLiteral("  "), accent, true);
         insert(line.body, accent, true);
@@ -598,7 +608,7 @@ void LogView::renderLine(const Line& line) {
         insert(stamp, dim, false);
         insert(QStringLiteral("  "), dim, false);
         insert(gap, dim, false);
-        insert(QStringLiteral("  "), dim, false);
+        insert(QStringLiteral(" │ "), dim, false);
         insert(levelGlyph(line.level), accent, true);
         insert(QStringLiteral("  "), accent, true);
         insert(line.body, accent, true);
@@ -610,22 +620,33 @@ void LogView::renderLine(const Line& line) {
     if (line.level == LogLevel::Error) {
         // 失败行给一条淡红底：翻日志时不用逐字读，扫一眼就能定位。
         QColor band = accent;
-        band.setAlpha(22);
+        band.setAlpha(46);
         bf.setBackground(band);
         bf.setTopMargin(1);
         bf.setBottomMargin(1);
     } else if (line.level == LogLevel::Warning) {
         QColor band = accent;
-        band.setAlpha(14);
+        band.setAlpha(40);
         bf.setBackground(band);
+    } else {
+        // 斑马纹：按段落号奇偶给一行很淡的底色——长行扫读定位靠它。
+        // Section/故障行自带底色，不叠加。Qt 不支持按行的 alternatingBackground
+        // 表达故障行强调色底，所以手动按段落号做。
+        if (m_edit->document()->blockCount() % 2 == 1) {
+            QColor band(0xFF, 0xFF, 0xFF);   // 白的蜡笔——在暗色面上透出微弱亮度
+            band.setAlpha(11);
+            bf.setBackground(band);
+        }
+        bf.setTopMargin(2);
+        bf.setBottomMargin(2);
     }
     startBlock(bf);
 
     insert(stamp, dim, false);
     insert(QStringLiteral("  "), dim, false);
     insert(gap, dim, false);
-    insert(QStringLiteral("  "), dim, false);
-    insert(levelGlyph(shown), shown == LogLevel::Info ? rule : accent, shown != LogLevel::Info);
+    insert(QStringLiteral(" │ "), dim, false);
+    insert(levelGlyph(shown), shown == LogLevel::Info ? dim : accent, shown != LogLevel::Info);
 
     // 详细行缩进 4 格：Firehose 原始帧、寄存器读数这类「支撑证据」沉到下一层，
     // 主流程行始终贴着左边界，扫读时不会被细节打断。

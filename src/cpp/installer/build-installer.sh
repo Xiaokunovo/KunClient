@@ -59,9 +59,11 @@ done
 VER=$(grep -oP 'kVersionString = "\K[0-9.]+' "$SRC_DIR/kc/version.h" | head -1)
 [ -n "$VER" ] || fail "读不到版本号（$SRC_DIR/kc/version.h）"
 
-# ── 找构建目录（与 build-release.sh / build-static.sh 保持同一批候选）──────
+# ── 找构建目录（build-static-min 优先：它是 build-static.sh 的产物目录；
+#    此前 build-release 排第一，2026-11-16 留下的陈旧 stub 会把旧安装程序打进包，
+#    导致发版后修复完全不生效——安装器拿的其实是上一版二进制）───────────────
 if [ -z "$BUILD_DIR" ]; then
-    for candidate in build-release build-static build-verify build-instcheck build; do
+    for candidate in build-static-min build-static build-release build build-verify build-instcheck; do
         if [ -f "$SRC_DIR/$candidate/build.ninja" ]; then BUILD_DIR="$SRC_DIR/$candidate"; break; fi
     done
 fi
