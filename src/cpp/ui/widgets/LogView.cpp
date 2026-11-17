@@ -34,29 +34,49 @@ QSet<LogView*>& liveViews() {
 
 const char* kKeyDebugVisible = "log/debugVisible";
 
-/// 固定的「暗色控制台面」调色板。为什么不读主题令牌：日志这块要在深浅主题里都保持
-/// 「黑底亮字」——主题里的 Log* 颜色是给面色板设背景用的，直接搬进来在浅色主题会融。
-/// 这里所有颜色都在 #10141F 上验过 WCAG 对比度充足（除 trace 本身故意弱化）。
-constexpr QRgb kPaneBackground = 0xFF10141F;
-constexpr QRgb kPaneBody       = 0xFFD9E4F2;   // 正文（亮）
-constexpr QRgb kPaneDim        = 0xFF8A94A8;   // 时间戳 / 次要信息
-constexpr QRgb kPaneInfo       = 0xFF8ABDFF;   // Info / Section / Footer（品牌蓝浅变体）
-constexpr QRgb kPaneOk         = 0xFF3DDC97;   // 成功
-constexpr QRgb kPaneWarn       = 0xFFF4C95D;   // 警告
-constexpr QRgb kPaneErr        = 0xFFF47C7C;   // 错误
-constexpr QRgb kPaneTrace      = 0xFF6A7A92;   // 详细档（故意弱化）
+/// 日志配色全部取主题令牌：浅色主题=雾白面板 + 深色正文，深色主题=深色面板
+/// —— 日志永远和全应用同一个世界，不再出现「浅色玻璃里塞一块黑板」的割裂感。
+/// 字形层级按重要度拉开：正文 Text / 时间戳·间隔 TextFaint / 状态字带级别色。
+/// 行级底纹直接用主题级 WarningBg / DangerBg（两套主题各自调好，对比度已过 AA）。
+struct LogPalette {
+    QColor body;
+    QColor dim;
+    QColor info;
+    QColor ok;
+    QColor warn;
+    QColor err;
+    QColor trace;
+    QColor sectionBand;   ///< 区段标题条：AccentSoft（各主题自带的柔光强调）
+    QColor warnBand;
+    QColor errBand;
+};
 
-QColor levelColor(LogLevel level) {
-    (void)level;
+LogPalette logPalette() {
+    const ThemeManager& tm = ThemeManager::instance();
+    LogPalette palette;
+    palette.body = tm.color(ColorToken::Text);
+    palette.dim = tm.color(ColorToken::TextFaint);
+    palette.trace = tm.color(ColorToken::TextFaint);
+    palette.info = tm.color(ColorToken::LogInfo);
+    palette.ok = tm.color(ColorToken::LogSuccess);
+    palette.warn = tm.color(ColorToken::LogWarning);
+    palette.err = tm.color(ColorToken::LogError);
+    palette.sectionBand = tm.color(ColorToken::AccentSoft);
+    palette.warnBand = tm.color(ColorToken::WarningBg);
+    palette.errBand = tm.color(ColorToken::DangerBg);
+    return palette;
+}
+
+QColor levelColor(const LogPalette& palette, LogLevel level) {
     switch (level) {
-        case LogLevel::Ok:      return QColor(kPaneOk);
-        case LogLevel::Warning: return QColor(kPaneWarn);
-        case LogLevel::Error:   return QColor(kPaneErr);
-        case LogLevel::Trace:   return QColor(kPaneTrace);
+        case LogLevel::Ok:      return palette.ok;
+        case LogLevel::Warning: return palette.warn;
+        case LogLevel::Error:   return palette.err;
+        case LogLevel::Trace:   return palette.trace;
         case LogLevel::Section:
-        case LogLevel::Footer:  return QColor(kPaneInfo);
+        case LogLevel::Footer:  return palette.info;
         case LogLevel::Info:
-        default:                return QColor(kPaneInfo);
+        default:                return palette.info;
     }
 }
 
@@ -296,8 +316,9 @@ bool LogView::patchOpenOperation(const PendingOpStatus& op) {
         return false;
     }
 
-    const QColor dim(kPaneDim);
-    const QColor accent = levelColor(op.ok ? LogLevel::Ok : LogLevel::Error);
+    const LogPalette palette = logPalette();
+    const QColor dim = palette.dim;
+    const QColor accent = levelColor(palette, op.ok ? LogLevel::Ok : LogLevel::Error);
 
     QTextCursor cur(block);
     cur.movePosition(QTextCursor::EndOfBlock);
@@ -542,10 +563,11 @@ void LogView::renderLine(const Line& line) {
     QTextCursor cur(m_edit->document());
     cur.movePosition(QTextCursor::End);
 
-    const QColor bodyColor0(kPaneBody);
-    const QColor dim(kPaneDim);
+    const LogPalette palette = logPalette();
+    const QColor bodyColor0 = palette.body;
+    const QColor dim = palette.dim;
     const LogLevel shown = displayLevel(line.level, line.hasStatus, line.statusOk);
-    const QColor accent = levelColor(shown);
+    const QColor accent = levelColor(palette, shown);
 
     auto insert = [&cur](const QString& text, const QColor& color, bool bold) {
         if (text.isEmpty()) return;
@@ -580,19 +602,17 @@ void LogView::renderLine(const Line& line) {
     const QString gap = gapText.rightJustified(kGapWidth, QLatin1Char(' '));
     const QString stamp = line.time.toString(QStringLiteral("HH:mm:ss"));
 
-    // ── 段头：整行淡色底 + 加粗强调色标题 + 上下留白 ─────────────────────
+    // ── 段头：整行柔光底 + 加粗强调色标题 + 上下留白 ─────────────────────
     if (line.level == LogLevel::Section) {
         QTextBlockFormat bf;
         bf.setTopMargin(14);
         bf.setBottomMargin(5);
-        QColor band = accent;
-        band.setAlpha(38);
-        bf.setBackground(band);
+        bf.setBackground(palette.sectionBand);
         startBlock(bf);
         insert(stamp, dim, false);
         insert(QStringLiteral("  "), dim, false);
         insert(gap, dim, false);
-        insert(QStringLiteral(" │ "), dim, false);
+        insert(QStringLiteral("  "), dim, false);
         insert(levelGlyph(line.level), accent, true);
         insert(QStringLiteral("  "), accent, true);
         insert(line.body, accent, true);
@@ -608,7 +628,7 @@ void LogView::renderLine(const Line& line) {
         insert(stamp, dim, false);
         insert(QStringLiteral("  "), dim, false);
         insert(gap, dim, false);
-        insert(QStringLiteral(" │ "), dim, false);
+        insert(QStringLiteral("  "), dim, false);
         insert(levelGlyph(line.level), accent, true);
         insert(QStringLiteral("  "), accent, true);
         insert(line.body, accent, true);
@@ -618,25 +638,13 @@ void LogView::renderLine(const Line& line) {
     // ── 普通行 ───────────────────────────────────────────────────────────
     QTextBlockFormat bf;
     if (line.level == LogLevel::Error) {
-        // 失败行给一条淡红底：翻日志时不用逐字读，扫一眼就能定位。
-        QColor band = accent;
-        band.setAlpha(46);
-        bf.setBackground(band);
+        // 失败行整行主题级 DangerBg：扫读定位，颜色由各主题自己配
+        bf.setBackground(palette.errBand);
         bf.setTopMargin(1);
         bf.setBottomMargin(1);
     } else if (line.level == LogLevel::Warning) {
-        QColor band = accent;
-        band.setAlpha(40);
-        bf.setBackground(band);
+        bf.setBackground(palette.warnBand);
     } else {
-        // 斑马纹：按段落号奇偶给一行很淡的底色——长行扫读定位靠它。
-        // Section/故障行自带底色，不叠加。Qt 不支持按行的 alternatingBackground
-        // 表达故障行强调色底，所以手动按段落号做。
-        if (m_edit->document()->blockCount() % 2 == 1) {
-            QColor band(0xFF, 0xFF, 0xFF);   // 白的蜡笔——在暗色面上透出微弱亮度
-            band.setAlpha(11);
-            bf.setBackground(band);
-        }
         bf.setTopMargin(2);
         bf.setBottomMargin(2);
     }
@@ -645,7 +653,7 @@ void LogView::renderLine(const Line& line) {
     insert(stamp, dim, false);
     insert(QStringLiteral("  "), dim, false);
     insert(gap, dim, false);
-    insert(QStringLiteral(" │ "), dim, false);
+    insert(QStringLiteral("  "), dim, false);
     insert(levelGlyph(shown), shown == LogLevel::Info ? dim : accent, shown != LogLevel::Info);
 
     // 详细行缩进 4 格：Firehose 原始帧、寄存器读数这类「支撑证据」沉到下一层，

@@ -131,6 +131,9 @@ signals:
 private slots:
     void refreshPorts();
     void chooseProgrammer();
+    /// 「云端引导」：打开官方固件提取向导（云端目录 + 本地一键提取）。
+    /// 合规口径：KunClient 不分发任何厂商引导文件 / 固件本体。
+    void openCloudGuide();
     void chooseFirmwareDirectory();
     /// 「自动选择」：选一个刷机包目录，自动发现其中的全部 rawprogram XML
     /// （目录本身 / IMAGES 子目录，标准与非标准一并纳入）后直接载入。
@@ -225,7 +228,9 @@ private:
     void openFdlFlow();
     /// 停更离线版（2.0.6）：云端引导库已随服务器关停移除。
     /// 保留下拉控件（m_chipsetCombo）本身，但只含第 0 项（官方高通芯片）；
-    /// 引导程序改由下方「引导程序」输入框 + 浏览按钮选本地文件。
+    /// 引导程序改由下方「引导程序」输入框 + 浏览按钮选本地文件；
+    /// 2026-11-17 起新增「云端引导」入口（openCloudGuide）—— 只做官方固件
+    /// 提取向导 + 仅含官方渠道链接的云端目录，**不恢复任何引导文件分发**。
     void ensureCloudLoaderList();
     QWidget* buildRightCard();
     QWidget* makeInfoCell(const QString& title, QLabel** valueLabel);

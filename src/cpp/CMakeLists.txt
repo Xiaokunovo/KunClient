@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 #  工具链：MSYS2 MinGW64 GCC 16.x + Qt6 (系统级安装于 mingw64/)
 # ─────────────────────────────────────────────────────────────────────────────
 
-project(KunClient VERSION 3.0.3 LANGUAGES CXX)
+project(KunClient VERSION 3.1.0 LANGUAGES CXX)
 
 # ── KC_FORCE_STATIC_DEPS：单文件构建开关 ─────────────────────────────────────
 #  让 find_library 优先选静态 .a（否则 MinGW 默认先命中 .dll.a 导入库，
@@ -304,6 +304,11 @@ set(KC_CORE_SOURCES
     ${MTK_PROTO_SOURCES}
     ${MTK_DEVICE_SOURCES}
     kc/version.h
+    # 云端引导目录（2026-11-17）：官方渠道链接清单的解析 + 内置兜底
+    # （不是引导文件本体、也不分发 —— 仅「品牌/机型 → 官方下载页」）
+    kc/cloud/FirmwareCatalog.h      kc/cloud/FirmwareCatalog.cpp
+    # 今日刷机黄历（2026-11-17）：日期做种子、同一天全网一致的娱乐签（确定性）
+    kc/diag/Fortune.h               kc/diag/Fortune.cpp
 )
 
 # ── UI 源文件 ─────────────────────────────────────────────────────────────────
@@ -378,6 +383,11 @@ set(DIALOG_SOURCES
     ui/dialogs/FlashWrappedDialog.h  ui/dialogs/FlashWrappedDialog.cpp
     # 设备体检报告（2026-11-14）：六维雷达 + 综合评分，只吃页面已采集读数
     ui/dialogs/HealthReportDialog.h  ui/dialogs/HealthReportDialog.cpp
+    # 云端引导（2026-11-17）：官方固件获取途径（云端目录，仅官方链接）
+    # + 本地一键提取向导（firehose 候选 / 欧加 OPPO VIP 三件套识别，全程本地）
+    ui/dialogs/CloudGuideDialog.h     ui/dialogs/CloudGuideDialog.cpp
+    # 今日刷机黄历（2026-11-17）：About 页入口的娱乐签——纯本地、确定性日期种子
+    ui/dialogs/FortuneDialog.h        ui/dialogs/FortuneDialog.cpp
     # 登录门禁（2026-11-14）：未订阅/未登录时的软门禁弹窗
     ui/dialogs/LoginGate.h            ui/dialogs/LoginGate.cpp
     # 订阅操作窗：订阅页删除后，续费/兑换/试用/订单都在这里（状态栏右下角点开）
@@ -678,6 +688,36 @@ if(BUILD_TESTING)
         target_compile_options(kc-storagebrand-tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME storagebrand-tests COMMAND kc-storagebrand-tests)
+
+    # 云端引导目录解析测试（2026-11-17）：非 https 丢弃 / 去重 / 100 条上限 /
+    # 顶层形态校验 / 内置清单自检（离线用户全指望内置清单）。纯逻辑，只链 Qt6::Core。
+    add_executable(kc-firmwarecatalog-tests
+        tests/FirmwareCatalogTest.cpp
+        kc/cloud/FirmwareCatalog.cpp
+    )
+    target_include_directories(kc-firmwarecatalog-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-firmwarecatalog-tests PRIVATE Qt6::Core)
+    if(MSVC)
+        target_compile_options(kc-firmwarecatalog-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-firmwarecatalog-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME firmwarecatalog-tests COMMAND kc-firmwarecatalog-tests)
+
+    # 今日刷机黄历（2026-11-17）：日期种子确定性 / 档位与指数一致 / 宜忌去重。
+    # 纯逻辑、只链 Qt6::Core。
+    add_executable(kc-fortune-tests
+        tests/FortuneTest.cpp
+        kc/diag/Fortune.cpp
+    )
+    target_include_directories(kc-fortune-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-fortune-tests PRIVATE Qt6::Core)
+    if(MSVC)
+        target_compile_options(kc-fortune-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-fortune-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME fortune-tests COMMAND kc-fortune-tests)
 
     # OCDT 生成/分析测试（TDCO 头 / geyixue 配置块 / 两块平台 OSIG 差异 / 三种变体）
     add_executable(kc-ocdt-tests
@@ -1080,9 +1120,36 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME mtk-merge-ui-tests COMMAND kc-mtk-merge-ui-tests)
 
+    # 「云端引导」对话框装配回归（2026-11-17）：两张卡在位 / 云端目录兜底展示内置清单 /
+    # 按下发条目铺行 / 空扫描空态 / VIP 三件套识别回填 / firehose 候选回填。
+    # offscreen、无网络（不 show()，showEvent 才会拉目录）。
+    add_executable(kc-cloudguide-ui-tests
+        tests/CloudGuideDialogTest.cpp
+        ${EDL_FULL_SOURCES}
+        ${KC_CORE_SOURCES}
+        ${UI_SOURCES}
+        ${DIALOG_SOURCES}
+        ${ROOT_SOURCES}
+        ${RESOURCE_FILES}
+    )
+    target_include_directories(kc-cloudguide-ui-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-cloudguide-ui-tests PRIVATE
+        Qt6::Core Qt6::Widgets Qt6::SerialPort Qt6::Xml Qt6::Network ${KC_COMPRESSION_LIBS} z)
+    if(WIN32)
+        target_link_libraries(kc-cloudguide-ui-tests PRIVATE crypt32 bcrypt advapi32 iphlpapi wbemuuid ole32 oleaut32 setupapi cfgmgr32 mfplat mfreadwrite mfuuid winmm)
+    endif()
+    if(MSVC)
+        target_compile_options(kc-cloudguide-ui-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-cloudguide-ui-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME cloudguide-ui-tests COMMAND kc-cloudguide-ui-tests)
+
     # EDL 刷写页（新版）UI 结构与状态机回归（移植自旧 maintenance-ui-tests）：
     # 构造 / fail-closed、高级功能下拉、重启下拉、状态机反射、分区表填表、
     # LogView 操作行、刷机历史落盘、主题切换。无头、无设备、无网络。
+    # 注意：「云端引导」对话框只在 showEvent 时才去拉 /api/v2/firmware/catalog，
+    #       本测试不 show() —— 无网络也能跑。
     add_executable(kc-edl-flash-ui-tests
         tests/EdlFlashPageUiTest.cpp
         ${EDL_FULL_SOURCES}

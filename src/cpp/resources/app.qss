@@ -280,21 +280,21 @@ QPlainTextEdit#consoleView, QTextEdit#consoleView {
 }
 QLabel#consoleEmptyHint { color: %TEXT3%; font-size: 12px; padding: 0 16px; }
 QLabel#consoleHint { color: %TEXT3%; }
-/* 日志区：固定「暗色控制台面」（#10141F），深浅主题下都是这块——
-   日志天生要有「诊断仪器」的质感，纯白底怎么看都像一张表单。
-   前景色常量见 ui/widgets/LogView.cpp 顶部的 kPane* 调色板。 */
+/* 日志区：跟随主题（浅色=雾白面板 / 深色=#1A2028 深色面板）。
+   日志永远和全应用同一个世界 —— 不再出现「浅色玻璃里塞一块黑板」。
+   前景色常量见 ui/widgets/LogView.cpp 的 logPalette()（全部取主题令牌）。 */
 QTextEdit#logTextEdit {
-    background: #10141F;
-    color: #D9E4F2;
-    selection-background-color: #2E4B6A;
-    selection-color: #FFFFFF;
-    border: 1px solid #1E2836; border-radius: %R_CTRL%;
+    background: %SURFACE2%;
+    color: %TEXT%;
+    selection-background-color: %ACCENT_SUBTLE%;
+    selection-color: %ACCENT_DEEP%;
+    border: 1px solid %LINE_SOFT%; border-radius: %R_CTRL%;
     margin: 0; padding: 4px 10px;
 }
 QTextBrowser, QPlainTextEdit#log, QTextEdit#log {
     background: %SURFACE2%; border: 1px solid %LINE%; border-radius: %R_CTRL%;
 }
-QLabel#logEmptyHint { color: #8794A8; font-size: 11px; padding: 0 16px; }
+QLabel#logEmptyHint { color: %TEXT3%; font-size: 11px; padding: 0 16px; }
 QLabel#tableEmptyHintLabel { color: %TEXT3%; font-size: 12px; padding: 0 8px; }
 QLabel#listEmptyHintLabel { color: %TEXT3%; font-size: 12px; padding: 0 12px; }
 
@@ -439,11 +439,13 @@ QMenu::item:disabled { color: %TEXT_DISABLED%; }
 QMenu::separator { height: 1px; background: %LINE_SOFT%; margin: 5px 8px; }
 QMenu#rebootMenu::item { padding: 9px 30px 9px 14px; }
 
-/* ═══════════ 勾选 / 单选 ═══════════
-   2026-11 重设计：不再用 16px PNG（在 100% 缩放下边缘发虚，且写死颜色不跟强调色）。
-   改为纯 QSS 自绘：未选中 = 浅底 + 1.5px 描边；选中 = 强调色实心 + 内圈浅色勾位。
-   🔴 QSS 画不出「勾」这个字形（无矢量支持），所以选中态靠**实心填充 + 画一个小
-      内嵌方点**表达。实测在 16px 下比原来的模糊 PNG 可辨识得多。 */
+/* ═══════════ 勾选 / 单选（2026-11-17 修：选中态补回对勾）═══════════
+   历史口径「选中 = 强调色实心 + 内嵌方点」并没有落地——实际只是一块实心色，
+   用户看不出是否勾选（2026-11-17 反馈）。现在：选中 = accent 实心 + 内嵌白勾
+   （:/icons/check.png）；半选 = accent 实心 + 白减号（:/icons/minus.png）。 */
+/* 勾选框：未选中 = 空心细框；选中 = accent 实心 + 内嵌白色对勾（:/icons/check.png，
+   Qt 不支持在 QSS 里自绘字形，图片资源由构建内置的 PNG 解码器渲染，不依赖插件）。
+   半选 = 同形减号（:/icons/minus.png）；hover 边框提亮；禁用灰填充 + 白勾。 */
 QCheckBox { spacing: 8px; color: %TEXT%; }
 QCheckBox::indicator {
     width: 16px; height: 16px;
@@ -453,12 +455,18 @@ QCheckBox::indicator {
 QCheckBox::indicator:hover { border-color: %ACCENT%; }
 QCheckBox::indicator:checked {
     background: %ACCENT%; border: 1px solid %ACCENT%;
-    image: none;
+    image: url(:/icons/check.png);
 }
-QCheckBox::indicator:checked:hover { background: %ACCENT2%; border-color: %ACCENT2%; }
-QCheckBox::indicator:indeterminate { background: %ACCENT_SUBTLE%; border-color: %ACCENT%; }
+QCheckBox::indicator:checked:hover { background: %ACCENT2%; border-color: %ACCENT2%; image: url(:/icons/check.png); }
+QCheckBox::indicator:indeterminate {
+    background: %ACCENT%; border: 1px solid %ACCENT%;
+    image: url(:/icons/minus.png);
+}
 QCheckBox::indicator:disabled { background: %SURFACE3%; border-color: %LINE%; }
-QCheckBox::indicator:checked:disabled { background: %TEXT_DISABLED%; border-color: %TEXT_DISABLED%; }
+QCheckBox::indicator:checked:disabled {
+    background: %TEXT_DISABLED%; border-color: %TEXT_DISABLED%;
+    image: url(:/icons/check.png);
+}
 QCheckBox:hover { color: %TEXT%; }
 QCheckBox:disabled { color: %TEXT_DISABLED%; }
 QRadioButton { color: %TEXT%; spacing: 8px; }

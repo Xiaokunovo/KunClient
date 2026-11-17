@@ -5,6 +5,8 @@
 #include "kc/diag/FlashStats.h"
 #include "kc/diag/Achievements.h"
 #include "ui/dialogs/FlashWrappedDialog.h"
+#include "ui/dialogs/FortuneDialog.h"
+#include "ui/widgets/ConfettiOverlay.h"
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/UpdateCheck.h"
 #include "ui/widgets/AchievementBadge.h"
@@ -43,6 +45,9 @@ constexpr int kVersionClickTarget = 7;          ///< 需要连点的次数
 constexpr qint64 kVersionClickWindowMs = 800;   ///< 相邻两次点击的最大间隔
 constexpr int kVersionPulseOnMs = 160;          ///< 脉冲第一段（强调色）时长
 constexpr int kVersionPulseSettleMs = 260;      ///< 脉冲第二段（回落到弱化色）时长
+// 彩蛋：关于页 logo 连点 5 次 → 彩带 + 宠物 XP
+constexpr int kLogoClickTarget = 5;
+constexpr qint64 kLogoClickWindowMs = 1500;
 
 // 鸣谢 / 反馈人员名单：口径与官网 website/src/components/Showcase.tsx 的 Team()
 // 一致，C# 参照页 AboutPage.xaml 同源。
@@ -140,12 +145,16 @@ void AboutPage::buildUi()
         heroRow->setSpacing(16);
 
         if (QFile::exists(QStringLiteral(":/icons/logo.png"))) {
-            auto* logo = new QLabel(hero);
-            logo->setPixmap(QPixmap(QStringLiteral(":/icons/logo.png"))
-                                .scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-            logo->setAlignment(Qt::AlignCenter);
-            logo->setFixedSize(64, 64);
-            heroRow->addWidget(logo, 0, Qt::AlignVCenter);
+            m_logoLabel = new QLabel(hero);
+            m_logoLabel->setObjectName(QStringLiteral("aboutLogo"));
+            m_logoLabel->setPixmap(QPixmap(QStringLiteral(":/icons/logo.png"))
+                                       .scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+            m_logoLabel->setAlignment(Qt::AlignCenter);
+            m_logoLabel->setFixedSize(64, 64);
+            m_logoLabel->setCursor(Qt::PointingHandCursor);
+            m_logoLabel->setToolTip(QStringLiteral("戳我"));
+            m_logoLabel->installEventFilter(this);
+            heroRow->addWidget(m_logoLabel, 0, Qt::AlignVCenter);
         }
 
         auto* textCol = new QVBoxLayout;
@@ -247,6 +256,8 @@ void AboutPage::buildUi()
     }
     static_cast<QVBoxLayout*>(achCard->layout())->addLayout(badgeGrid);
 
+    auto* wrappedRow = new QHBoxLayout;
+    wrappedRow->setSpacing(8);
     auto* wrappedBtn = new QPushButton(QStringLiteral("生成刷机年度报告"), achCard);
     wrappedBtn->setObjectName(QStringLiteral("primaryButton"));
     wrappedBtn->setCursor(Qt::PointingHandCursor);
@@ -254,7 +265,18 @@ void AboutPage::buildUi()
         FlashWrappedDialog dialog(this);
         dialog.exec();
     });
-    static_cast<QVBoxLayout*>(achCard->layout())->addWidget(wrappedBtn, 0, Qt::AlignLeft);
+    wrappedRow->addWidget(wrappedBtn);
+    auto* fortuneBtn = new QPushButton(QStringLiteral("今日刷机黄历"), achCard);
+    fortuneBtn->setObjectName(QStringLiteral("secondaryButton"));
+    fortuneBtn->setCursor(Qt::PointingHandCursor);
+    fortuneBtn->setToolTip(QStringLiteral("每天一条刷机签——纯娱乐，不影响任何决策"));
+    connect(fortuneBtn, &QPushButton::clicked, this, [this] {
+        FortuneDialog dialog(this);
+        dialog.exec();
+    });
+    wrappedRow->addWidget(fortuneBtn);
+    wrappedRow->addStretch(1);
+    static_cast<QVBoxLayout*>(achCard->layout())->addLayout(wrappedRow);
     refreshAchievements();
 
     // ── 检查更新卡（2026-11-17）───────────────────────────────────────────
@@ -369,11 +391,34 @@ void AboutPage::buildUi()
 // ─────────────────────────────────────────────────────────────────────────────
 bool AboutPage::eventFilter(QObject* watched, QEvent* event)
 {
-    // 只认版本号标签自己的左键**按下**。
+    // 只认版本号标签 / 关于页 logo 自己的左键**按下**。
     // 🔴 不用 MouseButtonRelease：QLabel 在 textInteractionFlags 为 NoTextInteraction
     //    时会把 press / release 都 ignore() 掉，事件随后沿父链上传；按下这一拍
     //    一定先送到指针下的控件（这里就是标签）并先过事件过滤器，最稳。
     //    对一个连点彩蛋来说「按下即算一次」与「松开才算」没有体验差异。
+    if (watched == m_logoLabel && event->type() == QEvent::MouseButtonPress) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() != Qt::LeftButton) return BasePage::eventFilter(watched, event);
+
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (m_logoClickCount == 0 || now - m_logoLastClickMs >= kLogoClickWindowMs) {
+            m_logoClickCount = 1;
+        } else {
+            ++m_logoClickCount;
+        }
+        m_logoLastClickMs = now;
+
+        if (m_logoClickCount >= kLogoClickTarget) {
+            m_logoClickCount = 0;
+            // 彩带 + chime + 宠物经验 +3（与刷机成功同一条庆祝链路）。
+            kc::ui::celebrateFlashSuccess(this);
+            if (m_notify) {
+                m_notify->notify(QStringLiteral("彩蛋：logo 害羞了，奖一口 XP"),
+                                 NotifyLevel::Success, 4000);
+            }
+        }
+        // 不 return true：logo 就是普通展示，戳了点戳了点也不挡。
+    }
     if (watched == m_versionLabel && event->type() == QEvent::MouseButtonPress) {
         auto* mouse = static_cast<QMouseEvent*>(event);
         if (mouse->button() != Qt::LeftButton) return BasePage::eventFilter(watched, event);

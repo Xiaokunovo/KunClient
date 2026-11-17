@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "updatedAt": "2026-11-17",
+  "note": "EDL「云端引导」目录：仅「品牌/机型 → 官方渠道链接」，不含固件、不含引导文件本体。KunClient 不提供、不分发任何厂商引导文件。",
+  "entries": [
+    { "brand": "OPPO", "name": "OPPO 官网 · 中国大陆", "url": "https://www.oppo.com/cn/", "note": "官网「服务支持」或官方客服：可获取对应机型的官方固件 / 线刷包及刷机指引" },
+    { "brand": "一加", "name": "一加官网 · 中国", "url": "https://www.oneplus.cn/", "note": "官网服务支持页面可获取对应机型刷机包；也可联系一加官方客服" },
+    { "brand": "realme", "name": "realme 官网 · 中国", "url": "https://www.realme.com/cn/", "note": "官网服务支持可获取对应机型官方固件；也可联系 realme 官方客服" },
+    { "brand": "小米", "name": "小米 ROM 下载（官方）", "url": "https://new.c.mi.com/rom/list", "note": "官方 fastboot ROM（线刷包）列表，按机型选择对应版本；EDL 刷机用线刷包即可" },
+    { "brand": "小米", "name": "小米官网 · 服务支持", "url": "https://www.mi.com/", "note": "官网「服务支持」可获取官方固件与小米线刷工具的官方指引" },
+    { "brand": "vivo", "name": "vivo 官网 · 中国", "url": "https://www.vivo.com/", "note": "官网服务支持可获取对应机型官方固件 / 刷机包" },
+    { "brand": "iQOO", "name": "iQOO 官网 · 中国", "url": "https://www.iqoo.com/", "note": "官网服务支持可获取对应机型官方固件 / 刷机包" },
+    { "brand": "荣耀", "name": "荣耀官网 · 中国", "url": "https://www.honor.cn/", "note": "官网支持页可获取对应机型官方固件与服务指引" },
+    { "brand": "华为", "name": "华为消费者支持", "url": "https://www.huawei.com/cn/support", "note": "官方升级支持；部分机型的完整线刷包需走官方售后渠道获取" },
+    { "brand": "三星", "name": "三星官网 · 中国", "url": "https://www.samsung.com/cn/", "note": "官方支持与 Smart Switch；完整固件以官方渠道为准" }
+  ]
+}

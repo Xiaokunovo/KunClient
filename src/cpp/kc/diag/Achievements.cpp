@@ -17,6 +17,11 @@ int xmlProgress(const FlashStats& s) { return s.xmlOps; }
 int factoryResetProgress(const FlashStats& s) { return s.factoryResetOps; }
 int backupProgress(const FlashStats& s) { return s.backupOps; }
 int writeProgress(const FlashStats& s) { return s.writeOps; }
+// 累计刷机耗时（小时）—— "坐着看印像比看书还久" 的那个版本
+int marathonProgress(const FlashStats& s) {
+    return static_cast<int>(s.totalDurationMs / (1000LL * 3600LL));
+}
+int readProgress(const FlashStats& s) { return s.readOps; }
 
 // 完美主义：成功率 100% 且 ≥10 次。progress 用"连续成功的 min(total, tailStreak)"
 // 不够表达「零失败」，所以单独判：用 failedCount == 0 ? total : 0 表示进度。
@@ -44,6 +49,13 @@ constexpr AchievementDef kTable[] = {
     {"xml_artist",     "XML 艺术家", "XML 刷机 ≥ 3 次",                    "StorageBrand",  3,   &xmlProgress},
     {"factory_reset",  "出厂设置",   "恢复出厂 ≥ 1 次",                    "Settings",      1,   &factoryResetProgress},
     {"backup_keeper",  "备份达人",   "备份 / 读回 ≥ 5 次",                  "FileTransfer",  5,   &backupProgress},
+    // 2026-11-17 追加：梗更密集、门槛放宽
+    {"flash_200",      "百战不殆",   "累计刷机 200 次",                     "EdlFlash",      200, &totalProgress},
+    {"marathon_5h",    "刷机马拉松", "累计刷机耗时 ≥ 5 小时",                "MtkFlash",      5,   &marathonProgress},
+    {"streak_20",      "神之一手",   "连续 20 次刷机成功",                  "VisualFlash",   20,  &streakProgress},
+    {"read_50",        "考古学家",   "读取 / GPT 回读 50 次",               "StorageBrand",  50,  &readProgress},
+    {"night_owl_pro",  "夜深人静",   "凌晨 0-6 点刷满 10 次",                "CommandConsole",10, &nightProgress},
+    {"collector_8",    "机海战术",   "刷过 8 款不同机型",                   "AppManager",    8,   &deviceProgress},
 };
 
 } // namespace

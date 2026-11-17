@@ -1,4 +1,4 @@
-// 站点与接口配置。默认使用同源相对路径（官网由 server.js 同源托管），
+﻿// 站点与接口配置。默认使用同源相对路径（官网由 server.js 同源托管），
 // 换域名（IP / kunflashtool.com）都无需改动；
 // 如需指向独立后端或调试环境，可在构建时用环境变量覆盖（next.config 静态导出会在构建期内联）：
 //   NEXT_PUBLIC_API_BASE / NEXT_PUBLIC_CONSOLE_URL / NEXT_PUBLIC_ADMIN_URL / NEXT_PUBLIC_ADMIN_EMAIL
@@ -194,9 +194,9 @@ export interface VersionInfo {
 }
 
 export const FALLBACK_VERSION: VersionInfo = {
-  version: "3.0.3",
+  version: "3.1.0",
   buildDate: "2026-11-17",
-  changelog: "本次更新（3.0.3，2026-11-17）：修复 GUI 安装\n\n【修复】\n· 双击安装后没有快捷方式，现在桌面和开始菜单都会创建\n· 快捷方式创建失败时，安装完成页会直接告诉你原因\n\n【已知问题】\n· MTK 相关功能仍待真机验证",
+  changelog: "本次更新（3.1.0，2026-11-17）：EDL「云端引导」\n\n【增加】\n· 高通引导选择框右侧新增「云端引导」入口\n· 自动识别欧加 VIP 三件套\n· 官方固件获取途径（官方链接目录）\n· 娱乐向「今日刷机黄历」签\n· 6 枚新成就徽章与 logo 五连击彩蛋\n\n【修复】\n· EDL 日志界面跟随应用主题，去掉黑底与斑马纹\n\n【已知问题】\n· MTK 相关功能仍待真机验证",
   downloadUrl: FALLBACK_DOWNLOAD,
   forceUpdate: false,
 };

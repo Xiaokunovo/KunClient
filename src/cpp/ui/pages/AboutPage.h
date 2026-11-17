@@ -41,7 +41,7 @@ public:
     void onActivated() override;
 
 protected:
-    /// 彩蛋：监听「版本:」那一行的 QLabel 左键点击（见 triggerVersionEgg）。
+    /// 彩蛋：监听「版本:」那一行 / About 页 logo 的 QLabel 左键点击（见 eventFilter）。
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
@@ -55,10 +55,16 @@ private:
 
     NotificationBar* m_notify = nullptr;
     QLabel* m_versionLabel = nullptr;
+    /// 关于页 logo（2026-11-17 起可连点 5 次触发彩带彩蛋）。
+    QLabel* m_logoLabel = nullptr;
 
     // ── 刷机成就卡（2026-11-14）─────────────────────────────────────────
     QLabel* m_achievementSummary = nullptr;            ///< 「累计 N 次 · 已解锁 Y/15」
     QVector<AchievementBadge*> m_achievementBadges;    ///< 与 achievementTable() 顺序一致
+
+    // ── 彩蛋：关于页 logo 连点 5 次（2026-11-17）──────────────────────────
+    int m_logoClickCount = 0;             ///< 已连点次数（超时 / 触发后清零）
+    qint64 m_logoLastClickMs = 0;         ///< 上一次点击的毫秒时间戳
 
     // ── 彩蛋：连点版本号 7 次 ────────────────────────────────────────────
     //  刻意做成「有意的」而不是「疑似 bug」：维护者看到这几个成员就知道

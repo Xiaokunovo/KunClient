@@ -55,6 +55,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include "ui/dialogs/AnimatedDialog.h"
+#include "ui/dialogs/CloudGuideDialog.h"
 #include "ui/dialogs/EraseConfirmDialog.h"
 #include "ui/dialogs/FlashHistoryDialog.h"
 #include "ui/theme/ThemeManager.h"
@@ -1330,12 +1331,21 @@ QWidget* MainWindow::buildLeftCard()
     m_programmerEdit->setMinimumWidth(80);   // 小屏适配，同 m_firmwareDirectoryEdit
     m_programmerEdit->setPlaceholderText(QStringLiteral("双击选择 firehose 文件..."));
     m_programmerEdit->installEventFilter(this);
+    // 「云端引导」入口：官方固件获取途径（云端目录）+ 本地一键提取向导。
+    // 2026-11-17 用户要求恢复入口 —— 合规口径：引导文件只来自用户自己的官方固件，
+    // KunClient 不提供、不分发任何厂商引导文件 / 固件本体。
+    auto* cloudGuideButton = new QPushButton(QStringLiteral("云端引导"), card);
+    cloudGuideButton->setObjectName(QStringLiteral("secondaryButton"));
+    cloudGuideButton->setToolTip(QStringLiteral(
+        "官方固件获取途径（云端目录）+ 从官方固件一键提取引导\nKunClient 不提供、不分发任何厂商引导文件"));
+    connect(cloudGuideButton, &QPushButton::clicked, this, &MainWindow::openCloudGuide);
     auto* modeLabel = new QLabel(QStringLiteral("模式"), card);
     modeLabel->setObjectName(QStringLiteral("strongLabel"));
     m_modeCombo = new QComboBox(card);
     m_modeCombo->addItem(QStringLiteral("EDL"));
     m_modeCombo->setFixedWidth(82);
     programmerRow->addWidget(m_programmerEdit, 1);
+    programmerRow->addWidget(cloudGuideButton);
     programmerRow->addWidget(modeLabel);
     programmerRow->addWidget(m_modeCombo);
     // 🔴 2026-10-31：「官方高通骁龙芯片」那个下拉**整行删掉**。
@@ -1951,6 +1961,24 @@ void MainWindow::ensureCloudLoaderList()
 // fillCloudLoaderItems / downloadCloudLoader / showCloudLoaderList
 // 已随云端引导库移除（停更离线版 2.0.6，服务器关停）。引导程序改走本地文件选择。
 
+
+void MainWindow::openCloudGuide()
+{
+    // 合规口径（2026-10-20 结论，2026-11-17 恢复「云端引导」入口时确认）：
+    // KunClient 不提供、不分发任何厂商引导文件 / 固件本体；引导只来自用户
+    // 自己合法拥有的官方固件。这个入口做两件事：
+    //   ① 云端目录 —— 仅服务器下发的「品牌/机型 → 官方渠道链接」（无二进制），
+    //      拉不到时回退内置清单；
+    //   ② 本地一键提取 —— 选官方固件目录，自动识别 firehose 候选与欧加 VIP 包
+    //      （DevprgProgrammer*.melf + Digest_DDR.bin + Sign_DDR.bin），应用后回填。
+    // 不恢复、也不应该恢复任何「服务器直接出引导文件」的通道。
+    const auto storage = static_cast<StorageType>(m_storageCombo->currentData().toInt());
+    kc::ui::CloudGuideDialog dialog(storage, [this](const QString& path) {
+        // setProgrammerPath 会做同目录 VIP 发现并勾选「VIP」，语义和双击引导框一致。
+        setProgrammerPath(path);
+    }, this);
+    dialog.exec();
+}
 
 void MainWindow::chooseProgrammer()
 {

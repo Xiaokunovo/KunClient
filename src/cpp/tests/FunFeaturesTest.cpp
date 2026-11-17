@@ -138,6 +138,40 @@ int main()
         expect(!perfect11, "完美主义：一旦翻车立刻熄火");
     }
 
+    // ── ⑥ 2026-11-17 新增徽章：逐条打样验证 Progress 计算口径 ────────────────
+    {
+        QVector<kc::diag::FlashRecord> v;
+        // 25 连胜 + 每次 12 分钟 → bestStreak=25、totalDurationMs=300min=5h、
+        // 每次都是「写入」成功、其中 5 次「读取」来灌 readOps。
+        for (int i = 0; i < 20; ++i) {
+            v.append(rec(QStringLiteral("2026-05-01T10:%1:00").arg(i, 2, 10, QLatin1Char('0')),
+                         QStringLiteral("写入"), true, QStringLiteral("COM1 · 一加 11 · 0x1"), 12 * 60 * 1000));
+        }
+        for (int i = 0; i < 5; ++i) {
+            v.append(rec(QStringLiteral("2026-05-02T10:%1:00").arg(i, 2, 10, QLatin1Char('0')),
+                         QStringLiteral("读取"), true, QStringLiteral("COM1 · 一加 11 · 0x1"), 12 * 60 * 1000));
+        }
+        const auto st = kc::diag::analyzeFlashHistory(v, 0);
+        expect(st.bestStreak == 25, "25 连胜 bestStreak=25", std::to_string(st.bestStreak));
+        expect(st.totalDurationMs == 25LL * 12 * 60 * 1000, "累计 5 小时",
+               std::to_string(st.totalDurationMs));
+        expect(st.readOps == 5, "readOps=5", std::to_string(st.readOps));
+
+        const auto ach = kc::diag::evaluateAchievements(st);
+        const auto unlocked = [&ach](const char* id) {
+            for (const auto& a : ach) {
+                if (qstrcmp(a.def->id, id) == 0) return a.unlocked;
+            }
+            return false;
+        };
+        expect(unlocked("streak_20"), "神之一手：20 连胜解锁");
+        expect(unlocked("marathon_5h"), "刷机马拉松：累计 5 小时解锁");
+        expect(unlocked("read_50") == false, "考古学家：5/50 未解锁");
+        expect(unlocked("flash_200") == false, "百战不殆：25/200 未解锁");
+        expect(unlocked("night_owl_pro") == false, "夜深人静：5 次/10 次未解锁");
+        expect(unlocked("collector_8") == false, "机海战术：1/8 未解锁");
+    }
+
     std::cerr << (g_failures == 0 ? "ALL PASS" : "FAILURES PRESENT") << '\n';
     return g_failures == 0 ? 0 : 1;
 }

@@ -23,9 +23,12 @@
 #include "ui/dialogs/AnimatedDialog.h"
 #include "ui/dialogs/LoginGate.h"
 #include "ui/dialogs/DisclaimerDialog.h"
+#include "ui/dialogs/CloudGuideDialog.h"
+#include "ui/dialogs/FortuneDialog.h"
 #include "ui/dialogs/EraseConfirmDialog.h"
 #include "ui/dialogs/FlashHistoryDialog.h"
 #include "ui/dialogs/ThemedMessageBox.h"
+#include "ui/widgets/LogView.h"
 #include "ui/pages/EdlFlashPage.h"
 #include "ui/pages/MtkFlashPage.h"
 #include "ui/theme/ThemeManager.h"
@@ -453,6 +456,71 @@ int main(int argc, char** argv)
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--subscription-dialog") == 0) subscriptionDialogProbe = true;
     }
+    // 探针：--cloud-guide（非模态打开「云端引导」向导，配合 --dump-ui 验收）
+    bool cloudGuideProbe = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--cloud-guide") == 0) cloudGuideProbe = true;
+    }
+    // 探针：--log-demo（往 EDL 页日志视图注入一组代表性行，配合 --screenshot 预览
+    // 日志样式）—— 看密集内容下的区段带 / 成败行 / 警告条，只为验收，真机路径不受影响。
+    bool logDemoProbe = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--log-demo") == 0) logDemoProbe = true;
+    }
+    if (logDemoProbe) {
+        // 内嵌 EDL 窗是懒构建的（goto 页时才花 ~1~3s），这里轮询直到它建好再灌。
+        auto attempts = std::make_shared<int>(0);
+        auto inject = [&shell]() {
+            const auto views = shell.findChildren<kc::ui::LogView*>();
+            if (views.isEmpty()) return false;
+            for (kc::ui::LogView* view : views) {
+                view->appendSection(QStringLiteral("连接设备 · SM6150 / UFS"));
+                view->appendInfo(QStringLiteral("sahara 握手成功，firehose 已载入内存"));
+                view->beginOperation(QStringLiteral("刷写 boot（LUN 0 · 扇区 786432）"));
+                view->appendOperation(QStringLiteral("刷写 boot"), true);
+                view->beginOperation(QStringLiteral("刷写 system（1/12）"));
+                view->appendOperation(QStringLiteral("刷写 system"), true);
+                view->appendSuccess(QStringLiteral("GPT 读取完成，共 86 个分区"));
+                view->appendWarning(QStringLiteral("保护分区 userdata / metadata 已跳过"));
+                view->beginOperation(QStringLiteral("刷写 vendor_dlkm（3/12）"));
+                view->appendOperation(QStringLiteral("刷写 vendor_dlkm"), false);
+                view->appendError(QStringLiteral("loader 回 NAK：扇区 1835008 写入校验失败"));
+                view->appendDetail(QStringLiteral("<rawprogram>  sector=1835008  num_partition_sectors=65536  readback_verify=true"));
+                view->appendFooter(QStringLiteral("刷写完成 11/12 · 用时 2m14s"));
+            }
+            return true;
+        };
+        auto* poll = new QTimer(&shell);
+        QObject::connect(poll, &QTimer::timeout, &shell, [poll, inject, attempts] {
+            if (inject() || ++*attempts >= 40) poll->stop();   // 最多轮询 ~6s
+        });
+        poll->start(150);
+    }
+
+    // 探针：--fortune（非模态打开「今日刷机黄历」，配合 --dump-ui / 人肉验收）
+    bool fortuneProbe = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--fortune") == 0) fortuneProbe = true;
+    }
+    if (fortuneProbe) {
+        QTimer::singleShot(700, &shell, [&shell] {
+            auto* dlg = new kc::ui::FortuneDialog(&shell);
+            dlg->setAttribute(Qt::WA_DeleteOnClose);
+            dlg->show();
+        });
+    }
+
+    if (cloudGuideProbe) {
+        QTimer::singleShot(700, &shell, [&shell] {
+            // 父窗给 shell：生命周期跟随外壳，--dump-ui shell 能找到它（截图那种
+            // 聚合对 WA_TranslucentBackground 的游离对话框依然不吃，靠 dump-ui 验收）。
+            auto* dlg = new kc::ui::CloudGuideDialog(
+                swt::edl::StorageType::Ufs, [](const QString&) {}, &shell);
+            dlg->setAttribute(Qt::WA_DeleteOnClose);
+            dlg->show();
+        });
+    }
+
     if (subscriptionDialogProbe) {
         QTimer::singleShot(700, &shell, [&shell] {
             if (auto* dlg = shell.createSubscriptionDialogForProbe()) dlg->show();
@@ -468,10 +536,12 @@ int main(int argc, char** argv)
             auto* stack = shell.findChild<QStackedWidget*>();
             QWidget* page = stack ? stack->currentWidget() : nullptr;
             if (dumpShell) page = &shell;
-            // 订阅窗探针：窗口不是模态，所以直接在 shell 的子对象里找它。
+            // 订阅窗 / 云端引导窗探针：窗口不是模态，直接在 shell 的子对象里找它。
             if (dumpShell) {
                 for (QWidget* w : shell.findChildren<QWidget*>()) {
-                    if (w->isVisible() && w->inherits("kc::ui::SubscriptionDialog")) {
+                    if (w->isVisible() && (w->inherits("kc::ui::SubscriptionDialog")
+                                        || w->inherits("kc::ui::CloudGuideDialog")
+                                        || w->inherits("kc::ui::FortuneDialog"))) {
                         page = w;
                         break;
                     }

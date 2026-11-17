@@ -933,7 +933,12 @@ function isCloudUpdateOpen() {
 }
 
 // 握手限流：30 次/小时/IP —— 换会话本身不能成为新的爆破入口。
-const handshakeLimiter = makeLimiter(30, 60 * 60 * 1000);
+// 2026-11-17：握手限流已按用户要求取消（"改成不限"）——客户端每次启动都会新握手，
+// 30 次/小时/IP 会把正常用户（含 Nat 出口后的同网用户）一起卡死。
+// 登录（loginIpLimiter/loginUserLimiter）、验证码（codeLimiter）、全局 API（apiLimiter）
+// 这些保护登录安全与业务接口的限流保持不变；需要恢复握手限流时，把上面这一行
+// 改回 makeLimiter(30, 60 * 60 * 1000) 即可（in-memory，重启计数归零）。
+const handshakeLimiter = () => true;
 // 卡密登录专属限流：卡密是爆破主向量（直接对着 license_keys 枚举），10 次/10 分钟/IP。
 const keyLoginLimiter = makeLimiter(10, 10 * 60 * 1000);
 
@@ -3750,9 +3755,10 @@ async function start() {
   app.use(apiEncGuard);
 
   // ====== v2 签名握手（公开端点，自身在 SIG_REQUIRED_PATHS 之外） ======
-  // 限流：30 次/小时/IP（handshakeLimiter）。GET：返回服务器时间帮客户端对表（NTP 不可用时兜底）。
+  // 2026-11-17：握手限流按用户要求取消（handshakeLimiter 直接放行，见定义处说明）。
+  // GET：返回服务器时间帮客户端对表（NTP 不可用时兜底）。
   app.post('/api/v2/client/handshake', (req, res) => {
-    if (!handshakeLimiter(clientIpOf(req))) return rateLimited(res, 3600);
+    handshakeLimiter(clientIpOf(req));   // 2026-11-17 起直接放行；改回限流时用 makeLimiter(30, 3600_000) 赋值即可
     const s = sigIssueSession(clientIpOf(req));
     const data = { sid: s.sid, secret: s.secret, expiresIn: s.expires, serverTime: Date.now() };
     // 只在启用时报文加密时宣告能力；旧服务端没有 enc 字段，新客户端会自动退回明文。
@@ -6611,6 +6617,81 @@ async function start() {
       return res.json({ success: false, message: '读取驱动目录失败：' + e.message, data: [] });
     }
     res.json({ success: true, data: items, count: items.length });
+  });
+
+  // ====== 云端引导（客户端 EDL 页「云端引导」） ======
+  // 目录即文件：把 assets/firmware/catalog.json 丢上去就生效，不需要重启（每次请求现读）。
+  // 🔴 口径：**只含「品牌/机型 → 官方渠道链接」，不含固件、不含引导文件本体**。
+  //    KunClient 不提供、不分发任何厂商引导文件 —— 云端引导库（firehose 二进制直出）
+  //    已按合规要求下线（见上方「EDL 云端引导库 —— 合规下线」段），这里只指路。
+  // 服务端再过一遍清洗：非 https / 缺字段 / 名字超长的条目一律丢弃（纵深防御）。
+  // 文件缺失/损坏 → 内置兜底清单（与客户端内置清单同源），不给客户端返回 5xx。
+  const FIRMWARE_CATALOG_FALLBACK = [
+    { brand: 'OPPO', name: 'OPPO 官网 · 中国大陆', url: 'https://www.oppo.com/cn/', note: '官网「服务支持」或官方客服：可获取对应机型的官方固件 / 线刷包及刷机指引' },
+    { brand: '一加', name: '一加官网 · 中国', url: 'https://www.oneplus.cn/', note: '官网服务支持页面可获取对应机型刷机包；也可联系一加官方客服' },
+    { brand: 'realme', name: 'realme 官网 · 中国', url: 'https://www.realme.com/cn/', note: '官网服务支持可获取对应机型官方固件；也可联系 realme 官方客服' },
+    { brand: '小米', name: '小米 ROM 下载（官方）', url: 'https://new.c.mi.com/rom/list', note: '官方 fastboot ROM（线刷包）列表，按机型选择对应版本；EDL 刷机用线刷包即可' },
+    { brand: '小米', name: '小米官网 · 服务支持', url: 'https://www.mi.com/', note: '官网「服务支持」可获取官方固件与小米线刷工具的官方指引' },
+    { brand: 'vivo', name: 'vivo 官网 · 中国', url: 'https://www.vivo.com/', note: '官网服务支持可获取对应机型官方固件 / 刷机包' },
+    { brand: 'iQOO', name: 'iQOO 官网 · 中国', url: 'https://www.iqoo.com/', note: '官网服务支持可获取对应机型官方固件 / 刷机包' },
+    { brand: '荣耀', name: '荣耀官网 · 中国', url: 'https://www.honor.cn/', note: '官网支持页可获取对应机型官方固件与服务指引' },
+    { brand: '华为', name: '华为消费者支持', url: 'https://www.huawei.com/cn/support', note: '官方升级支持；部分机型的完整线刷包需走官方售后渠道获取' },
+    { brand: '三星', name: '三星官网 · 中国', url: 'https://www.samsung.com/cn/', note: '官方支持与 Smart Switch；完整固件以官方渠道为准' },
+  ];
+
+  const readFirmwareCatalog = () => {
+    const file = path.join(__dirname, 'assets', 'firmware', 'catalog.json');
+    try {
+      if (!fs.existsSync(file)) {
+        return { entries: FIRMWARE_CATALOG_FALLBACK, updatedAt: '2026-11-17', source: 'fallback' };
+      }
+      const raw = fs.readFileSync(file, 'utf8');
+      const doc = JSON.parse(raw);
+      const list = Array.isArray(doc) ? doc : doc.entries;
+      if (!Array.isArray(list)) {
+        return { entries: FIRMWARE_CATALOG_FALLBACK, updatedAt: '2026-11-17', source: 'fallback' };
+      }
+      return {
+        entries: list,
+        updatedAt: (doc && doc.updatedAt) || null,
+        source: 'file',
+      };
+    } catch (e) {
+      console.warn('[firmware-catalog] 读取 assets/firmware/catalog.json 失败，回退内置清单：', e.message);
+      return { entries: FIRMWARE_CATALOG_FALLBACK, updatedAt: '2026-11-17', source: 'fallback' };
+    }
+  };
+
+  const sanitizeFirmwareEntry = (item) => {
+    if (!item || typeof item !== 'object') return null;
+    const brand = String(item.brand || '').trim();
+    const name = String(item.name || '').trim();
+    const url = String(item.url || '').trim();
+    const note = String(item.note || '').trim();
+    if (!brand || !name || !url) return null;
+    if (brand.length > 40 || name.length > 80 || note.length > 300) return null;
+    if (!/^https:\/\//i.test(url)) return null;   // 只收 https
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol !== 'https:' || !parsed.host) return null;
+    } catch (_) {
+      return null;
+    }
+    return { brand, name, url, note };
+  };
+
+  app.get('/api/v2/firmware/catalog', (req, res) => {
+    const { entries, updatedAt } = readFirmwareCatalog();
+    const seen = new Set();
+    const clean = [];
+    for (const raw of entries) {
+      const item = sanitizeFirmwareEntry(raw);
+      if (!item || seen.has(item.url)) continue;
+      seen.add(item.url);
+      clean.push(item);
+      if (clean.length >= 100) break;
+    }
+    res.json({ success: true, version: 1, updatedAt, count: clean.length, data: clean });
   });
 
   // ====== 订阅系统路由（2026-11）：用户端 / 支付页 / 管理端 ======

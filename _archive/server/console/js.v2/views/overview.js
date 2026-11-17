@@ -8,6 +8,11 @@ import { pageHead, card, stats } from '../core/layout.js';
 const $ = (id) => document.getElementById(id);
 let annText = '';
 
+/* 2026-11-17 用户要求：控制台下载入口与官网统一——不再直链 .exe/.7z，
+   全部指向 QQ 群【Kun awa Client qwq】（群文件即最新安装包）。
+   与官网 _archive/website/src/lib/data.ts 的 QQ_GROUP_URL 保持一致。 */
+const QQ_GROUP_URL = 'https://qun.qq.com/universal-share/share?ac=1&authKey=jxLMeVhuhf6AgmaNQRkXj8dS%2BJNqqjP4XQFIupUhIMYQ4ahE1gxV4lkBuusp1fPN&busi_data=eyJncm91cENvZGUiOiIxMTMxMjA4MDQwIiwidG9rZW4iOiJwZ1dUWmh3WVphT1U1MmNGSElUbXNTRVMrMTV6OTdFREgrUk5Ub3U0elBDTFhxOStrSlVQYTR6OG5XUjUwZFVXIiwidWluIjoiMTQ5NzI1NTc5OSJ9&data=tSM1aKaM9O-dAn_iGh8SqOIeltMPAiJR6PljbqJznlIrmlguX7F8YKsqf6IMY5tQ2HcyLYN9YoROwUJVt3SuBQ&svctype=4&tempid=h5_group_info';
+
 async function loadAnnouncement() {
   const box = $('annBar');
   if (!box) return;
@@ -40,12 +45,12 @@ async function loadDownload() {
   if (!j || !j.success || !j.data) { box.hidden = true; return; }
   const d = j.data;
   const meta = [d.sizeText, d.buildDate ? '发布于 ' + d.buildDate : ''].filter(Boolean).join(' · ') || '发布时间以服务器为准';
-  const exe = String(d.downloadUrl || '');
-  const zip = String(d.zipUrl || (exe ? exe.replace(/\.exe(\?|$)/i, '.7z$1') : ''));
+  /* 安装包只在 QQ 群文件区分发（与官网同口径）：不再展示 .exe / .7z 直链，
+     版本号留下来，证明「群里现在的就是最新版」。内测/官网关闭时整卡收起（同上）。 */
   box.hidden = false;
   box.innerHTML = card({
     title: '下载客户端',
-    desc: '安装版双击即用；免安装版解压即用，适合没有安装权限或想随身携带的场景。',
+    desc: 'QQ 群【Kun awa Client qwq】文件区即最新安装包',
     body:
       `<div class="row" style="align-items:flex-start;gap:14px">` +
         `<div style="flex:1;min-width:150px">` +
@@ -53,8 +58,7 @@ async function loadDownload() {
           `<div class="hint" style="margin-top:5px">${esc(meta)}</div>` +
         `</div>` +
         `<div class="row" style="gap:6px">` +
-          (exe ? `<a class="btn pri" href="${esc(exe)}" rel="noopener">下载 .exe</a>` : '') +
-          (zip && zip !== exe ? `<a class="btn" href="${esc(zip)}" rel="noopener">免安装 .7z</a>` : '') +
+          `<a class="btn pri" href="${QQ_GROUP_URL}" target="_blank" rel="noopener">加入 QQ 群获取</a>` +
         `</div>` +
       `</div>` +
       (d.changelog

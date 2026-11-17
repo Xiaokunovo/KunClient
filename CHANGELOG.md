@@ -5,6 +5,22 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 
 ---
 
+## 3.1.0：EDL「云端引导」：官方固件提取向导 + 云端目录（2026-11-17）
+
+> 小版本。改动详情见 docs/releases/3.1.0.md；弹窗文案见 docs/releases/3.1.0.update.txt。
+
+### 新增
+
+- EDL 页引导选择框右侧新增「云端引导」入口：合理使用提示 + 官方固件获取途径（云端目录 /api/v2/firmware/catalog，仅官方链接，不含固件 / 引导文件本体；服务器拉不到时自动回退内置清单）+ 从官方固件一键提取（选择固件目录 → firehose 候选自动识别；欧加 OPPO VIP 三件套 DevprgProgrammer*.melf + Digest_DDR.bin + Sign_DDR.bin 识别后一键回填并自动勾选 VIP 模式）。
+- 日志界面重做：日志面板全部取主题令牌（浅色雾白 / 深色深色），取消固定黑底、斑马纹与 `│` 分隔符；故障行用主题级 WarningBg / DangerBg。
+- 关于页追加：6 枚新成就徽章（百战不殆 / 刷机马拉松 / 神之一手 / 考古学家 / 夜深人静 / 机海战术）；「今日刷机黄历」娱乐签入口；logo 五连击彩蛋（彩带 + 宠物 XP）。
+
+### 工程化
+
+- kc/cloud/FirmwareCatalog：云端目录解析（仅 https / 去重 / 100 条上限）+ 内置兜底；新增 kc-firmwarecatalog-tests。
+- 新增 kc-cloudguide-ui-tests（对话框装配回归：VIP 回填 / 候选应用 / 目录兜底）；共 42 项 ctest；新增 --log-demo 验收探针。
+- 服务端新增 `/api/v2/firmware/catalog`（公开端点，`assets/firmware/catalog.json` 丢文件即生效；已随 2026-11-17 上线）。
+
 ## 3.0.3：GUI 安装快捷方式修复（2026-11-17）
 
 > 补丁版本。改动详情见 `docs/releases/3.0.3.md`；弹窗文案见 `docs/releases/3.0.3.update.txt`。

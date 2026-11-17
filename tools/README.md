@@ -145,7 +145,9 @@ cd e:\flashtool\tools; node check-out.js; node serve-check.js; node deploy-websi
 > 也挡「部署时漏传 server.js 导致线上还是旧版本」（旧版本会返回 200/401 而不是 404）。
 >
 > 注意 **不要误删/误改**：`/api/loaders/firehose/*`（EDL 云端引导库）、`/api/packages/tools`、
-> `/api/packages/scrcpy` 都是**仍在用**的功能。
+> `/api/packages/scrcpy`、`/api/v2/firmware/catalog`（EDL 云端引导目录，2026-11-17 新增：
+> 仅「品牌/机型 → 官方渠道链接」，不含固件、不含引导文件本体；源文件为
+> `assets/firmware/catalog.json`，丢文件即生效、无需重启）都是**仍在用**的功能。
 
 ## 部署 `config.local.json` 的两个注意点
 

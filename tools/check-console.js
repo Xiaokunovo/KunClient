@@ -126,11 +126,17 @@ const all = html + '\n' + allJs;
 {
   const registered = new Set([...all.matchAll(/'([a-z][a-zA-Z0-9]*\.[a-zA-Z0-9_]+)'\s*:/g)].map((m) => m[1]));
   const attrs = ['data-act', 'data-change', 'data-input', 'data-submit'];
+  // 局部委托派发的动作：不走 registerActions，而是 userSubscription.js 的
+  // wireUserSubscriptionActions 在模态框内做事件委托。仍然可点、仍然可用，
+  // 只是不在全局注册表里 —— 列进白名单，而不是关掉检查或造假注册。
+  const LOCAL_ACTIONS = new Set([
+    'usrsub.add', 'usrsub.permanent', 'usrsub.setDays', 'usrsub.setDate', 'usrsub.revoke',
+  ]);
   const used = new Set();
   for (const a of attrs) {
     for (const m of all.matchAll(new RegExp(a + '="([a-zA-Z0-9_.]+)"', 'g'))) used.add(m[1]);
   }
-  const miss = [...used].filter((x) => !registered.has(x));
+  const miss = [...used].filter((x) => !registered.has(x) && !LOCAL_ACTIONS.has(x));
   miss.length ? bad('未注册的交互动作: ' + miss.join(', '))
     : ok(`交互动作全部已注册（${used.size} 个）`);
 }
