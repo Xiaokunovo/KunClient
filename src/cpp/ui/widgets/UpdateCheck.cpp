@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QDebug>
 #include <QMessageBox>
+#include <QProgressDialog>
 
 namespace kc::ui {
 namespace {
@@ -24,13 +25,48 @@ kc::update::UpdateService* makeService()
 void startDownload(QWidget* parent, const kc::update::UpdateCheckResult& info)
 {
     auto* service = makeService();
+
+    // ── 进度窗（2026-11-17 用户要求：点击升级后要弹进度框）─────────────────
+    // 强制更新流里再加一道 UI 反馈：下了多少、剩多少、百分之多少一目了然。
+    // 便携版 / 安装版共用这个框，完成后自动消失，不挡"自动退出"。
+    const QString ver = info.latestVersion.isEmpty()
+                            ? QStringLiteral("新版本")
+                            : QStringLiteral("v") + info.latestVersion;
+    auto* progressDialog = new QProgressDialog(
+        QStringLiteral("正在下载 %1 …").arg(ver),
+        QString(), 0, 100, parent);
+    progressDialog->setWindowTitle(QStringLiteral("正在升级"));
+    progressDialog->setCancelButton(nullptr);
+    progressDialog->setMinimumDuration(0);
+    progressDialog->setAutoClose(false);
+    progressDialog->setAutoReset(false);
+    progressDialog->setModal(true);
+    progressDialog->setValue(0);
+    progressDialog->show();
+
     service->downloadAndVerify(
         info,
-        [](qint64 received, qint64 total) {
-            qInfo("update: downloading %lld / %lld bytes",
-                  static_cast<long long>(received), static_cast<long long>(total));
+        [progressDialog, ver](qint64 received, qint64 total) {
+            if (total > 0) {
+                const int percent = static_cast<int>((received * 100) / total);
+                progressDialog->setValue(percent);
+                const double recvMB = received / (1024.0 * 1024.0);
+                const double totalMB = total / (1024.0 * 1024.0);
+                progressDialog->setLabelText(
+                    QStringLiteral("正在下载 %1 …\n%2 / %3 MB（%4%）")
+                        .arg(ver)
+                        .arg(recvMB, 0, 'f', 1)
+                        .arg(totalMB, 0, 'f', 1)
+                        .arg(percent));
+            } else {
+                const double recvMB = received / (1024.0 * 1024.0);
+                progressDialog->setLabelText(
+                    QStringLiteral("正在下载 %1 …\n已接收 %2 MB").arg(ver).arg(recvMB, 0, 'f', 1));
+            }
         },
-        [parent, info, service](bool ok, const QString& savedPath, const QString& error) {
+        [parent, info, service, progressDialog](bool ok, const QString& savedPath, const QString& error) {
+            progressDialog->close();
+            progressDialog->deleteLater();
             service->deleteLater();
             if (!ok) {
                 ThemedMessageBox::critical(
