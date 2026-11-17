@@ -108,6 +108,23 @@ SCRCPY_COUNT=$(find "$SCRCPY_DIR" -type f | wc -l)
     || fail "scrcpy 文件数异常：$SCRCPY_COUNT（预期 >=10）"
 [ -s "$SCRCPY_DIR/scrcpy.exe" ] || fail "scrcpy 缺少 scrcpy.exe 或文件为空"
 
+# ── 第三方许可证随包（2026-11-17）─────────────────────────────────────────
+#  Qt LGPL-3.0 / FFmpeg LGPL-2.1+ / platform-tools / scrcpy 的分发前提是许可证文本随包。
+#  3.0.0 的发行说明宣称「随包附带」，但安装包里其实没有 —— 本轮补上：
+#  许可证从仓库根的 THIRD_PARTY-NOTICES*.txt 复制到临时目录再打进包，
+#  安装后落在 <安装目录>/licenses/，不进主仓库、不随源码重复。
+ROOT_DIR="$(cd "$SRC_DIR/../.." && pwd)"   # src/cpp 往上两级 = 仓库根
+LICENSES_STAGE="$ROOT_DIR/.runtime/licenses"
+rm -rf "$LICENSES_STAGE"
+mkdir -p "$LICENSES_STAGE"
+for f in THIRD_PARTY-NOTICES.txt THIRD_PARTY-NOTICES-GPL-3.0.txt THIRD_PARTY-NOTICES-LGPL-3.0.txt THIRD_PARTY-NOTICES-LGPL-2.1.txt; do
+    [ -s "$ROOT_DIR/$f" ] || fail "随包许可证缺失：$ROOT_DIR/$f"
+    cp -f "$ROOT_DIR/$f" "$LICENSES_STAGE/$f" || fail "复制许可证失败：$ROOT_DIR/$f"
+done
+LIC_COUNT=$(find "$LICENSES_STAGE" -maxdepth 1 -type f | wc -l)
+[ "$LIC_COUNT" -ge 4 ] || fail "随包许可证应为 4 个文件，实际 $LIC_COUNT 个"
+LIC_BYTES=$(find "$LICENSES_STAGE" -maxdepth 1 -type f -printf '%s\n' | awk '{s+=$1} END{print s+0}')
+
 mkdir -p "$DIST_DIR"
 OUTPUT="$DIST_DIR/KunClient-Setup-$VER.exe"
 
@@ -125,6 +142,7 @@ log "版本 $VER"
 log "主程序：$PAYLOAD（$(( PAYLOAD_BYTES / 1048576 )) MB）"
 log "平台工具：$PLATFORM_TOOLS_DIR（$PT_COUNT 个文件，$(( PT_BYTES / 1048576 )) MB）"
 log "投屏 scrcpy：$SCRCPY_DIR（$SCRCPY_COUNT 个文件，$(( SCRCPY_BYTES / 1048576 )) MB）"
+log "第三方许可证：$LICENSES_STAGE（$LIC_COUNT 个文件，$(( LIC_BYTES / 1024 )) KB）"
 log "输出：$OUTPUT"
 
 # ── ③ 打包 ──────────────────────────────────────────────────────────────────
@@ -133,6 +151,7 @@ rm -f "$OUTPUT"
         --exe "$PAYLOAD" \
         --dir "platform-tools=$PLATFORM_TOOLS_DIR" \
         --dir "scrcpy=$SCRCPY_DIR" \
+        --dir "licenses=$LICENSES_STAGE" \
         --level "$LEVEL" \
     || fail "打包失败（kc-installer-pack 的报错见上）"
 
@@ -151,7 +170,7 @@ echo "  安装器构建完成"
 echo "========================================"
 echo "  文件: $OUTPUT"
 echo "  体积: ${OUT_MB} MB（原始 ${RAW_MB} MB，压缩率 ${RATIO}%）"
-echo "  随包: platform-tools ${PT_BYTES} B / scrcpy ${SCRCPY_BYTES} B"
+echo "  随包: platform-tools ${PT_BYTES} B / scrcpy ${SCRCPY_BYTES} B / licenses ${LIC_BYTES} B"
 # 🔴 校验和优先用 Windows 自带的 certutil：本机 MSYS2 的 md5sum 有时不在 PATH 里
 #   （实测 "md5sum: command not found"），而 certutil 跟着 Windows 一定存在。
 #   两者都没有就跳过 —— 打印不出 md5 不该让构建**失败**。

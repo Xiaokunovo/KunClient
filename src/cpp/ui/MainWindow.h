@@ -207,6 +207,10 @@ private slots:
     void updateOverallProgress(quint64 completed, quint64 total);
     void updateDeviceInfo(const swt::edl::DeviceInfo& info);
     void showPartitions(const QVector<swt::edl::PartitionInfo>& partitions);
+    /// rawprogram 包按 label 绑定到 GPT 表格行（2026-11-17）：已载入 XML 且
+    /// 表里有设备 GPT 行时，勾选后可直接点「写入分区」；dynamicSuper（META
+    /// 免合并）条目不绑定 —— 普通写入不做 META 展开。返回绑定行数。
+    int bindXmlImagesToGptRows(const RawProgramPlan& plan);
     void operationFinished(bool success, const QString& message);
 
 private:

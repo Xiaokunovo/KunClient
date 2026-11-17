@@ -1170,7 +1170,7 @@ QWidget* MainWindow::buildLeftCard()
     mark("表加入布局");
     m_emptyState = new QLabel(QStringLiteral("还没有分区表\n\n"
                                              "连上设备后点「连接并读分区」，\n"
-                                             "或者直接点「选择资料」载入刷机包 XML 预览"),
+                                             "未读表也可以直接点「选择资料」载入 XML 刷机"),
                               tableHost);
     m_emptyState->setObjectName(QStringLiteral("emptyState"));
     m_emptyState->setAlignment(Qt::AlignCenter);
@@ -1297,6 +1297,9 @@ QWidget* MainWindow::buildLeftCard()
     m_firmwareDirectoryEdit->setPlaceholderText(QStringLiteral("选择 rawprogram XML..."));
     m_firmwareBrowseButton = new QPushButton(QStringLiteral("选择资料"), card);
     m_firmwareBrowseButton->setObjectName(QStringLiteral("secondaryButton"));
+    m_firmwareBrowseButton->setToolTip(QStringLiteral(
+        "选择刷机包里的 rawprogram*.xml：载入后包内镜像会按分区名（label）自动绑定到 GPT 行；\n"
+        "未读分区表则按 XML 的 LUN + 绝对扇区整包写入"));
     connect(m_firmwareBrowseButton, &QPushButton::clicked, this,
             &MainWindow::chooseFirmwareDirectory);
     directoryRow->addWidget(m_firmwareDirectoryEdit, 1);
@@ -2206,6 +2209,10 @@ void MainWindow::loadFirmwareXmlPaths(const QStringList& selectedPaths)
         // 记录 XML 计划规模，供表格下方统计条使用（XML 模式下 m_partitions 为空）。
         m_xmlPlanEntries = writeRows;
         m_xmlPlanBytes = plan.totalSourceBytes;
+    } else {
+        // GPT 分区表已在表里：XML 继续作「刷机计划」，同时把包内镜像按 label
+        // 绑到对应行 —— 用户勾选后可直接「写入分区」，不必逐个双击指定镜像。
+        bindXmlImagesToGptRows(plan);
     }
     updateCheckedCount();   // XML 载入后同步刷新统计条
     if (!plan.eraseOnlyEntries.isEmpty()) {
@@ -2356,6 +2363,10 @@ void MainWindow::updateCheckedCount()
         // 现在做成表格下方的常驻信息条，并且把**合计容量**算出来：
         // 刷机前最想知道的除了「选了哪些」就是「这次要写多少」。
         const int total = m_partitionTable->rowCount();
+        int bound = 0;
+        for (const QString& p : m_partitionImagePaths) {
+            if (!p.isEmpty()) ++bound;
+        }
         if (total <= 0) {
             m_checkedCountLabel->setText(QStringLiteral(
                 "尚未载入分区 · 先选 rawprogram XML 或连接设备读取分区表"));
@@ -2370,15 +2381,32 @@ void MainWindow::updateCheckedCount()
                                      : QStringLiteral("（未连接设备）")));
         } else if (count == 0) {
             m_checkedCountLabel->setText(
-                QStringLiteral("共 %1 个分区 · 未勾选（双击某行可单独指定镜像）").arg(total));
+                QStringLiteral("共 %1 个分区 · 已绑定镜像 %2 · 未勾选").arg(total).arg(bound));
         } else {
             const quint64 sectorSize =
                 m_storageCombo->currentData().toInt() == static_cast<int>(StorageType::Ufs)
                     ? 4096ULL : 512ULL;
             quint64 bytes = 0;
             for (const PartitionInfo& p : checked) bytes += p.sectorCount() * sectorSize;
-            m_checkedCountLabel->setText(QStringLiteral("共 %1 个分区 · 已选 %2 个 · 合计 %3")
-                                            .arg(total).arg(count).arg(formatBytes(bytes)));
+            m_checkedCountLabel->setText(QStringLiteral("共 %1 个分区 · 已绑定镜像 %2 · 已选 %3 个 · 合计 %4")
+                                            .arg(total).arg(bound).arg(count).arg(formatBytes(bytes)));
+        }
+    }
+    // 主按钮跟着状态说人话（2026-11-17）：同一个按钮承担「整刷」和「写选中」
+    // 两种语义，不写明的话用户根本不知道点下去会做什么。
+    if (m_flashButton) {
+        if (count > 0) {
+            m_flashButton->setText(QStringLiteral("写入选中 %1 项").arg(count));
+            m_flashButton->setToolTip(QStringLiteral(
+                "只写勾选的 %1 个分区，未勾选行不会动").arg(count));
+        } else if (!m_selectedXmlPaths.isEmpty()) {
+            m_flashButton->setText(QStringLiteral("整刷 XML"));
+            m_flashButton->setToolTip(QStringLiteral(
+                "勾选为空：按已载入的 rawprogram XML 整包刷写（先预检、再 dry-run 确认）"));
+        } else {
+            m_flashButton->setText(QStringLiteral("写入"));
+            m_flashButton->setToolTip(QStringLiteral(
+                "未勾选分区：选择 XML 整包刷；勾选了：只写勾选的分区"));
         }
     }
     if (m_selectAllCheck) {
@@ -2651,11 +2679,23 @@ void MainWindow::chooseImageAndFlash()
     }
 
     if (!missing.isEmpty()) {
+        // 缺镜像的可能是一整张 GPT 里无关紧要的保留区（bk* / switch / ssd …），
+        // 一次全列出来没人看得完 —— 列出前 40 个，其余计数带过。
+        const int missingCount = missing.size();
+        QStringList shown = missing;
+        if (shown.size() > 40) {
+            shown = shown.mid(0, 40);
+        }
+        const QString shownText = shown.join(QStringLiteral("、"))
+            + (missingCount > 40 ? QStringLiteral("…（共 %1 个）").arg(missingCount) : QString());
+        const QString hint = m_selectedXmlPaths.isEmpty()
+            ? QStringLiteral("请双击对应分区行选择镜像，然后再次点击写入分区。")
+            : QStringLiteral("已载入刷机包 XML：清空勾选后点「整刷 XML」即可整包刷写；\n若只写部分分区，请双击对应行选择镜像后再点「写入选中」。");
         ThemedMessageBox::warning(
             this, QStringLiteral("刷写镜像未选择"),
             QStringLiteral("以下已勾选分区还没有指定镜像：\n%1\n\n"
-                           "请双击对应分区行选择镜像，然后再次点击写入分区。")
-                .arg(missing.join(QStringLiteral("、"))));
+                           "%2")
+                .arg(shownText, hint));
         return;
     }
 
@@ -4127,7 +4167,7 @@ void MainWindow::showPartitions(const QVector<PartitionInfo>& partitions)
                                  "rawprogram XML 就能直接刷（不依赖设备分区表）")
                 : QStringLiteral("还没有分区表\n\n"
                                  "连上设备后点「连接并读分区」，\n"
-                                 "或者直接点「选择资料」载入刷机包 XML 预览"));
+                                 "未读表也可以直接点「选择资料」载入 XML 刷机"));
     }
     m_emptyState->setVisible(partitions.isEmpty());
     const quint64 bytesPerSector =
@@ -4182,6 +4222,81 @@ void MainWindow::showPartitions(const QVector<PartitionInfo>& partitions)
     updateCheckedCount();
     // 读回 GPT 后表格才有行 → 「导出分区表」两条要跟着从灰变亮。
     updateAdvancedItems();
+    // GPT 刚重建，原先绑定的「XML → 镜像」映射被 clear 了：如果早有 XML 载入，
+    // 按 label 重新绑一遍（大小写不敏感精确匹配）。
+    if (!m_selectedXmlPaths.isEmpty()) {
+        RawProgramPlan xmlPlan;
+        QString xmlError;
+        if (RawProgramParser::parse(m_selectedXmlPaths, &xmlPlan, &xmlError))
+            bindXmlImagesToGptRows(xmlPlan);
+    }
+}
+
+int MainWindow::bindXmlImagesToGptRows(const RawProgramPlan& plan)
+{
+    // 表体被换成 rawprogram XML 条目时 m_partitions 为空，走不到这里（该场景
+    // 行本身带镜像，可勾选的只有擦除行）。这里只处理「GPT 表 + XML 计划」并存：
+    // 用户习惯勾 GPT 分区点「写入分区」，包内镜像按 label 绑上即可直接刷。
+    if (m_partitions.isEmpty() || m_partitionTable->rowCount() != m_partitions.size())
+        return 0;
+    while (m_partitionImagePaths.size() < m_partitions.size())
+        m_partitionImagePaths.push_back(QString());
+
+    QHash<QString, int> rowByLabel;
+    rowByLabel.reserve(m_partitions.size());
+    for (int row = 0; row < m_partitions.size(); ++row)
+        rowByLabel.insert(m_partitions.at(row).name.toLower(), row);
+
+    const auto fileGreen = [this] {
+        return QColor(m_darkTheme ? QStringLiteral("#3ddc97") : QStringLiteral("#138451"));
+    };
+    int matched = 0;
+    int skippedDup = 0;
+    int skippedSuper = 0;
+    QStringList unmatched;
+    for (const RawProgramEntry& entry : plan.entries) {
+        const QString label = entry.label.trimmed();
+        if (label.isEmpty()) continue;
+        if (entry.dynamicSuper) { skippedSuper++; continue; }   // META 免合并：普通写入不展开
+        if (entry.sourcePath.isEmpty() || !QFileInfo::exists(entry.sourcePath))
+            continue;                                          // 镜像缺失 —— 绑了也刷不了
+        const auto it = rowByLabel.constFind(label.toLower());
+        if (it == rowByLabel.constEnd()) { unmatched.push_back(label); continue; }
+        const int row = it.value();
+        if (!m_partitionImagePaths.at(row).isEmpty()) { skippedDup++; continue; }  // 先绑的先用
+        m_partitionImagePaths[row] = entry.sourcePath;
+        if (auto* fileItem = m_partitionTable->item(row, 2)) {
+            fileItem->setText(QFileInfo(entry.sourcePath).fileName());
+            fileItem->setToolTip(QDir::toNativeSeparators(entry.sourcePath)
+                + QStringLiteral("\n（来自 XML：%1）").arg(QFileInfo(entry.xmlPath).fileName()));
+        }
+        if (auto* statusItem = m_partitionTable->item(row, 4)) {
+            if (statusItem->text() != QStringLiteral("保护已开启")) {
+                // 保护分区行的「保护已开启」提示优先保留；绑定仍在做，写入仍走保护策略。
+                statusItem->setText(QStringLiteral("镜像已就绪（XML）"));
+                statusItem->setForeground(fileGreen());
+            }
+        }
+        matched++;
+    }
+    if (matched > 0) {
+        appendLog(QStringLiteral("XML 自动绑定：%1 个 GPT 分区已绑定包内镜像（按 label），勾选后可直接写入")
+                      .arg(matched));
+    }
+    if (skippedSuper > 0) {
+        appendLog(QStringLiteral("包内 %1 个 META 免合并 super 条目未自动绑定：普通「写入分区」不做 META 展开，整刷请用「开始刷写」")
+                      .arg(skippedSuper));
+    }
+    if (skippedDup > 0) {
+        appendLog(QStringLiteral("%1 个条目因目标行已有绑定（多套方案同 label）被跳过").arg(skippedDup));
+    }
+    if (!unmatched.isEmpty()) {
+        appendLog(QStringLiteral("%1 个包内分区在设备表中无对应行（仅整刷时参与）：%2")
+                      .arg(unmatched.size())
+                      .arg(unmatched.join(QStringLiteral("、"))));
+    }
+    updateCheckedCount();   // 刷新统计条与主按钮文案（写入选中 N 项 / 整刷 XML）
+    return matched;
 }
 
 void MainWindow::operationFinished(bool success, const QString& message)

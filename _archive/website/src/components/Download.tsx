@@ -19,14 +19,17 @@ interface DownloadProps {
  * 7z 链接由 exe 地址派生（换版本号不会 stale）；官网下载关闭时整块只留内测说明。
  */
 export function Download({ info, site }: DownloadProps) {
-  const zipUrl = info.downloadUrl.replace(/\.exe$/, ".7z");
+  // 7z 直链固定指向单文件 7z（server 端 zipUrl 派生同规则；与 download_url 指向哪个形态无关）。
+  const zipUrl = `/assets/KunClient-${info.version}.7z`;
   const open = site.downloadEnabled !== false;
-  // 国内加速：Gitee 镜像分支（免登录）。主程序按版本拼直链（8.3 MB < Gitee
-  // 匿名单文件上限 ~10 MB）；完整包 53 MB 拆 6 个 <10 MB 分卷放在同一分支，
-  // 走「镜像页面」逐个下载后用 7-Zip 打开 .001 解压。
+  // 国内加速：Gitee 镜像分支（免登录）——托管完整 7z 包（含 platform-tools/scrcpy，7.6 MB）。
+  // 2.1.4 之前是 "KunClient-<ver>.exe" 直链；3.0.1 起放完整 7z（raw 实测 200），
+  // 安装版用户走 kunawa.cn 的 Setup 直连（带随包资源，双击即用）。
   const mirrorBase = "https://gitee.com/Xiaokunovoawa/kun-client";
-  const mirrorExe = `${mirrorBase}/raw/mirror/KunClient-${info.version}.exe`;
+  const mirrorExe = `${mirrorBase}/raw/mirror/KunClient-${info.version}.7z`;
   const mirrorPage = `${mirrorBase}/tree/mirror`;
+  // 安装包（Setup = 主程序 + platform-tools + scrcpy + 第三方许可证），始终与上线产物对应。
+  const setupUrl = `/assets/KunClient-Setup-${info.version}.exe`;
 
   if (!open) {
     return (
@@ -97,22 +100,20 @@ export function Download({ info, site }: DownloadProps) {
                 <div className="release-meta">
                   {info.buildDate ? `发布日期：${info.buildDate}` : "发布时间以服务器为准"}
                 </div>
-                <a href={mirrorExe} className="btn btn-primary btn-block">
-                  Gitee 国内加速下载（推荐）
+                <a href={mirrorExe} download className="btn btn-primary btn-block">
+                  Gitee 国内加速（完整包 .7z）
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M12 4v11m0 0l-4-4m4 4l4-4M4 20h16" />
                   </svg>
                 </a>
                 <p className="release-alt">
-                  备用：<a href={info.downloadUrl} download>Cloudflare 直连下载</a>
-                  （Gitee 镜像打不开时再用）。
+                  推荐安装版：<a href={setupUrl} download>Cloudflare 直连安装包</a>
+                  （主程序 + platform-tools + scrcpy + 第三方许可证，双击即用）。
                 </p>
                 <p className="release-alt">
-                  随包资源（platform-tools / scrcpy）在完整包里：<a href={mirrorPage}
-                    target="_blank" rel="noreferrer">Gitee 完整包</a>
-                  —— 下载后用 7-Zip 解压即可（免登录）。
-                  单文件 exe 可直接运行，但不含随包资源；备用：
-                  <a href={zipUrl} download>Cloudflare 7z 直连</a>。
+                  免安装单文件：<a href={zipUrl} download>Cloudflare 7z 直连</a>
+                  （不含随包资源）；历史版本与镜像目录见{" "}
+                  <a href={mirrorPage} target="_blank" rel="noreferrer">Gitee 镜像目录</a>。
                 </p>
                 <p className="release-legal">
                   仅限对本人合法拥有、或已获得所有者明确授权的设备使用；
