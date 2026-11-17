@@ -12,7 +12,8 @@
 //   · 启动：DETACHED 进程（scrcpy 开自己的窗口，不 waitForFinished）；
 //     参数：--max-size / --video-bit-rate / --max-fps / --audio-codec=aac 或
 //     --no-audio / --stay-awake / --crop / --record / --fullscreen / --otg /
-//     --turn-screen-off / -s IP:5555（scrcpy 2.0 起不接受位置参数 IP:端口）；
+//     --turn-screen-off（仅行为区勾选「熄屏投屏」时附加；2026-11-17 起默认不熄屏，
+//     此前 USB 无条件熄屏是用户反馈「连接后设备黑屏」的来源）/ -s IP:5555（scrcpy 2.0 起不接受位置参数 IP:端口）；
 //   · 🔴 scrcpy 认 ADB 环境变量找 adb（服务端 scrcpy.zip 已剔除重复的 adb.exe），
 //     启动前把 ADB 指到 platform-tools；
 //   · 停止：taskkill /PID <pid> /T /F 杀整棵进程树；
@@ -54,6 +55,9 @@ struct MirrorSettings {
     bool crop = false;
     bool stayAwake = true;
     bool otg = false;
+    /// 「熄屏投屏」：勾选后 USB 启动 scrcpy 时附带 --turn-screen-off（手机屏幕变黑，
+    /// 画面仍在镜像）。默认**关闭** —— 绝大多数人要的是镜像画面可见，手机屏不黑。
+    bool dimScreen = false;
     QString ip;
 };
 
@@ -91,6 +95,7 @@ private:
     QCheckBox* m_crop = nullptr;
     QCheckBox* m_stayAwake = nullptr;
     QCheckBox* m_otg = nullptr;
+    QCheckBox* m_dimScreen = nullptr;
     QLineEdit* m_deviceIp = nullptr;
     QLabel* m_stateLabel = nullptr;
     QLabel* m_scrcpyLabel = nullptr;

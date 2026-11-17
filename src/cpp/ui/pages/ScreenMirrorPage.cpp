@@ -103,7 +103,9 @@ QStringList buildScrcpyArgs(const MirrorSettings& s,
     if (s.mode == QStringLiteral("usb")) {
         if (s.otg) {
             args << QStringLiteral("--otg");
-        } else if (recordPath.isEmpty()) {
+        } else if (recordPath.isEmpty() && s.dimScreen) {
+            // 仅在用户显式勾选「熄屏投屏」时附带 --turn-screen-off ——
+            // 之前 USB 一律熄屏，没人知道为什么手机黑屏（2026-11-17 用户反馈）。
             args << QStringLiteral("--turn-screen-off");
         }
     } else if (s.mode == QStringLiteral("wifi")) {
@@ -239,10 +241,14 @@ void ScreenMirrorPage::buildUi()
     m_stayAwake->setChecked(true);
     m_otg = new QCheckBox(QStringLiteral("OTG控制"), paramCard->body());
     m_otg->setToolTip(QStringLiteral("仅 USB 连接有效；无线模式下会被忽略"));
+    m_dimScreen = new QCheckBox(QStringLiteral("熄屏投屏"), paramCard->body());
+    m_dimScreen->setToolTip(QStringLiteral("勾选后 USB 投屏启动时自动关闭手机屏幕（--turn-screen-off）；\n不勾 = 手机屏幕保持常亮（镜像仍可见）"));
+    m_dimScreen->setChecked(false);
     checkGrid->addWidget(m_audio, 0, 0);
     checkGrid->addWidget(m_crop, 0, 1);
     checkGrid->addWidget(m_stayAwake, 1, 0);
     checkGrid->addWidget(m_otg, 1, 1);
+    checkGrid->addWidget(m_dimScreen, 2, 0, 1, 2);
     paramBody->addLayout(checkGrid);
 
     // ── 投屏控制：主操作 + 无线连接 ──────────────────────────────────────
@@ -333,9 +339,9 @@ void ScreenMirrorPage::buildUi()
         { QStringLiteral("全屏"), [this] { startScrcpy(m_lastMode, {}, true); } },
         { QStringLiteral("息屏投屏"), [this] {
              if (m_mirroring.loadAcquire() == 0) {
-                 notify(QStringLiteral("投屏未启动：USB 投屏启动时会自动关闭设备屏幕"),
+                 notify(QStringLiteral("投屏未启动：勾选行为区「熄屏投屏」后，USB 投屏启动时会自动关闭手机屏幕"),
                         static_cast<int>(NotifyLevel::Info));
-                 logInfo(QStringLiteral("[投屏] 息屏投屏：USB 模式启动 scrcpy 时会自动执行 --turn-screen-off"));
+                 logInfo(QStringLiteral("[投屏] 熄屏投屏：在行为区勾选「熄屏投屏」后，USB 启动 scrcpy 会附带 --turn-screen-off"));
                  return;
              }
              runKeyevent(26, QStringLiteral("息屏"));
@@ -514,6 +520,7 @@ void ScreenMirrorPage::startScrcpy(const QString& mode, const QString& recordPat
     s.crop = m_crop->isChecked();
     s.stayAwake = m_stayAwake->isChecked();
     s.otg = m_otg->isChecked();
+    s.dimScreen = m_dimScreen->isChecked();
     s.ip = m_deviceIp->text();
 
     QThreadPool::globalInstance()->start(

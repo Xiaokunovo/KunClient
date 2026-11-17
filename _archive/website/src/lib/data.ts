@@ -194,9 +194,9 @@ export interface VersionInfo {
 }
 
 export const FALLBACK_VERSION: VersionInfo = {
-  version: "3.1.0",
+  version: "3.1.1",
   buildDate: "2026-11-17",
-  changelog: "本次更新（3.1.0，2026-11-17）：EDL「云端引导」\n\n【增加】\n· 高通引导选择框右侧新增「云端引导」入口\n· 自动识别欧加 VIP 三件套\n· 官方固件获取途径（官方链接目录）\n· 娱乐向「今日刷机黄历」签\n· 6 枚新成就徽章与 logo 五连击彩蛋\n\n【修复】\n· EDL 日志界面跟随应用主题，去掉黑底与斑马纹\n\n【已知问题】\n· MTK 相关功能仍待真机验证",
+  changelog: "本次更新（3.1.1，2026-11-17）：修复投屏黑屏\n\n【修复】\n· 投屏行为区新增「熄屏投屏」，默认关闭\n· 连接后手机屏幕不再自动熄灭\n\n【已知问题】\n· MTK 相关功能仍待真机验证",
   downloadUrl: FALLBACK_DOWNLOAD,
   forceUpdate: false,
 };
