@@ -4,6 +4,7 @@
 #include "kc/update/UpdateService.h"
 #include "kc/version.h"
 #include "ui/dialogs/ThemedMessageBox.h"
+#include "ui/widgets/NotificationBar.h"
 
 #include <QApplication>
 #include <QDebug>
@@ -83,8 +84,24 @@ void runUpdateCheck(QWidget* parent, UpdateCheckMode mode)
                 QStringLiteral("当前已是最新版本（%1）。").arg(info.currentVersion));
             return;
         }
-        // 非 forceUpdate 且处于启动静默模式：不打扰
-        if (mode == UpdateCheckMode::SilentForceOnly && !info.forceUpdate) return;
+        // 非 forceUpdate（或主动交互之外的静默模式）：弹出一条软提示（不阻断操作）。
+        if (mode == UpdateCheckMode::SilentForceOnly && !info.forceUpdate) {
+            // 有 parent 且 parent 上挂了 NotificationBar（MainShell::m_softUpdateBar）时，
+            // 弹出一条轻量提示条代替完全静默 —— 用户第一时间看到「有新版了」。
+            if (parent) {
+                auto* bar = parent->findChild<kc::ui::NotificationBar*>(QString(),
+                                                                        Qt::FindDirectChildrenOnly);
+                if (bar) {
+                    const QString ver = info.latestVersion.isEmpty()
+                                            ? QStringLiteral("新版本")
+                                            : QStringLiteral("v") + info.latestVersion;
+                    bar->notify(QStringLiteral("发现新版本 %1 · 前往「关于」页更新").arg(ver),
+                                kc::ui::NotifyLevel::Info, 8000);
+                    return;
+                }
+            }
+            return;
+        }
 
         const QString ver = info.latestVersion.isEmpty()
             ? QStringLiteral("新版本")

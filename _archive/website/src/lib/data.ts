@@ -194,9 +194,9 @@ export interface VersionInfo {
 }
 
 export const FALLBACK_VERSION: VersionInfo = {
-  version: "3.1.1",
+  version: "3.1.2",
   buildDate: "2026-11-17",
-  changelog: "本次更新（3.1.1，2026-11-17）：修复投屏黑屏\n\n【修复】\n· 投屏行为区新增「熄屏投屏」，默认关闭\n· 连接后手机屏幕不再自动熄灭\n\n【已知问题】\n· MTK 相关功能仍待真机验证",
+  changelog: "本次更新（3.1.2，2026-11-17）：软更新提示\n\n【增加】\n· 启动时发现新版本会滑出轻量提示条\n· 刚从旧版本升上来的第一次启动会有彩带庆祝\n\n【已知问题】\n· MTK 相关功能仍待真机验证",
   downloadUrl: FALLBACK_DOWNLOAD,
   forceUpdate: false,
 };

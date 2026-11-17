@@ -30,6 +30,7 @@
 #include "ui/pages/XiaomiFastbootPage.h"
 #include "ui/theme/ThemeManager.h"
 #include "ui/widgets/AppIcons.h"
+#include "ui/widgets/NotificationBar.h"
 #include "ui/widgets/PetWidget.h"
 #include "ui/widgets/ToolProgressBar.h"
 #include "ui/widgets/UiKit.h"
@@ -255,6 +256,13 @@ void MainShell::buildUi()
     contentLay->addWidget(m_stack, 1);
 
     bodyLay->addWidget(content, 1);
+
+    // ── 软更新提示条（2026-11-17）─────────────────────────────
+    //  启动时若发现新版本（非强制更新），从这里滑出一条轻量提示；
+    //  点击右侧「前往」可直接打开「关于」页查看 / 升级。
+    m_softUpdateBar = new kc::ui::NotificationBar(central, kc::ui::NotifyLevel::Info);
+    m_softUpdateBar->setObjectName(QStringLiteral("softUpdateBar"));
+    root->addWidget(m_softUpdateBar);
 
     root->addWidget(body, 1);
     m_statusBar = qobject_cast<QFrame*>(buildStatusBar());

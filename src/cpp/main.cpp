@@ -12,6 +12,7 @@
 #include "kc/auth/AuthSession.h"
 #include "kc/billing/SubscriptionService.h"
 #include "ui/widgets/UpdateCheck.h"
+#include "ui/widgets/ConfettiOverlay.h"
 #include "kc/diag/FlashHistory.h"
 #include "kc/diag/SessionLog.h"
 #include "kc/security/EnvReportService.h"
@@ -399,15 +400,35 @@ int main(int argc, char** argv)
     // KC_SKIP_LICENSE=1 只影响闸门判断（CI/排障），仍会正常拉取状态。
     kc::billing::SubscriptionService::instance().start();
 
-    // 强制更新闸门（2026-11-17）：服务端 forceUpdate=1 且本机落后时，弹阻断窗要求升级；
-    // 其余一律静默。KC_SKIP_UPDATE=1 可整体跳过（CI / 截图探针）。
-    if (qEnvironmentVariable("KC_SKIP_UPDATE").compare(QLatin1String("1"), Qt::CaseInsensitive) != 0) {
-        kc::ui::runUpdateCheck(nullptr, kc::ui::UpdateCheckMode::SilentForceOnly);
-    }
-
     kc::ui::MainShell shell;
     shell.show();
     bootMark("main shell shown");
+
+    // 升级成功窗（2026-11-17）：版本号比上次首次启动记录的大 → 刚从旧版本升上来。
+    // 只庆祝一次 —— 落盘后每次启动都不会再弹。首次安装（从未记录过）也不弹。
+    {
+        const QString curVer = QString::fromLatin1(kc::kVersionString);
+        QSettings appState(QStringLiteral("KunAwa"), QStringLiteral("KunClient"));
+        const QString lastShown = appState.value(QStringLiteral("update/lastShownVersion")).toString();
+        if (!curVer.isEmpty() && !lastShown.isEmpty() && lastShown != curVer) {
+            QTimer::singleShot(350, &shell, [&shell, curVer] {
+                kc::ui::celebrateFlashSuccess(&shell);
+                kc::ui::ThemedMessageBox::information(
+                    &shell, QStringLiteral("升级成功"),
+                    QStringLiteral("已升级到 v%1\n\n感谢一直以来的支持 —— 欢迎体验新功能与修复。")
+                        .arg(curVer));
+            });
+        }
+        appState.setValue(QStringLiteral("update/lastShownVersion"), curVer);
+    }
+
+    // 强制更新闸门：服务端 forceUpdate=1 且本机落后时，阻断窗要求升级；
+    // 发现非强制更新时，软提示条（MainShell 状态栏上方滑出，不阻断操作）。
+    // KC_SKIP_UPDATE=1 可整体跳过（CI / 截图探针）。
+    if (qEnvironmentVariable("KC_SKIP_UPDATE").compare(QLatin1String("1"), Qt::CaseInsensitive) != 0) {
+        kc::ui::runUpdateCheck(shell.centralWidget(),
+                               kc::ui::UpdateCheckMode::SilentForceOnly);
+    }
 
 
     // 环境检测（异步，不阻塞 UI）

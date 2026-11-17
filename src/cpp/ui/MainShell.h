@@ -39,6 +39,7 @@ class QVBoxLayout;
 namespace kc::ui {
 
 class BasePage;
+class NotificationBar;
 class SettingsPage;
 class StatusPill;
 class ToolProgressBar;
@@ -206,6 +207,8 @@ private:
     bool m_navCollapsed = false;
 
     BatchFlashPage* m_batchFlashPage = nullptr;
+    /// 软更新提示条（2026-11-17）：启动时若发现新版本则从状态栏上方滑出，不阻断操作。
+    kc::ui::NotificationBar* m_softUpdateBar = nullptr;
     /// 设置页指针：订阅页 / 订阅引导的「登录」按钮复用它那套 LoginDialog 接线。
     SettingsPage* m_settingsPage = nullptr;
 
