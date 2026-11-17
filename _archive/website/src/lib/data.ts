@@ -14,7 +14,7 @@ export const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL ?? "2089449185@qq
 // 接口不可用时的兜底下载地址。🔴 必须用带版本号的文件名：
 // /assets/KunClient.exe 被 Cloudflare 缓存成旧 .NET 包且无 purge 权限，复用等于发不出去。
 // 版本号要跟线上现行版本对齐（发版时由 src/cpp/tools/set-version.js 一并写入）。
-export const FALLBACK_DOWNLOAD = "/assets/KunClient-Setup-3.0.1.exe";
+export const FALLBACK_DOWNLOAD = "/assets/KunClient-Setup-3.0.2.exe";
 
 export const NAV_LINKS = [
   { href: "/", label: "首页" },
@@ -189,9 +189,9 @@ export interface VersionInfo {
 }
 
 export const FALLBACK_VERSION: VersionInfo = {
-  version: "3.0.1",
+  version: "3.0.2",
   buildDate: "2026-11-17",
-  changelog: "本次更新（3.0.1，2026-11-17）：修复 XML 自动绑定\n\n【修复】\n· 先读 GPT 再选 XML 写入报无镜像，现已自动绑定\n· 「写入」按钮随状态显示「整刷 XML / 写入选中 N 项」\n· 缺镜像提示过多时只列出前 40 个\n· 安装包缺失第三方许可证文本，现已随包附带\n\n【已知问题】\n· MTK 相关功能仍待真机验证",
+  changelog: "本次更新（3.0.2，2026-11-17）：修复自动更新\n\n【修复】\n· 旧版本无法自动更新，现在启动时会提示必须升级并引导安装\n· 安装版自动更新一直失败，现在按安装包重新校验并静默安装\n· 「关于」页恢复「检查更新」入口\n\n【已知问题】\n· MTK 相关功能仍待真机验证",
   downloadUrl: FALLBACK_DOWNLOAD,
   forceUpdate: false,
 };

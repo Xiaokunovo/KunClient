@@ -6,6 +6,7 @@
 #include "kc/diag/Achievements.h"
 #include "ui/dialogs/FlashWrappedDialog.h"
 #include "ui/theme/ThemeManager.h"
+#include "ui/widgets/UpdateCheck.h"
 #include "ui/widgets/AchievementBadge.h"
 #include "ui/widgets/UiKit.h"
 #include "ui/widgets/NotificationBar.h"
@@ -248,7 +249,23 @@ void AboutPage::buildUi()
     static_cast<QVBoxLayout*>(achCard->layout())->addWidget(wrappedBtn, 0, Qt::AlignLeft);
     refreshAchievements();
 
-    // ── 检查更新：已随更新功能移除（停更离线版 2.0.6，服务器关停）──────────
+    // ── 检查更新卡（2026-11-17）───────────────────────────────────────────
+    auto* updateCard = makeCard(QStringLiteral("更新"));
+    auto* updateInfo = new QLabel(updateCard);
+    updateInfo->setObjectName(QStringLiteral("subtitle"));
+    updateInfo->setWordWrap(true);
+    updateInfo->setText(QStringLiteral(
+        "当前版本 %1。发现新版本时点这里：下载 → SHA-256 + ECDSA 校验 → 静默安装（安装版）或替换重启（便携版）。")
+        .arg(QString::fromLatin1(kc::kVersionString)));
+    auto* updateBtn = new QPushButton(QStringLiteral("检查更新"), updateCard);
+    updateBtn->setObjectName(QStringLiteral("secondaryButton"));
+    updateBtn->setCursor(Qt::PointingHandCursor);
+    connect(updateBtn, &QPushButton::clicked, this, [this] {
+        kc::ui::runUpdateCheck(this, kc::ui::UpdateCheckMode::Interactive);
+    });
+    auto* updateLayout = static_cast<QVBoxLayout*>(updateCard->layout());
+    updateLayout->addWidget(updateInfo);
+    updateLayout->addWidget(updateBtn, 0, Qt::AlignLeft);
 
     // ── 鸣谢 / 反馈人员 ──────────────────────────────────────────────────
     // 两张名片同款排布：左列姓名（右对齐成一列）+ 右列说明，与「版本信息」
@@ -309,6 +326,7 @@ void AboutPage::buildUi()
     // 先「这是什么东西」「责任边界」，再看「怎么找到我们」「谁帮了忙」。
     leftCol->addWidget(versionCard);
     leftCol->addWidget(achCard);
+    leftCol->addWidget(updateCard);
     leftCol->addWidget(legalCard);
     leftCol->addStretch(1);
     rightCol->addWidget(contactCard);

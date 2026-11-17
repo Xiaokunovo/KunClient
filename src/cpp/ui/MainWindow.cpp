@@ -1,6 +1,7 @@
 #include "ui/MainWindow.h"
 
 #include "kc/devices/StorageBrandRunner.h"
+#include "kc/tools/XmlAutoBind.h"
 
 #include "app/EdlWorker.h"
 #include "core/EdlMaintenance.h"
@@ -4242,33 +4243,40 @@ int MainWindow::bindXmlImagesToGptRows(const RawProgramPlan& plan)
     while (m_partitionImagePaths.size() < m_partitions.size())
         m_partitionImagePaths.push_back(QString());
 
-    QHash<QString, int> rowByLabel;
-    rowByLabel.reserve(m_partitions.size());
-    for (int row = 0; row < m_partitions.size(); ++row)
-        rowByLabel.insert(m_partitions.at(row).name.toLower(), row);
+    QStringList gptNames;
+    gptNames.reserve(m_partitions.size());
+    for (const PartitionInfo& p : m_partitions) {
+        gptNames.push_back(p.name);
+    }
+    QVector<kc::tools::XmlAutoBindEntry> entries;
+    entries.reserve(plan.entries.size());
+    for (const RawProgramEntry& e : plan.entries) {
+        kc::tools::XmlAutoBindEntry entry;
+        entry.label = e.label;
+        entry.sourcePath = e.sourcePath;
+        entry.xmlName = QFileInfo(e.xmlPath).fileName();
+        entry.dynamicSuper = e.dynamicSuper;
+        entries.push_back(entry);
+    }
+    QVector<bool> alreadyBound(m_partitionImagePaths.size(), false);
+    for (int i = 0; i < m_partitionImagePaths.size(); ++i) {
+        alreadyBound[i] = !m_partitionImagePaths.at(i).isEmpty();
+    }
+    const kc::tools::XmlAutoBindResult result =
+        kc::tools::matchXmlEntriesToGptRows(entries, gptNames, alreadyBound, /*fileExists=*/{});
 
     const auto fileGreen = [this] {
         return QColor(m_darkTheme ? QStringLiteral("#3ddc97") : QStringLiteral("#138451"));
     };
     int matched = 0;
-    int skippedDup = 0;
-    int skippedSuper = 0;
-    QStringList unmatched;
-    for (const RawProgramEntry& entry : plan.entries) {
-        const QString label = entry.label.trimmed();
-        if (label.isEmpty()) continue;
-        if (entry.dynamicSuper) { skippedSuper++; continue; }   // META 免合并：普通写入不展开
-        if (entry.sourcePath.isEmpty() || !QFileInfo::exists(entry.sourcePath))
-            continue;                                          // 镜像缺失 —— 绑了也刷不了
-        const auto it = rowByLabel.constFind(label.toLower());
-        if (it == rowByLabel.constEnd()) { unmatched.push_back(label); continue; }
-        const int row = it.value();
-        if (!m_partitionImagePaths.at(row).isEmpty()) { skippedDup++; continue; }  // 先绑的先用
+    for (auto it = result.rowToEntryIndex.cbegin(); it != result.rowToEntryIndex.cend(); ++it) {
+        const int row = it.key();
+        const kc::tools::XmlAutoBindEntry& entry = entries.at(it.value());
         m_partitionImagePaths[row] = entry.sourcePath;
         if (auto* fileItem = m_partitionTable->item(row, 2)) {
             fileItem->setText(QFileInfo(entry.sourcePath).fileName());
             fileItem->setToolTip(QDir::toNativeSeparators(entry.sourcePath)
-                + QStringLiteral("\n（来自 XML：%1）").arg(QFileInfo(entry.xmlPath).fileName()));
+                + QStringLiteral("\n（来自 XML：%1）").arg(entry.xmlName));
         }
         if (auto* statusItem = m_partitionTable->item(row, 4)) {
             if (statusItem->text() != QStringLiteral("保护已开启")) {
@@ -4283,17 +4291,20 @@ int MainWindow::bindXmlImagesToGptRows(const RawProgramPlan& plan)
         appendLog(QStringLiteral("XML 自动绑定：%1 个 GPT 分区已绑定包内镜像（按 label），勾选后可直接写入")
                       .arg(matched));
     }
-    if (skippedSuper > 0) {
-        appendLog(QStringLiteral("包内 %1 个 META 免合并 super 条目未自动绑定：普通「写入分区」不做 META 展开，整刷请用「开始刷写」")
-                      .arg(skippedSuper));
+    if (result.skippedSuper > 0) {
+        appendLog(QStringLiteral("包内 %1 个 META 免合并 super 条目未自动绑定：普通「写入分区」不做 META 展开，整刷请用「整刷 XML」")
+                      .arg(result.skippedSuper));
     }
-    if (skippedDup > 0) {
-        appendLog(QStringLiteral("%1 个条目因目标行已有绑定（多套方案同 label）被跳过").arg(skippedDup));
+    if (result.skippedMissing > 0) {
+        appendLog(QStringLiteral("%1 个条目因镜像文件缺失被跳过").arg(result.skippedMissing));
     }
-    if (!unmatched.isEmpty()) {
+    if (result.skippedDup > 0) {
+        appendLog(QStringLiteral("%1 个条目因目标行已有绑定（多套方案同 label）被跳过").arg(result.skippedDup));
+    }
+    if (!result.unmatched.isEmpty()) {
         appendLog(QStringLiteral("%1 个包内分区在设备表中无对应行（仅整刷时参与）：%2")
-                      .arg(unmatched.size())
-                      .arg(unmatched.join(QStringLiteral("、"))));
+                      .arg(result.unmatched.size())
+                      .arg(result.unmatched.join(QStringLiteral("、"))));
     }
     updateCheckedCount();   // 刷新统计条与主按钮文案（写入选中 N 项 / 整刷 XML）
     return matched;

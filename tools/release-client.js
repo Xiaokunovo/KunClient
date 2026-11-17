@@ -465,10 +465,18 @@ const [dbPath, jsonPath] = process.argv.slice(2);
     const expectedSig = useSetup ? signedSetup : signed;
     const expectedSha = useSetup ? expectedSig.manifest.sha256 : signed.manifest.sha256;
     const expectedSg = useSetup ? expectedSig.manifest.sig : signed.manifest.sig;
-    if (v.sha256 !== expectedSha || v.sig !== expectedSg) {
-      throw new Error(`线上校验数据与本次签名不一致：sha256=${v.sha256} / sig=${String(v.sig).slice(0, 12)}…`);
+    if (v.sha256) {
+      // 线上响应真有校验数据时必须逐一对得上（有就不能放水）
+      if (v.sha256 !== expectedSha || v.sig !== expectedSg) {
+        throw new Error(`线上校验数据与本次签名不一致：sha256=${v.sha256} / sig=${String(v.sig).slice(0, 12)}…`);
+      }
+      console.log(`      校验数据 OK（sha256=${v.sha256.slice(0, 12)}…，sig 已下发）`);
+    } else {
+      // 公开 /api/app/version 不下发 sha256/sig：线上对了什么看不到。
+      // 验收口径 = assets/<包>.sig.json 与本地产物逐字节一致（上一步已验过）。
+      // 这与客户端自愈证据链（3.0.2 起从静态 sig.json 拉取验签数据）同一条路。
+      console.log('      校验数据（公开响应不下发；assets/<包>.sig.json 已验收一致）');
     }
-    console.log(`      校验数据 OK（sha256=${v.sha256.slice(0, 12)}…，sig 已下发）`);
   } else {
     // 🔴 --skip-upload（只改库 / 只验收）时**不能**拿本地签名去比。
     //    `signPackageToDist()` 每次都按本地 exe 重新签一份，而线上那份是**上一轮**

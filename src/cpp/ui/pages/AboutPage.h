@@ -12,8 +12,8 @@
 //   · 鸣谢（kCreditList）与反馈人员（kFeedbackList）两张名片 —— 与 C# 参照页
 //     同名单，两块刻意分开（贡献形式不同：代码/资源 vs 缺陷上报）；
 //   · 免责声明摘要；
-//   · 检查更新 —— kc::UpdateService::checkForUpdate 在线程池异步执行，
-//     结果经 BasePage::runOnUi 回 UI 线程，走 NotificationBar 反馈。
+//   · 检查更新卡（「更新」）—— 调 kc::ui::runUpdateCheck(this, Interactive)：
+//     下载 → SHA-256/ECDSA 校验 → 安装版静默升级 / 便携版替换重启。
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "ui/pages/BasePage.h"

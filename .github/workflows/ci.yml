@@ -1,0 +1,66 @@
+# KunClient CI —— 见 docs/ci.md。
+# 注意：gitee 目前是我们的发版主干，它没有等价的原生 Actions；
+# 本文件是「迁移到 GitHub 时原样生效」的闸门。日常以 tools/ci-local.sh 为基准。
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MSYS2 toolchain (mingw64 GCC + Ninja + Qt6)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-qt6-base
+            mingw-w64-x86_64-qt6-serialport
+            mingw-w64-x86_64-qt6-tools
+
+      - name: Configure
+        shell: msys2 {0}
+        run: |
+          export PATH="/mingw64/bin:$PATH"
+          cmake --preset mingw64-release
+
+      - name: Build
+        shell: msys2 {0}
+        run: |
+          export PATH="/mingw64/bin:$PATH"
+          cmake --build --preset release
+
+      - name: Test (full suite)
+        shell: msys2 {0}
+        run: |
+          export PATH="/mingw64/bin:$PATH"
+          ctest --test-dir src/cpp/build --output-on-failure
+
+      - name: Consistency gates (release-check + release-popup)
+        shell: msys2 {0}
+        env:
+          GATE_VER: ${{ github.ref_name }}
+        run: |
+          export PATH="/mingw64/bin:$PATH"
+          node tools/release-check.js
+          VER="$(sed -n 's/.*kVersionString[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' src/cpp/kc/version.h | head -n1)"
+          echo "gate version: $VER"
+          node tools/release-popup.js "$VER"
+
+      - name: Artifacts gate (tag pushes only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: msys2 {0}
+        run: |
+          export PATH="/mingw64/bin:$PATH"
+          node tools/release-check.js --artifacts

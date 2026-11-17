@@ -5,6 +5,27 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 
 ---
 
+## 3.0.2：自动更新链路修复（2026-11-17）
+
+> 补丁版本。改动详情见 `docs/releases/3.0.2.md`；弹窗文案见 `docs/releases/3.0.2.update.txt`。
+
+### 修复
+
+- **自动更新从没接线**：`UpdateService` 写完没有任何调用点（「检查更新」入口随 2.0.6 删除）。
+  现在启动静默检查 `forceUpdate=1` 的落后版本 → 阻断窗强制升级；关于页恢复「检查更新」卡；
+  非强制更新静默不打扰。
+- **安装版自动更新恒失败**：线上版本接口只发下载地址，此前客户端找不到 `setupUrl`/`setupSha256`/`setupSig`，
+  安装版恒提示「服务器未提供安装包」。客户端现在从 `downloadUrl` 派生 Setup 文件名，
+  并在缺哈希/签名时补拉静态 `<包>.sig.json` 做验签（ECDSA 内嵌公钥不变，安全失败关闭）。
+- 更新验签失败：便携版自更新通道此前同样过不了校验，一并恢复。
+
+### 工程化
+
+- `kc::tools::XmlAutoBind`：XML→GPT 绑定匹配纯逻辑抽出，新增 `kc-autobind-tests`。
+- `AppSettings::load()` 公开静态（测试/CLI），新增 `kc-settings-tests`（temp LOCALAPPDATA 隔离）。
+- CI：`.github/workflows/ci.yml` + `tools/ci-local.sh`（构建 + 41 项 ctest + release-check + release-popup）。
+- theme-contrast-tests 补链 AppSettings（全量重建暴露的隐藏链接缺失）。
+
 ## 3.0.1：XML 刷机自动绑定修复（2026-11-17）
 
 > 补丁版本。改动详情见 `docs/releases/3.0.1.md`；弹窗文案见 `docs/releases/3.0.1.update.txt`。

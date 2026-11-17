@@ -70,6 +70,7 @@
 3. 工作区与本次发版相关的文件干净（别把无关重构带进去）；`dist-static/` 产物与版本号一致。
 4. 服务端可被停机改库（`release-client.js` 会停 pm2 写 `app_settings`），维护窗口选低峰。
 5. 紧急问题（线上支付/更新挂了）先回滚，不发版。
+6. CI 闸门：`tools/ci-local.sh`（构建 + 39 项测试 + 一致性）必须全绿；见 [ci.md](ci.md)。
 
 ## 5. 发版流程（2.3.6 按此走）
 
@@ -99,23 +100,28 @@ python tools/check-package-deps.py src/cpp/dist src/cpp/dist-static
 # 5) 校验产物（要求 dist-static 里的包与 sig 齐备）
 node tools/release-check.js --artifacts
 
-# 6) 发版（先 dry-run 再实发）
+# 6) 弹窗闸门（§6 硬规范；不过 = 不许发版）
+node tools/release-popup.js 2.3.6        # 本地格式 + 三处一致
+node tools/release-popup.js 2.3.6 --server   # 额外拉线上逐字核对（发布后验收用）
+
+# 7) 发版（先 dry-run 再实发）
 node tools/release-client.js --dry-run --setup \
     --changelog-file docs/releases/2.3.6.update.txt
 node tools/release-client.js --setup \
     --changelog-file docs/releases/2.3.6.update.txt
 
-# 7) 线上验收（release-client 会打印，再人工过一遍）
+# 8) 线上验收（release-client 会打印，再人工过一遍）
 #    /api/app/version：version=2.3.6 · updateEnabled=true · setupSha256/setupSig 齐全
 #    官网 / 镜像可下载：KunClient-Setup-2.3.6.exe 直链 200
 #    更新包签名验签通过（客户端 UpdateService 会在下载后再验一次）
 
-# 8) 官网兜底同步 + 重新构建部署官网（Fallback 只在 /api/app/version 不可达时用）
+# 9) 官网兜底同步 + 重新构建部署官网（Fallback 只在 /api/app/version 不可达时用）
 node src/cpp/tools/set-version.js 2.3.6   # 不带 --no-website
 cd _archive/website && npm run build && node ../../../tools/deploy-website.js
 
-# 9) 打 tag（验收通过才打）
+# 10) 打 tag（验收通过才打）
 git tag -a v2.3.6 -m "KunClient 2.3.6"
+git push gitee main --tags
 ```
 
 顺序原则：**服务端/官网先于客户端**，验收先于 tag，文档先于产物。

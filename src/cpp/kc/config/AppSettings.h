@@ -202,9 +202,12 @@ public:
     // 基于最长公共子序列的名称相似度（0~1）。
     static double similarity(const QString& a, const QString& b);
 
+    // 重新读盘加载（单例 `current()` 只加载一次，测试/CLI 需要每次拿到真实最新值）。
+    // 只供 headless/测试/诊断场景使用——UI 一律走 `current()`。
+    static AppSettings load();
+
 private:
     AppSettings() = default;
-    static AppSettings load();
 };
 
 } // namespace kc

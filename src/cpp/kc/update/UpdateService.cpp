@@ -108,7 +108,7 @@ void UpdateService::check(std::function<void(const UpdateCheckResult&)> done)
         }
 
         d->api->get(QStringLiteral("/api/v2/app/version"),
-                    [done, out](const net::ApiResult& r) mutable {
+                    [this, done, out](const net::ApiResult& r) mutable {
             if (!r.ok) {
                 out.ok = false;
                 out.error = r.error.isEmpty()
@@ -155,9 +155,56 @@ void UpdateService::check(std::function<void(const UpdateCheckResult&)> done)
             if (out.isInstallerEdition) {
                 out.sha256 = str(data, "setupSha256");
                 out.signatureBase64 = str(data, "setupSig");
+                // 服务端没给 setupUrl 时推导（发版脚本固定落在 KunClient-Setup-<ver>.exe）：
+                // 同名文件无论在哪台机器上派生出来都应当一致；派生失败则保持空。
+                if (out.setupUrl.trimmed().isEmpty() && !out.downloadUrl.trimmed().isEmpty()) {
+                    const QString dlPath = QUrl(out.downloadUrl).path();   // /assets/KunClient-3.0.1.exe
+                    const int slash = dlPath.lastIndexOf(QLatin1Char('/'));
+                    const QString dir = dlPath.left(slash + 1);
+                    const QString name = dlPath.mid(slash + 1);
+                    const QString setupName = QString(name).replace(QStringLiteral("KunClient-"),
+                                                                     QStringLiteral("KunClient-Setup-"));
+                    if (setupName != name && setupName.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive)) {
+                        out.setupUrl = dir + setupName;
+                    }
+                }
             }
 
-            // ── 下载鉴权字段（2.0.8 响应格式，2026-11-07 接上消费端）─────────
+            // ── 校验数据缺省的自愈（2026-11-17）─────────────────────────────
+            // 线上版本接口只发下载地址、不发 sha256/sig（代码注释里那套「服务端
+            // 2.0.8 起下发」从来没落到 /api/app/version）。但发版脚本每轮都会把
+            // <文件>.sig.json 上传为静态资源：客户端在缺哈希时直接拉这个静态文件
+            // 补齐 —— 安全属性不变：sig.json 里的 ECDSA 签名仍然只有配内嵌公钥的
+            // 发版私钥能签，验签走 UpdateVerifier；拉不到就照旧 fail-closed。
+            const bool installerEdition = out.isInstallerEdition;
+            const QString proofUrl = installerEdition ? out.setupUrl : out.downloadUrl;
+            const bool proofMissing = out.sha256.trimmed().isEmpty()
+                                    || out.signatureBase64.trimmed().isEmpty();
+            const QString proofPath = QUrl(proofUrl).path();   // /assets/KunClient-Setup-3.0.1.exe
+            if (proofMissing && !proofUrl.trimmed().isEmpty() && proofPath.startsWith(QLatin1Char('/'))) {
+                d->api->get(proofPath + QStringLiteral(".sig.json"),
+                            [out, done](const net::ApiResult& r) mutable {
+                    if (r.ok) {
+                        const QJsonDocument sigDoc = QJsonDocument::fromJson(r.body);
+                        if (sigDoc.isObject()) {
+                            const QJsonObject so = sigDoc.object();
+                            const QString h = so.value(QStringLiteral("sha256")).toString().trimmed();
+                            const QString p = so.value(QStringLiteral("sig")).toString().trimmed();
+                            if (!h.isEmpty() && !p.isEmpty()) {
+                                out.sha256 = h;
+                                out.signatureBase64 = p;
+                            }
+                        }
+                    }
+                    out.checkedAtMs = QDateTime::currentMSecsSinceEpoch();
+                    out.ok = true;
+                    out.hasUpdate = !out.latestVersion.isEmpty()
+                                    && isNewer(out.latestVersion, out.currentVersion);
+                    done(out);
+                });
+                return;
+            }
+
             // verified=true ⇔ 服务端确认「v2 签名 + 已登录」，此时才会给票据。
             // downloadTicket 为空不算错误：云端更新通道关闭时服务端不下发，
             // /assets 的 download_guard 又默认 off —— 只是 strict 档开起来时，这条

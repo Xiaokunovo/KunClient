@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 #  工具链：MSYS2 MinGW64 GCC 16.x + Qt6 (系统级安装于 mingw64/)
 # ─────────────────────────────────────────────────────────────────────────────
 
-project(KunClient VERSION 3.0.1 LANGUAGES CXX)
+project(KunClient VERSION 3.0.2 LANGUAGES CXX)
 
 # ── KC_FORCE_STATIC_DEPS：单文件构建开关 ─────────────────────────────────────
 #  让 find_library 优先选静态 .a（否则 MinGW 默认先命中 .dll.a 导入库，
@@ -285,6 +285,8 @@ set(KC_CORE_SOURCES
     kc/tools/TextTable.h            kc/tools/TextTable.cpp
     # 快捷指令的数据模型 / 文本序列化 / 执行编排（纯逻辑，只依赖 QtCore）
     kc/tools/ShortcutModel.h        kc/tools/ShortcutModel.cpp
+    # XML → GPT 自动绑定匹配器（纯逻辑，只依赖 QtCore + std::function）
+    kc/tools/XmlAutoBind.h          kc/tools/XmlAutoBind.cpp
     kc/tools/PlatformToolsManager.h kc/tools/PlatformToolsManager.cpp
     kc/tools/ResourcePack.h        kc/tools/ResourcePack.cpp
     # 「引导未上报分区大小」补偿链：换二进制 / 加 --force 逐个重试
@@ -330,6 +332,7 @@ set(UI_SOURCES
     ui/widgets/PetWidget.h        ui/widgets/PetWidget.cpp
     # 成就徽章自绘控件（2026-11-14）：圆形徽章 + AppIcons 字形，解锁/未解锁两态
     ui/widgets/AchievementBadge.h ui/widgets/AchievementBadge.cpp
+    ui/widgets/UpdateCheck.h      ui/widgets/UpdateCheck.cpp
     ui/pages/BasePage.h             ui/pages/BasePage.cpp
     ui/pages/EdlFlashPage.h         ui/pages/EdlFlashPage.cpp
     ui/pages/DeviceHomePage.h       ui/pages/DeviceHomePage.cpp
@@ -1019,6 +1022,37 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME shortcut-tests COMMAND kc-shortcut-tests)
 
+    # XML 自动绑定（2026-11-17）：label 大小写不敏感 + trim + 精确匹配 / META 免合并
+    # super 永不绑定 / 目标行已绑定时先绑的先用 / 源文件缺失不绑定。
+    add_executable(kc-autobind-tests
+        tests/XmlAutoBindTest.cpp
+        kc/tools/XmlAutoBind.cpp
+    )
+    target_include_directories(kc-autobind-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-autobind-tests PRIVATE Qt6::Core)
+    if(MSVC)
+        target_compile_options(kc-autobind-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-autobind-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME autobind-tests COMMAND kc-autobind-tests)
+
+    # AppSettings 持久化（2026-11-17）：在一次性 temp LOCALAPPDATA 里跑，覆盖
+    # 全新安装默认值 / save→load 往返 / v3→v4 合规迁移（PIPL：环境检测强制关）。
+    add_executable(kc-settings-tests
+        tests/AppSettingsTest.cpp
+        kc/config/AppSettings.cpp
+        kc/config/AppStatePaths.cpp
+    )
+    target_include_directories(kc-settings-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-settings-tests PRIVATE Qt6::Core)
+    if(MSVC)
+        target_compile_options(kc-settings-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-settings-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME settings-tests COMMAND kc-settings-tests)
+
     # MTK 页「多数据源合并」回归（2026-11-03）：scatter + 每个 GPT LUN 各一组
     # 合并进同一张表。钉住四条不变量：读新 LUN 不冲掉旧 LUN / 重读同一 LUN 不翻倍 /
     # 「来源」列按需出现且标签正确 / 来源筛选只显示该来源的行。
@@ -1153,10 +1187,13 @@ if(BUILD_TESTING)
 
     # 主题对比度回归（WCAG AA）：两套主题里「文字令牌 × 承载面」全部达标。
     # 只链 QtCore + QtGui + ThemeManager，不建 QApplication，秒级完成。
+    # ThemeManager 现在会读 AppSettings（界面字体注入）→ 补链 AppSettings/AppStatePaths。
     add_executable(kc-theme-contrast-tests
         tests/ThemeContrastTest.cpp
         ui/theme/ThemeManager.cpp
         ui/theme/ThemeManager.h
+        kc/config/AppSettings.cpp
+        kc/config/AppStatePaths.cpp
     )
     target_include_directories(kc-theme-contrast-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_link_libraries(kc-theme-contrast-tests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)

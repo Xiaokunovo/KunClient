@@ -11,6 +11,7 @@
 #include "kc/config/ThemePack.h"
 #include "kc/auth/AuthSession.h"
 #include "kc/billing/SubscriptionService.h"
+#include "ui/widgets/UpdateCheck.h"
 #include "kc/diag/FlashHistory.h"
 #include "kc/diag/SessionLog.h"
 #include "kc/security/EnvReportService.h"
@@ -394,6 +395,12 @@ int main(int argc, char** argv)
     // （离线也能用），再异步刷新；MainShell 的顶栏胶囊/拦截弹窗靠它的信号驱动。
     // KC_SKIP_LICENSE=1 只影响闸门判断（CI/排障），仍会正常拉取状态。
     kc::billing::SubscriptionService::instance().start();
+
+    // 强制更新闸门（2026-11-17）：服务端 forceUpdate=1 且本机落后时，弹阻断窗要求升级；
+    // 其余一律静默。KC_SKIP_UPDATE=1 可整体跳过（CI / 截图探针）。
+    if (qEnvironmentVariable("KC_SKIP_UPDATE").compare(QLatin1String("1"), Qt::CaseInsensitive) != 0) {
+        kc::ui::runUpdateCheck(nullptr, kc::ui::UpdateCheckMode::SilentForceOnly);
+    }
 
     kc::ui::MainShell shell;
     shell.show();
