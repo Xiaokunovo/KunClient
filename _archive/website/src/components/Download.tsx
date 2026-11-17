@@ -13,23 +13,18 @@ interface DownloadProps {
  * 下载安装（v6）。
  *
  * 左侧是三步流程 + 一条「遇到问题」，右侧是深色发布卡（全站仅有的两处深色之一，
- * 另一处是首屏作业台）。发布卡承担版本号、两个下载入口、更新日志与合规声明 ——
+ * 另一处是首屏作业台）。发布卡承担版本号、加入 QQ 群入口、更新日志与合规声明 ——
  * 所有与「拿包」有关的信息都在一张卡里，不用上下找。
  *
- * 7z 链接由 exe 地址派生（换版本号不会 stale）；官网下载关闭时整块只留内测说明。
+ * 🔴 2026-11-17 用户要求：官网不再直接提供安装包下载，全部下载入口指向
+ *    QQ 群【Kun awa Client qwq】（群文件即最新安装包）。站点里不得再出现
+ *    /assets/*.exe 或 Gitee mirror 直链。
  */
 export function Download({ info, site }: DownloadProps) {
-  // 7z 直链固定指向单文件 7z（server 端 zipUrl 派生同规则；与 download_url 指向哪个形态无关）。
-  const zipUrl = `/assets/KunClient-${info.version}.7z`;
   const open = site.downloadEnabled !== false;
-  // 国内加速：Gitee 镜像分支（免登录）——托管完整 7z 包（含 platform-tools/scrcpy，7.6 MB）。
-  // 2.1.4 之前是 "KunClient-<ver>.exe" 直链；3.0.1 起放完整 7z（raw 实测 200），
-  // 安装版用户走 kunawa.cn 的 Setup 直连（带随包资源，双击即用）。
-  const mirrorBase = "https://gitee.com/Xiaokunovoawa/kun-client";
-  const mirrorExe = `${mirrorBase}/raw/mirror/KunClient-${info.version}.7z`;
-  const mirrorPage = `${mirrorBase}/tree/mirror`;
-  // 安装包（Setup = 主程序 + platform-tools + scrcpy + 第三方许可证），始终与上线产物对应。
-  const setupUrl = `/assets/KunClient-Setup-${info.version}.exe`;
+  // 唯一的「下载」落点：加入 QQ 群。
+  const qqGroupUrl =
+    "https://qun.qq.com/universal-share/share?ac=1&authKey=jxLMeVhuhf6AgmaNQRkXj8dS%2BJNqqjP4XQFIupUhIMYQ4ahE1gxV4lkBuusp1fPN&busi_data=eyJncm91cENvZGUiOiIxMTMxMjA4MDQwIiwidG9rZW4iOiJwZ1dUWmh3WVphT1U1MmNGSElUbXNTRVMrMTV6OTdFREgrUk5Ub3U0elBDTFhxOStrSlVQYTR6OG5XUjUwZFVXIiwidWluIjoiMTQ5NzI1NTc5OSJ9&data=tSM1aKaM9O-dAn_iGh8SqOIeltMPAiJR6PljbqJznlIrmlguX7F8YKsqf6IMY5tQ2HcyLYN9YoROwUJVt3SuBQ&svctype=4&tempid=h5_group_info";
 
   if (!open) {
     return (
@@ -55,7 +50,7 @@ export function Download({ info, site }: DownloadProps) {
             <span className="eyebrow"><i>05</i>下载安装</span>
             <h2 className="sec-title">三步开始使用</h2>
             <p className="sec-desc">
-              程序为单文件发布，不做安装写入；请始终使用最新版本以获得完整功能与登录支持。
+              安装包只在 QQ 群文件区分发；请始终下载最新版以获得完整功能与登录支持。
             </p>
           </div>
         </Reveal>
@@ -100,20 +95,19 @@ export function Download({ info, site }: DownloadProps) {
                 <div className="release-meta">
                   {info.buildDate ? `发布日期：${info.buildDate}` : "发布时间以服务器为准"}
                 </div>
-                <a href={mirrorExe} download className="btn btn-primary btn-block">
-                  Gitee 国内加速（完整包 .7z）
+                <a href={qqGroupUrl} target="_blank" rel="noreferrer" className="btn btn-primary btn-block">
+                  加入 QQ 群获取 · Kun awa Client qwq
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M12 4v11m0 0l-4-4m4 4l4-4M4 20h16" />
+                    <path d="M17 8h1a4 4 0 1 1 0 8h-1M7 8H6a4 4 0 1 0 0 8h1M8 12h8" />
                   </svg>
                 </a>
                 <p className="release-alt">
-                  推荐安装版：<a href={setupUrl} download>Cloudflare 直连安装包</a>
-                  （主程序 + platform-tools + scrcpy + 第三方许可证，双击即用）。
+                  安装包在 <strong>QQ 群文件</strong>里即随版本发布；加入后即可下载
+                  （完整版含 platform-tools + scrcpy 投屏包与第三方许可证，双击即用）。
                 </p>
                 <p className="release-alt">
-                  免安装单文件：<a href={zipUrl} download>Cloudflare 7z 直连</a>
-                  （不含随包资源）；历史版本与镜像目录见{" "}
-                  <a href={mirrorPage} target="_blank" rel="noreferrer">Gitee 镜像目录</a>。
+                  嫌体积大可下载 <strong>7z 压缩包</strong>，内容一致，解压即用；
+                  遇到群文件过期请看群公告获取最新链接。
                 </p>
                 <p className="release-legal">
                   仅限对本人合法拥有、或已获得所有者明确授权的设备使用；

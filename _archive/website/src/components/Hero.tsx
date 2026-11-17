@@ -45,8 +45,8 @@ export function Hero({ info, site }: HeroProps) {
 
           <div className="hero-cta">
             {open ? (
-              <a href={info.downloadUrl} className="btn btn-primary btn-lg" download>
-                下载 v{info.version}
+              <a href={info.downloadUrl} className="btn btn-primary btn-lg" target="_blank" rel="noreferrer">
+                加入 QQ 群获取 · v{info.version}
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M12 4v11m0 0l-4-4m4 4l4-4M4 20h16" />
                 </svg>

@@ -11,10 +11,15 @@ export const ADMIN_URL = process.env.NEXT_PUBLIC_ADMIN_URL ?? "/admin/";
 // 用户明确要求对外展示只暴露下面这个 QQ 邮箱，别擅自"统一"成 admin_email。
 export const ADMIN_EMAIL = process.env.NEXT_PUBLIC_ADMIN_EMAIL ?? "2089449185@qq.com";
 
-// 接口不可用时的兜底下载地址。🔴 必须用带版本号的文件名：
-// /assets/KunClient.exe 被 Cloudflare 缓存成旧 .NET 包且无 purge 权限，复用等于发不出去。
-// 版本号要跟线上现行版本对齐（发版时由 src/cpp/tools/set-version.js 一并写入）。
-export const FALLBACK_DOWNLOAD = "/assets/KunClient-Setup-3.0.3.exe";
+// 🔴 唯一对外下载入口：QQ 群【Kun awa Client qwq】。
+// 2026-11-17 用户要求：官网不再直接提供 .exe 安装包下载，统一引导加入 QQ 群获取
+// （群文件即最新安装包）。组件里不得硬编码任何 /assets/*.exe 或 mirror 链接，
+// 都从这里取。客户端自更新通道走服务器 app_settings.download_url，与此常量无关。
+export const QQ_GROUP_URL =
+  "https://qun.qq.com/universal-share/share?ac=1&authKey=jxLMeVhuhf6AgmaNQRkXj8dS%2BJNqqjP4XQFIupUhIMYQ4ahE1gxV4lkBuusp1fPN&busi_data=eyJncm91cENvZGUiOiIxMTMxMjA4MDQwIiwidG9rZW4iOiJwZ1dUWmh3WVphT1U1MmNGSElUbXNTRVMrMTV6OTdFREgrUk5Ub3U0elBDTFhxOStrSlVQYTR6OG5XUjUwZFVXIiwidWluIjoiMTQ5NzI1NTc5OSJ9&data=tSM1aKaM9O-dAn_iGh8SqOIeltMPAiJR6PljbqJznlIrmlguX7F8YKsqf6IMY5tQ2HcyLYN9YoROwUJVt3SuBQ&svctype=4&tempid=h5_group_info";
+
+// 对外下载 = 加入 QQ 群获取。FALLBACK 只在 /api/app/version 不可达时兜底 CTA 用。
+export const FALLBACK_DOWNLOAD = QQ_GROUP_URL;
 
 export const NAV_LINKS = [
   { href: "/", label: "首页" },
@@ -145,8 +150,8 @@ export const SITE_STATS = [
 
 export const STEPS = [
   {
-    title: "下载程序",
-    desc: "本页下载最新版 KunClient.exe，原生单文件免安装，双击即可运行；对体积敏感可改用 7z 压缩包，内容完全一致。",
+    title: "加入 QQ 群获取安装包",
+    desc: "QQ 群【Kun awa Client qwq】文件区就是最新安装包，直接下载安装即用（完整版含 platform-tools 与 scrcpy 投屏包）。遇到群文件过期请看群公告里的最新链接。",
   },
   {
     title: "注册并登录",
@@ -160,7 +165,7 @@ export const STEPS = [
 
 export const SPECS = [
   { label: "支持系统", value: "Windows 10 / 11 64 位" },
-  { label: "程序大小", value: "约 39 MB · 免安装单文件" },
+  { label: "程序大小", value: "单文件约 27 MB · 完整安装包约 51 MB" },
   { label: "当前版本", value: "", isVersion: true },
   { label: "芯片支持", value: "高通 Qualcomm · 联发科 MTK" },
   { label: "设备模式", value: "ADB · Fastboot · EDL 9008 · MTK BROM" },
@@ -169,7 +174,7 @@ export const SPECS = [
 
 export const FAQ = [
   { q: "需要安装额外的运行环境吗？", a: "不需要。自 2.0.0 起 KunClient 为原生单文件程序，下载后双击即可运行，无需安装 .NET 或其他运行时。" },
-  { q: "文件太大，有没有更小的下载？", a: "有。下载区提供 7z 压缩包（约 10.6 MB，约为完整包的 1/4），用 7-Zip 或 WinRAR 解压后得到完全相同的 KunClient.exe；两种包内容一致，只是分发形态不同。" },
+  { q: "文件太大，有没有更小的下载？", a: "有。QQ 群【Kun awa Client qwq】文件区会同步发布最新安装包；嫌体积大可以下载 7z 压缩包，内容与安装版一致，解压即用。" },
   { q: "支持哪些设备？", a: "分两条芯片线：高通机型走 Fastboot / EDL，常见品牌包括 OPPO、OnePlus、realme、小米、vivo、iQOO、三星等；联发科机型走 MTK BROM 通道。实际能否刷写取决于机型固件与解锁状态。" },
   { q: "支持联发科（MTK）机型吗？", a: "支持。MTK 页负责设备发现、BROM 握手与 scatter 解析，已打通 DA 高速通道，可直接下载、读回与擦除分区。" },
   { q: "EDL 模式是什么？", a: "EDL（Emergency Download）是高通芯片的紧急下载模式，设备管理器中显示为 9008 端口，用于深度刷机与救砖。联发科对应的底层通道是 BROM。" },

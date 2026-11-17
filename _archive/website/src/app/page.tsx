@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { API_BASE, FALLBACK_VERSION, FALLBACK_SITE, type SiteInfo, type VersionInfo } from "@/lib/data";
+import { API_BASE, FALLBACK_VERSION, FALLBACK_SITE, QQ_GROUP_URL, type SiteInfo, type VersionInfo } from "@/lib/data";
 import { useScroll } from "@/hooks/useScroll";
 import { Nav } from "@/components/Nav";
 import { Hero } from "@/components/Hero";
@@ -29,7 +29,7 @@ export default function Home() {
           version: d.data.version || FALLBACK_VERSION.version,
           buildDate: d.data.buildDate || "",
           changelog: d.data.changelog || "",
-          downloadUrl: d.data.downloadUrl || FALLBACK_VERSION.downloadUrl,
+          downloadUrl: QQ_GROUP_URL,   // 落点由站点常量决定，不吃服务器返回值
           forceUpdate: !!d.data.forceUpdate,
         });
       })
