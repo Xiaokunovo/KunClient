@@ -182,3 +182,11 @@ tools/*/.store/
 # 对别人没意义，进仓库只会变成噪音。目录清理后规则保留，防止再生成时被误提交。
 .preview/
 .acl-recovery/
+
+# —— 本机工具与设备数据（2026-11-17）——
+# .zcode/ 是 Agent 工具产物；records/ 是本机刷机记录导出；super.img 是 0 字节残留；
+# dist-new/ 是旧分发产物。都不入库（records 可能含设备隐私）。
+/.zcode/
+/records/
+/super.img
+/dist-new/

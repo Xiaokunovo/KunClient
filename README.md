@@ -1,89 +1,44 @@
 # KunClient
 
-安卓设备刷机工具箱 —— **完整开源版**（客户端 + 服务端 + 官网 + 机器人）。
+安卓设备刷机工具 —— **C++20 / Qt6** 桌面客户端 + 服务端 + 官网。
 
-> **项目已停止维护。** 2026-10-25 发布最后一个版本 **v2.0.6**，作者退圈，服务器同步关停。
-> 本仓库是完整源码的公开归档，供学习、参考与二次开发。
+支持高通 **EDL 9008 / Fastboot / ADB** 与联发科 **MTK BROM** 两套底层协议，
+欧加 / 小米线刷，分区表读写、固件解析（rawprogram / patch / scatter / OFP / OPS / payload）、
+可视化投屏与应用管理。
 
----
+最新版本与下载：**https://kunawa.cn**（官网正式下载；Gitee 镜像仓库有加速下载）。
+更新日志与版本说明见 [`docs/releases/`](docs/releases/)；`CHANGELOG.md` 记录每次用户可见变更。
 
-## 关于这次开源
-
-作者（小坤ovo）已退出，项目不再更新。原本闭源的 C++/Qt6 客户端、服务端、
-官网与机器人，这次一并公开。
-
-**需要注意的几点：**
-
-- 仓库里的服务端代码是**归档状态**，依赖的线上域名、证书、支付与短信通道均已失效；
-- 客户端 v2.0.6 已改为**完全离线**（详见 [`src/cpp/OFFLINE_2.0.6.md`](src/cpp/OFFLINE_2.0.6.md)），
-  登录 / 云端更新 / 云端引导库 / 环境检测等联网功能已全部移除；
-- 所有真实凭据（JWT secret、SMTP 密码、OAuth refreshToken、服务器密码等）
-  已从仓库中移除，示例配置里的字段一律为**空值或占位符**；
-- 若你想基于它继续开发，需要自备后端、自行配置 `config.local.json`。
+> 当前大版本 **3.0.0**（2026-11-16）：设备主页整页重做、主题色（12 色）、界面字体、
+> 合规收官（环境检测默认关闭、使用条款 v7、随包第三方许可证）。
+> 刷写协议栈仍是本地实现，刷机本身不经过服务器；账号 / 订阅 / 云端驱动经服务器校验。
 
 ---
 
-## 仓库结构
-
-```
-KunClient/
-├── src/
-│   ├── cpp/                    ★ 主力实现：C++20 / Qt6 桌面客户端
-│   │   ├── app/                EDL 工作线程（刷写编排）
-│   │   ├── core/               设备标识、EDL 维护、分区保护
-│   │   ├── storage/            GPT / payload / OFP / OPS / sparse / super 解析
-│   │   ├── protocol/           Sahara / Firehose 协议栈
-│   │   ├── transport/          串口传输层
-│   │   ├── oplus/              欧加（OPPO/一加）固件解包
-│   │   ├── kc/                 业务层：配置、设备、MTK、工具、安全、日志
-│   │   ├── ui/                 Qt Widgets 界面（页面 / 对话框 / 控件 / 主题）
-│   │   ├── cli/                无头 NDJSON 模式
-│   │   ├── tests/              单元测试
-│   │   ├── third_party/        swt-edl 引擎
-│   │   └── CMakeLists.txt
-│   └── rust/                   Rust 刷写栈（已冻结，历史保留）
-├── _archive/
-│   ├── server/                 Node.js 服务端（Express + sql.js）
-│   ├── website/                Next.js 官网
-│   └── qqbot/                  QQ 机器人（早期版本）
-├── qqbot-dafeiyu/              QQ 机器人（Python + NapCat）
-├── docs/                       设计文档
-├── prototype/                  UI 原型
-└── tools/                      构建 / 部署 / 校验脚本
-```
-
----
-
-## 技术栈
-
-| 组件 | 技术 |
-|---|---|
-| 桌面客户端 | C++20 / Qt 6（Widgets、SerialPort、Network、Xml）+ CMake + Ninja |
-| 编译工具链 | MSYS2 MinGW-w64 GCC 16.x |
-| 服务端 | Node.js / Express / sql.js（SQLite） |
-| 官网 | Next.js 16 / React 19 / Tailwind 4 |
-| 机器人 | Python + NapCat（OneBot） |
-
----
-
-## 功能一览（v2.3.5）
+## 功能一览（3.0.0）
 
 | 分类 | 功能 |
 |---|---|
-| 高通 EDL | Qualcomm EDL 刷写、分区表读写、备份还原、Firehose 引导 |
+| 高通 EDL | Qualcomm EDL 刷写、分区表读写、备份还原、Firehose 引导；**GPT 表存在时按 label 自动绑定 XML 包内镜像** |
 | Fastboot | 常规刷写、可视刷写、分区擦除 / 格式化 |
-| **MTK** | **BROM 握手、scatter 解析、DA 直写直读、按 LUN 读设备 GPT（无需 scatter）、读全部 LUN 合并、DA 会话复用、存储类型自动判定（UFS/eMMC 试读反证）** |
+| **MTK** | BROM 握手、scatter 解析、DA 直写直读、按 LUN 读设备 GPT（无需 scatter）、读全部 LUN 合并、DA 会话复用、存储类型自动判定（UFS/eMMC 试读反证） |
 | 厂商 | 欧加（OPPO/一加）线刷、小米线刷 / FDL |
-| 镜像 | payload.bin 提取、OFP / OPS 解包、sparse / super 处理 |
+| 镜像 | payload.bin 提取、OFP / OPS 解包、sparse / super 处理、META 免合并 |
 | 工具 | 安卓工具、应用管理、文件传输、投屏、命令行 |
-| 云端 | 账号登录（可选）、云端驱动、日志上传、Bug 反馈 |
+| 账号 | 登录（邮箱 + 验证码）、订阅解锁全部功能（月付 / 年付）、日志上传、Bug 反馈 |
 
-> v2.0.6 起刷机、分区、备份、解包等功能**全部纯本地**，不依赖服务器。
-> v2.2.0 起服务器重新在线，账号 / 云端驱动 / 日志上传 / 反馈恢复；
-> **刷机相关功能仍然完全离线可用**，不登录、不联网也能刷。
-> v2.3.4 起安装包**随包携带 adb / fastboot（platform-tools）与 scrcpy 投屏包**，
-> 首启不再从云端下载；登录改为设置页的可选入口，启动不再强制登录，注册页已移除。
-> v2.3.5 起大文件下载统一走 **8 段并发 Range**（单连接 352 KB/s → 峰值约 4.1 MB/s）。
+**订阅制**：全部功能需要订阅才可使用（月度 / 年度，见官网）。没有会员等级、没有卡密、没有每日次数限制。
+**环境检测**为「设置 › 诊断与日志」里的显式开关，**默认关闭**；开启后才做逆向 / 抓包工具的匿名探测上报。
+
+---
+
+## 下载与安装
+
+- 官网（推荐）：https://kunawa.cn → 下载区，最新安装包 `KunClient-Setup-<version>.exe`
+- Gitee 镜像：`https://gitee.com/Xiaokunovoawa/kun-client/raw/mirror/`（完整包，免登录，适合网络受限的环境）
+
+安装包内含 **platform-tools（adb / fastboot）** 与 **scrcpy**，首启即可用，不需要额外下载。
+仅限对本人合法拥有、或已获得明确授权的设备使用。
 
 ---
 
@@ -91,24 +46,24 @@ KunClient/
 
 ### C++/Qt6 客户端（主力）
 
-前置：MSYS2 + MinGW-w64 + Qt 6.5+
+前置：MSYS2 + MinGW-w64 + Qt 6.5+。构建目录除 `build/` 之外均为可随时删除的产物目录（`.gitignore` 已排除）。
 
-```bash
-# 安装依赖（MSYS2）
-pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja \
-          mingw-w64-x86_64-qt6-base mingw-w64-x86_64-qt6-serialport \
-          mingw-w64-x86_64-qt6-tools
+```powershell
+$env:PATH = 'E:\msys64\mingw64\bin;' + $env:PATH
+cd src\cpp
 
-# 构建
-cd src/cpp
-cmake -S . -B build -G Ninja \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_CXX_COMPILER=E:/msys64/mingw64/bin/g++.exe \
-      -DCMAKE_PREFIX_PATH=E:/msys64/mingw64
-ninja -C build KunClient
+# Release（动态 Qt，跑测试用）
+cmake --preset mingw64-release
+cmake --build --preset release --target KunClient
 
-# 测试
-ctest --test-dir build --output-on-failure
+# 运行测试
+ctest --preset release-tests --output-on-failure
+```
+
+```powershell
+# 单文件 Release（ucrt64 + 静态 Qt，发行用）
+cmake --preset ucrt64-static-release
+.\build-static.sh   # 或参考 src/cpp/build-release.sh（含依赖闸门 + 随包许可证拷贝）
 ```
 
 详细说明见 [`src/cpp/BUILD.md`](src/cpp/BUILD.md)。
@@ -118,8 +73,8 @@ ctest --test-dir build --output-on-failure
 ```bash
 cd _archive/server
 npm install
-cp config.example.json config.local.json   # 填入你自己的配置
-node server.js
+cp config.example.json config.local.json   # 填入你自己的配置（凭据不在仓库中）
+node server.js                              # SQLite 落盘 database.sqlite
 ```
 
 ### 官网
@@ -127,14 +82,15 @@ node server.js
 ```bash
 cd _archive/website
 npm install
-npm run dev
+npm run dev        # 或 npm run build && 部署到静态托管
 ```
 
 ---
 
 ## 配置
 
-所有真实凭据都**不在仓库里**。需要自备的配置项（见各目录的 `config.example.json` / `.env.example`）：
+所有真实凭据都**不在仓库里**。`*.local.json`、`.env`、`*.sqlite` 均已在 `.gitignore` 排除。
+需要自备的配置项（示例见各目录 `config.example.json` / `.env.example`）：
 
 | 文件 | 需要的字段 |
 |---|---|
@@ -142,7 +98,46 @@ npm run dev
 | `_archive/server/.env` | 数据库路径、端口等 |
 | `_archive/website/.env.local` | `NEXT_PUBLIC_API_BASE`、`NEXT_PUBLIC_ADMIN_EMAIL` |
 
-> 🔴 `*.local.json`、`.env`、`*.sqlite` 均已在 `.gitignore` 中排除，不会被误提交。
+---
+
+## 仓库结构
+
+```
+KunClient/
+├── src/
+│   ├── cpp/                  ★ 主力实现：C++20 / Qt6 桌面客户端
+│   │   ├── app/              EDL 工作线程（刷写编排）
+│   │   ├── core/             设备标识、EDL 维护、分区保护
+│   │   ├── storage/          GPT / payload / OFP / OPS / sparse / super / DynamicSuper 解析
+│   │   ├── protocol/         Sahara / Firehose 协议栈
+│   │   ├── transport/        串口传输层
+│   │   ├── oplus/            欧加（OPPO/一加）固件解包
+│   │   ├── kc/               业务层：配置、设备、MTK、工具、安全、日志
+│   │   ├── ui/               Qt Widgets 界面（页面 / 对话框 / 控件 / 主题）
+│   │   ├── cli/              无头 NDJSON 模式
+│   │   ├── tests/            单元测试与 UI 冒烟
+│   │   └── CMakeLists.txt
+│   └── rust/                 Rust 刷写栈（已冻结，历史保留）
+├── _archive/
+│   ├── server/               Node.js 服务端（Express + sql.js）
+│   ├── website/              Next.js 官网
+│   └── qqbot/                QQ 机器人（早期归档）
+├── qqbot-dafeiyu/            QQ 机器人（Python + NapCat）
+├── third_party/swt-edl/      EDL 引擎**归档参考**（不是构建依赖；主程序用移植后的实现）
+├── prototype/                UI 设计原型（不参与构建）
+├── docs/                     设计文档（含 docs/releases 发版说明）
+├── logo-design_assets/       Logo 设计资产
+├── tools/                    构建 / 部署 / 校验脚本
+└── tmp/                      本机临时产物（忽略）
+```
+
+---
+
+## 第三方许可证
+
+本仓库代码以 MIT 协议发布。**发行包**随附完整第三方许可证文本
+（`THIRD_PARTY-NOTICES*.txt`，Qt LGPL-3.0 / FFmpeg LGPL-2.1+ / platform-tools / scrcpy），
+许可证列表与义务见 [`THIRD_PARTY-NOTICES.txt`](THIRD_PARTY-NOTICES.txt) 与 `OPENSOURCE_REPORT.md`。
 
 ---
 
@@ -152,15 +147,8 @@ npm run dev
 
 ---
 
-## 致谢
-
-见 [`src/cpp/ui/pages/AboutPage.cpp`](src/cpp/ui/pages/AboutPage.cpp) 中的鸣谢名单。
-
----
-
 ## 免责声明
 
-本项目仅供**学习研究与个人设备维护**使用。刷机有风险，操作不当可能导致设备变砖、
-数据丢失或保修失效。使用本项目即表示你理解并自行承担全部后果。
-
-请勿将本项目用于任何违法用途。
+本项目仅用于**学习研究与对本人合法拥有、或已获得明确授权的设备维护**。刷机有风险，
+操作不当可能导致设备变砖、数据丢失或保修失效；请勿用于来历不明、遗失或被盗的设备，
+也勿用于绕开设备的防盗与账号保护机制。使用本项目即表示你理解并自行承担全部后果。

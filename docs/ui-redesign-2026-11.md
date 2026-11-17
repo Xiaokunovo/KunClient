@@ -1,5 +1,8 @@
 # KunClient UI 重设计 · 产品风（2026-11）
 
+> 状态：✅ 已落地（2026-11）。3.0.0 的设备主页 / 主题色 / 界面字体即此方案。
+
+
 > 交付物：`src/cpp/resources/app.qss`（唯一外观模板）+ `ui/theme/ThemeManager`（令牌表）
 > + `ui/widgets/UiKit.*`（组件层）+ `ui/MainShell.*`（外壳）+ 全部页面/对话框重排。
 > 验收：`kc-ui-layout-tests`、`kc-theme-contrast-tests`、`kc-edl-flash-ui-tests`、
