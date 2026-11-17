@@ -354,11 +354,24 @@ app.use('/assets', (req, res, next) => {
     message: '请从官网或客户端内下载最新版本。',
   });
 });
-// E3（2026-10-07）：/assets 显式声明缓存头。express.static 默认 maxAge=0 ——
-// 每次都要回源协商（CF 未命中时 TTFB 0.75–1.47s 全花在这里）；etag/lastModified
-// 也显式写上，不依赖 express 版本的默认值（"去隐式依赖"）。
-app.use('/assets', express.static(path.join(__dirname, 'assets'),
-  { maxAge: '4h', etag: true, lastModified: true }));
+// ⑤ 缓存策略（2026-11-17 追加）：/assets 里的 .exe / .7z / .sig.json / .zip 一律 no-store。
+//    过去 `maxAge: '4h'` + nginx `proxy_cache` 会让 CDN 持续吐 4h 旧文件，
+//    发布流程「上传制品 → 验签」经常拿到旧 sig.json 而卡死；no-store 让 Express
+//    直接给 `Cache-Control: no-cache, no-store, must-revalidate`，nginx 不再缓存。
+//    非制品（logo、favicon 等图）保留原样 maxAge=4h，减少回源压力。
+app.use('/assets', express.static(path.join(__dirname, 'assets'), {
+  etag: true,
+  lastModified: true,
+  setHeaders: (res, filePath) => {
+    if (/\.(exe|7z|zip|sig\.json)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=14400');
+    }
+  },
+}));
 
 // ══════════════════════════════════════════════════════════════════════════════
 // IP 封禁（2026-09-28，用户要求「增加一个封禁 ip」）
