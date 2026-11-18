@@ -400,6 +400,12 @@ void DeviceHomePage::buildUi()
     vitals->setColumnStretch(1, 1);
     panelBody->addLayout(vitals);
 
+    auto* infoEmptyHint = new QLabel(QStringLiteral("连接设备后显示详细读数"), panel->body());
+    infoEmptyHint->setObjectName(QStringLiteral("cardHint"));
+    infoEmptyHint->setWordWrap(true);
+    m_infoEmptyHint = infoEmptyHint;
+    panelBody->addWidget(infoEmptyHint);
+
     m_infoSeparator = makeSeparator(panel->body());
     panelBody->addWidget(m_infoSeparator);
 
@@ -711,6 +717,7 @@ void DeviceHomePage::relayoutInfo()
     const bool any = visible > 0;
     if (m_infoSection) m_infoSection->setVisible(any);
     if (m_infoSeparator) m_infoSeparator->setVisible(any);
+    if (m_infoEmptyHint) m_infoEmptyHint->setVisible(!any);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -155,6 +155,8 @@ private:
     /// 读数区容器（QScrollArea）与它上面的分隔线：没设备 / 无值时整块隐藏。
     QWidget* m_infoSection = nullptr;
     QWidget* m_infoSeparator = nullptr;
+    /// 读数区隐藏时显示的「连接设备后显示详细读数」占位。
+    QLabel* m_infoEmptyHint = nullptr;
     /// key → 读数单元格（隐藏空值、重排网格时要挪动它，不只藏 value 标签）。
     QHash<QString, QWidget*> m_infoCells;
 
