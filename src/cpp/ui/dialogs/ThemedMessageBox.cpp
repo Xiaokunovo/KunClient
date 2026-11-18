@@ -206,12 +206,29 @@ void ThemedMessageBox::buildUi(
     connect(closeButton, &QPushButton::clicked, this, [this] { done(QMessageBox::Cancel); });
 
     // ── 高度：文案过高才退化出滚动条（默认无滚动）──
-    const int textBudget = static_cast<int>(
-        (QGuiApplication::primaryScreen()
-             ? QGuiApplication::primaryScreen()->availableSize().height()
-             : QSize(1280, 800).height()) * kMaxTextRatio);
+    // 🔴 2026-11-18：原来按 primaryScreen + sizeHint 判断，弹窗出现在副屏 /
+    //    小屏 / 高 DPI 时可能判定「不需要滚动」，卡片直接顶出屏幕，确认按钮
+    //    点不到。改为按 parent 所在屏幕计算，并用 heightForWidth 预判换行后的
+    //    真实高度；滚动区高度也按可用高度收口，不再固定取预算的一半。
+    QScreen* screen = nullptr;
+    if (QWidget* p = parentWidget()) {
+        screen = QGuiApplication::screenAt(p->mapToGlobal(p->rect().center()));
+    }
+    if (!screen) screen = QGuiApplication::primaryScreen();
+    const QRect avail = screen ? screen->availableGeometry() : QRect(0, 0, 1280, 800);
+
+    const int chrome = titleBar->sizeHint().height()
+                     + buttonRow->sizeHint().height() + 56;
+    const int maxTextHeight = qMax(160, qMin(static_cast<int>(avail.height() * kMaxTextRatio),
+                                             avail.height() - chrome - 24));
+    const int labelWidth = kCardWidth - 40 - kBadgeSize - 12;
+    int naturalText = textLabel->sizeHint().height();
+    if (labelWidth > 0 && textLabel->hasHeightForWidth()) {
+        naturalText = qMax(naturalText, textLabel->heightForWidth(labelWidth));
+    }
+
     card->adjustSize();
-    if (card->height() > textBudget && textLabel->sizeHint().height() > 200) {
+    if (naturalText > maxTextHeight && naturalText > 200) {
         auto* scroll = new QScrollArea(card);
         scroll->setObjectName(QStringLiteral("msgScroll"));
         scroll->setWidgetResizable(true);
@@ -219,9 +236,9 @@ void ThemedMessageBox::buildUi(
         scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         bodyLayout->removeWidget(textLabel);
         textLabel->setParent(scroll);
-        textLabel->setMaximumWidth(kCardWidth - 40 - kBadgeSize - 12);
+        textLabel->setMaximumWidth(labelWidth);
         scroll->setWidget(textLabel);
-        scroll->setFixedHeight(textBudget / 2);
+        scroll->setFixedHeight(maxTextHeight);
         bodyLayout->addWidget(scroll, 1);
     }
 

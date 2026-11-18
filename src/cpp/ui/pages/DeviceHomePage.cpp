@@ -45,13 +45,16 @@
 namespace kc::ui {
 namespace {
 
-/// 从读数标签里拼一份「体检报告」输入。读数是人类可读文本（"78%"、"2026-09-05"、
-/// df 的原始输出…），解析不出来的维度一律传 -1 = 报告里按「未知（中性 70 分）」计。
-kc::ui::HealthReportInput gatherHealthInput(const QHash<QString, QLabel*>& values)
+/// 从最近一轮读数里拼一份「体检报告」输入。读数在这里是**未截断的原始值**
+/// （"78%"、"2026-09-05"、df 的原始输出…），解析不出来的维度一律传 -1 =
+/// 报告里按「未知（中性 70 分）」计。
+///
+/// 2026-11-18：改为直接吃 m_lastInfo，而不是从界面标签回读 —— 型号 / 电量 /
+/// 分辨率 已从键值网格里删掉（面板顶部四块读数砖已经展示），再按标签找就找不到了。
+kc::ui::HealthReportInput gatherHealthInput(const QHash<QString, QString>& info)
 {
-    const auto textOf = [&values](const QString& key) -> QString {
-        const QLabel* label = values.value(key, nullptr);
-        const QString text = label ? label->text().trimmed() : QString();
+    const auto textOf = [&info](const QString& key) -> QString {
+        const QString text = info.value(key).trimmed();
         return (text == QStringLiteral("-")) ? QString() : text;
     };
 
@@ -321,7 +324,7 @@ void DeviceHomePage::buildUi()
                        });
         menu.addAction(QIcon(appIconPixmap(AppIcon::Info, iconColor, 16)),
                        QStringLiteral("体检报告"), [this] {
-                           HealthReportDialog dialog(gatherHealthInput(m_infoValues), this);
+                           HealthReportDialog dialog(gatherHealthInput(m_lastInfo), this);
                            dialog.exec();
                        });
         menu.addSeparator();
@@ -397,10 +400,13 @@ void DeviceHomePage::buildUi()
     vitals->setColumnStretch(1, 1);
     panelBody->addLayout(vitals);
 
-    panelBody->addWidget(makeSeparator(panel->body()));
+    m_infoSeparator = makeSeparator(panel->body());
+    panelBody->addWidget(m_infoSeparator);
 
-    // ── 21 项只读读数（2 列网格，卡内滚动）─────────────────────────────────
-    panelBody->addWidget(buildInfoSection(), 1);
+    // ── 只读读数（三列网格，有值才显示，卡内滚动）─────────────────────────
+    panelBody->addWidget(buildInfoSection());
+    // 读数区隐藏时由这条 stretch 吃掉剩余高度，避免四块读数砖被拉成一屏高。
+    panelBody->addStretch(1);
     columns->addWidget(panel, 5);
 
     // ═════════ 右列：操作栈（Stretch 7）═════════
@@ -600,14 +606,17 @@ void DeviceHomePage::buildUi()
 }
 QWidget* DeviceHomePage::buildInfoSection()
 {
-    // 21 项只读读数：不再单独成卡（卡中卡观感差），直接铺进左面板下半部分。
+    // 只读读数：不再单独成卡（卡中卡观感差），直接铺进左面板下半部分。
     // 一屏放不下时**卡内滚动**（不把整页拉长）。
+    // 2026-11-18：只保留「读数砖里没有」的 17 项，且值为空时整块隐藏（见
+    // relayoutInfo()）—— 没插设备时不再铺一屏的「-」。
     auto* scroll = new QScrollArea(this);
     scroll->setObjectName(QStringLiteral("infoScroll"));
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setMinimumHeight(150);
+    m_infoSection = scroll;
 
     auto* host = new QWidget;
     host->setObjectName(QStringLiteral("infoScrollHost"));
@@ -616,10 +625,10 @@ QWidget* DeviceHomePage::buildInfoSection()
     grid->setHorizontalSpacing(16);
     grid->setVerticalSpacing(4);
 
-    // 对齐 C# 21 项读数（合规：不采集序列号 / Android ID 等设备唯一标识）。
+    // 合规：不采集序列号 / Android ID 等设备唯一标识。
+    // 型号 / Android 版本 / 电量 / 分辨率 已在面板顶部四块读数砖展示，这里不再重复；
+    // 其余字段有值才显示，避免「一排排破折号」把面板撑长。
     const QStringList keys = {
-        QStringLiteral("型号"),          // model
-        QStringLiteral("Android 版本"),  // android
         QStringLiteral("版本号"),        // build
         QStringLiteral("品牌"),          // brand
         QStringLiteral("产品名"),        // product
@@ -629,11 +638,9 @@ QWidget* DeviceHomePage::buildInfoSection()
         QStringLiteral("安全补丁"),      // patch
         QStringLiteral("基带版本"),      // baseband
         QStringLiteral("运行内存"),      // ram
-        QStringLiteral("分辨率"),        // resolution
         QStringLiteral("屏幕密度"),      // density
         QStringLiteral("启动槽位"),      // slot
         QStringLiteral("A-B 分区"),      // ab
-        QStringLiteral("电量"),          // battery
         QStringLiteral("电池温度"),      // batteryTemp
         QStringLiteral("存储空间"),      // storage
         QStringLiteral("Root 状态"),     // root
@@ -643,10 +650,9 @@ QWidget* DeviceHomePage::buildInfoSection()
 
     m_infoKeys = keys;
     m_infoValues.clear();
+    m_infoCells.clear();
     m_infoGrid = grid;
-    // 2026-11-16：二列 → 三列。读数区是左面板的「最小高度驱动力」——
-    // 21 项 11 行撑出约 360px，直接把整页顶出一屏（执行日志被裁在屏外）；
-    // 7 行 ≈ 230px，左右两列都回到一屏内。长读数靠 setWordWrap 就地折行。
+    // 三列布局：17 项最多 6 行 ≈ 200px，左面板不会再被顶出一屏。
     constexpr int kColumns = 3;
     for (int i = 0; i < keys.size(); ++i) {
         const QString& name = keys.at(i);
@@ -669,12 +675,42 @@ QWidget* DeviceHomePage::buildInfoSection()
         cellLayout->addWidget(value);
         grid->addWidget(cell, i / kColumns, i % kColumns);
         m_infoValues.insert(name, value);
+        m_infoCells.insert(name, cell);
     }
     for (int c = 0; c < kColumns; ++c) grid->setColumnStretch(c, 1);
     grid->setRowStretch(keys.size() / kColumns + 1, 1);
 
     scroll->setWidget(host);
     return scroll;
+}
+
+/// 只把「有值」的读数排进网格，并把空读数的占位行彻底藏掉。
+/// 没设备时整块读数区（含上方分隔线）一起隐藏 —— 这是主页上最占地方、
+/// 又全是「-」的那一段。
+void DeviceHomePage::relayoutInfo()
+{
+    if (!m_infoGrid) return;
+
+    constexpr int kColumns = 3;
+    int visible = 0;
+    for (const QString& key : m_infoKeys) {
+        QWidget* cell = m_infoCells.value(key, nullptr);
+        QLabel* value = m_infoValues.value(key, nullptr);
+        if (!cell || !value) continue;
+
+        const QString text = value->text().trimmed();
+        const bool show = !text.isEmpty() && text != QStringLiteral("-");
+        m_infoGrid->removeWidget(cell);
+        cell->setVisible(show);
+        if (show) {
+            m_infoGrid->addWidget(cell, visible / kColumns, visible % kColumns);
+            ++visible;
+        }
+    }
+
+    const bool any = visible > 0;
+    if (m_infoSection) m_infoSection->setVisible(any);
+    if (m_infoSeparator) m_infoSeparator->setVisible(any);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1165,8 +1201,11 @@ void DeviceHomePage::detect()
             self->clearInfo();
         if (finalMode != Mode::None) {
             self->m_adbHint.clear();   // 连上了，之前那条接管结论就过期了
-            const QLabel* modelLabel = self->m_infoValues.value(QStringLiteral("型号"));
-            const QString model = modelLabel ? modelLabel->text() : QString();
+            // 型号读数已从键值网格下线（面板四块读数砖承载），这里直接吃最新一轮
+            // 原始读数：ADB 的 型号 → Fastboot 的 产品名 → 未知设备。
+            QString model = self->m_lastInfo.value(QStringLiteral("型号")).trimmed();
+            if (model.isEmpty() || model == QStringLiteral("-"))
+                model = self->m_lastInfo.value(QStringLiteral("产品名")).trimmed();
             const QString device = model.isEmpty() || model == QStringLiteral("-")
                                        ? QStringLiteral("未知设备")
                                        : model;
@@ -1185,6 +1224,8 @@ void DeviceHomePage::detect()
 
 void DeviceHomePage::applyInfo(const QHash<QString, QString>& values)
 {
+    // 原始值留给「体检报告」（界面标签会被省略号截断，且部分字段已不在网格里）。
+    m_lastInfo = values;
     for (const QString& key : m_infoKeys) {
         QLabel* value = m_infoValues.value(key);
         if (!value) continue;
@@ -1207,6 +1248,8 @@ void DeviceHomePage::applyInfo(const QHash<QString, QString>& values)
     if (m_androidTile) m_androidTile->setValue(reading(QStringLiteral("Android 版本")));
     if (m_batteryTile) m_batteryTile->setValue(reading(QStringLiteral("电量")));
     if (m_resolutionTile) m_resolutionTile->setValue(reading(QStringLiteral("分辨率")));
+    // 空字段不占位：把「有值」的读数重新排进网格；全空则整块隐藏。
+    relayoutInfo();
 }
 
 void DeviceHomePage::applyMode(Mode mode)
@@ -1310,6 +1353,7 @@ void DeviceHomePage::setModeLabel(Mode mode)
 
 void DeviceHomePage::clearInfo()
 {
+    m_lastInfo.clear();
     for (const QString& key : m_infoKeys) {
         if (QLabel* value = m_infoValues.value(key)) {
             value->setText(QStringLiteral("-"));
@@ -1320,6 +1364,8 @@ void DeviceHomePage::clearInfo()
     if (m_androidTile) m_androidTile->setValue(QStringLiteral("-"));
     if (m_batteryTile) m_batteryTile->setValue(QStringLiteral("-"));
     if (m_resolutionTile) m_resolutionTile->setValue(QStringLiteral("-"));
+    // 未连接设备：整块读数区（含分隔线）隐藏，主页只留身份区 + 四块读数砖。
+    relayoutInfo();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

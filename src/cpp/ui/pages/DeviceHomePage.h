@@ -6,10 +6,10 @@
 //  移植自 v1.x C# 客户端 DeviceHomePage.{xaml,xaml.cs}（2026-10-11
 //  补齐 P2 缺口：21 项设备读数 + 快捷操作区）。
 //   · 模式检测（ADB / Fastboot / EDL9008 / 未连接）并显示；
-//   · 设备信息 21 项读数（ADB：型号/Android/版本/品牌/产品/代号/平台/内核/补丁/
-//     基带/内存/分辨率/密度/槽位/A-B/电量/电池温度/存储/Root/引导/USB调试；
-//     Fastboot：product + unlocked，其余占位；EDL/未连接：全占位）——
-//     2026-10-16 由 QTableWidget 改为**三列键值网格**，收进一张卡，卡内滚动；
+//   · 设备信息读数（ADB：版本/品牌/产品/代号/平台/内核/补丁/基带/内存/密度/
+//     槽位/A-B/电池温度/存储/Root/引导/USB调试；型号 / Android 版本 / 电量 /
+//     分辨率由顶部四块读数砖展示）—— 2026-10-16 由 QTableWidget 改为**键值网格**，
+//     2026-11-18 起只显示有值的项、空值不占位（未连接时整块隐藏），卡内滚动；
 //   · 快捷操作：**模式自适配**的一组按钮（2026-10-12 用户口径「做成几个按钮
 //     支持 adb fastboot，现在有的太杂了」）—— 原来 ADB 快捷 ×5 / Fastboot 快捷 ×5
 //     / 系统快捷 ×4 三行，重启系统 / 重启Recovery / 重启Bootloader 各写两遍，
@@ -23,7 +23,7 @@
 //  版式（2026-11-16 重做：左设备面板 + 右操作栈，一屏优先）：
 //   · 左列「本机设备」大面板（Stretch 5）：大圆形手机字形随模式着色 + 模式大字 +
 //     连接药丸 + 提示行；型号 / Android 版本 / 电量 / 分辨率四块读数砖（2×2）；
-//     下方 21 项只读读数（2 列网格，卡内滚动）；
+//     下方只读读数（17 项 / 有值才显示，未连接时整块隐藏，三列网格，卡内滚动）；
 //   · 右列（Stretch 7）自上而下：快捷操作（6 瓦片 + Fastboot 专用一行）→
 //     就绪检查（横向双轨，单行高度）→ 最近刷机（表）→ 执行日志（默认折叠，
 //     点「展开」再看；输出仍在，只是不占一屏）；
@@ -95,9 +95,11 @@ private:
     };
 
     void buildUi();
-    /// 设备读数区（2026-10-16：QTableWidget → 键值网格；2026-11-16：三列 → 两列，
-    /// 铺进左面板下半部分，不再单独成卡；卡内滚动）。返回读数容器控件。
+    /// 设备读数区（2026-10-16：QTableWidget → 键值网格；2026-11-16：铺进左面板
+    /// 下半部分，不再单独成卡；2026-11-18：只显示有值的项）。返回读数容器控件。
     QWidget* buildInfoSection();
+    /// 把「有值」的读数重新排进三列网格；全空时连同分隔线一起隐藏。
+    void relayoutInfo();
     /// 就绪检查：平台工具 / scrcpy（后台线程探测，回 UI 线程着色）。
     void refreshReadinessAsync();
     void applyReadiness(bool toolsOk, bool scrcpyOk, const QString& toolsHint);
@@ -150,6 +152,11 @@ private:
     /// 快捷操作卡头部动作区里的通道提示（applyMode 里刷新）。
     QLabel* m_modeNote = nullptr;
     QGridLayout* m_infoGrid = nullptr;
+    /// 读数区容器（QScrollArea）与它上面的分隔线：没设备 / 无值时整块隐藏。
+    QWidget* m_infoSection = nullptr;
+    QWidget* m_infoSeparator = nullptr;
+    /// key → 读数单元格（隐藏空值、重排网格时要挪动它，不只藏 value 标签）。
+    QHash<QString, QWidget*> m_infoCells;
 
     // ── 就绪检查 ──────────────────────────────────────────────────────────
     QPushButton* m_readinessButton = nullptr;
@@ -172,8 +179,10 @@ private:
     DeviceWatcher* m_watcher = nullptr;
 
     // 读数区：key → 值标签（applyInfo / clearInfo 统一走这张表）。
-    QStringList m_infoKeys;                   // 固定 21 项，决定网格填充顺序
+    QStringList m_infoKeys;                   // 固定 17 项，决定网格填充顺序
     QHash<QString, QLabel*> m_infoValues;
+    /// 最近一轮原始读数（未省略号截断），「体检报告」直接用它。
+    QHash<QString, QString> m_lastInfo;
 };
 
 } // namespace kc::ui

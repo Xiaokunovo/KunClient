@@ -2728,10 +2728,18 @@ void MainWindow::chooseImageAndFlash()
         return;
     }
 
+    // 整包/多分区写入时 mapping 可能有几十行，全塞进弹窗会把卡片顶出屏幕
+    // （按钮点不到）。弹窗只列前 8 行，其余折叠成计数；完整清单始终在分区表里。
+    constexpr int kMaxMappingLines = 8;
+    QString mappingText = mapping.mid(0, kMaxMappingLines).join(QLatin1Char('\n'));
+    if (mapping.size() > kMaxMappingLines) {
+        mappingText += QStringLiteral("\n… 另有 %1 个分区（完整清单见分区表）")
+                           .arg(mapping.size() - kMaxMappingLines);
+    }
     const auto answer = ThemedMessageBox::warning(
         this, QStringLiteral("确认写入"),
         QStringLiteral("即将执行 %1 个分区写入：\n\n%2\n\n该操作会覆盖原有数据。")
-            .arg(partitions.size()).arg(mapping.join(QLatin1Char('\n'))),
+            .arg(partitions.size()).arg(mappingText),
         QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
     if (answer != QMessageBox::Yes) return;
 
