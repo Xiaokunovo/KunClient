@@ -7,7 +7,9 @@
 #include "kc/mtk/MtkUsbTransport.h"
 #include "kc/mtk/MtkXflash.h"
 #include "kc/mtk/MtkXmlSession.h"
+#include "kc/mtk/MtkXmlDa.h"
 
+#include <QDateTime>
 #include <QFile>
 #include <QPair>
 #include <QThread>
@@ -481,6 +483,42 @@ bool MtkDeviceSession::pickDaEntry(const QString& daPath, QVector<DaEntry>* entr
 
 bool MtkDeviceSession::uploadDa1AndJump(const QString& daPath, const DaEntry& entry, QString* error)
 {
+    // 只读预诊断：目标配置位（GET_TARGET_CONFIG，0xD8）。失败不致命——
+    // 老 BROM 可能不支持此命令，刷机继续；真正由它拦住的，是「SLA 置位却
+    // 没有签名 DA」这种场景：与其让用户等到 SEND_DA 报 0x1D0D 再满头问号，
+    // 不如在这里先说出来。
+    uint32_t targetConfig = 0;
+    uint16_t targetStatus = 0;
+    QString tcError;
+    if (m_brom->getTargetConfig(&targetConfig, &targetStatus, &tcError)) {
+        QStringList bits;
+        if (targetConfig & 0x00000001) bits << QStringLiteral("SBC");
+        if (targetConfig & 0x00000002) bits << QStringLiteral("SLA");
+        if (targetConfig & 0x00000004) bits << QStringLiteral("DAA");
+        if (targetConfig & 0x00000008) bits << QStringLiteral("EPP");
+        if (targetConfig & 0x00000010) bits << QStringLiteral("CERT");
+        if (targetConfig & 0x00000020) bits << QStringLiteral("MEMREAD");
+        if (targetConfig & 0x00000040) bits << QStringLiteral("MEMWRITE");
+        if (targetConfig & 0x00000080) bits << QStringLiteral("CMD_C8");
+        log(QStringLiteral("info"),
+            QStringLiteral("目标配置 = 0x%1（%2）")
+                .arg(targetConfig, 8, 16, QLatin1Char('0'))
+                .arg(bits.isEmpty() ? QStringLiteral("无安全限制") : bits.join(QStringLiteral("+"))));
+        if (targetConfig & 0x00000002) {
+            log(QStringLiteral("warning"),
+                QStringLiteral("设备报告 SLA 已启用 —— 本实现不执行 SLA 签名前置。"
+                               "若 SEND_DA 阶段失败并返回 0x1D0D，即为此因；"
+                               "需要带签名的 DA 或已解锁（消除 SLA）的设备"));
+        }
+        if (targetConfig & 0x00000004) {
+            log(QStringLiteral("warning"),
+                QStringLiteral("设备报告 DAA（设备认证）已启用 —— 未认证的 DA 会被拒绝"));
+        }
+    } else {
+        log(QStringLiteral("info"),
+            QStringLiteral("目标配置读取失败（不影响刷机）：%1").arg(tcError));
+    }
+
     const DaRegion* da1 = entry.da1();
     if (!da1) {
         if (error) *error = QStringLiteral("DA 条目缺少 region[1]（DA1）");
@@ -633,6 +671,10 @@ bool MtkDeviceSession::bootDaXml(const QString& daPath, const QString& preloader
         if (error) *error = QStringLiteral("已取消");
         return false;
     }
+    // XML DA 路径不从 preloader 抠 EMI：SET-RUNTIME-PARAMETER 的
+    // initialize_dram=YES 指示 DA 自行完成 DRAM 初始化（文本 DA 与 XFlash 的
+    // 「agent == brom 才需要 EMI」口径不同，preloader 参数未用上）。
+    Q_UNUSED(preloaderPath)
     // 两条 DA 通道互斥：已经有一条活着的会话时不能再引导第二条 ——
     // 它们共用同一条 transport，交错发两类命令会把设备侧的协议状态搞乱。
     if (m_xflash || m_xml) {
@@ -655,43 +697,78 @@ bool MtkDeviceSession::bootDaXml(const QString& daPath, const QString& preloader
     if (!uploadDa1AndJump(daPath, *entry, error)) return false;
 
     // ────────────────────────────────────────────────────────────────────────
-    //  ⛔ TODO（**这就是唯一没实现的一步**）：
-    //     DA1 已经跳转、DA 口也已经换好了，但"文本 DA 起来没有 / 第一条命令说什么"
-    //     这两个问题公开资料给不出可确信的答案：
+    //  ③ 文本 DA 的上线流程（协议事实，独立实现，无代码移植）：
     //
-    //     · 就绪判据：XFlash 路径靠设备发 1 字节 0xC0，再发 SYNC 流包。
-    //       文本 DA 是否也发 0xC0？还是直接就以文本应答第一条命令？未确认。
-    //     · 首命令：`CMD:START` 是不是第一条？它带不带参数？未确认。
-    //     · XFlash 路径在 DA1 之后还有 setup_env / setup_hw_init / BOOT_TO DA2
-    //       这一串二进制命令；文本体系里是否有等价步骤、叫什么，同样未确认。
+    //    DA → 主机：`CMD:START` 上线宣告帧（对应 XFlash 路径的 1 字节 0xC0）
+    //    主机 → ACK
+    //    主机 → `CMD:SET-RUNTIME-PARAMETER`（<version>1.1</version>；
+    //           initialize_dram=YES —— DRAM 交给 DA 自己初始化，不从 preloader
+    //           抠 EMI，这与 XFlash 的 agent=="brom" 分支不同）
+    //    主机 → `CMD:HOST-SUPPORTED-COMMANDS`（host_capability，阶段一 / 阶段二共用同一串）
+    //    主机 → `CMD:NOTIFY-INIT-HW`
+    //    主机 → `CMD:SET-HOST-INFO`（<info>YYYYMMDDTHHMMSS</info>）
+    //    以上每条命令的应答按 "OK → CMD:END → ACK → CMD:START → ACK" 完整消费，
+    //    见 XmlDa::run()。
     //
-    //     猜错的后果不是"报错"，而是把格式不对的字节写进 DA：设备侧静默不响应，
-    //     用户看到的是"连上了但没反应"，排查方向会被引到线材/驱动上 —— 那比
-    //     明确说"这条路径还没实现"糟糕得多。所以这里**不写任何猜测性的帧**，
-    //     直接返回 false 并把未实现说清楚。
-    //
-    //     补齐方式（真机抓包确认后）：把下面整块替换成
-    //       ① 等/确认 DA 就绪（判据待确认）；
-    //       ② m_xml = new XmlSession(m_brom->transport(), this);
-    //          m_xml->setCancelFn(m_cancel);
-    //          connect(m_xml, &XmlSession::logLine, this, &MtkDeviceSession::logLine);
-    //       ③ 建立会话（首命令待确认），成功后再 m_daReady = true;
-    //          attempt.complete = true;
+    //    每条命令之间多出的两帧必须由主机逐一 ACK —— 不 ACK，DA 的命令上下文不复位，
+    //    后面的帧会整体错位。
     // ────────────────────────────────────────────────────────────────────────
-    Q_UNUSED(preloaderPath) // XML 路径是否需要 EMI 未确认，见上
-    if (error) {
-        *error = QStringLiteral(
-            "XML（文本）DA 路径尚未实现：DA1 已上传并跳转、DA 口也已切换，但文本 DA 的"
-            "就绪判据与第一条命令在公开资料里无法确认（XFlash 路径可用的平台请照常使用）。"
-            "为避免把格式不对的帧写进设备，本实现停在这一步并回滚会话");
-    }
-    log(QStringLiteral("warning"),
-        QStringLiteral("XML DA 路径未实现：已在 JUMP_DA 后停止并回滚（设备需重新插拔回 BROM）"));
+    m_xml = new XmlSession(m_brom->transport(), this);
+    m_xml->setCancelFn(m_cancel);
+    QObject::connect(m_xml, &XmlSession::logLine, this, &MtkDeviceSession::logLine);
 
-    // ⚠️ attempt 未标记 complete → 析构时按序删掉 m_xml / m_xflash / m_brom。
-    //    DA 已经跳转，这条 BROM 通道确实不可复用了（与 bootDa 里那段说明同理），
-    //    所以这里**必须**连 BROM 一起释放，让 worker 走完整的重新发现流程。
-    return false;
+    XmlDa xml(m_xml);
+    QObject::connect(&xml, &XmlDa::logLine, this, &MtkDeviceSession::logLine);
+
+    QString announcement;
+    if (!xml.waitForStartAnnouncement(&announcement, error)) return false;
+    log(QStringLiteral("info"),
+        QStringLiteral("文本 DA 上线宣告：%1").arg(announcement.left(160)));
+
+    if (!xml.setRuntimeParameter(/*initializeDram=*/true, error)) return false;
+    const QString capability = XmlDa::xmlHostCapability();
+    if (!xml.announceHostCapabilities(capability, error)) return false;
+    if (!xml.notifyInitHw(error)) return false;
+    if (!xml.setHostInfo(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMddTHHmmss")),
+                         error)) {
+        return false;
+    }
+
+    // ④ 读 DA2、裁掉尾部签名（与 XFlash 路径同一套口径）
+    const DaRegion* da2 = entry->da2();
+    if (!da2) {
+        if (error) *error = QStringLiteral("DA 条目缺少 region[2]（DA2）");
+        return false;
+    }
+    QByteArray da2Data;
+    QString regionError;
+    if (!DaFile::readRegion(daPath, *da2, &da2Data, &regionError)) {
+        if (error) *error = QStringLiteral("读取 DA2 失败：%1").arg(regionError);
+        return false;
+    }
+    if (da2->sigLen > 0 && static_cast<quint64>(da2->sigLen) < static_cast<quint64>(da2Data.size())) {
+        da2Data.chop(static_cast<int>(da2->sigLen));
+    }
+    log(QStringLiteral("info"),
+        QStringLiteral("正在引导 DA2（%1 字节 → 0x%2）")
+            .arg(da2Data.size()).arg(da2->startAddr, 8, 16, QLatin1Char('0')));
+    if (!xml.bootToXml(da2->startAddr, da2Data, error)) return false;
+
+    // ⑤ stage-2 会话初始化（与 stage-1 后半段同一串）
+    if (!xml.announceHostCapabilities(capability, error)) return false;
+    if (!xml.notifyInitHw(error)) return false;
+    // 说明：CAN-HIGHER-USB-SPEED 询问与 SLA 签名前置检查按参考实现属可选项，
+    // 本实现不做 —— 本实现不执行 SLA 握手（见 XFlash 路径的 slaEnabledStatus 警告）；
+    // USB 速率保持现状，不影响协议正确性。
+
+    if (cancelled()) {
+        if (error) *error = QStringLiteral("已取消");
+        return false;
+    }
+    m_daReady = true;
+    attempt.complete = true;
+    log(QStringLiteral("success"), QStringLiteral("XML DA 已就绪，可以开始刷写 / 读回"));
+    return true;
 }
 
 } // namespace kc::mtk

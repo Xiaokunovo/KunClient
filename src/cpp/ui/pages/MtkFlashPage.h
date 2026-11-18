@@ -288,6 +288,9 @@ private:
     QCheckBox* m_autoRebootCheck = nullptr;
     QCheckBox* m_protectPartitionsCheck = nullptr;
     QCheckBox* m_verifyCheck = nullptr;
+    /// 「XML DA（实验性）」—— 走文本 DA（MTK_DA_v6）引导而不是 XFlash（二进制 DA）。
+    /// 整条路径没有真机验证过，默认关闭；失败后设备必须重新拔插回 BROM。
+    QCheckBox* m_experimentalXmlDaCheck = nullptr;
 
     // ── 写入后校验的运行态（2026-11-05）──────────────────────────────────
     /// 本轮刚派发的是「写入」作业吗？—— `jobsFinished` 是读 / 写 / 擦共用的，

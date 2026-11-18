@@ -65,7 +65,7 @@ QString accumulatedFrameLimitError()
 /// 命令 1 秒就回来，首扇区已清零、尾扇区逐字节原样，于是「擦除回读校验」把整段
 /// 判成假擦除，批量擦除在第 12/86 个分区就中止。整盘擦除（EdlWorker::eraseLun）
 /// 早就按 2 GiB 分片，分区擦除却没有 —— 现在统一放到协议层，任何调用方都拿到
-/// 分片 + 逐片首/尾/中点哨兵校验，谁也别指望一条命令擦完几十 GB。
+/// 分片 + 逐片多点哨兵校验，谁也别指望一条命令擦完几十 GB。
 constexpr quint64 kEraseSliceBytes = 2ULL << 30;
 
 /// 回读校验用：整段为 0 时才返回 true（空/已擦除的分区前后一致属于正常，不算假擦除）。
@@ -1322,7 +1322,7 @@ FirehoseClient::EraseOutcome FirehoseClient::erase(quint64 startSector, quint64 
     const quint64 sliceCount = (sectorCount + sliceSectors - 1) / sliceSectors;
     if (sliceCount > 1 && m_log) {
         m_log(QStringLiteral("擦除范围 %1 超过单片上限，拆成 %2 片执行"
-                             "（每片 ≤ %3 扇区，逐片首/尾回读校验）")
+                             "（每片 ≤ %3 扇区，逐片多点回读校验）")
                   .arg(humanBytes(totalBytes)).arg(sliceCount).arg(sliceSectors));
     }
 
@@ -1347,6 +1347,12 @@ FirehoseClient::EraseOutcome FirehoseClient::erase(quint64 startSector, quint64 
     // Unchanged  = 与擦除前逐字节一致且非全零（命令没落地）；
     // Unreadable = 读不回来（判据仍以设备对 erase 的响应为准，只标记「未校验」）。
     enum class Sentinel { Changed, Unchanged, Unreadable };
+    /// 擦除前采样的一个哨兵扇区及其基线内容。
+    struct EraseSentinel {
+        quint64 sector = 0;
+        QByteArray before;
+        bool baselineRead = false;
+    };
     const auto probeSentinel = [&](quint64 sector, const QByteArray& before,
                                    QString* readFailure) -> Sentinel {
         QByteArray after;
@@ -1369,9 +1375,24 @@ FirehoseClient::EraseOutcome FirehoseClient::erase(quint64 startSector, quint64 
             readOk = readToByteArray(&after, sector, 1, lun, sectorSize, &readError,
                                      label, filename);
             if (stopped()) return Sentinel::Unreadable;
-            if (readOk && !after.isEmpty() && (after != before || isAllZero(after))) {
-                return Sentinel::Changed;
+            if (!readOk || after.isEmpty()) continue;
+            // 🔴 2026-11-18 修：这里以前是
+            //      (after != before || isAllZero(after))  -> Changed
+            //    `isAllZero(after)` 把「读回来是零」当成擦除成功的证据，但零根本
+            //    不区分「刚被擦掉」和「本来就是空的」。未使用区域 / 对齐填充 /
+            //    此前已擦过的分区，擦前擦后都是全零 —— 于是 erase **完全没执行**
+            //    也判 Changed -> Verified -> 界面报「擦除完成」，数据却原样还在
+            //    （用户口径：「显示成功但实际没擦掉」）。
+            //
+            //    唯一可靠的证据是「擦除前有内容，擦除后变了」。因此：
+            //      · before 全零 => 这个哨兵没有证明力，判 Unreadable（上层如实
+            //        标注「未能确认」），绝不能当成成功；
+            //      · before 非零 => after 与 before 不同（含变成全零）才算真的动了。
+            if (isAllZero(before)) {
+                if (readFailure) *readFailure = QStringLiteral("哨兵扇区擦除前即为全零，无法据此确认擦除");
+                return Sentinel::Unreadable;
             }
+            if (after != before || isAllZero(after)) return Sentinel::Changed;
         }
         if (!readOk) {
             if (readFailure) *readFailure = readError;
@@ -1379,8 +1400,8 @@ FirehoseClient::EraseOutcome FirehoseClient::erase(quint64 startSector, quint64 
         }
         // 防御：空结果不能被当成「和擦除前一致」的证据（否则会误报假擦除）。
         if (after.isEmpty() || before.isEmpty()) return Sentinel::Unreadable;
-        return (after == before && !isAllZero(after)) ? Sentinel::Unchanged
-                                                      : Sentinel::Changed;
+        // 两次回读都等于 before：before 非零且内容没变 => 命令没落地。
+        return Sentinel::Unchanged;
     };
 
     QString lastReject;
@@ -1410,28 +1431,46 @@ FirehoseClient::EraseOutcome FirehoseClient::erase(quint64 startSector, quint64 
             }
             const quint64 sliceEnd = sliceStart + sliceLen - 1;
 
-            // 每片自己的首/尾哨兵基线：分片后「分区尾部」不再等于「命令尾部」，
+            // 每片自己的哨兵基线：分片后「分区尾部」不再等于「命令尾部」，
             // 继续用整体首尾的话，中间几片错位根本不会被发现。
+            //
+            // 🔴 2026-11-18：哨兵从「首 + 尾 2 点」扩成「首/1/4/1/2/3/4/尾 多点」。
+            //    只有首尾时，loader「只擦到接近尾部的 N%」会被判成功（尾哨兵恰好
+            //    落在已擦区），中间的窟窿完全看不见。多点采样把这种情形暴露出来。
+            //    采样点均匀分布且去重，分片很小时自动退化为首尾两点。
             m_progress = {};   // 哨兵回读不是用户可见的擦除工作量
-            QByteArray headBefore;
-            QByteArray tailBefore;
+            QVector<EraseSentinel> sentinels;
             QString sentinelError;
-            const bool headBeforeRead = readToByteArray(&headBefore, sliceStart, 1, lun,
-                                                        sectorSize, &sentinelError,
-                                                        label, filename);
-            if (stopped()) {
-                m_progress = savedProgress;
-                return EraseOutcome::Failed;
+            const auto addSentinel = [&](quint64 sector) {
+                for (const EraseSentinel& existing : std::as_const(sentinels)) {
+                    if (existing.sector == sector) return;
+                }
+                EraseSentinel probe;
+                probe.sector = sector;
+                probe.baselineRead = readToByteArray(&probe.before, sector, 1, lun,
+                                                     sectorSize, &sentinelError,
+                                                     label, filename);
+                sentinels.push_back(std::move(probe));
+            };
+            addSentinel(sliceStart);
+            if (sliceLen >= 4) {
+                addSentinel(sliceStart + sliceLen / 4);
+                addSentinel(sliceStart + sliceLen / 2);
+                addSentinel(sliceStart + (sliceLen * 3) / 4);
             }
-            const bool tailBeforeRead = sliceEnd != sliceStart &&
-                readToByteArray(&tailBefore, sliceEnd, 1, lun, sectorSize, &sentinelError,
-                                label, filename);
+            addSentinel(sliceEnd);
             m_progress = savedProgress;
             if (stopped()) return EraseOutcome::Failed;
-            if ((!headBeforeRead || (sliceEnd != sliceStart && !tailBeforeRead)) && m_log) {
-                m_log(QStringLiteral("擦除前第 %1/%2 片首尾哨兵基线不完整，"
-                                     "该片结果只能部分确认：%3")
-                          .arg(slice + 1).arg(sliceCount).arg(sentinelError));
+            int missingBaselines = 0;
+            for (const EraseSentinel& probe : std::as_const(sentinels)) {
+                if (!probe.baselineRead) ++missingBaselines;
+            }
+            if (missingBaselines > 0 && m_log) {
+                m_log(QStringLiteral("擦除前第 %1/%2 片有 %3/%4 个哨兵基线读取失败，"
+                                     "该片结果只能部分确认：%5")
+                          .arg(slice + 1).arg(sliceCount)
+                          .arg(missingBaselines).arg(sentinels.size())
+                          .arg(sentinelError));
             }
 
             const QString command = xmlEnvelope(QStringLiteral(
@@ -1456,70 +1495,45 @@ FirehoseClient::EraseOutcome FirehoseClient::erase(quint64 startSector, quint64 
             }
 
             if (stopped()) return EraseOutcome::Failed;
-            // 没有基线可比时不能假装校验过：仍可用另一端哨兵发现未变化。
-            if (!headBeforeRead || (sliceEnd != sliceStart && !tailBeforeRead)) unverified = true;
-            QString headReadFailure;
-            const Sentinel headResult = headBeforeRead
-                ? probeSentinel(sliceStart, headBefore, &headReadFailure)
-                : Sentinel::Unreadable;
-            if (stopped()) return EraseOutcome::Failed;
-            if (headResult == Sentinel::Unchanged) {
-                if (error) {
-                    *error = QStringLiteral(
-                        "擦除未生效：loader 回 ACK，但回读校验显示首扇区数据与擦除前逐字节"
-                        "一致（LUN %1，start_sector %2，%3 扇区%4）。设备很可能没有真正执行 "
-                        "erase，请勿把该分区当成已清空。")
-                        .arg(lun).arg(sliceStart).arg(sliceLen)
-                        .arg(sliceCount > 1
-                                 ? QStringLiteral("，第 %1/%2 片").arg(slice + 1).arg(sliceCount)
-                                 : QString());
-                }
-                if (m_log) {
-                    m_log(QStringLiteral("⚠ 擦除回读校验未通过：LUN %1 首扇区 %2 内容未变化")
-                              .arg(lun).arg(sliceStart));
-                }
-                return EraseOutcome::NotLanded;
-            }
-            if (headResult == Sentinel::Unreadable) {
-                unverified = true;
-                if (m_log) {
-                    m_log(QStringLiteral("擦除结果未校验：首扇区回读失败：%1")
-                              .arg(headReadFailure));
-                }
-            } else if (m_log) {
-                m_log(QStringLiteral("擦除回读校验通过：首扇区内容已变化或被清零"));
-            }
-
-            if (tailBeforeRead) {
-                QString tailReadFailure;
-                const Sentinel tailResult = probeSentinel(sliceEnd, tailBefore, &tailReadFailure);
+            // 逐个哨兵校验。任何一个「有基线且回读仍与基线一致」的点，都说明
+            // erase 没有真正覆盖到那里 —— 直接判 NotLanded 并指出具体扇区。
+            int verifiedSentinels = 0;
+            for (const EraseSentinel& probe : std::as_const(sentinels)) {
+                if (!probe.baselineRead) { unverified = true; continue; }
+                QString readFailure;
+                const Sentinel result = probeSentinel(probe.sector, probe.before, &readFailure);
                 if (stopped()) return EraseOutcome::Failed;
-                if (tailResult == Sentinel::Unchanged) {
+                if (result == Sentinel::Unchanged) {
                     if (error) {
                         *error = QStringLiteral(
-                            "擦除未生效：loader 回 ACK，但尾扇区（LUN %1，start_sector %2）"
-                            "数据与擦除前逐字节一致，擦除范围没有覆盖到这一段尾部%3。")
-                            .arg(lun).arg(sliceEnd)
+                            "擦除未生效：loader 回 ACK，但扇区 %1 的内容与擦除前逐字节一致"
+                            "（LUN %2，本片 start_sector %3，%4 扇区%5）。"
+                            "设备很可能只擦了一部分，请勿把该分区当成已清空。")
+                            .arg(probe.sector).arg(lun).arg(sliceStart).arg(sliceLen)
                             .arg(sliceCount > 1
-                                     ? QStringLiteral("（第 %1/%2 片，本片 %3 扇区）")
-                                           .arg(slice + 1).arg(sliceCount).arg(sliceLen)
+                                     ? QStringLiteral("，第 %1/%2 片").arg(slice + 1).arg(sliceCount)
                                      : QString());
                     }
                     if (m_log) {
-                        m_log(QStringLiteral("⚠ 擦除回读校验未通过：LUN %1 尾扇区 %2 内容未变化")
-                                  .arg(lun).arg(sliceEnd));
+                        m_log(QStringLiteral("⚠ 擦除回读校验未通过：LUN %1 扇区 %2 内容未变化")
+                                  .arg(lun).arg(probe.sector));
                     }
                     return EraseOutcome::NotLanded;
                 }
-                if (tailResult == Sentinel::Unreadable) {
+                if (result == Sentinel::Unreadable) {
+                    // 基线读到了但回读失败 / 基线本身是空扇区（无证明力）。
                     unverified = true;
                     if (m_log) {
-                        m_log(QStringLiteral("擦除结果未校验：尾扇区回读失败：%1")
-                                  .arg(tailReadFailure));
+                        m_log(QStringLiteral("擦除结果未校验：扇区 %1：%2")
+                                  .arg(probe.sector).arg(readFailure));
                     }
-                } else if (m_log) {
-                    m_log(QStringLiteral("擦除回读校验通过：尾扇区内容已变化或被清零"));
+                } else {
+                    ++verifiedSentinels;
                 }
+            }
+            if (m_log && verifiedSentinels > 0) {
+                m_log(QStringLiteral("擦除回读校验通过：本片 %1/%2 个哨兵内容已变化或被清零")
+                          .arg(verifiedSentinels).arg(sentinels.size()));
             }
 
             doneSectors += sliceLen;

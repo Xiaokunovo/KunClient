@@ -180,6 +180,45 @@ bool BromSession::handshake(QString* error)
 
 // ── 芯片识别 ────────────────────────────────────────────────────────────────
 
+bool BromSession::getTargetConfig(uint32_t* targetConfig, uint16_t* status, QString* error)
+{
+    if (error) error->clear();
+    if (!isOpen()) {
+        if (error) *error = QStringLiteral("目标配置读取：BROM 会话未打开");
+        return false;
+    }
+
+    // 协议事实（只读诊断）：echo(0xD8) → 大端 4 字节配置位 + 大端 2 字节状态。
+    // 不写任何参数，也不改设备状态。
+    if (!echo(QByteArray(1, static_cast<char>(kCmdGetTargetConfig)))) {
+        if (error) {
+            *error = QStringLiteral("目标配置读取：设备未应答 0xD8（该命令可能不被此固件支持）");
+        }
+        return false;
+    }
+    const QByteArray payload = m_tp->readExact(6, kCmdTimeoutMs);
+    if (payload.size() != 6) {
+        if (error) {
+            *error = QStringLiteral("目标配置应答不完整（%1/6 字节）—— 帧边界不可信，本次诊断放弃")
+                         .arg(payload.size());
+        }
+        return false;
+    }
+    const uint32_t cfg = qFromBigEndian<uint32_t>(payload.constData());
+    const uint16_t st = qFromBigEndian<uint16_t>(payload.constData() + 4);
+    if (st != 0) {
+        if (error) {
+            *error = QStringLiteral("目标配置读取返回非零状态：0x%1").arg(st, 4, 16, QLatin1Char('0'));
+        }
+        return false;
+    }
+    if (targetConfig) *targetConfig = cfg;
+    if (status) *status = st;
+    emit logLine(QStringLiteral("info"),
+                 QStringLiteral("目标配置 = 0x%1").arg(cfg, 8, 16, QLatin1Char('0')));
+    return true;
+}
+
 bool BromSession::getHwCode(uint16_t* hwCode, QString* error)
 {
     if (!isOpen()) {

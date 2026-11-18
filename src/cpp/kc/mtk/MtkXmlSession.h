@@ -74,6 +74,10 @@ public:
     /// 单帧超时（毫秒）。默认 kXmlFrameTimeoutMs；单测用它把"设备沉默"的用例压到毫秒级。
     void setTimeoutMs(int ms);
     int timeoutMs() const { return m_timeoutMs; }
+    /// 通道单包上限（0 = 未知/不限）。XmlDa 分块必须按它切，不能只看 DA 报的
+    /// packet_length —— LibUsb 直连的 bulk 端点可能比 0x1000 小，超包长会被
+    /// sendDataPacket 拒收。
+    int maxWritePacket() const;
 
     ITransport* transport() const { return m_tp; }
 

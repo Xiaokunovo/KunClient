@@ -128,8 +128,8 @@ void fillPattern(char* data, quint64 count, quint32 value, unsigned phase)
 QString eraseVerificationSuffix(FirehoseClient::EraseOutcome outcome)
 {
     return outcome == FirehoseClient::EraseOutcome::Verified
-        ? QStringLiteral("（首/尾哨兵已变化或为零，不代表整段逐字节校验）")
-        : QStringLiteral("（结果未校验：哨兵扇区回读失败）");
+        ? QStringLiteral("（多点哨兵已变化或为零，仍不代表整段逐字节校验）")
+        : QStringLiteral("（结果未校验：哨兵扇区回读失败或擦除前即为全零，无证明力）");
 }
 
 class FillDevice final : public QIODevice {
@@ -2975,7 +2975,7 @@ void EdlWorker::eraseLun(quint32 lun)
         emit progressChanged(current, total);
     });
 
-    // 分片交给协议层：FirehoseClient::erase 会按 2 GiB 切片并逐片做首/尾哨兵
+    // 分片交给协议层：FirehoseClient::erase 会按 2 GiB 切片并逐片做多点哨兵
     // 校验。以前这里自己切一遍，两处口径迟早走岔（分区擦除就一直没分片，
     // 10 GiB 的 super 因此「ACK 了却没擦到尾部」）。
     const QString label = QStringLiteral("LUN %1").arg(lun);

@@ -600,7 +600,13 @@ QWidget* MtkFlashPage::buildLeftCard()
     //    downloadSelected() 全仓只有定义、没有调用点 —— 「写入」点了没反应。
     //    归位到动作行时按本页注释的既定意图把线接上（downloadSelected 内部自带
     //    ensureLicensed / 忙碌闸门 / 空表检查，直接连是安全的）。
+    // 2026-11-18：读回 / 擦除当时只修了「写入」，两个按钮依然没连（点了没反应）。
+    //    readbackSelected / eraseSelected 结构与 downloadSelected 同款（授权闸门 /
+    //    忙碌闸门 / 空表检查 / 保护分区两步确认），直接接即可；擦除自带不可回滚
+    //    确认框，不存在误触风险。
     connect(m_downloadButton, &QPushButton::clicked, this, &MtkFlashPage::downloadSelected);
+    connect(m_readbackButton, &QPushButton::clicked, this, &MtkFlashPage::readbackSelected);
+    connect(m_eraseButton, &QPushButton::clicked, this, &MtkFlashPage::eraseSelected);
 
     // 🔴 「停止」**不在这张卡里**：它和 EDL 页一样挂在右卡进度条旁边
     //    （见 buildRightCard 的 progressLayout）。同一轮里先 addWidget 到
@@ -647,6 +653,23 @@ QWidget* MtkFlashPage::buildLeftCard()
     optionsRow->addWidget(m_autoRebootCheck);
     optionsRow->addWidget(m_protectPartitionsCheck);
     optionsRow->addWidget(m_verifyCheck);
+    // XML DA（实验性）：与 XFlash 互斥的文本 DA 路径，**从未真机验证**。
+    // 默认关闭；开启后引导失败设备必须重新拔插回 BROM（DA 通道一旦交出去不可复用）。
+    m_experimentalXmlDaCheck = new QCheckBox(QStringLiteral("XML DA（实验性）"), card);
+    m_experimentalXmlDaCheck->setToolTip(QStringLiteral(
+        "走文本 DA（MTK_DA_v6 / XML 协议）而不是 XFlash（二进制 DA）引导。\n"
+        "整条路径没有真机验证过 —— 仅用于实机验证该路径的开发者。\n"
+        "引导失败后设备必须重新拔插回 BROM 才能重试（XFlash 通道不可复用）；\n"
+        "看到效果后请反馈日志。"));
+    m_experimentalXmlDaCheck->setChecked(
+        QSettings().value(QStringLiteral("mtk/experimentalXmlDa"), false).toBool());
+    connect(m_experimentalXmlDaCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        QSettings().setValue(QStringLiteral("mtk/experimentalXmlDa"), checked);
+        logInfo(checked
+                    ? QStringLiteral("已启用 XML DA（实验性，未真机验证）")
+                    : QStringLiteral("已关闭 XML DA，恢复 XFlash（二进制 DA）路径"));
+    });
+    optionsRow->addWidget(m_experimentalXmlDaCheck);
     optionsRow->addStretch();
     // 注意：optionsRow / actionRow 的 addLayout 在**表格之后**（见下方），
     // 保证「动作按钮贴在卡片底部」这一顺序与 EDL 页一致。
@@ -1794,6 +1817,10 @@ void MtkFlashPage::bootDaNow()
         return;
     }
     ensureWorker();
+    // 先把实验开关注入 worker 队列（同队列 FIFO ⇒ 必在 bootDa 之前执行）
+    QMetaObject::invokeMethod(m_worker, "setExperimentalXmlDa", Qt::QueuedConnection,
+                              Q_ARG(bool, m_experimentalXmlDaCheck
+                                        && m_experimentalXmlDaCheck->isChecked()));
     m_daReady = false;
     setBusy(true);
     m_stateBanner->setText(QStringLiteral("正在引导 DA…"));
@@ -2115,6 +2142,10 @@ void MtkFlashPage::connectDevice()
                         .arg(m_deviceStageName, target.comPort)
                         .arg(target.pid, 4, 16, QLatin1Char('0')));
 
+            // 先把实验开关注入 worker 队列（同队列 FIFO ⇒ 必在 openAndBoot 之前执行）
+            QMetaObject::invokeMethod(m_worker, "setExperimentalXmlDa", Qt::QueuedConnection,
+                                      Q_ARG(bool, m_experimentalXmlDaCheck
+                                                && m_experimentalXmlDaCheck->isChecked()));
             QMetaObject::invokeMethod(m_worker, "openAndBoot", Qt::QueuedConnection,
                                       Q_ARG(QString, target.comPort),
                                       Q_ARG(QString, m_daPath),

@@ -85,6 +85,27 @@ QString XmlDa::memTarget(quint64 addr, quint64 len)
 
 // ── 公共发送 / 判定 ─────────────────────────────────────────────────────────
 
+QString XmlDa::xmlHostCapability()
+{
+    // 协议事实：主机实现的能力位，字符串以公开命令表为准，不增减。
+    return QStringLiteral("CMD:DOWNLOAD-FILE^1@CMD:FILE-SYS-OPERATION^1@"
+                          "CMD:PROGRESS-REPORT^1@CMD:UPLOAD-FILE^1@");
+}
+
+bool XmlDa::tryReadTail(QString* response, int tailTimeoutMs)
+{
+    if (response) response->clear();
+    if (!m_session) return false;
+    const int saved = m_session->timeoutMs();
+    m_session->setTimeoutMs(tailTimeoutMs);
+    QString frame;
+    QString readError;
+    const bool ok = m_session->readResponse(&frame, &readError);
+    m_session->setTimeoutMs(saved);
+    if (ok && response) *response = frame;
+    return ok;
+}
+
 bool XmlDa::run(const QString& xml, const QString& what, QString* response, QString* error)
 {
     if (response) response->clear();
@@ -101,14 +122,69 @@ bool XmlDa::run(const QString& xml, const QString& what, QString* response, QStr
     }
     if (response) *response = resp;
 
-    QString detail;
-    if (!XmlSession::resultOk(resp, &detail)) {
+    const QString first = resp.trimmed();
+    // 帧 1 就报错 —— 失败快路径（把 DA 原文带出去）。
+    if (first.startsWith(QStringLiteral("ERR!"), Qt::CaseInsensitive)) {
+        const QString reason = first.mid(4).trimmed();
+        if (error) {
+            *error = QStringLiteral("%1：DA 报错：%2")
+                         .arg(what, reason.isEmpty() ? QStringLiteral("ERR!（未给原因）") : reason);
+        }
+        emit logLine(QStringLiteral("error"), QStringLiteral("%1 失败：%2").arg(what, first.left(160)));
+        return false;
+    }
+    // 裸 OK / ACK —— 单帧应答的开始；后面还有命令结果帧 + 复位帧。
+    const bool bareFirst = first.compare(QStringLiteral("OK"), Qt::CaseInsensitive) == 0
+                           || first.compare(QStringLiteral("ACK"), Qt::CaseInsensitive) == 0;
+    if (!bareFirst) {
+        // DA 没发裸 OK，而是直接回了完整 XML（带 <result>）——就地判定，
+        // 帧已经消费干净，没有残帧会污染下一条命令。
+        QString detail;
+        if (XmlSession::resultOk(resp, &detail)) return true;
         if (error) {
             *error = detail.isEmpty() ? QStringLiteral("%1：DA 拒绝了这条命令").arg(what)
                                       : QStringLiteral("%1：%2").arg(what, detail);
         }
-        emit logLine(QStringLiteral("error"), QStringLiteral("%1 失败：%2").arg(what, detail));
+        emit logLine(QStringLiteral("error"),
+                     QStringLiteral("%1 失败：%2").arg(what, detail.isEmpty() ? resp.left(160) : detail));
         return false;
+    }
+
+    // 帧 2：命令结果帧（CMD:END 等）。短窗口——读不到 = 单帧应答（假设备/旧 DA），
+    // 容忍并视为成功（没有残帧污染下一条命令）；帧读到了却是 ERR! → 失败。
+    QString tail1;
+    if (!tryReadTail(&tail1)) {
+        emit logLine(QStringLiteral("info"),
+                     QStringLiteral("%1：DA 未发送命令结果帧，按单帧应答处理").arg(what));
+        return true;
+    }
+    const QString t1 = tail1.trimmed();
+    const int errAt = t1.indexOf(QStringLiteral("ERR!"), 0, Qt::CaseInsensitive);
+    if (errAt >= 0) {
+        const QString reason = t1.mid(errAt + 4).trimmed();
+        if (error) {
+            *error = QStringLiteral("%1：DA 报错：%2")
+                         .arg(what, reason.isEmpty() ? t1.left(120) : reason);
+        }
+        emit logLine(QStringLiteral("error"), QStringLiteral("%1 失败：%2").arg(what, t1.left(160)));
+        return false;
+    }
+    // 协议：主机 ACK 命令结果帧。
+    if (!m_session->ack(error)) return false;
+
+    // 帧 3：CMD:START 复位帧（可选）。协议：主机 ACK 之。
+    QString tail2;
+    if (tryReadTail(&tail2)) {
+        const QString t2 = tail2.trimmed();
+        const int errAt2 = t2.indexOf(QStringLiteral("ERR!"), 0, Qt::CaseInsensitive);
+        if (errAt2 >= 0) {
+            if (error) {
+                *error = QStringLiteral("%1：DA 复位帧报错：%2")
+                             .arg(what, t2.mid(errAt2 + 4).trimmed().left(120));
+            }
+            return false;
+        }
+        if (!m_session->ack(error)) return false;
     }
     return true;
 }
@@ -146,6 +222,61 @@ bool XmlDa::announceHostCapabilities(const QString& capability, QString* error)
     };
     return run(buildCommand(QStringLiteral("HOST-SUPPORTED-COMMANDS"), fields),
                QStringLiteral("上报主机能力"), nullptr, error);
+}
+
+bool XmlDa::setRuntimeParameter(bool initializeDram, QString* error)
+{
+    // 协议事实：本命令的 <version> 固定为 1.1（其余命令是 1.0）。
+    const QString dram = initializeDram ? QStringLiteral("YES") : QStringLiteral("NO");
+    QString xml = QStringLiteral("<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                                 "<da><version>1.1</version>"
+                                 "<command>CMD:SET-RUNTIME-PARAMETER</command>");
+    xml += QStringLiteral("<arg>")
+           + field(QStringLiteral("checksum_level"), QStringLiteral("NONE"))
+           + field(QStringLiteral("battery_exist"), QStringLiteral("AUTO-DETECT"))
+           + field(QStringLiteral("da_log_level"), QStringLiteral("INFO"))
+           + field(QStringLiteral("log_channel"), QStringLiteral("UART"))
+           + field(QStringLiteral("system_os"), QStringLiteral("LINUX"))
+           + QStringLiteral("</arg>");
+    xml += QStringLiteral("<adv>")
+           + field(QStringLiteral("initialize_dram"), dram)
+           + QStringLiteral("</adv></da>");
+    return run(xml, QStringLiteral("设置 DA 运行参数"), nullptr, error);
+}
+
+bool XmlDa::notifyInitHw(QString* error)
+{
+    return run(buildCommand(QStringLiteral("NOTIFY-INIT-HW")),
+               QStringLiteral("通知 DA 硬件初始化"), nullptr, error);
+}
+
+bool XmlDa::waitForStartAnnouncement(QString* frame, QString* error)
+{
+    if (frame) frame->clear();
+    if (error) error->clear();
+    if (!m_session) {
+        if (error) *error = QStringLiteral("DA 上线宣告：XML DA 会话不存在");
+        return false;
+    }
+    QString announcement;
+    if (!m_session->readResponse(&announcement, error)) {
+        if (error && error->isEmpty()) {
+            *error = QStringLiteral("DA 起来后未等到 CMD:START 上线宣告帧");
+        }
+        return false;
+    }
+    const QString cmd = XmlSession::commandOf(announcement);
+    if (!cmd.contains(QStringLiteral("START"), Qt::CaseInsensitive)) {
+        if (error) {
+            *error = QStringLiteral("DA 起来后发的不是 CMD:START（收到：%1）——按协议中止，"
+                                    "不猜下一步该发什么").arg(announcement.left(160));
+        }
+        return false;
+    }
+    // 协议：主机收到上线宣告帧后必须回一帧 OK。
+    if (!m_session->ack(error)) return false;
+    if (frame) *frame = announcement;
+    return true;
 }
 
 // ── 查询 ────────────────────────────────────────────────────────────────────
@@ -444,6 +575,9 @@ bool XmlDa::writeFlash(const QString& storage, quint64 offset, quint64 length,
     }
 
     // ④ 逐块发。每块之前先 `OK@0x0` 表示"我要发下一块了"。
+    //    分块同时受 DA 报的 packet_length 和**通道单包上限**约束（LibUsb 直连的
+    //    bulk 端点可能 < packet_length；超了 sendDataPacket 直接拒收）。
+    const int channelCap = m_session->maxWritePacket();   // 0 = 不限
     quint64 sent = 0;
     while (sent < length) {
         if (!m_session->ackValue(0, error)) return false;
@@ -457,8 +591,9 @@ bool XmlDa::writeFlash(const QString& storage, quint64 offset, quint64 length,
             return false;
         }
 
-        const quint64 remain = length - sent;
-        const int want = static_cast<int>(qMin<quint64>(packetLen, remain));
+        quint64 want64 = qMin<quint64>(packetLen, length - sent);
+        if (channelCap > 0) want64 = qMin<quint64>(want64, static_cast<quint64>(channelCap));
+        const int want = static_cast<int>(want64);
         QByteArray chunk = source->read(want);
         if (chunk.isEmpty()) {
             if (error) *error = QStringLiteral("写存储：数据源提前结束（已发 %1 / %2）")
@@ -466,7 +601,7 @@ bool XmlDa::writeFlash(const QString& storage, quint64 offset, quint64 length,
             return false;
         }
         // 最后一个不满包要补齐，否则 DA 侧可能等不满一包。
-        if (static_cast<quint64>(chunk.size()) < remain && chunk.size() < want) {
+        if (static_cast<quint64>(chunk.size()) < length - sent && chunk.size() < want) {
             if (error) *error = QStringLiteral("写存储：数据源读到的字节数少于预期");
             return false;
         }
@@ -509,6 +644,197 @@ bool XmlDa::writeFlash(const QString& storage, quint64 offset, quint64 length,
                      .arg(offset, 0, 16)
                      .arg(sent));
     return sent == length;
+}
+
+// ── MEM:// 上传（stage-2 BOOT-TO / SLA 签名共用骨架）────────────────────────
+
+bool XmlDa::uploadMemImage(const QString& xml, const QString& what,
+                           const QByteArray& blob, QString* error)
+{
+    QString resp;
+    if (!m_session->sendCommand(xml, &resp, error)) {
+        if (error && error->isEmpty()) *error = QStringLiteral("%1：命令发送失败").arg(what);
+        return false;
+    }
+    if (resp.trimmed().startsWith(QStringLiteral("ERR!"), Qt::CaseInsensitive)) {
+        const QString reason = resp.trimmed().mid(4).trimmed();
+        if (error) {
+            *error = QStringLiteral("%1：DA 报错：%2")
+                         .arg(what, reason.isEmpty() ? QStringLiteral("ERR!（未给原因）") : reason);
+        }
+        return false;
+    }
+
+    // ① 命令结果帧：期望 CMD:DOWNLOAD-FILE（带 packet_length）。
+    //    容忍 DA 跳过裸 OK 帧直接给 DOWNLOAD-FILE（帧已消费）。
+    QString cmdResp;
+    if (XmlSession::commandOf(resp).contains(QStringLiteral("DOWNLOAD-FILE"), Qt::CaseInsensitive)) {
+        cmdResp = resp;
+    } else if (!m_session->readResponse(&cmdResp, error)) {
+        if (error && error->isEmpty()) *error = QStringLiteral("%1：未等到 DOWNLOAD-FILE 宣告").arg(what);
+        return false;
+    }
+    const QString cmd = XmlSession::commandOf(cmdResp);
+    if (!cmd.contains(QStringLiteral("DOWNLOAD-FILE"), Qt::CaseInsensitive)) {
+        // DA 拒了这次上传（典型：签名/SLA 校验没过）——把 DA 原文带出去。
+        QString detail;
+        XmlSession::resultOk(cmdResp, &detail);
+        if (error) {
+            *error = QStringLiteral("%1：DA 未进入数据传输（命令=%2，结果=%3）")
+                         .arg(what,
+                              cmd.isEmpty() ? QStringLiteral("?") : cmd,
+                              detail.isEmpty() ? cmdResp.left(160) : detail);
+        }
+        return false;
+    }
+    // 协议：主机 ACK DOWNLOAD-FILE 宣告。
+    if (!m_session->ack(error)) return false;
+
+    // packet_length：DA 给的分块大小；拿不到用默认包长兜底。
+    bool okPacket = false;
+    quint64 packetLen =
+        XmlSession::fieldValue(cmdResp, QStringLiteral("packet_length")).trimmed()
+            .toULongLong(&okPacket, 0);
+    if (!okPacket || packetLen == 0) packetLen = 0x1000;
+    packetLen = qBound<quint64>(0x200, packetLen, 0x4000);
+
+    // ② 宣告总长 → DA 回 OK。
+    if (!m_session->ackValue(static_cast<quint64>(blob.size()), error)) return false;
+    QString ready;
+    if (!m_session->readResponse(&ready, error)) {
+        if (error && error->isEmpty()) *error = QStringLiteral("%1：未等到长度确认").arg(what);
+        return false;
+    }
+    if (!ready.contains(QStringLiteral("OK"), Qt::CaseInsensitive)) {
+        if (error) *error = QStringLiteral("%1：DA 未确认总长（%2）").arg(what, ready.left(80));
+        return false;
+    }
+
+    // ③ 逐块上传。每块之前主机发 OK@0x0 表示"我要发下一块了"。
+    //    分块同时受 packet_length 与通道单包上限约束（LibUsb 直连的 bulk
+    //    端点可能 < 0x1000；超了 sendDataPacket 直接拒收）。
+    const int channelCap = m_session->maxWritePacket();   // 0 = 不限
+    quint64 sent = 0;
+    quint64 chunkSize = qMin<quint64>(packetLen, 0x4000);
+    if (channelCap > 0) chunkSize = qMin<quint64>(chunkSize, static_cast<quint64>(channelCap));
+    while (sent < static_cast<quint64>(blob.size())) {
+        if (!m_session->ackValue(0, error)) return false;
+        QString goResp;
+        if (!m_session->readResponse(&goResp, error)) {
+            if (error && error->isEmpty()) *error = QStringLiteral("%1：未等到发块许可").arg(what);
+            return false;
+        }
+        if (!goResp.contains(QStringLiteral("OK"), Qt::CaseInsensitive)) {
+            if (error) *error = QStringLiteral("%1：DA 未允许发块（%2）").arg(what, goResp.left(80));
+            return false;
+        }
+        const int want = static_cast<int>(qMin<quint64>(chunkSize, static_cast<quint64>(blob.size()) - sent));
+        const QByteArray chunk = blob.mid(static_cast<int>(sent), want);
+        if (!m_session->sendDataPacket(chunk, error)) return false;
+        QString ackResp;
+        if (!m_session->readResponse(&ackResp, error)) {
+            if (error && error->isEmpty()) *error = QStringLiteral("%1：未等到块确认").arg(what);
+            return false;
+        }
+        if (!ackResp.contains(QStringLiteral("OK"), Qt::CaseInsensitive)) {
+            if (error) *error = QStringLiteral("%1：DA 未确认数据块（%2）").arg(what, ackResp.left(80));
+            return false;
+        }
+        sent += static_cast<quint64>(want);
+    }
+
+    // ④ 收尾：读 CMD:END → ACK → 读 CMD:START → ACK。
+    QString endResp;
+    if (!m_session->readResponse(&endResp, error)) {
+        if (error && error->isEmpty()) {
+            *error = QStringLiteral("%1：CMD:END 结束帧未收到 —— 无法确认 DA 已收完数据").arg(what);
+        }
+        return false;
+    }
+    if (endResp.contains(QStringLiteral("ERR!"), Qt::CaseInsensitive)) {
+        const int at = endResp.indexOf(QStringLiteral("ERR!"), 0, Qt::CaseInsensitive);
+        if (error) {
+            *error = QStringLiteral("%1：DA 报错：%2")
+                         .arg(what, endResp.mid(at + 4).trimmed().left(120));
+        }
+        return false;
+    }
+    if (!m_session->ack(error)) return false;
+    QString startResp;
+    if (m_session->readResponse(&startResp, nullptr)) {
+        if (!startResp.contains(QStringLiteral("CMD:START"), Qt::CaseInsensitive)
+            && !startResp.contains(QStringLiteral("START"), Qt::CaseInsensitive)) {
+            emit logLine(QStringLiteral("warning"),
+                         QStringLiteral("%1：复位帧不是 CMD:START（%2）")
+                             .arg(what, startResp.left(80)));
+        }
+        if (!m_session->ack(error)) return false;
+    } else {
+        emit logLine(QStringLiteral("warning"),
+                     QStringLiteral("%1：未等到复位帧（CMD:START）").arg(what));
+    }
+    return true;
+}
+
+// ── stage-2 引导（CMD:BOOT-TO）──────────────────────────────────────────────
+
+bool XmlDa::bootToXml(quint64 addr, const QByteArray& da2, QString* error)
+{
+    if (error) error->clear();
+    if (!m_session) {
+        if (error) *error = QStringLiteral("引导 DA2：XML DA 会话不存在");
+        return false;
+    }
+    if (da2.isEmpty()) {
+        if (error) *error = QStringLiteral("引导 DA2：DA2 数据为空");
+        return false;
+    }
+
+    // 协议事实：source_file 固定为 DA 侧 MEM:// 窗口地址 0x7fe83c09a04c（参考实现对
+    // 该命令恒用同一窗口，没有随 SoC 变化的证据，照实沿用；改成别的地址只会破坏
+    // 协议一致性）。
+    const QString source = QStringLiteral("MEM://0x7fe83c09a04c:0x%1")
+                               .arg(static_cast<quint64>(da2.size()), 0, 16);
+    const QString xml = buildCommand(QStringLiteral("BOOT-TO"),
+        { QStringLiteral("<at_address>0x%1</at_address>").arg(addr, 0, 16),
+          QStringLiteral("<jmp_address>0x%1</jmp_address>").arg(addr, 0, 16),
+          field(QStringLiteral("source_file"), source) });
+    if (!uploadMemImage(xml, QStringLiteral("引导 DA2"), da2, error)) return false;
+    emit logLine(QStringLiteral("success"),
+                 QStringLiteral("DA2 已上线（%1 字节 @0x%2）")
+                     .arg(da2.size()).arg(addr, 0, 16));
+    return true;
+}
+
+// ── SLA 签名上传（用户自带签名）───────────────────────────────────────────
+
+bool XmlDa::uploadSecurityFlashPolicy(const QByteArray& signature, QString* error)
+{
+    if (error) error->clear();
+    if (!m_session) {
+        if (error) *error = QStringLiteral("上传 SLA 签名：XML DA 会话不存在");
+        return false;
+    }
+    if (signature.isEmpty()) {
+        if (error) *error = QStringLiteral("上传 SLA 签名：签名数据为空");
+        return false;
+    }
+    if (signature.size() > 0x10000) {
+        if (error) {
+            *error = QStringLiteral("上传 SLA 签名：签名超过 64 KiB（%1 字节），不像有效签名，拒绝发送")
+                         .arg(signature.size());
+        }
+        return false;
+    }
+
+    // 协议事实：SECURITY-SET-FLASH-POLICY 用 MEM://0x8000000 作为 DA 侧签名窗口
+    //（参考实现对该命令恒用同一窗口；签名字节完全由调用方提供，本实现不包含
+    // 任何 MediaTek SLA 私钥 —— 上传的签名照样要过 DA 校验，错的照样失败）。
+    const QString source = QStringLiteral("MEM://0x8000000:0x%1")
+                               .arg(static_cast<quint64>(signature.size()), 0, 16);
+    const QString xml = buildCommand(QStringLiteral("SECURITY-SET-FLASH-POLICY"),
+        { field(QStringLiteral("source_file"), source) });
+    return uploadMemImage(xml, QStringLiteral("上传 SLA 签名"), signature, error);
 }
 
 bool XmlDa::reboot(bool disconnect, QString* error)

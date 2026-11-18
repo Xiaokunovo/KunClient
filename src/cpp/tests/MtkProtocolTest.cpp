@@ -17,7 +17,8 @@
 //      GET_PACKET_LENGTH / WRITE_DATA / READ_DATA / FORMAT / BOOT_TO；
 //   ⑧ scatter region → (DaStorage, parttype) 映射。
 //   ⑲ XML（文本）DA 会话：命令帧 / 应答帧 / 字段提取 / 结果判定 / 失效口径；
-//   ⑳ XML DA 高层封装：已实现的三条无参命令 + 未实现命令必须显式失败。
+//   ⑳ XML DA 高层封装：命令拼装 / 存储名 / 读写数据帧流程；
+//   ㉑ XML DA 启动链路：上线宣告（CMD:START）/ stage-1 会话初始化帧序 / BOOT-TO stage-2。
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "kc/mtk/MtkBrom.h"
@@ -126,6 +127,12 @@ public:
     QSet<uint32_t> rejectedReadPartTypes;
     /// 所有 READ_DATA 都拒绝：用于验证"两条路都试过还是失败"时的兜底文案。
     bool rejectAllReads = false;
+    /// GET_TARGET_CONFIG（0xD8）假设备应答：默认无安全限制（0）；置位 SBC(0x1) /
+    /// SLA(0x2) / DAA(0x4) 模拟锁机设备。targetConfigEnabled=false 时设备对
+    /// 0xD8 保持沉默（模拟老 BROM 不支持该命令）。
+    uint32_t targetConfig = 0;
+    uint16_t targetConfigStatus = 0;
+    bool targetConfigEnabled = true;
 
     // ── 观测 ────────────────────────────────────────────────────────────
     QHash<uint32_t, QByteArray> memory;     // BROM READ32/WRITE32 的内存模型
@@ -178,6 +185,7 @@ private:
         Handshake,       // 逐字节回显取反
         Cmd,             // 等命令字节
         HwCodeData,      // 等 4 字节 GET_HW_CODE 应答
+        TargetConfigData,// 发 6 字节 GET_TARGET_CONFIG 应答
         SendDaAddr,
         SendDaLen,
         SendDaSig,
@@ -279,6 +287,9 @@ private:
             emitBytes(QByteArray(1, static_cast<char>(cmd))); // 回显命令字节
             switch (cmd) {
             case kc::mtk::kCmdGetHwCode: m_st = St::HwCodeData; break;
+            case kc::mtk::kCmdGetTargetConfig:
+                if (!targetConfigEnabled) return true; // 老 BROM：吞掉 0xD8，不应答
+                m_st = St::TargetConfigData; break;
             case kc::mtk::kCmdSendDa:    m_st = St::SendDaAddr; break;
             case kc::mtk::kCmdJumpDa:    m_st = St::JumpDaAddr; break;
             case kc::mtk::kCmdRead32:    m_st = St::Read32Addr; break;
@@ -293,6 +304,15 @@ private:
             QByteArray payload(4, '\0');
             qToBigEndian<uint16_t>(hwCode, payload.data());
             qToBigEndian<uint16_t>(hwVersion, payload.data() + 2);
+            emitBytes(payload);
+            m_st = St::Cmd;
+            return true;
+        }
+        case St::TargetConfigData: {
+            // GET_TARGET_CONFIG：大端 4 字节配置 + 大端 2 字节状态
+            QByteArray payload(6, '\0');
+            qToBigEndian<uint32_t>(targetConfig, payload.data());
+            qToBigEndian<uint16_t>(targetConfigStatus, payload.data() + 4);
             emitBytes(payload);
             m_st = St::Cmd;
             return true;
@@ -876,7 +896,11 @@ void testDaFile()
     const QByteArray da2(0x600, 'B');
     const QByteArray content = buildDaFile(0x6768, da1, da2);
 
-    const QString dir = QDir::tempPath() + QStringLiteral("/kc-mtk-test");
+    // 夹具落在 exe 目录而不是系统 Temp：本机安全软件会按应用拦 Temp 下的写入
+    // （表现为 QFile::open 返回「拒绝访问」，与文件 ACL 无关，2026-11-18 复现，
+    //   估计与 unsigned 的 freshly-built 二进制命中了启发式规则有关），
+    //   与测试逻辑无关 —— 断言内容一字未动。
+    const QString dir = QCoreApplication::applicationDirPath() + QStringLiteral("/kc-mtk-test");
     QDir().mkpath(dir);
     const QString path = writeTempFile(dir, QStringLiteral("MTK_AllInOne_DA.bin"), content);
     check(!path.isEmpty(), QStringLiteral("写入合成 DA 文件"));
@@ -2424,6 +2448,305 @@ void testXmlDa()
     }
 }
 
+// ── XML DA 启动链路：stage-1 会话初始化 + stage-2（BOOT-TO）──────────────────
+//
+//  与 testXmlDa 的区别：这里验证**帧序列**——每条会话命令必须按
+//  "OK → CMD:END → ACK → CMD:START → ACK" 完整消费，DA 起来后先推的是
+//  上线宣告帧。任何一步少发/错发 ACK，DA 的命令上下文就会错位，
+//  后面所有命令全线倒挂 —— 所以这组用例全部按帧编号检查顺序。
+void testXmlDaBootSequence()
+{
+    std::printf("[21] XML DA 启动链路：上线宣告 / 会话初始化 / BOOT-TO stage-2\n");
+
+    // 场景 A：完整 stage-1 会话初始化 —— 设备先推 CMD:START 上线宣告，
+    // 每条命令都按三帧（OK → CMD:END → CMD:START）交换应答。
+    {
+        ScriptedDaDevice device;
+        device.script = {
+            ScriptedDaDevice::textFrame(
+                "<host><version>1.0</version><command>CMD:START</command></host>"),
+            ScriptedDaDevice::textFrame("OK"),          // CMD:SET-RUNTIME-PARAMETER
+            ScriptedDaDevice::textFrame(
+                "<host><version>1.0</version><command>CMD:END</command>"
+                "<arg><result>OK</result></arg></host>"),
+            ScriptedDaDevice::textFrame("CMD:START"),
+            ScriptedDaDevice::textFrame("OK"),          // CMD:HOST-SUPPORTED-COMMANDS
+            ScriptedDaDevice::textFrame(
+                "<host><version>1.0</version><command>CMD:END</command>"
+                "<arg><result>OK</result></arg></host>"),
+            ScriptedDaDevice::textFrame("CMD:START"),
+            ScriptedDaDevice::textFrame("OK"),          // CMD:NOTIFY-INIT-HW
+            ScriptedDaDevice::textFrame(
+                "<host><version>1.0</version><command>CMD:END</command>"
+                "<arg><result>OK</result></arg></host>"),
+            ScriptedDaDevice::textFrame("CMD:START"),
+            ScriptedDaDevice::textFrame("OK"),          // CMD:SET-HOST-INFO
+            ScriptedDaDevice::textFrame(
+                "<host><version>1.0</version><command>CMD:END</command>"
+                "<arg><result>OK</result></arg></host>"),
+            ScriptedDaDevice::textFrame("CMD:START"),
+        };
+        kc::mtk::XmlSession session(&device);
+        session.setTimeoutMs(50);   // 假设备即时应答；超时只用于快速报错
+        kc::mtk::XmlDa da(&session);
+        QString error;
+        QString frame;
+        check(da.waitForStartAnnouncement(&frame, &error),
+              QStringLiteral("上线宣告应被识别：%1").arg(error));
+        check(da.setRuntimeParameter(true, &error),
+              QStringLiteral("SET-RUNTIME-PARAMETER：%1").arg(error));
+        check(da.announceHostCapabilities(kc::mtk::XmlDa::xmlHostCapability(), &error),
+              QStringLiteral("HOST-SUPPORTED-COMMANDS：%1").arg(error));
+        check(da.notifyInitHw(&error),
+              QStringLiteral("NOTIFY-INIT-HW：%1").arg(error));
+        check(da.setHostInfo(QStringLiteral("20261118T101010"), &error),
+              QStringLiteral("SET-HOST-INFO：%1").arg(error));
+        check(session.isUsable(), QStringLiteral("整套会话完成后帧边界仍可信"));
+        const QByteArray w = device.written;
+        check(w.contains("CMD:SET-RUNTIME-PARAMETER"),
+              QStringLiteral("上线后第一条命令必须是 SET-RUNTIME-PARAMETER"));
+        check(w.contains("<version>1.1</version>"),
+              QStringLiteral("SET-RUNTIME-PARAMETER 的版本是 1.1"));
+        check(w.contains("<initialize_dram>YES</initialize_dram>"),
+              QStringLiteral("DRAM 初始化交给 DA 自己（initialize_dram=YES）"));
+        check(w.contains("CMD:HOST-SUPPORTED-COMMANDS"),
+              QStringLiteral("能力位宣告命令已发出"));
+        check(w.contains(kc::mtk::XmlDa::xmlHostCapability().toUtf8()),
+              QStringLiteral("host_capability 串必须原样送达"));
+        check(w.contains("CMD:NOTIFY-INIT-HW"),
+              QStringLiteral("NOTIFY-INIT-HW 已发出"));
+        check(w.contains("CMD:SET-HOST-INFO"),
+              QStringLiteral("SET-HOST-INFO 已发出"));
+        check(w.contains("<info>20261118T101010</info>"),
+              QStringLiteral("host info 时间戳已带出"));
+        const int idxParam = w.indexOf(QByteArrayLiteral("CMD:SET-RUNTIME-PARAMETER"));
+        const int idxCaps = w.indexOf(QByteArrayLiteral("CMD:HOST-SUPPORTED-COMMANDS"));
+        const int idxInit = w.indexOf(QByteArrayLiteral("CMD:NOTIFY-INIT-HW"));
+        const int idxInfo = w.indexOf(QByteArrayLiteral("CMD:SET-HOST-INFO"));
+        check(idxParam >= 0 && idxParam < idxCaps && idxCaps < idxInit && idxInit < idxInfo,
+              QStringLiteral("stage-1 会话初始化必须按 SET-RUNTIME-PARAMETER → "
+                             "SUPPORTED-COMMANDS → NOTIFY-INIT-HW → SET-HOST-INFO 顺序"));
+    }
+
+    // 场景 B：上线帧不是 CMD:START（协议不符）——中止，错误带原文，绝不瞎猜下一步
+    {
+        ScriptedDaDevice device;
+        device.script = {
+            ScriptedDaDevice::textFrame(
+                "<host><version>1.0</version><command>CMD:SURPRISE</command></host>"),
+        };
+        kc::mtk::XmlSession session(&device);
+        session.setTimeoutMs(50);
+        kc::mtk::XmlDa da(&session);
+        QString error;
+        check(!da.waitForStartAnnouncement(nullptr, &error),
+              QStringLiteral("上线帧不是 CMD:START 时必须失败"));
+        check(error.contains(QStringLiteral("CMD:START")),
+              QStringLiteral("错误原因要写明期望收到 CMD:START"));
+    }
+
+    // 场景 C：BOOT-TO stage-2 完整数据帧流程（10 字节 DA2，单包即达）
+    {
+        ScriptedDaDevice device;
+        const QByteArray da2("DA2-IMAGE!", 10);
+        device.script = {
+            ScriptedDaDevice::textFrame("OK"),          // BOOT-TO
+            ScriptedDaDevice::textFrame(
+                "<host><version>1.0</version><command>CMD:DOWNLOAD-FILE</command>"
+                "<arg><checksum>CHK_NO</checksum><info>stage2</info>"
+                "<source_file>MEM://0x7fe83c09a04c:0xa</source_file>"
+                "<packet_length>0x1000</packet_length></arg></host>"),
+            ScriptedDaDevice::textFrame("OK"),          // OK@0x0a 长度确认
+            ScriptedDaDevice::textFrame("OK"),          // OK@0x0 发块许可
+            ScriptedDaDevice::textFrame("OK"),          // 数据块确认
+            ScriptedDaDevice::textFrame("CMD:END"),     // stage-2 结束帧
+            ScriptedDaDevice::textFrame("CMD:START"),   // DA2 复位宣告
+        };
+        kc::mtk::XmlSession session(&device);
+        session.setTimeoutMs(50);
+        kc::mtk::XmlDa da(&session);
+        QString error;
+        check(da.bootToXml(0x40000000, da2, &error),
+              QStringLiteral("BOOT-TO：%1").arg(error));
+        const QByteArray w = device.written;
+        check(w.contains("CMD:BOOT-TO"), QStringLiteral("BOOT-TO 命令已发出"));
+        check(w.contains("<at_address>0x40000000</at_address>"),
+              QStringLiteral("at_address 已原样送达"));
+        check(w.contains("<jmp_address>0x40000000</jmp_address>"),
+              QStringLiteral("jmp_address 已原样送达"));
+        check(w.contains("MEM://0x7fe83c09a04c:0xa"),
+              QStringLiteral("source_file 用固定 MEM:// 窗口 + 长度（协议事实）"));
+        check(w.contains(da2), QStringLiteral("DA2 原始字节必须原样送达"));
+    }
+
+    // 场景 D：stage-2 被 DA 拒绝（ERR! 出现在 DOWNLOAD-FILE 帧里）——报错且带 DA 原文
+    {
+        ScriptedDaDevice device;
+        device.script = {
+            ScriptedDaDevice::textFrame("OK"),
+            ScriptedDaDevice::textFrame("ERR!SECURITY"),
+        };
+        kc::mtk::XmlSession session(&device);
+        session.setTimeoutMs(50);
+        kc::mtk::XmlDa da(&session);
+        QString error;
+        check(!da.bootToXml(0x40000000, QByteArray(16, 'Z'), &error),
+              QStringLiteral("DA 拒绝 stage-2 时必须失败"));
+        check(error.contains(QStringLiteral("SECURITY")),
+              QStringLiteral("错误原因要带出 DA 给的 ERR! 原文"));
+    }
+
+    // 场景 E：单帧应答的旧 DA / 假设备（没有 CMD:END / CMD:START 两帧）——
+    // 会话命令必须容忍，不硬失败（run() 的刻意口径）。
+    {
+        MockXmlDa device;
+        const QString cap = kc::mtk::XmlDa::xmlHostCapability();
+        const QString xml = kc::mtk::XmlDa::buildCommand(
+            QStringLiteral("HOST-SUPPORTED-COMMANDS"),
+            { kc::mtk::XmlDa::field(QStringLiteral("host_capability"), cap) });
+        device.replies.insert(xml, QByteArray("ACK"));
+        kc::mtk::XmlSession session(&device);
+        session.setTimeoutMs(10);   // 假设备没有后续帧，10ms 把容忍等待压没
+        kc::mtk::XmlDa da(&session);
+        QString error;
+        check(da.announceHostCapabilities(cap, &error),
+              QStringLiteral("单帧应答必须被容忍：%1").arg(error));
+    }
+
+    // 场景 F：用户自带 SLA 签名上传（SECURITY-SET-FLASH-POLICY）——成功路径。
+    // 本实现不包含任何私钥；签名字节原样送达即算数。
+    {
+        ScriptedDaDevice device;
+        const QByteArray signature(256, 'S');
+        device.script = {
+            ScriptedDaDevice::textFrame("OK"),          // SECURITY-SET-FLASH-POLICY
+            ScriptedDaDevice::textFrame(
+                "<host><version>1.0</version><command>CMD:DOWNLOAD-FILE</command>"
+                "<arg><checksum>CHK_NO</checksum><info>sla-auth</info>"
+                "<source_file>MEM://0x8000000:0x100</source_file>"
+                "<packet_length>0x1000</packet_length></arg></host>"),
+            ScriptedDaDevice::textFrame("OK"),          // OK@0x100 长度确认
+            ScriptedDaDevice::textFrame("OK"),          // OK@0x0 发块许可
+            ScriptedDaDevice::textFrame("OK"),          // 数据块确认
+            ScriptedDaDevice::textFrame("CMD:END"),     // 结束帧
+            ScriptedDaDevice::textFrame("CMD:START"),   // 复位帧
+        };
+        kc::mtk::XmlSession session(&device);
+        session.setTimeoutMs(50);
+        kc::mtk::XmlDa da(&session);
+        QString error;
+        check(da.uploadSecurityFlashPolicy(signature, &error),
+              QStringLiteral("SLA 签名上传：%1").arg(error));
+        const QByteArray w = device.written;
+        check(w.contains("CMD:SECURITY-SET-FLASH-POLICY"),
+              QStringLiteral("SECURITY-SET-FLASH-POLICY 命令已发出"));
+        check(w.contains("MEM://0x8000000:0x100"),
+              QStringLiteral("签名窗口用参考口径的 MEM://0x8000000"));
+        check(w.contains(signature),
+              QStringLiteral("签名字节必须原样送达"));
+    }
+
+    // 场景 G：空签名 —— 不发任何字节，直接报错
+    {
+        ScriptedDaDevice device;
+        kc::mtk::XmlSession session(&device);
+        session.setTimeoutMs(50);
+        kc::mtk::XmlDa da(&session);
+        QString error;
+        check(!da.uploadSecurityFlashPolicy(QByteArray(), &error),
+              QStringLiteral("空签名必须失败"));
+        check(!error.isEmpty(), QStringLiteral("空签名失败要写明原因"));
+        check(device.written.isEmpty(),
+              QStringLiteral("空签名不得向设备发任何字节"));
+    }
+
+    // 场景 H：DA 拒绝签名（ERR!）——报错且带原文
+    {
+        ScriptedDaDevice device;
+        device.script = {
+            ScriptedDaDevice::textFrame("OK"),
+            ScriptedDaDevice::textFrame("ERR!SLA-SIGNATURE-INVALID"),
+        };
+        kc::mtk::XmlSession session(&device);
+        session.setTimeoutMs(50);
+        kc::mtk::XmlDa da(&session);
+        QString error;
+        check(!da.uploadSecurityFlashPolicy(QByteArray(256, 'X'), &error),
+              QStringLiteral("DA 拒绝签名时必须失败"));
+        check(error.contains(QStringLiteral("SLA-SIGNATURE-INVALID")),
+              QStringLiteral("错误原因要带出 DA 给的 ERR! 原文"));
+    }
+}
+
+// GET_TARGET_CONFIG（0xD8）只读诊断：4 字节配置位 + 2 字节状态。
+// 只验证三件事：能读回来、位按协议解析、失败/沉默时不拖垮会话。
+void testTargetConfig()
+{
+    std::printf("[22] GET_TARGET_CONFIG（0xD8）只读安全位诊断\n");
+
+    // 场景 A：无安全限制（默认假设备）
+    {
+        MockMtkDevice device;
+        kc::mtk::BromSession session(&device, kBorrow);
+        QString error;
+        check(session.handshake(&error), QStringLiteral("A: 握手成功"));
+        uint32_t tc = 0xFFFFFFFF;
+        uint16_t st = 0xFFFF;
+        check(session.getTargetConfig(&tc, &st, &error),
+              QStringLiteral("A: 目标配置读取成功：%1").arg(error));
+        check(tc == 0, QStringLiteral("A: 无安全限制时配置位应为 0x0，实得 0x%1").arg(tc, 8, 16, QLatin1Char('0')));
+        check(st == 0, QStringLiteral("A: 状态应为 0x0"));
+    }
+    // 场景 B：SBC+SLA 置位（0x3）——锁机设备的典型值
+    {
+        MockMtkDevice device;
+        device.targetConfig = 0x00000003;
+        kc::mtk::BromSession session(&device, kBorrow);
+        QString error;
+        check(session.handshake(&error), QStringLiteral("B: 握手成功"));
+        uint32_t tc = 0;
+        uint16_t st = 0xFFFF;
+        check(session.getTargetConfig(&tc, &st, &error),
+              QStringLiteral("B: 目标配置读取成功：%1").arg(error));
+        check(tc == 0x00000003, QStringLiteral("B: SBC|SLA 位应原样读回（0x3）"));
+        check((tc & 0x02) != 0, QStringLiteral("B: SLA 位应置位"));
+        check((tc & 0x01) != 0, QStringLiteral("B: SBC 位应置位"));
+        check(st == 0, QStringLiteral("B: 状态应为 0x0"));
+    }
+    // 场景 C：status 非零 —— 必须报错，且错误带状态值
+    {
+        MockMtkDevice device;
+        device.targetConfig = 0x00000002;
+        device.targetConfigStatus = 0x0001;
+        kc::mtk::BromSession session(&device, kBorrow);
+        QString error;
+        check(session.handshake(&error), QStringLiteral("C: 握手成功"));
+        uint32_t tc = 0xFFFFFFFF;
+        uint16_t st = 0xFFFF;
+        check(!session.getTargetConfig(&tc, &st, &error),
+              QStringLiteral("C: 非零 status 必须判失败"));
+        check(!error.isEmpty(), QStringLiteral("C: 失败必须带原因"));
+        check(error.contains(QLatin1Char('1')),
+              QStringLiteral("C: 错误原因要带出 DA 给的状态值（0x1），实得：%1").arg(error));
+    }
+    // 场景 D：设备对 0xD8 沉默（老 BROM 不支持）——本次诊断失败，
+    // 但不得影响会话后续命令（刷机继续）
+    {
+        MockMtkDevice device;
+        device.targetConfigEnabled = false;
+        kc::mtk::BromSession session(&device, kBorrow);
+        QString error;
+        check(session.handshake(&error), QStringLiteral("D: 握手成功"));
+        uint32_t tc = 0xAAAAAAAA;
+        check(!session.getTargetConfig(&tc, nullptr, &error),
+              QStringLiteral("D: 设备沉默时目标配置读取必须失败"));
+        uint16_t code = 0;
+        check(session.getHwCode(&code, &error),
+              QStringLiteral("D: 目标配置失败不得影响会话：GET_HW_CODE 仍可用（%1）").arg(error));
+        check(code == 0x6768, QStringLiteral("D: hw code 仍正确（0x6768）"));
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -2453,6 +2776,8 @@ int main(int argc, char** argv)
     testReadStorageResolution();
     testXmlSession();
     testXmlDa();
+    testXmlDaBootSequence();
+    testTargetConfig();
 
     std::printf("\n结果：%d 通过 / %d 失败\n", g_pass, g_fail);
     if (g_fail == 0) std::printf("ALL MTK PROTOCOL TESTS PASSED\n");

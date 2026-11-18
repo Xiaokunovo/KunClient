@@ -67,6 +67,20 @@ public:
     /// GET_HW_CODE：UsbCmd(0xFD, 4) → 前 2 字节大端 = hw code。
     bool getHwCode(uint16_t* hwCode, QString* error);
 
+    /// GET_TARGET_CONFIG（0xD8）：**只读**目标配置位 —— 确认设备是否要求
+    /// SBC / SLA / DAA 等安全签名前置。协议事实：echo(0xD8) → 大端 4 字节
+    /// target_config + 大端 2 字节 status（status 非零视为失败，与其余 BROM
+    /// 命令口径一致）。
+    ///
+    /// 位定义（bit0..bit7）：0x01 SBC / 0x02 SLA / 0x04 DAA / 0x08 EPP /
+    /// 0x10 CERT / 0x20 MEMREAD / 0x40 MEMWRITE / 0x80 CMD_C8。
+    ///
+    /// 纯只读诊断：失败不会阻断刷机（老 BROM 可能不支持此命令），调用方必须
+    /// 按"仅供日志参考"处理。
+    /// @param targetConfig 大端 4 字节配置位（可为 nullptr）
+    /// @param status       大端 2 字节状态（可为 nullptr）
+    bool getTargetConfig(uint32_t* targetConfig, uint16_t* status, QString* error);
+
     /// READ32：读 dwords 个 32 位字（**内存**地址，不是存储偏移）。
     bool read32(uint32_t addr, int dwords, QVector<uint32_t>* out, QString* error);
 

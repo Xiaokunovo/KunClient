@@ -99,6 +99,17 @@ void MtkWorker::releaseFailedSession()
     //       · 什么都没发现        → 用旧口号兜底试一次，报错信息才有意义。
 }
 
+bool MtkWorker::bootDaInternal(QString* error)
+{
+    if (m_experimentalXmlDa) {
+        emit logLine(QStringLiteral("warning"),
+                     QStringLiteral("XML DA（实验性，未真机验证）引导中 —— "
+                                    "失败后设备必须重新拔插回 BROM"));
+        return m_session->bootDaXml(m_daPath, m_preloaderPath, error);
+    }
+    return m_session->bootDa(m_daPath, m_preloaderPath, error);
+}
+
 void MtkWorker::openAndBoot(const QString& comPort, const QString& daPath, const QString& preloaderPath)
 {
     resetCancel();
@@ -128,11 +139,21 @@ void MtkWorker::openAndBoot(const QString& comPort, const QString& daPath, const
         emit logLine(QStringLiteral("info"), QStringLiteral("尚未指定 DA 文件，无法刷写分区"));
         return;
     }
-    const bool ok = m_session->bootDa(m_daPath, m_preloaderPath, &error);
+    const bool ok = bootDaInternal(&error);
     if (!ok && cancelled()) error = QStringLiteral("已取消");
     m_daReady = ok;
     if (!ok) releaseFailedSession();
     emit daResult(ok, ok ? QString() : error);
+}
+
+void MtkWorker::setExperimentalXmlDa(bool enabled)
+{
+    if (m_experimentalXmlDa == enabled) return;
+    m_experimentalXmlDa = enabled;
+    emit logLine(QStringLiteral("warning"),
+                 enabled
+                     ? QStringLiteral("已启用 XML DA（实验性，未真机验证）：引导失败后设备需重新拔插回 BROM")
+                     : QStringLiteral("已关闭 XML DA，恢复 XFlash（二进制 DA）路径"));
 }
 
 void MtkWorker::bootDa(const QString& daPath, const QString& preloaderPath)
@@ -227,7 +248,7 @@ bool MtkWorker::ensureReady(QString* error)
             if (error) *error = QStringLiteral("刷写分区需要 DA 高速通道，请先选择 DA 文件");
             return false;
         }
-        if (!m_session->bootDa(m_daPath, m_preloaderPath, error)) {
+        if (!bootDaInternal(error)) {
             if (cancelled() && error) *error = QStringLiteral("已取消");
             releaseFailedSession();
             return false;
@@ -477,15 +498,10 @@ void MtkWorker::readGpt(quint32 lun, quint32 sectorSize, quint32 storageType)
     //    而 UFS 的 USER parttype 是 3、eMMC 是 8 —— 猜错时 DA 会干净地拒绝
     //    READ_DATA，用户只看到一句"读分区表失败"，完全看不出根因。
     //
-    //    "探测失败就试读一次来反证"这条路也走不通：readToDevice() 在发出第一条
-    //    命令之前就构造了 StorageTransfer，它的析构函数在**任何**非完整成功的退出
-    //    路径上把 m_usable 置 false（含"READ_DATA 被拒"这种最常见的拒绝）。
-    //    于是第一次试读失败就已经毒化会话，第二次尝试连命令都发不出去。
-    //    详细证据写在 MtkXflash.cpp 的 resolveReadStorage() 上方注释里。
-    //
-    //    ⇒ 采用的方案：探测成功就用探测值；探测失败则明确报错，把选择权交回
-    //      「存储」下拉框（它本来就有 UFS/eMMC 两项），并要求用户直接重试。
-    //      探测本身不碰 StorageTransfer，失败**不毒化**会话，所以重试是安全的。
+    //    2.3.1 起：DA 干净拒绝（status≠0 但通道完好）不再毒化会话，探测失败后
+    //    resolveReadStorage() 会自动试读反证（先 UFS LBA0、被拒换 eMMC）；都判不出来
+    //    才明确报错，把选择权交回「存储」下拉框 —— 仍然**绝不静默猜 eMMC**。
+    //    详细口径见 MtkXflash.cpp 的 resolveReadStorage() 上方注释。
     StorageType storage = StorageType::None;
     QString storageError;
     if (!resolveReadStorage(m_session ? m_session->xflash() : nullptr,

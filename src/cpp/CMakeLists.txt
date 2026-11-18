@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 #  工具链：MSYS2 MinGW64 GCC 16.x + Qt6 (系统级安装于 mingw64/)
 # ─────────────────────────────────────────────────────────────────────────────
 
-project(KunClient VERSION 3.1.2 LANGUAGES CXX)
+project(KunClient VERSION 3.1.3 LANGUAGES CXX)
 
 # ── KC_FORCE_STATIC_DEPS：单文件构建开关 ─────────────────────────────────────
 #  让 find_library 优先选静态 .a（否则 MinGW 默认先命中 .dll.a 导入库，
@@ -198,7 +198,8 @@ set(MTK_PROTO_SOURCES
     kc/mtk/MtkBrom.h                kc/mtk/MtkBrom.cpp
     kc/mtk/MtkXflash.h              kc/mtk/MtkXflash.cpp
     # XML（文本）DA 会话：MTK_DA_v6 XML DA 覆盖了一批 XFlash 覆盖不到的新平台。
-    # 线格式与 XFlash 的二进制包头完全不同（命令体 + NUL），故单列两个文件。
+    # 与 XFlash 共用同一套 12 字节包头（magic/datatype/length），差别只在 payload
+    #（二进制命令 vs XML 文本 + NUL）。故单列两个文件。
     # 放 PROTO 而不是 DEVICE：它只依赖 ITransport 抽象，接假设备即可单测。
     kc/mtk/MtkXmlSession.h          kc/mtk/MtkXmlSession.cpp
     kc/mtk/MtkXmlDa.h               kc/mtk/MtkXmlDa.cpp

@@ -151,8 +151,14 @@ public:
             }
         }
         const bool unchanged = (start == 10 && unchangedHead) || (start == 11 && unchangedTail)
+            || unchangedSectors.contains(start)
             || sliceTailKeep || (erased && delayedErase && probeCount++ == 0);
-        *output = QByteArray(size, !coveredByErase || unchanged ? '\x5a' : '\0');
+        // emptySector 场景：这些扇区**擦除前就是全零**（未使用区 / 对齐填充 /
+        // 之前已擦过），且让它们擦除后也不变 —— 模拟「空白扇区 + erase 没落地」。
+        const bool blankSector = emptySectorStarts.contains(start);
+        const char fill = blankSector ? '\0'
+                                      : (!coveredByErase || unchanged ? '\x5a' : '\0');
+        *output = QByteArray(size, fill);
         return true;
     }
 private:
@@ -163,6 +169,11 @@ private:
     qint64 slicedEraseIndex = -1;
     quint64 slicedTailSector = 0;
     QVector<QPair<quint64, quint64>> erasedRanges;
+public:
+    /// 这些起始扇区永远读回全零（模拟「本来就是空的扇区」）。
+    QSet<quint64> emptySectorStarts;
+    /// 这些扇区保持不变（模拟「擦除没覆盖到这里」），与基址无关。
+    QSet<quint64> unchangedSectors;
 };
 
 void testErase()
@@ -216,6 +227,92 @@ void testEraseRestoresProgressCallback()
         check(progressCalls > 0,
               "sliced erase must report per-slice progress while the sentinel reads stay silent");
     }
+}
+
+// 🔴 2026-11-18 实机反馈「显示成功但实际没擦掉」的根因回归。
+//
+// 旧判定是 `after != before || isAllZero(after)` -> Changed（= 擦除成功）。
+// `isAllZero(after)` 把「读回来是零」当成擦除生效的证据，但零根本不区分
+// 「刚被擦掉」和「本来就是空的」。未使用区域 / 对齐填充 / 之前擦过的分区，
+// 擦前擦后都是全零 —— 于是 erase 完全没执行也判成功。
+//
+// 正确判据：哨兵扇区**擦除前必须有内容**才有证明力；擦前就是全零的扇区
+// 只能让结果变成「未校验」，不能变成「通过」。
+void testBlankSentinelCannotProveErase()
+{
+    using Client = swt::edl::FirehoseClient;
+    using Result = Client::EraseOutcome;
+
+    // 场景 A：擦除范围里的哨兵扇区全是空白（全零），且 erase 实际没落地。
+    // 旧代码会返回 Verified（假成功）；新代码必须**不**返回 Verified。
+    {
+        std::atomic_bool cancelled{false};
+        FakeFirehose transport(cancelled);
+        transport.emptySectorStarts = {100, 101};
+        Client client(transport, cancelled, {}, {});
+        QString error;
+        const auto result = client.erase(100, 2, 0, 512, &error);
+        check(result != Result::Verified,
+              "blank sentinel sectors must never be reported as a verified erase");
+        check(result == Result::Unverified,
+              "blank sentinel sectors must degrade to Unverified, not silently pass");
+    }
+
+    // 场景 B：对照 —— 哨兵扇区擦前有内容（0x5A），erase 生效后变零。
+    // 这才是真正能证明擦除成功的情形，必须仍然判 Verified。
+    {
+        std::atomic_bool cancelled{false};
+        FakeFirehose transport(cancelled);
+        Client client(transport, cancelled, {}, {});
+        QString error;
+        const auto result = client.erase(100, 2, 0, 512, &error);
+        check(result == Result::Verified,
+              "a non-blank sentinel that actually changed must still verify");
+    }
+
+    // 场景 C：首扇区空白、尾扇区有内容且未变化 —— 必须判 NotLanded（未落地），
+    // 不能被首扇区的空白掩盖成「通过」。
+    {
+        std::atomic_bool cancelled{false};
+        FakeFirehose transport(cancelled);
+        transport.emptySectorStarts = {100};
+        transport.unchangedSectors = {101};   // 尾哨兵（扇区 101，擦前有内容）保持不变
+        Client client(transport, cancelled, {}, {});
+        QString error;
+        const auto result = client.erase(100, 2, 0, 512, &error);
+        check(result == Result::NotLanded,
+              "an unchanged non-blank sentinel must still fail even if another sentinel is blank");
+    }
+}
+
+// 🔴 2026-11-18：哨兵从「首/尾 2 点」扩成「首/1/4/1/2/3/4/尾 5 点」之后，
+// 必须证明中间的哨兵真的能抓住「loader 只擦了中间一段」——否则多点采样只是
+// 看起来更严了。这里让 erase 没覆盖到 1/4、1/2、3/4 采样点，必须判 NotLanded。
+void testPartialEraseDetectedByMidSentinel()
+{
+    using Client = swt::edl::FirehoseClient;
+    using Result = Client::EraseOutcome;
+    // erase(10, 8)：采样点 = 10（首）、12（1/4）、14（1/2）、16（3/4）、17（尾）
+    for (quint64 stuck : {12ULL, 14ULL, 16ULL}) {
+        std::atomic_bool cancelled{false};
+        FakeFirehose transport(cancelled);
+        transport.unchangedSectors = {stuck};
+        Client client(transport, cancelled, {}, {});
+        QString error;
+        const auto result = client.erase(10, 8, 0, 512, &error);
+        check(result == Result::NotLanded,
+              "a middle sentinel the erase did not reach must fail, not pass");
+        check(error.contains(QString::number(stuck)),
+              "the error must name the exact un-reached sentinel sector");
+    }
+    // 对照：整段都被擦掉 —— 仍判 Verified
+    std::atomic_bool cancelled{false};
+    FakeFirehose transport(cancelled);
+    Client client(transport, cancelled, {}, {});
+    QString error;
+    const auto result = client.erase(10, 8, 0, 512, &error);
+    check(result == Result::Verified,
+          "a fully-landed 8-sector erase must still verify");
 }
 
 // 大范围擦除必须分片：2026-11-14 实机（SM6150 / 10 GiB super）上一条 erase 直接
@@ -727,6 +824,8 @@ int main(int argc, char** argv)
     testStorageProbeText();
     testRangePrechecks();
     testErase();
+    testBlankSentinelCannotProveErase();
+    testPartialEraseDetectedByMidSentinel();
     testEraseRestoresProgressCallback();
     testLargeEraseSlicing();
     testSlicedEraseDetectsMiddleSlice();

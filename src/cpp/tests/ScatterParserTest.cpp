@@ -2,6 +2,7 @@
 // 口径：经典 .txt（含「字段全带 - 前缀」变体）+ v6 XML + 错误路径。
 #include "kc/mtk/ScatterParser.h"
 
+#include <QCoreApplication>
 #include <QTemporaryDir>
 #include <QTextStream>
 
@@ -34,14 +35,22 @@ void writeFile(const QString& path, const QString& content)
     if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
         QTextStream out(&file);
         out << content;
+        file.close();
+        return;
     }
+    // 写不进去必须让人看见原因，而不是悄悄留到后面的检查里报莫名其妙的错。
+    std::printf("  [FAIL] writeFile open: %s -> %s\n",
+                qPrintable(path), qPrintable(file.errorString()));
+    ++g_failures;
 }
 
 // ── 经典 scatter（字段缩进、无 - 前缀）───────────────────────────────────────
 void testClassicScatter()
 {
     std::printf("== classic scatter (.txt) ==\n");
-    QTemporaryDir dir;
+    // 夹具落在 exe 目录而不是系统 Temp：本机安全软件按应用拦截 Temp 写入
+    // （表现为 open「拒绝访问」，与 ACL 无关，2026-11-18 复现）。
+    QTemporaryDir dir(QCoreApplication::applicationDirPath() + QStringLiteral("/scatter-test-XXXXXX"));
     writeFile(dir.filePath(QStringLiteral("preloader_mt6768.bin")), QStringLiteral("x"));
 
     const QString text = QStringLiteral(
@@ -259,8 +268,11 @@ void testParseNumber()
 
 } // namespace
 
-int main(int, char*[])
+int main(int argc, char* argv[])
 {
+    // 必须有 QCoreApplication：applicationDirPath() 等路径 API 依赖它，
+    // 否则返回空串（实测 2026-11-18：夹具目录因此无效，fileExists 恒 false）。
+    QCoreApplication app(argc, argv);
     testClassicScatter();
     testDashVariant();
     testXmlScatter();

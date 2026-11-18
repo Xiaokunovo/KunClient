@@ -53,13 +53,13 @@ public:
                  const QString& filename = QString());
     /// Firehose `<erase>` 是设备固件层动作（UFS UNMAP / eMMC TRIM）：loader 回 ACK
     /// 只代表「命令被接受」，不代表数据真的被清掉（实测存在静默 ACK 却不落地的
-    /// loader）。因此擦除前后各回读首/尾哨兵扇区比对，把「假擦除」从「报成功」里
+    /// loader）。因此擦除前后各回读多点哨兵扇区比对，把「假擦除」从「报成功」里
     /// 分离出来。返回 Failed 之外的结果时 error 会是给用户看的完整说明。
     enum class EraseOutcome {
         Failed,     ///< 命令层失败（写失败 / NAK / 超时）—— 通道可能已不可用
         NotLanded,  ///< loader 回 ACK，但回读证明数据仍在 => 假擦除，调用方必须报失败
         Unverified, ///< loader 回 ACK，但哨兵基线缺失或回读失败，结果未校验
-        Verified,   ///< loader 回 ACK，首尾哨兵内容变化或为零，不保证整段已清空
+        Verified,   ///< loader 回 ACK，全部多点哨兵内容变化或为零，不保证整段已清空
     };
     EraseOutcome erase(quint64 startSector, quint64 sectorCount, quint32 lun,
                        quint32 sectorSize, QString* error,

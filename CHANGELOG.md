@@ -5,6 +5,29 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 
 ---
 
+## 3.1.3：MTK 功能补全——读回/擦除按钮接线 + XML DA 引导（2026-11-18）
+
+> 基于 mtkclient（GPLv3）的**协议事实**重新实现，代码独立编写，无 GPL 代码移植。
+
+### 新增 / 修复
+
+- 🔴 MTK 页「读回」「擦除」按钮之前从未接线（2026-11 排查时只接了「写入」），点了没反应；现已按「写入」同款接上（各自带授权门 / 忙碌门 / 空表检查；擦除自带不可回滚确认与保护分区二次确认）。
+- 🔴 XML（文本）DA 从「唯一未实现」补齐：`bootDaXml()` 完整实现 —— 设备上线先发 `CMD:START` 上线宣告（对应 XFlash 的 1 字节 0xC0）→ `CMD:SET-RUNTIME-PARAMETER`（`<version>1.1</version>`，`initialize_dram=YES`）→ `CMD:HOST-SUPPORTED-COMMANDS` → `CMD:NOTIFY-INIT-HW` → `CMD:SET-HOST-INFO` → `CMD:BOOT-TO` stage-2（`CMD:DOWNLOAD-FILE` 上传 + `CMD:END`/`CMD:START` 收尾）→ stage-2 会话初始化；每条命令按 `OK → CMD:END → ACK → CMD:START → ACK` 完整消费（单帧应答的旧 DA / 假设备走短窗口容忍）。
+- 新增 `GET_TARGET_CONFIG`（0xD8）只读诊断：刷机前打印设备安全位（SBC/SLA/DAA/…），SLA 置位时提前警告（与其让用户等到 `SEND_DA` 报 `0x1D0D` 再满头问号）；读不出来不影响刷机。
+- 新增 `SECURITY-SET-FLASH-POLICY` SLA 签名上传（用户自带签名；本实现不含任何 MediaTek SLA 私钥，不绕过任何校验；暂无 UI 入口）。
+- MTK 页新增「XML DA（实验性）」开关（默认关，QSettings `mtk/experimentalXmlDa`）；整条文本 DA 路径**未真机验证**，引导失败设备需重新拔插回 BROM。
+- 修：XML 写盘 / 上传分块超过通道 `maxWritePacket`（LibUsb 端点 < `packet_length`）会被 `sendDataPacket` 拒收 —— 现按 min(packet_length, 通道上限） 分块。
+- 假设备回归新增 [21] XML DA 启动链路（上线宣告 / 帧序断言 / BOOT-TO / ERR! / 单帧容忍）与 [22] GET_TARGET_CONFIG；夹具写入位置从系统 Temp 改为 exe 目录（本机安全软件按应用拦截 Temp 写入，表现为「拒绝访问」而与 ACL 无关）。
+- 一并随本轮发布的还有 erase 哨兵修复（首/尾 2 点 → 首/1/4/1/2/3/4/尾 5 点；擦前全零的哨兵不再被当成擦除证据 —— 显示成功但实际没擦掉）；同样**未真机验证**。
+
+### 已知限制
+
+- 全部 MTK 改动仍未真机验证（本机无 MTK 设备）；XML DA 的帧序列只有假设备级别验证。首条命令若报 `ERR!` 或收不到 `CMD:START`，排查方向见 `MtkDeviceSession.cpp` 注释。
+- `jumpDa64`（0xDE）：参考实现自身也从未调用，保持不实现。
+- XFlash extensions（0x4FFF0000）：无 spec，保持不实现。
+- OTP / Efuse 烧录：永久性操作，无实机不实现。
+- SLA 签名前置：不嵌入任何私钥；只做「用户自带签名上传」（协议能力 + 假设备测试）。
+
 ## 3.1.2：软更新提示 + 升级成功庆祝（2026-11-17）
 
 > 补丁版本。改动详情见 `docs/releases/3.1.2.md`；弹窗文案见 `docs/releases/3.1.2.update.txt`。

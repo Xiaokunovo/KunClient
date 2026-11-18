@@ -58,6 +58,11 @@ public slots:
     /// 引导 DA（若尚未引导）—— 供「连接」与「下载」之间的显式步骤。
     void bootDa(const QString& daPath, const QString& preloaderPath);
 
+    /// 实验开关：走 XML（文本）DA 而不是 XFlash（二进制 DA）引导。
+    /// 整条 XML DA 路径没有真机验证过，默认关闭；失败后设备必须重新拔插回 BROM。
+    /// 通过 QueuedConnection 注入 worker 队列，同队列 FIFO 保证在引导动作之前生效。
+    void setExperimentalXmlDa(bool enabled);
+
     void writeJobs(const QVector<kc::mtk::MtkJob>& jobs);
     void readJobs(const QVector<kc::mtk::MtkJob>& jobs);
 
@@ -71,18 +76,14 @@ public slots:
     /// 读设备分区表：从 LBA0 起读 1 MiB，交给 UI 用 GptParser 解析。
     /// 与 writeJobs 同一条 DA 通道；失败会按会话可用性决定是否释放会话。
     /// storageType 是 static_cast<quint32>(StorageType)：
-    ///   · 0（None）= 未知 → 本函数自己调 `XflashSession::probeStorageType()` 探一次；
+    ///   · 0（None）= 未知 → `resolveReadStorage()`：先 probeStorageType() 被动探测，
+    ///     探测不出再 detectStorageByRead() 试读反证（先 UFS LBA0、被拒换 eMMC），
+    ///     都失败才明确报错要求用户手选 —— 仍然绝不静默猜 eMMC；
     ///   · 其余值权威 —— 来自 UI 的「存储」下拉框，探测都不会覆盖它。
     ///
-    /// 🔴 探测不出来时**报错，绝不猜 eMMC**（2026-11-04 修正，此前是静默猜的）。
-    ///    原因见 `MtkXflash.cpp` 的 `resolveReadStorage()`：`readToDevice()` 里
-    ///    `StorageTransfer` 在**第一条命令发出之前**就构造好了，而它的析构函数在
-    ///    `!complete` 时会把 `m_usable` 置 false —— 也就是说任何一次读失败
-    ///    （包括 DA 干净拒绝的「READ_DATA 被拒」）都会毒化会话。
-    ///    所以「先试 UFS 再试 eMMC」这种试错法**结构上就走不通**：第一枪打空，
-    ///    会话即死，第二枪连字节都发不出去，还会报出误导性的「会话已失效」。
-    ///    而 UFS 的 USER parttype=3、eMMC 的 USER parttype=8，猜错 = 每次读都失败。
-    ///    正确做法：让用户在「存储」下拉里明确选，选对了再读。
+    /// 2.3.1 之前这里写着「试读反证结构上走不通（第一枪打空会话即死）」——那是
+    /// readToDevice() 无差别毒化会话的时代。现在 DA 干净拒绝（status≠0 但通道完好）
+    /// 不再毒化会话，试读第二枪打得出去，见 MtkXflash.cpp 的 resolveReadStorage()。
     void readGpt(quint32 lun, quint32 sectorSize, quint32 storageType);
 
     /// DA SHUTDOWN：让设备重启回系统（不经过 BROM 复位）。
@@ -108,11 +109,17 @@ private:
     bool ensureReady(QString* error);
     void releaseFailedSession();
 
+    /// 两条 DA 引导路径的唯一分叉点：m_experimentalXmlDa 为真时走
+    /// MtkDeviceSession::bootDaXml()（文本 DA，实验性、未真机验证），
+    /// 否则走 bootDa()（XFlash 二进制 DA）。
+    bool bootDaInternal(QString* error);
+
     MtkDeviceSession* m_session = nullptr;
     QString m_comPort;
     QString m_daPath;
     QString m_preloaderPath;
     bool m_daReady = false;
+    bool m_experimentalXmlDa = false;
     QAtomicInt m_cancel{0};
 };
 

@@ -24,9 +24,10 @@
 //    地址用 `MEM://<addr>:<len>` 表示 DA 侧内存窗口。所以读写分区都必须先有一块
 //    可用的 DA 内存窗口，实际地址由 DA 通过 UPLOAD-FILE 回来告诉主机。
 //
-//  🔴 本类实现了**命令层**（能拼出正确的 XML、能正确判定应答），
-//     但**没有接进 UI / MtkWorker** —— 因为真机上的数据帧分块与收尾口径仍需验证。
-//     这个边界是刻意的：命令拼错会让 DA 完全不响应，比"没接"难查得多。
+//  🔴 本类实现了**命令层**（能拼出正确的 XML、能正确判定应答），以及 XML DA 的
+//     stage-2 引导 bootToXml()（CMD:BOOT-TO + 上传 + 收尾）。**没有接进 UI / MtkWorker**
+//     —— 整条文本 DA 路径从未真机验证过，接进界面会让用户以为能用。这个边界是刻意的：
+//     命令拼错会让 DA 完全不响应，比不接难查得多。bootDaXml()（MtkDeviceSession）是唯一调用方。
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include "kc/mtk/MtkTypes.h"
@@ -69,6 +70,9 @@ public:
     XmlSession* session() const { return m_session; }
 
     // ── 会话命令 ────────────────────────────────────────────────────────
+    /// 🔴 注意：文本 DA 的上线宣告帧是 **DA → 主机**方向的 `CMD:START`（见
+    ///    waitForStartAnnouncement()），参考实现从不主动发送 CMD:START。本方法把它
+    ///    当成普通命令发出去，**bootDaXml() 不调用它**——只为假设备单测保留。
     /// `CMD:START` —— DA2 起来后的第一件事。应答须为 OK / ACK。
     bool start(QString* error);
     /// `CMD:END` —— 结束当前命令上下文（多数命令的应答以 CMD:END 收尾）。
@@ -79,6 +83,38 @@ public:
     bool setHostInfo(const QString& stamp, QString* error);
     /// `CMD:HOST-SUPPORTED-COMMANDS` —— 告诉 DA 主机支持哪些能力位。
     bool announceHostCapabilities(const QString& capability, QString* error);
+    /// 协议事实：工具声明的能力串（DOWNLOAD-FILE / FILE-SYS-OPERATION /
+    /// PROGRESS-REPORT / UPLOAD-FILE，均带 ^1）。两条 DA 阶段共用同一串。
+    static QString xmlHostCapability();
+    /// `CMD:SET-RUNTIME-PARAMETER` —— 会话的第一条命令。initialize_dram=true 时
+    /// adv 块带 `<initialize_dram>YES</initialize_dram>`。
+    /// 协议事实：本命令的 `<version>` 是 1.1（其余命令是 1.0）。
+    bool setRuntimeParameter(bool initializeDram, QString* error);
+    /// `CMD:NOTIFY-INIT-HW` —— 通知 DA 开始硬件初始化（空 arg）。
+    bool notifyInitHw(QString* error);
+    /// 协议事实：文本 DA 从 BROM JUMP_DA 起来后，**设备会自己先发一帧**
+    /// `<command>CMD:START</command>` —— 这是文本 DA 的上线宣告（对应 XFlash
+    /// 路径那 1 字节 0xC0）。主机必须回一帧 OK 才算握手完成；本函数只负责
+    /// 读这一帧并 ack，读到的原文写进 frame（供日志/排错）。
+    bool waitForStartAnnouncement(QString* frame, QString* error);
+    /// `CMD:BOOT-TO` —— stage-2 引导：主机发 at_address / jmp_address /
+    /// source_file=MEM://<固定窗口>:<len>，DA 回 CMD:DOWNLOAD-FILE（带 packet_length）
+    /// 后按 XML DA 的数据帧节奏把 da2 整个送进去，收尾依次 读 CMD:END → ack →
+    /// 读 CMD:START → ack。
+    /// 协议事实：source_file 固定为 `MEM://0x7fe83c09a04c:0x<len>`（参考实现对该
+    /// 命令恒用同一窗口，没有按 SoC 变化的证据，照实沿用）。
+    bool bootToXml(quint64 addr, const QByteArray& da2, QString* error);
+    /// `CMD:SECURITY-SET-FLASH-POLICY` —— 上传**用户自带**的 SLA 签名。
+    ///
+    /// 🔴 本实现不包含任何 MediaTek SLA 私钥：签名字节完全由调用方提供（出厂
+    ///    测试签名 / 用户从授权渠道取得的签名）。本功能不绕过任何校验 —— 签名
+    ///    照样会被 DA 校验，错的照样失败（典型表现：DA 报 ERR!…）。
+    ///    适用于「DA 强制 SLA 签名、用户手里有对应签名」的合法场景；
+    ///    手里没有签名的锁机设备请不要调用 —— 它不会替你绕过。
+    ///
+    /// 🔴 目前没有 UI 入口：本函数只封装协议能力 + 假设备测试。是否接线进
+    ///    界面，取决于真机验证签名格式与 DA 行为之后（见 mtk/experimentalXmlDa）。
+    bool uploadSecurityFlashPolicy(const QByteArray& signature, QString* error);
 
     // ── 查询命令 ────────────────────────────────────────────────────────
     /// `CMD:READ-PARTITION-TABLE`。
@@ -136,8 +172,27 @@ signals:
     void logLine(const QString& level, const QString& message);
 
 private:
-    /// 发一条命令 → 取应答 → 判定结果。成功时 *response 是应答原文。
+    /// 公共「MEM:// 上传」骨架：发命令 → 等 DOWNLOAD-FILE → ACK → OK@0x<len> →
+    /// 逐块上传（OK@0x0 许可 / OK 数据块确认）→ 读 CMD:END → ACK → 读 CMD:START → ACK。
+    /// 分块受 packet_length 与通道单包上限（maxWritePacket）双重约束。
+    /// BOOT-TO（stage-2 引导）与 SECURITY-SET-FLASH-POLICY（SLA 签名）共用。
+    bool uploadMemImage(const QString& xml, const QString& what,
+                        const QByteArray& blob, QString* error);
+    /// 发一条命令的**完整会话**：
+    ///   ① sendCommand 读第一帧。`ERR!…` 开头 → 失败（带 DA 原文）；
+    ///   ② 第一帧若是带 `<result>OK</result>` 的完整 XML，说明 DA 没发裸 OK 帧，
+    ///      把它当"命令结果帧"就地判定、ACK 它，收尾（没有 CMD:START 可等）；
+    ///   ③ 常规路径：第一帧 OK → 短窗口读第二帧（CMD:END/CMD:xxx + result）→
+    ///      判 resultOk → ACK 它 → 再短窗口读第三帧（CMD:START）→ ACK 它。
+    ///   ④ 后两帧读不到（超时/断流）→ **宽容**：记一条 warning，按单帧应答成功
+    ///      处理 —— 单帧应答的假设备/旧版 DA 没有这两帧，硬等会把它们全判死；
+    ///      帧读到了但带 ERR! → 按失败处理（绝不把"认不出来"当成功）。
+    /// 成功时 *response 是第一帧原文。
     bool run(const QString& xml, const QString& what, QString* response, QString* error);
+
+    /// 短窗口读一帧（命令结果/复位帧）。临时把会话超时压到 1.8s；返回 false =
+    /// 没等到（这是容忍信号，不是致命错误）。帧边界坏了同样返回 false。
+    bool tryReadTail(QString* response, int tailTimeoutMs = 1800);
 
     XmlSession* m_session = nullptr;
 };

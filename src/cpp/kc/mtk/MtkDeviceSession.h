@@ -103,13 +103,20 @@ public:
      *
      * ✅ 已实现：DA 文件解析 / 选条目 / 上传 DA1 / JUMP_DA / 换 DA 口 /
      *    建立 XmlSession（transport 仍是 BROM 那条，所有权不变）。
-     * ⛔ TODO（**未实现，恒返回 false**）：JUMP_DA 之后**文本 DA 的就绪判据与
-     *    握手序列**。XFlash 路径靠"收到 1 字节 0xC0 → SYNC 流包"确认 DA 起来，
-     *    而文本 DA 是否也发 0xC0、第一条文本命令是什么（`CMD:START`？），
-     *    公开资料不足以确定 —— 猜错的后果是把一条格式不对的文本写进 DA，
-     *    设备侧表现为无响应，排查方向会被引到线材/驱动上。
-     *    真机抓包确认后，补齐点就在本函数末尾的 TODO 处。
-     * @return 当前实现下**总是 false**，并把"未实现"写进 *error。
+     * ✅ stage-1 会话初始化（协议事实，均独立实现，无代码移植）：
+     *    ① 设备自动先发 `CMD:START` 上线宣告帧（对应 XFlash 的 1 字节 0xC0），主机 ACK；
+     *    ② `CMD:SET-RUNTIME-PARAMETER`（<version>1.1</version>，initialize_dram=YES）；
+     *    ③ `CMD:HOST-SUPPORTED-COMMANDS`（host_capability，阶段一/二共用同一串）；
+     *    ④ `CMD:NOTIFY-INIT-HW`；
+     *    ⑤ `CMD:SET-HOST-INFO`（<info>YYYYMMDDTHHMMSS</info>，DA 用于日志/回溯）；
+     *    ⑥ 读 DA2 裁尾签名 → `CMD:BOOT-TO` 引导 stage-2（DOWNLOAD-FILE 上传 + 收尾 ACK）；
+     *    ⑦ stage-2 会话初始化（③④ 再来一遍）。
+     *    每条命令按 "OK → CMD:END → ACK → CMD:START → ACK" 完整消费，见 XmlDa::run()。
+     *
+     * 🔴 与 XFlash 路径的差距：SLA 签名前置、CAN-HIGHER-USB-SPEED 询问、EMI 不从
+     *    preloader 抠（initialize_dram=YES 交给 DA 自己做）—— 这些口径均来自协议事实
+     *    而非实机抓包，**没有真机验证**。帧序列各阶段均有假设备测试。
+     * @return 成功后 xflash() 仍为 nullptr；会话在 xml() 里。
      */
     bool bootDaXml(const QString& daPath, const QString& preloaderPath, QString* error);
 

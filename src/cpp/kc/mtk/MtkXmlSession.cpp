@@ -77,6 +77,11 @@ void XmlSession::setTimeoutMs(int ms)
     m_timeoutMs = ms > 0 ? ms : kXmlFrameTimeoutMs;
 }
 
+int XmlSession::maxWritePacket() const
+{
+    return m_tp ? m_tp->maxWritePacket() : 0;
+}
+
 // ── 帧原语 ──────────────────────────────────────────────────────────────────
 //
 // 🔴 2026-11-05 重大修正：XML DA **不是纯文本流**。

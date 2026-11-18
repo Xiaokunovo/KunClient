@@ -603,33 +603,20 @@ bool XflashSession::probeStorageType(StorageType* out, QString* error)
 
 // ── 读分区表的存储类型判定 ──────────────────────────────────────────────────
 
-//  🔴 为什么这里**没有**「试读反证」（先按 UFS 读 LBA0、失败再按 eMMC 读一次）：
+//  ── 存储类型：probeStorageType()（被动探测）→ detectStorageByRead()（试读反证）──
 //
-//     任务书建议的那种试错法在本实现里是**硬不可行**的，不是"代价大"而是
-//     "第二枪根本打不出去"。证据全在 storage 传输路径上：
+//  📌 历史注记（2026-11-18 勘误）：这里原来有一大段论证「试读反证硬不可行」的旧注释，
+//     它写的是 2.3.1 之前的行为 —— 当时 readToDevice() 一开头就构造
+//     `StorageTransfer(m_usable)`，析构时只要不是完整成功就把 m_usable 置 false，
+//     连「DA 完整回 status≠0 再拒绝 READ_DATA」（通道其实完好）也一起毒化，
+//     第二枪（eMMC）根本打不出去。
 //
-//       · readToDevice() 在**发出第一条命令之前**就构造了 `StorageTransfer transfer(m_usable)`
-//         （MtkXflash.cpp:817 附近），而它的析构函数是
-//             ~StorageTransfer() { if (!complete) usable = false; }
-//         —— 只有**完整成功**才会把 complete 置 true。于是「READ_DATA 被拒」
-//         （状态非 0，本函数随后 return false）这一条最常见的失败路径，会立刻
-//         把 m_usable 置 false。
-//       · m_usable == false 之后，所有帧原语（xsend/xread/status/sendParam/
-//         sendData/sendFlowPacket）以及 write/readToDevice/format 的第一行都是
-//         `if (!m_usable || ...) return false;`，一个字节都不会写出去。
-//       · 因此「UFS 试读失败 → 再试 eMMC」的第二次尝试必然在发出 READ_DATA 之前
-//         就被拦下，返回的是"DA 会话未打开或已失效"，而不是真话。
-//       · 更糟的是：会话此时已经毒化，就算第二次能"成功"也没意义了 —— 后续
-//         真正的读表/刷写全部不可用，用户得重新引导 DA（几分钟）。
-//
-//     ⇒ 试错**必然**毒化会话，而且是第一枪就毒化。任务书给的优先方案正是
-//        "探测失败明确报错、让 UI 手动选存储类型"，故采纳之（design B）。
-//        唯一的例外是 requested 已经由 UI 下拉框给出 —— 那时连探测都不做，
-//        因为用户的选择比任何启发式都权威（也省掉一次可能毒化会话的读）。
-//
-//  📌 真机若要重新考虑试读：前提是给 readToDevice 增加一个"被拒不清 m_usable"
-//     的模式（命令级拒绝 vs 帧边界不可信要分开），那属于改动 storage 传输契约，
-//     不在本函数范围内 —— 留 TODO 而不是在这里偷偷绕过。
+//     2.3.1 修掉了这条根子（sendParam() 现在带 cleanlyRejected 出参，「DA 回了
+//     ACK（通道完好）」与「读不出来 / 帧边界失步（通道已失效）」分开处理），于是
+//     resolveReadStorage() 可以安全地先"试读 UFS LBA0 → 被拒 → 再试 eMMC"了 ——
+//     下面的 detectStorageByRead() 就是那个试读反证的落地实现。UI 手选值仍然
+//     最优先，不会被探测结果覆盖；两种存储都读不通时（帧边界真坏了）按
+//     resolveReadStorage() 的规则明确报错、要求用户手选 —— 这个结论没变。
 
 bool detectStorageByRead(XflashSession* xflash, StorageType* out, QString* error)
 {
