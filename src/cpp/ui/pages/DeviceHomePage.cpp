@@ -629,7 +629,7 @@ QWidget* DeviceHomePage::buildInfoSection()
     auto* grid = new QGridLayout(host);
     grid->setContentsMargins(0, 0, 0, 4);
     grid->setHorizontalSpacing(16);
-    grid->setVerticalSpacing(4);
+    grid->setVerticalSpacing(2);
 
     // 合规：不采集序列号 / Android ID 等设备唯一标识。
     // 型号 / Android 版本 / 电量 / 分辨率 已在面板顶部四块读数砖展示，这里不再重复；
