@@ -194,9 +194,9 @@ export interface VersionInfo {
 }
 
 export const FALLBACK_VERSION: VersionInfo = {
-  version: "3.1.6",
+  version: "3.1.7",
   buildDate: "2026-11-18",
-  changelog: "本次更新（3.1.6，2026-11-18）：首页读数区提示\n\n【修复】\n· 首页读数区隐藏后补轻提示\n\n【已知问题】\n· MTK / EDL 相关功能仍未真机验证",
+  changelog: "本次更新（3.1.7，2026-11-18）：主页改版 + 更新全程日志\n\n【增加】\n· 主页改为单栏沉浸式，操作区可折叠\n· 读数区改为列表展示\n· 更新全程记录日志，方便复盘\n\n【已知问题】\n· MTK / EDL 相关功能仍未真机验证",
   downloadUrl: FALLBACK_DOWNLOAD,
   forceUpdate: false,
 };
