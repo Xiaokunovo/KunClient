@@ -420,6 +420,12 @@ int main(int argc, char** argv)
         if (!pendingTarget.isEmpty()) {
             announced = true;
             if (!curVer.isEmpty() && pendingTarget == curVer) {
+                // 🔴 新进程启动后对 pending 版本做对照：相等 = 上一次更新重启链路
+                //    完整成功（脚本换装 + 拉起新版本都 OK）；不相等 = 更新没完成。
+                kc::diag::SessionLog::instance().append(
+                    QDateTime::currentDateTime(), QStringLiteral("INFO"),
+                    QStringLiteral("更新 · 新进程启动 · 待重启版本 %1 == 当前版本 %2 → 庆祝成功")
+                        .arg(pendingTarget, curVer));
                 QTimer::singleShot(350, &shell, [&shell, curVer] {
                     kc::ui::celebrateFlashSuccess(&shell);
                     kc::ui::ThemedMessageBox::information(
@@ -428,6 +434,10 @@ int main(int argc, char** argv)
                             .arg(curVer));
                 });
             } else {
+                kc::diag::SessionLog::instance().append(
+                    QDateTime::currentDateTime(), QStringLiteral("WARN"),
+                    QStringLiteral("更新 · 新进程启动 · 待重启版本 %1 != 当前版本 %2 → 更新未完成")
+                        .arg(pendingTarget, curVer));
                 QTimer::singleShot(350, &shell, [&shell, curVer, pendingTarget] {
                     kc::ui::ThemedMessageBox::warning(
                         &shell, QStringLiteral("更新未完成"),

@@ -1,6 +1,7 @@
 #include "ui/widgets/UpdateCheck.h"
 
 #include "kc/config/ClientConfig.h"
+#include "kc/diag/SessionLog.h"
 #include "kc/update/UpdateService.h"
 #include "kc/version.h"
 #include "ui/dialogs/AnimatedDialog.h"
@@ -8,6 +9,7 @@
 #include "ui/widgets/NotificationBar.h"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDebug>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -26,6 +28,37 @@ kc::update::UpdateService* makeService()
     service->setBaseUrl(kc::ClientConfig::ServerUrl());
     service->setCurrentVersion(QString::fromLatin1(kc::kVersionString));
     return service;
+}
+
+/// 更新流程状态机（2026-11-18）：把「检查 → 下载 → 校验 → 安装 → 重启」各关键节点
+/// 显式串成状态，每个节点都有日志打点 —— 出问题时能从 session log 里看出卡在哪，
+/// 而不是像以前那样全凭「成功分支里悄悄 quit」这种直觉猜的写法。
+enum class UpdatePhase {
+    Pending,     ///< check 拿到有更新 → 等待下载决策 → 开始下载
+    DownloadOk,  ///< 下载 + SHA256/ECDSA 校验通过 → 执行安装/替换
+    InstallOk,   ///< 替换/安装脚本已启动 → 退出本进程 → 脚本重启新版本
+    Failed,      ///< 任一步失败 → 清理 pending，提示用户
+};
+
+QString updatePhaseText(UpdatePhase phase)
+{
+    switch (phase) {
+    case UpdatePhase::Pending: return QStringLiteral("待下载");
+    case UpdatePhase::DownloadOk: return QStringLiteral("下载校验通过，执行安装");
+    case UpdatePhase::InstallOk: return QStringLiteral("安装/替换已启动，等待重启");
+    case UpdatePhase::Failed: return QStringLiteral("失败");
+    }
+    return QStringLiteral("未知");
+}
+
+/// 更新流程关键节点日志（写进 session-YYYYMMDD.log，随「上传日志」一起带给开发者）。
+void logUpdateNode(UpdatePhase phase, const QString& node, const QString& detail = QString())
+{
+    QString text = QStringLiteral("更新 · %1 · %2").arg(updatePhaseText(phase), node);
+    const QString d = detail.trimmed();
+    if (!d.isEmpty()) text += QStringLiteral("（%1）").arg(d);
+    kc::diag::SessionLog::instance().append(QDateTime::currentDateTime(),
+                                            QStringLiteral("INFO"), text);
 }
 
 /// 更新进度框（2026-11-18 重做）。
@@ -126,11 +159,18 @@ void startDownload(QWidget* parent, const kc::update::UpdateCheckResult& info)
     auto* progressDialog = new UpdateProgressDialog(parent, ver);
     progressDialog->show();
 
+    // 🔴 更新自动重启状态机（2026-11-18）：Pending → DownloadOk → InstallOk →
+    //    退出本进程 →（替换/安装脚本）→ 新进程 consumeUpdatePending。所有状态位只在
+    //    done 回调（UI 线程）里推进，关键节点都有日志，出问题可从 session log 复盘。
+    UpdatePhase phase = UpdatePhase::Pending;
+
     service->downloadAndVerify(
         info,
-        [progressDialog, ver](qint64 received, qint64 total) {
+        [progressDialog, ver, phase](qint64 received, qint64 total) mutable {
             if (received < 0) {
                 // downloadChunked 的结束哨兵：下载收完，进入校验阶段。
+                phase = UpdatePhase::DownloadOk;
+                logUpdateNode(UpdatePhase::DownloadOk, QStringLiteral("下载完成，进入校验"), ver);
                 progressDialog->setStage(QStringLiteral("下载完成，正在校验安装包…"));
                 progressDialog->setPercent(100);
                 progressDialog->setDetail(QStringLiteral("SHA-256 完整性 + ECDSA 签名校验"));
@@ -153,9 +193,11 @@ void startDownload(QWidget* parent, const kc::update::UpdateCheckResult& info)
                     QStringLiteral("已接收 %1 MB").arg(recvMB, 0, 'f', 1));
             }
         },
-        [parent, info, service, progressDialog, ver](bool ok, const QString& savedPath,
-                                                     const QString& error) {
+        [parent, info, service, progressDialog, ver, phase](bool ok, const QString& savedPath,
+                                                     const QString& error) mutable {
             if (!ok) {
+                phase = UpdatePhase::Failed;
+                logUpdateNode(UpdatePhase::Failed, QStringLiteral("下载/校验失败"), error);
                 kc::update::UpdateService::clearUpdatePending();
                 progressDialog->hide();
                 progressDialog->deleteLater();
@@ -165,6 +207,9 @@ void startDownload(QWidget* parent, const kc::update::UpdateCheckResult& info)
                     error.isEmpty() ? QStringLiteral("下载或校验失败，请稍后重试。") : error);
                 return;
             }
+
+            phase = UpdatePhase::DownloadOk;
+            logUpdateNode(UpdatePhase::DownloadOk, QStringLiteral("下载校验通过"), QStringLiteral("目标版本 v%1").arg(info.latestVersion));
 
             progressDialog->setStage(QStringLiteral("校验通过，正在安装 %1 …").arg(ver));
             progressDialog->setPercent(100);
@@ -182,6 +227,8 @@ void startDownload(QWidget* parent, const kc::update::UpdateCheckResult& info)
                 ? kc::update::UpdateService::applyUpdateViaSetup(savedPath, &applyError)
                 : kc::update::UpdateService::applyUpdate(savedPath, &applyError);
             if (!applied) {
+                phase = UpdatePhase::Failed;
+                logUpdateNode(UpdatePhase::Failed, QStringLiteral("安装失败"), applyError);
                 kc::update::UpdateService::clearUpdatePending();
                 progressDialog->hide();
                 progressDialog->deleteLater();
@@ -194,10 +241,27 @@ void startDownload(QWidget* parent, const kc::update::UpdateCheckResult& info)
                 return;
             }
 
+            phase = UpdatePhase::InstallOk;
+            logUpdateNode(UpdatePhase::InstallOk, QStringLiteral("更新脚本已启动"),
+                          info.isInstallerEdition
+                              ? QStringLiteral("安装包静默升级中：%1").arg(savedPath)
+                              : QStringLiteral("便携版 exe 替换中：%1").arg(savedPath));
+
             progressDialog->setStage(QStringLiteral("更新已就绪，正在重启…"));
             progressDialog->setDetail(
                 QStringLiteral("如果没有自动重启，请手动打开 KunClient。"));
             service->deleteLater();
+            // 🔴 收起进度窗再退出：退出前先把模态进度窗收掉（hide+deleteLater），
+            //     保证「退出 → 替换/安装脚本接管进程退出 → 启新版本」这条链路
+            //     没有残留窗口/定时器参与。quit 仍由 1400ms 定时器派发（安装/替换
+            //     脚本自己会等进程真正退出后再动文件，本进程提前退出不会打断脚本顺序）。
+            progressDialog->hide();
+            progressDialog->deleteLater();
+            // 🔴 自动重启状态机走到 InstallOk：退出本进程 → 替换/安装脚本（等 PID 退出 →
+            //     换/装 → start 新版本）→ 新进程启动时 consumeUpdatePending 对版本庆祝/警告。
+            //     1400ms 只给 cmd 脚本 fork 留时间；脚本内部已有「等本进程退出」的循环，
+            //     进程退出后任务自动补跑，比盲目继续硬等更稳。
+            logUpdateNode(UpdatePhase::InstallOk, QStringLiteral("退出本进程，等待替换/安装脚本重启新版本"));
             QTimer::singleShot(1400, qApp, [] { QCoreApplication::quit(); });
         });
 }
@@ -271,6 +335,8 @@ void runUpdateCheck(QWidget* parent, UpdateCheckMode mode)
             info.forceUpdate ? ThemedMessageBox::Severity::Critical
                              : ThemedMessageBox::Severity::Info);
         if (picked == 1) {
+            logUpdateNode(UpdatePhase::Pending, QStringLiteral("开始下载"),
+                          QStringLiteral("目标版本 v%1").arg(info.latestVersion));
             startDownload(parent, info);
         } else if (info.forceUpdate) {
             // 强制闸门：不退出就等于没开闸。

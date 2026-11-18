@@ -289,9 +289,9 @@ void DeviceHomePage::buildUi()
     layout->addWidget(m_notify);
 
     // ─────────────────────────────────────────────────────────────────────
-    //  2026-11-16 重做版式：左「本机设备」面板 + 右操作栈（快捷操作 / 就绪检查 /
-    //  最近刷机 / 折叠的执行日志），一屏装下。整页仍然竖向可滚（横向永远关闭），
-    //  小窗口也只是多滚一下。
+    //  2026-11-18 重排版：单栏沉浸式（取消左右两栏）。
+    //  通栏横幅 Hero → 四块读数砖 → 读数列表（有值才显示）→ 可折叠的「快捷操作」
+    //  → 就绪检查 → 最近刷机 → 执行日志。整页纵向可滚（横向永远关闭）。
     // ─────────────────────────────────────────────────────────────────────
     auto* scroll = new QScrollArea(this);
     scroll->setWidgetResizable(true);
@@ -301,19 +301,24 @@ void DeviceHomePage::buildUi()
 
     auto* host = new QWidget;
     host->setObjectName(QStringLiteral("homeHost"));
-    auto* columns = new QHBoxLayout(host);
-    columns->setContentsMargins(0, 0, 4, 0);
-    columns->setSpacing(10);
+    auto* body = new QVBoxLayout(host);
+    body->setContentsMargins(0, 0, 0, 0);
+    body->setSpacing(10);
     scroll->setWidget(host);
 
-    // ═════════ 左列：本机设备面板（Stretch 5，满高）═════════
-    //  实体身份区（字形 + 模式 + 药丸 + 提示）→ 四块读数砖 → 21 项只读读数。
-    auto* panel = new Card(QStringLiteral("本机设备"), host);
-    panel->setSubtitle(QStringLiteral("连接状态与读数 · 5 秒自动刷新"));
-    // 次要入口收进「更多」菜单（体检报告 / 命令行 / 设备管理器），不再占标题行。
-    auto* moreButton = new QPushButton(QStringLiteral("更多"), panel);
+    // ═════════ 通栏横幅 Hero（随模式着色）═════════
+    //  2026-11-18：不再是「卡片里的一行」，而是整宽横幅：圆形字形 + 模式大字 +
+    //  连接药丸 + 提示，右侧顶部是「更多」菜单（体检报告 / 命令行 / 设备管理器）。
+    auto* banner = new QFrame(host);
+    banner->setObjectName(QStringLiteral("homeBanner"));
+    auto* bannerLayout = new QHBoxLayout(banner);
+    bannerLayout->setContentsMargins(18, 16, 18, 16);
+    bannerLayout->setSpacing(16);
+
+    auto* moreButton = new QPushButton(QStringLiteral("更多"), banner);
     setButtonRole(moreButton, ButtonRole::Ghost, /*small=*/true);
     moreButton->setToolTip(QStringLiteral("更多操作：命令行 / 体检报告 / 设备管理器"));
+    moreButton->setCursor(Qt::PointingHandCursor);
     connect(moreButton, &QPushButton::clicked, this, [this, moreButton] {
         QMenu menu(moreButton);
         menu.setObjectName(QStringLiteral("homeMoreMenu"));
@@ -338,26 +343,22 @@ void DeviceHomePage::buildUi()
         const QRect belowRect(below, menuSize);
         menu.popup(screen && !screen->availableGeometry().contains(belowRect) ? above : below);
     });
-    panel->actionLayout()->addWidget(moreButton);
-
-    auto* panelBody = panel->bodyLayout();
-    panelBody->setSpacing(10);
 
     // ── 设备身份区：大圆形手机字形（随模式着色）+ 模式大字 ─────────────────
-    //  模式色是这面板的视觉锚点：已连上什么「一眼可见」，比一行小字强得多。
-    auto* heroPanel = new QFrame(panel->body());
+    //  模式色是这横幅的视觉锚点：已连上什么「一眼可见」，比一行小字强得多。
+    auto* heroPanel = new QFrame(banner);
     heroPanel->setObjectName(QStringLiteral("deviceHeroPanel"));
     auto* heroRow = new QHBoxLayout(heroPanel);
-    heroRow->setContentsMargins(12, 9, 12, 9);
-    heroRow->setSpacing(12);
+    heroRow->setContentsMargins(0, 0, 0, 0);
+    heroRow->setSpacing(14);
 
     m_glyph = new QLabel(heroPanel);
     m_glyph->setObjectName(QStringLiteral("deviceGlyph"));
     m_glyph->setProperty("tone", QStringLiteral("idle"));
-    m_glyph->setFixedSize(56, 56);
+    m_glyph->setFixedSize(72, 72);
     m_glyph->setAlignment(Qt::AlignCenter);
     m_glyph->setPixmap(appIconPixmap(AppIcon::Phone,
-                                     ThemeManager::instance().color(ColorToken::TextMuted), 32));
+                                     ThemeManager::instance().color(ColorToken::TextMuted), 40));
     heroRow->addWidget(m_glyph, 0, Qt::AlignVCenter);
 
     auto* heroText = new QVBoxLayout;
@@ -370,6 +371,11 @@ void DeviceHomePage::buildUi()
     pillRow->setSpacing(8);
     m_connPill = new StatusPill(QStringLiteral("未连接"), Tone::Idle, heroPanel);
     pillRow->addWidget(m_connPill);
+    // 解锁状态：hero 横幅上「一眼可见」的第二个药丸；只有有结论时才显示。
+    m_unlockPill = new StatusPill(QStringLiteral("BL 状态"), Tone::Idle, heroPanel);
+    m_unlockPill->setToolTip(QStringLiteral("Bootloader 解锁状态"));
+    m_unlockPill->hide();
+    pillRow->addWidget(m_unlockPill);
     pillRow->addStretch(1);
     heroText->addLayout(pillRow);
     m_hintLabel = new QLabel(heroPanel);
@@ -377,55 +383,42 @@ void DeviceHomePage::buildUi()
     m_hintLabel->setWordWrap(true);
     heroText->addWidget(m_hintLabel);
     heroRow->addLayout(heroText, 1);
-    panelBody->addWidget(heroPanel);
 
-    // ── 四块读数砖（2×2）：型号 / Android / 电量 / 分辨率 ───────────────────
-    //  不挂 hint 行：每省一行读数砖就有一个读数项多露出一行。
+    bannerLayout->addWidget(heroPanel, 1);
+    bannerLayout->addWidget(moreButton, 0, Qt::AlignTop);
+    body->addWidget(banner);
+
+    // ── 四块读数砖（1×4 通栏横排）：型号 / Android / 电量 / 分辨率 ───────────
     auto* vitals = new QGridLayout;
     vitals->setHorizontalSpacing(12);
     vitals->setVerticalSpacing(8);
-    m_modelTile = new StatTile(QStringLiteral("设备型号"), panel->body());
+    m_modelTile = new StatTile(QStringLiteral("设备型号"), host);
     m_modelTile->setValue(QStringLiteral("-"));
-    m_androidTile = new StatTile(QStringLiteral("Android 版本"), panel->body());
+    m_androidTile = new StatTile(QStringLiteral("Android 版本"), host);
     m_androidTile->setValue(QStringLiteral("-"));
-    m_batteryTile = new StatTile(QStringLiteral("电量"), panel->body());
+    m_batteryTile = new StatTile(QStringLiteral("电量"), host);
     m_batteryTile->setValue(QStringLiteral("-"));
-    m_resolutionTile = new StatTile(QStringLiteral("分辨率"), panel->body());
+    m_resolutionTile = new StatTile(QStringLiteral("分辨率"), host);
     m_resolutionTile->setValue(QStringLiteral("-"));
     vitals->addWidget(m_modelTile, 0, 0);
     vitals->addWidget(m_androidTile, 0, 1);
-    vitals->addWidget(m_batteryTile, 1, 0);
-    vitals->addWidget(m_resolutionTile, 1, 1);
-    vitals->setColumnStretch(0, 1);
-    vitals->setColumnStretch(1, 1);
-    panelBody->addLayout(vitals);
+    vitals->addWidget(m_batteryTile, 0, 2);
+    vitals->addWidget(m_resolutionTile, 0, 3);
+    for (int c = 0; c < 4; ++c) vitals->setColumnStretch(c, 1);
+    body->addLayout(vitals);
 
-    auto* infoEmptyHint = new QLabel(QStringLiteral("连接设备后显示详细读数"), panel->body());
+    // ── 读数列表（有值才显示；按 键值对 逐行列出）─────────────
+    auto* infoEmptyHint = new QLabel(QStringLiteral("连接设备后显示详细读数"), host);
     infoEmptyHint->setObjectName(QStringLiteral("cardHint"));
     infoEmptyHint->setWordWrap(true);
     m_infoEmptyHint = infoEmptyHint;
-    panelBody->addWidget(infoEmptyHint);
+    body->addWidget(infoEmptyHint);
 
-    m_infoSeparator = makeSeparator(panel->body());
-    panelBody->addWidget(m_infoSeparator);
+    // 读数区：由卡内滚动列表承载（见 buildInfoSection），有值才显示。
+    body->addWidget(buildInfoSection());
 
-    // ── 只读读数（三列网格，有值才显示，卡内滚动）─────────────────────────
-    panelBody->addWidget(buildInfoSection());
-    // 读数区隐藏时由这条 stretch 吃掉剩余高度，避免四块读数砖被拉成一屏高。
-    panelBody->addStretch(1);
-    columns->addWidget(panel, 5);
-
-    // ═════════ 右列：操作栈（Stretch 7）═════════
-    //  快捷操作 → 就绪检查 → 最近刷机 → 执行日志（默认折叠，不占一屏）。
-    auto* rightWidget = new QWidget(host);
-    rightWidget->setObjectName(QStringLiteral("homeRightColumn"));
-    auto* right = new QVBoxLayout(rightWidget);
-    right->setContentsMargins(0, 0, 0, 0);
-    right->setSpacing(10);
-    columns->addWidget(rightWidget, 7);
-
-    // ── 快捷操作：6 瓦片（模式自适配）+ Fastboot 专用一行 ──────────────────
-    auto* quick = new Card(QStringLiteral("快捷操作"), rightWidget);
+    // ═════════ 快捷操作（合折叠：默认收起，点展开）═════════
+    auto* quick = new Card(QStringLiteral("快捷操作"), host);
     quick->setSubtitle(QStringLiteral("按当前模式自动下发 adb / fastboot"));
     // 通道提示：applyMode 动态刷新，放标题行右侧，让「自动选通道」这件事可见。
     m_modeNote = new QLabel(QStringLiteral("未检测到设备"), quick);
@@ -499,10 +492,13 @@ void DeviceHomePage::buildUi()
     fastbootRow->addWidget(bootStateBtn);
     fastbootRow->addStretch(1);
     quick->bodyLayout()->addLayout(fastbootRow);
-    right->addWidget(quick);
+    // 合折叠：标题行常驻，默认收起，点击展开 —— 不占一屏，又不把常用动作藏死。
+    quick->setCollapsible();
+    quick->setCollapsed(true);
+    body->addWidget(quick);
 
     // ── 就绪检查：横向双轨（名 + 药丸一行， hint 一行），比竖排省一半高度 ──
-    auto* ready = new Card(QStringLiteral("就绪检查"), rightWidget);
+    auto* ready = new Card(QStringLiteral("就绪检查"), host);
     ready->setSubtitle(QString());   // 一屏优先：标题自解释，副标题不占行高
     m_readinessButton = new QPushButton(QStringLiteral("重新检查"), ready);
     setButtonRole(m_readinessButton, ButtonRole::Ghost, /*small=*/true);
@@ -546,11 +542,11 @@ void DeviceHomePage::buildUi()
     addCheck(QStringLiteral("scrcpy"), QStringLiteral("正在检查投屏程序…"),
              &m_scrcpyPill, &m_scrcpyHint);
     ready->bodyLayout()->addLayout(readyRow);
-    right->addWidget(ready);
+    body->addWidget(ready);
 
     // ── 最近刷机：FlashHistory 前 5 条（时间 / 操作 / 结果 / 耗时）─────────
     //  stretch=1 吸收右列多余高度：左右两列等高，视觉收口在底部一条线。
-    auto* recent = new Card(QStringLiteral("最近刷机"), rightWidget);
+    auto* recent = new Card(QStringLiteral("最近刷机"), host);
     // 不挂副标题：紧凑优先，完整记录在刷机页（EDL 页头已有同样指引）。
     recent->setSubtitle(QString());
 
@@ -588,10 +584,10 @@ void DeviceHomePage::buildUi()
     m_historyStack->addWidget(m_historyEmpty);
     m_historyStack->setCurrentWidget(m_historyEmpty);
     recent->bodyLayout()->addWidget(m_historyStack, 1);
-    right->addWidget(recent);
+    body->addWidget(recent);
 
     // ── 执行日志：默认折叠（一屏让位给设备面板与操作）────────────────────
-    auto* logCard = new Card(QStringLiteral("执行日志"), rightWidget);
+    auto* logCard = new Card(QStringLiteral("执行日志"), host);
     // 默认折叠时副标题是屏上唯一说明文字，留在标题旁挤一屏高度不划算 —— 去掉它。
     logCard->setSubtitle(QString());
     auto* log = new LogView(logCard->body());
@@ -602,7 +598,7 @@ void DeviceHomePage::buildUi()
     // 日志是「出问题时才看」的东西，不该占掉设备面板下面那块地方。
     logCard->setCollapsible();
     logCard->setCollapsed(true);
-    right->addWidget(logCard);
+    body->addWidget(logCard);
 
     layout->addWidget(scroll, 1);
 
@@ -612,24 +608,22 @@ void DeviceHomePage::buildUi()
 }
 QWidget* DeviceHomePage::buildInfoSection()
 {
-    // 只读读数：不再单独成卡（卡中卡观感差），直接铺进左面板下半部分。
-    // 一屏放不下时**卡内滚动**（不把整页拉长）。
-    // 2026-11-18：只保留「读数砖里没有」的 17 项，且值为空时整块隐藏（见
-    // relayoutInfo()）—— 没插设备时不再铺一屏的「-」。
+    // 只读读数：不再单独成卡（卡中卡观感差），直接铺进单栏。
+    // 2026-11-18：读数区改为**列表**（key → value 逐行），值为空时整块隐藏
+    // （见 relayoutInfo()）—— 没插设备时不再铺一屏的「-」。
     auto* scroll = new QScrollArea(this);
     scroll->setObjectName(QStringLiteral("infoScroll"));
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setMinimumHeight(150);
+    scroll->setMinimumHeight(120);
     m_infoSection = scroll;
 
     auto* host = new QWidget;
     host->setObjectName(QStringLiteral("infoScrollHost"));
-    auto* grid = new QGridLayout(host);
-    grid->setContentsMargins(0, 0, 0, 4);
-    grid->setHorizontalSpacing(16);
-    grid->setVerticalSpacing(2);
+    auto* list = new QVBoxLayout(host);
+    list->setContentsMargins(0, 0, 0, 4);
+    list->setSpacing(2);
 
     // 合规：不采集序列号 / Android ID 等设备唯一标识。
     // 型号 / Android 版本 / 电量 / 分辨率 已在面板顶部四块读数砖展示，这里不再重复；
@@ -657,66 +651,64 @@ QWidget* DeviceHomePage::buildInfoSection()
     m_infoKeys = keys;
     m_infoValues.clear();
     m_infoCells.clear();
-    m_infoGrid = grid;
-    // 三列布局：17 项最多 6 行 ≈ 200px，左面板不会再被顶出一屏。
-    constexpr int kColumns = 3;
+    m_infoGrid = list;   // relayoutInfo() 用同一容器做「行」的 re-add（QGridLayout → QVBoxLayout）
+    // 合规：不采集序列号 / Android ID 等设备唯一标识。
+    // 型号 / Android 版本 / 电量 / 分辨率 已在上方四块读数砖展示，这里不再重复；
+    // 其余字段有值才显示，避免「一排排破折号」把页面撑长。
     for (int i = 0; i < keys.size(); ++i) {
         const QString& name = keys.at(i);
-        auto* cell = new QWidget(host);
-        auto* cellLayout = new QVBoxLayout(cell);
-        cellLayout->setContentsMargins(0, 0, 0, 0);
-        cellLayout->setSpacing(1);
-        auto* key = new QLabel(name, cell);
+        auto* row = new QWidget(host);
+        auto* rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        rowLayout->setSpacing(16);
+        auto* key = new QLabel(name, row);
         key->setObjectName(QStringLiteral("infoKey"));
-        auto* value = new QLabel(QStringLiteral("-"), cell);
+        key->setFixedWidth(150);
+        auto* value = new QLabel(QStringLiteral("-"), row);
         value->setObjectName(QStringLiteral("infoValue"));
         // 2026-11-16：值一律单行 —— 长字段（内核 / 基带 / 版本号）折行会抬高
-        // 所在行，进而把左面板 preferred 顶出一屏（执行日志被裁在屏外）。
+        // 所在行，进而把页面 preferred 顶出一屏（执行日志被裁在屏外）。
         // QLabel 没有 elide API，截断在 applyInfo 里用 QFontMetrics 手动做，
         // 完整读数挂 tooltip。
         value->setTextInteractionFlags(Qt::TextSelectableByMouse);
         value->setWordWrap(false);
         value->setToolTip(QStringLiteral("-"));
-        cellLayout->addWidget(key);
-        cellLayout->addWidget(value);
-        grid->addWidget(cell, i / kColumns, i % kColumns);
+        rowLayout->addWidget(key);
+        rowLayout->addWidget(value, 1);
+        list->addWidget(row);
         m_infoValues.insert(name, value);
-        m_infoCells.insert(name, cell);
+        m_infoCells.insert(name, row);
     }
-    for (int c = 0; c < kColumns; ++c) grid->setColumnStretch(c, 1);
-    grid->setRowStretch(keys.size() / kColumns + 1, 1);
 
     scroll->setWidget(host);
     return scroll;
 }
 
-/// 只把「有值」的读数排进网格，并把空读数的占位行彻底藏掉。
+/// 只把「有值」的读数排进列表，空读数的行彻底藏掉。
 /// 没设备时整块读数区（含上方分隔线）一起隐藏 —— 这是主页上最占地方、
 /// 又全是「-」的那一段。
 void DeviceHomePage::relayoutInfo()
 {
     if (!m_infoGrid) return;
 
-    constexpr int kColumns = 3;
     int visible = 0;
     for (const QString& key : m_infoKeys) {
-        QWidget* cell = m_infoCells.value(key, nullptr);
+        QWidget* row = m_infoCells.value(key, nullptr);
         QLabel* value = m_infoValues.value(key, nullptr);
-        if (!cell || !value) continue;
+        if (!row || !value) continue;
 
         const QString text = value->text().trimmed();
         const bool show = !text.isEmpty() && text != QStringLiteral("-");
-        m_infoGrid->removeWidget(cell);
-        cell->setVisible(show);
+        m_infoGrid->removeWidget(row);
+        row->setVisible(show);
         if (show) {
-            m_infoGrid->addWidget(cell, visible / kColumns, visible % kColumns);
+            m_infoGrid->addWidget(row);
             ++visible;
         }
     }
 
     const bool any = visible > 0;
     if (m_infoSection) m_infoSection->setVisible(any);
-    if (m_infoSeparator) m_infoSeparator->setVisible(any);
     if (m_infoEmptyHint) m_infoEmptyHint->setVisible(!any);
 }
 
@@ -1188,6 +1180,14 @@ void DeviceHomePage::detect()
         values.insert(QStringLiteral("产品名"),
                       runCommand(QStringLiteral("fastboot"),
                                  { QStringLiteral("getvar"), QStringLiteral("product") }));
+        // 解锁状态（hero 横幅展示）：fastboot getvar unlocked → yes / no。
+        // 解析不出来就什么都不插 —— hero 只在有结论时才显示解锁药丸。
+        const QString unlocked = runCommand(QStringLiteral("fastboot"),
+                                            { QStringLiteral("getvar"), QStringLiteral("unlocked") });
+        if (unlocked.contains(QStringLiteral("yes"), Qt::CaseInsensitive))
+            values.insert(QStringLiteral("引导状态"), QStringLiteral("已解锁"));
+        else if (unlocked.contains(QStringLiteral("no"), Qt::CaseInsensitive))
+            values.insert(QStringLiteral("引导状态"), QStringLiteral("已锁定"));
     }
 
     const Mode finalMode = mode;
@@ -1255,7 +1255,25 @@ void DeviceHomePage::applyInfo(const QHash<QString, QString>& values)
     if (m_androidTile) m_androidTile->setValue(reading(QStringLiteral("Android 版本")));
     if (m_batteryTile) m_batteryTile->setValue(reading(QStringLiteral("电量")));
     if (m_resolutionTile) m_resolutionTile->setValue(reading(QStringLiteral("分辨率")));
-    // 空字段不占位：把「有值」的读数重新排进网格；全空则整块隐藏。
+    // hero 横幅：Bootloader 解锁状态药丸（有结论才显示）。
+    if (m_unlockPill) {
+        const QString bs = values.value(QStringLiteral("引导状态")).trimmed();
+        if (bs.isEmpty()) {
+            m_unlockPill->hide();
+        } else {
+            m_unlockPill->show();
+            if (bs == QStringLiteral("已解锁")) {
+                m_unlockPill->setTone(Tone::Ok);
+                m_unlockPill->updateText(QStringLiteral("BL 已解锁"));
+                m_unlockPill->setToolTip(QStringLiteral("Bootloader 已解锁 —— 可以刷入自定义镜像"));
+            } else {
+                m_unlockPill->setTone(Tone::Idle);
+                m_unlockPill->updateText(QStringLiteral("BL 已锁定"));
+                m_unlockPill->setToolTip(QStringLiteral("Bootloader 已锁定 —— 刷入自定义镜像需要先解锁"));
+            }
+        }
+    }
+    // 空字段不占位：把「有值」的读数重新排进列表；全空则整块隐藏。
     relayoutInfo();
 }
 
@@ -1371,7 +1389,9 @@ void DeviceHomePage::clearInfo()
     if (m_androidTile) m_androidTile->setValue(QStringLiteral("-"));
     if (m_batteryTile) m_batteryTile->setValue(QStringLiteral("-"));
     if (m_resolutionTile) m_resolutionTile->setValue(QStringLiteral("-"));
-    // 未连接设备：整块读数区（含分隔线）隐藏，主页只留身份区 + 四块读数砖。
+    // 未连接设备：hero 解锁状态药丸一并隐藏。
+    if (m_unlockPill) m_unlockPill->hide();
+    // 未连接设备：整块读数区隐藏，主页只留身份区 + 四块读数砖。
     relayoutInfo();
 }
 

@@ -42,7 +42,7 @@
 #include <QPointer>
 #include <QStringList>
 
-class QGridLayout;
+class QBoxLayout;
 class QLabel;
 class QPushButton;
 class QStackedWidget;
@@ -144,6 +144,8 @@ private:
     QLabel* m_glyph = nullptr;
     /// 连接态药丸（已连接 / 未连接 / 检测中）。
     StatusPill* m_connPill = nullptr;
+    /// hero 横幅：Bootloader 解锁状态药丸（仅已知才显示）。
+    StatusPill* m_unlockPill = nullptr;
     /// 读数砖：型号 / Android 版本 / 电量 / 分辨率（2×2）。
     StatTile* m_modelTile = nullptr;
     StatTile* m_androidTile = nullptr;
@@ -151,10 +153,9 @@ private:
     StatTile* m_resolutionTile = nullptr;
     /// 快捷操作卡头部动作区里的通道提示（applyMode 里刷新）。
     QLabel* m_modeNote = nullptr;
-    QGridLayout* m_infoGrid = nullptr;
-    /// 读数区容器（QScrollArea）与它上面的分隔线：没设备 / 无值时整块隐藏。
+    QBoxLayout* m_infoGrid = nullptr;
+    /// 读数区容器（QScrollArea）：没设备 / 无值时整块隐藏。
     QWidget* m_infoSection = nullptr;
-    QWidget* m_infoSeparator = nullptr;
     /// 读数区隐藏时显示的「连接设备后显示详细读数」占位。
     QLabel* m_infoEmptyHint = nullptr;
     /// key → 读数单元格（隐藏空值、重排网格时要挪动它，不只藏 value 标签）。
