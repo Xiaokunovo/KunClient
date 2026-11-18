@@ -194,9 +194,9 @@ export interface VersionInfo {
 }
 
 export const FALLBACK_VERSION: VersionInfo = {
-  version: "3.1.4",
+  version: "3.1.5",
   buildDate: "2026-11-18",
-  changelog: "本次更新（3.1.4，2026-11-18）：更新过程可见、结果可确认\n\n【增加】\n· 更新时显示下载百分比和大小（MB）\n· 显示下载、校验、安装、重启四个阶段\n· 安装完成后自动重启并提示「更新成功」\n\n【修复】\n· 安装版更新可能因文件占用静默失败\n· 更新失败后没有提示，不知道是否成功\n· 下载进度长时间不动、看起来像卡死\n\n【已知问题】\n· 安装阶段会短暂出现更新窗口，请勿关闭\n· 安全软件拦截时会提示更新未完成",
+  changelog: "本次更新（3.1.5，2026-11-18）：更新流程修复 + 首页整理\n\n【修复】\n· 刷写分区确认弹窗可能顶出屏幕、按钮点不到\n· 首页读数区空值不再全列破折号\n\n【已知问题】\n· MTK / EDL 相关功能仍未真机验证",
   downloadUrl: FALLBACK_DOWNLOAD,
   forceUpdate: false,
 };
