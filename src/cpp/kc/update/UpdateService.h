@@ -129,9 +129,18 @@ public:
     static InstallInfo detectInstallation();
 
     /// 用安装包做静默升级（安装版专用）。
-    /// 安装包会自己覆盖安装目录、更新资源与卸载项，然后拉起新版本。
+    /// 安装包会自己覆盖安装目录、更新资源与卸载项；本方法另外启动一个等待脚本，
+    /// 在安装器退出后**自动重新拉起主程序**（否则用户看到程序消失、不知成功与否）。
     /// 🔴 只在 downloadAndVerify 成功之后调用；返回 false 时**不要**退出程序。
     static bool applyUpdateViaSetup(const QString& verifiedSetupPath, QString* error);
+
+    // ── 更新结果标记（重启后确认成功 / 失败）─────────────────────────────
+    /// 退出前记录本次目标版本；新进程启动时用 consumeUpdatePending() 对版本号。
+    static void markUpdatePending(const QString& targetVersion);
+    /// 读取并清除标记（没有标记返回空串）。**启动时调用一次**。
+    static QString consumeUpdatePending();
+    /// 放弃本次更新（下载/校验/启动安装器失败时清掉，避免下次启动误报）。
+    static void clearUpdatePending();
 
     /// 临时下载目录（%LOCALAPPDATA%\KunClientState\update）
     static QString updateTempDir();

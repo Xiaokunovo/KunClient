@@ -13,6 +13,7 @@
 #include "kc/billing/SubscriptionService.h"
 #include "ui/widgets/UpdateCheck.h"
 #include "ui/widgets/ConfettiOverlay.h"
+#include "kc/update/UpdateService.h"
 #include "kc/diag/FlashHistory.h"
 #include "kc/diag/SessionLog.h"
 #include "kc/security/EnvReportService.h"
@@ -404,13 +405,39 @@ int main(int argc, char** argv)
     shell.show();
     bootMark("main shell shown");
 
-    // 升级成功窗（2026-11-17）：版本号比上次首次启动记录的大 → 刚从旧版本升上来。
-    // 只庆祝一次 —— 落盘后每次启动都不会再弹。首次安装（从未记录过）也不弹。
+    // 更新结果确认（2026-11-18）：更新会退出并重启，成功与失败都发生在「另一个进程」。
+    // 退出前写入 update/pendingTargetVersion，这里对一下版本号：
+    //   · 目标 == 当前 → 更新成功（彩带 + 明确告知）
+    //   · 目标 != 当前 → 更新没完成（安装失败 / 被安全软件拦截 / 中途关机）
+    // 没有这一步，失败会静默回到旧版本，用户完全不知道发生过什么。
+    // 原来的「版本号变了就庆祝」保留作兜底（手动安装新版本也会触发）。
     {
         const QString curVer = QString::fromLatin1(kc::kVersionString);
         QSettings appState(QStringLiteral("KunAwa"), QStringLiteral("KunClient"));
         const QString lastShown = appState.value(QStringLiteral("update/lastShownVersion")).toString();
-        if (!curVer.isEmpty() && !lastShown.isEmpty() && lastShown != curVer) {
+        const QString pendingTarget = kc::update::UpdateService::consumeUpdatePending();
+        bool announced = false;
+        if (!pendingTarget.isEmpty()) {
+            announced = true;
+            if (!curVer.isEmpty() && pendingTarget == curVer) {
+                QTimer::singleShot(350, &shell, [&shell, curVer] {
+                    kc::ui::celebrateFlashSuccess(&shell);
+                    kc::ui::ThemedMessageBox::information(
+                        &shell, QStringLiteral("更新成功"),
+                        QStringLiteral("已更新到 v%1\n\n感谢一直以来的支持 —— 欢迎体验新功能与修复。")
+                            .arg(curVer));
+                });
+            } else {
+                QTimer::singleShot(350, &shell, [&shell, curVer, pendingTarget] {
+                    kc::ui::ThemedMessageBox::warning(
+                        &shell, QStringLiteral("更新未完成"),
+                        QStringLiteral("更新到 v%1 没有完成，当前仍是 v%2。\n\n"
+                                       "请到官网重新下载安装包，或稍后再试。")
+                            .arg(pendingTarget, curVer));
+                });
+            }
+        }
+        if (!announced && !curVer.isEmpty() && !lastShown.isEmpty() && lastShown != curVer) {
             QTimer::singleShot(350, &shell, [&shell, curVer] {
                 kc::ui::celebrateFlashSuccess(&shell);
                 kc::ui::ThemedMessageBox::information(

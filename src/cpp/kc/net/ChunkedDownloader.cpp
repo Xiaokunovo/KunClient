@@ -204,11 +204,26 @@ ChunkedDownloader::Result ChunkedDownloader::download(const QString& url,
 
     QEventLoop loop;
     QTimer poll;
+    // 每 120ms 按「当前已写入字节」推进一次进度。
+    // 🔴 2026-11-18：以前只在**每个分段完成**时投一次 progress，8 段并发时进度条
+    //    只有 8 次跳变（0→12%→25%…），看着像卡死。这里在同一个 worker 线程里读
+    //    各分段文件大小求和，得到真正平滑的进度（写和读同线程，无竞态）。
     QObject::connect(&poll, &QTimer::timeout, &loop,
-                     [&loop, shared, &cancelled, want = ranges.size()] {
+                     [&loop, shared, &cancelled, &files, &progress, total,
+                      want = ranges.size()] {
                          if (shared->done.load() >= want) { loop.quit(); return; }
                          if (shared->failed.load()) { loop.quit(); return; }
                          if (cancelled && cancelled()) { loop.quit(); return; }
+                         if (progress && total > 0) {
+                             qint64 got = 0;
+                             for (QFile* f : files) {
+                                 if (!f) continue;
+                                 f->flush();          // 让 size() 反映最新写入
+                                 got += f->size();
+                             }
+                             if (got > total) got = total;
+                             progress(got, total);
+                         }
                      });
     poll.start(120);
     if (shared->done.load() < ranges.size() && !shared->failed.load()

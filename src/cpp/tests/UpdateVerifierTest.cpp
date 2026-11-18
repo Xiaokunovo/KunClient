@@ -70,9 +70,12 @@ int main()
 {
     using namespace kc::update;
 
-    QTemporaryDir dir;
+    // 用相对当前目录的模板而不是系统 %TEMP%：2026-11 实测部分安全软件会
+    // 拦截新编译的未签名 exe 往 %TEMP% 写文件，QTemporaryDir 直接失效。
+    // 相对目录在 ctest 工作目录里创建，析构时自动清理。
+    QTemporaryDir dir(QStringLiteral("kc-update-test-XXXXXX"));
     if (!dir.isValid()) {
-        std::cerr << "无法创建临时目录\n";
+        std::cerr << "无法创建临时目录: " << dir.errorString().toStdString() << '\n';
         return 1;
     }
 
@@ -238,6 +241,32 @@ int main()
         check(script.contains(QStringLiteral("copy /y")), "apply script copies the new exe");
         check(script.contains(QStringLiteral("start \"\" \"%OLD%\"")),
               "apply script relaunches the updated exe");
+    }
+
+    // ── 安装版静默升级：等主程序退出 → 安装 → 重新拉起主程序 ────────────────
+    // 没有这个脚本，安装版更新要么和「exe 被占用」赛跑失败，要么装完程序不回来。
+    {
+        const QString script = buildUpdateRelaunchScript(
+            QStringLiteral("C:/Users/x/AppData/Local/Programs/KunClient/KunClient.exe"),
+            4321,
+            QStringLiteral("C:/Users/x/AppData/Local/KunClientState/update/KunClient-Setup-3.1.4.exe"),
+            {QStringLiteral("/S"),
+             QStringLiteral("/NOLAUNCH"),
+             QStringLiteral("/D=C:\\Users\\x\\AppData\\Local\\Programs\\KunClient")});
+        check(script.contains(QStringLiteral(
+                  "set \"APP=C:\\Users\\x\\AppData\\Local\\Programs\\KunClient\\KunClient.exe\"")),
+              "relaunch script app path uses native separators");
+        check(!script.contains(QStringLiteral("C:/Users")),
+              "relaunch script contains no forward-slash paths");
+        check(script.contains(QStringLiteral("set \"APID=4321\"")),
+              "relaunch script waits for the main process PID");
+        check(script.contains(QStringLiteral("tasklist /FI \"PID eq %APID%\"")),
+              "relaunch script polls the main process");
+        check(script.contains(QStringLiteral(
+                  "start \"\" /wait \"C:\\Users\\x\\AppData\\Local\\KunClientState\\update\\KunClient-Setup-3.1.4.exe\" \"/S\" \"/NOLAUNCH\" \"/D=C:\\Users\\x\\AppData\\Local\\Programs\\KunClient\"")),
+              "relaunch script runs the silent setup without its own launch after the app exits");
+        check(script.contains(QStringLiteral("if exist \"%APP%\" start \"\" \"%APP%\"")),
+              "relaunch script starts the app after install");
     }
 
     if (failures == 0)

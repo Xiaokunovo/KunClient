@@ -814,8 +814,31 @@ bool performInstall(const InstallRequest& request, ProgressFn progress, void* pr
     //    否则用户看到的是「无法创建文件 (Win32 错误 32)」，完全不知道怎么办。
     const std::wstring targetExe = joinPath(dir, kAppExe);
     if (isFileLocked(targetExe)) {
-        if (error) *error = L"KunClient 正在运行，请先关闭它再安装。";
-        return false;
+        // 静默升级的特殊时序：旧客户端（3.1.2 / 3.1.3）先启动安装器、自己再退出，
+        // 两边在赛跑。安装器若立刻判失败，用户什么都看不到（静默无窗口），
+        // 重启回来还是老版本 —— 正是「不知道更新成没成功」的来源。
+        // 这里最多等 60 秒；3.1.4 起的客户端由等待脚本保证安装器启动时程序已退出。
+        if (!request.silent) {
+            if (error) *error = L"KunClient 正在运行，请先关闭它再安装。";
+            return false;
+        }
+        logLine(L"目标程序仍在运行，等待其退出后再安装（静默升级）");
+        bool unlocked = false;
+        for (int attempt = 0; attempt < 120; ++attempt) {
+            Sleep(500);
+            if (!isFileLocked(targetExe)) {
+                unlocked = true;
+                break;
+            }
+        }
+        if (!unlocked) {
+            if (error) {
+                *error = L"KunClient 仍在运行，无法替换程序文件。\n"
+                         L"请退出 KunClient 后重新安装。";
+            }
+            return false;
+        }
+        logLine(L"目标程序已退出，继续安装");
     }
 
     // ② 打开自身镜像并定位 payload。
@@ -1679,6 +1702,9 @@ int runSilentInstall(const Options& options)
     request.startMenuShortcut = options.startMenuShortcut;
     request.silent = true;
 
+    // 覆盖升级还是全新静默安装：只有前者装完才自动拉起程序（见文件末尾）。
+    const bool wasInstalled = fileExists(joinPath(dir, kAppExe));
+
     std::wstring error;
     if (request.installDir.empty()) {
         error = L"无法定位默认安装目录（%LOCALAPPDATA% 读取失败）\n"
@@ -1695,6 +1721,18 @@ int runSilentInstall(const Options& options)
         return 1;
     }
     logLine(L"静默安装成功: " + request.installDir);
+
+    // ── 升级完成后自动回到程序 ─────────────────────────────────────────────
+    // 静默安装没有窗口、装完也不会自己启动。旧版客户端（3.1.2 / 3.1.3）不知道
+    // 要等待/重启，用户看到的就是「程序消失、桌面空白」，自然以为更新失败了。
+    // 新版客户端会传 /NOLAUNCH，由它自己的等待脚本拉起（避免双开）。
+    if (!options.noLaunch && wasInstalled) {
+        if (launchApp(request.installDir)) {
+            logLine(L"已自动启动新版本");
+        } else {
+            logLine(L"升级完成，但自动启动新版本失败");
+        }
+    }
     return 0;
 }
 
@@ -1712,6 +1750,7 @@ void showUsage(HWND owner)
                 L"其它参数：\n"
                 L"  /DESKTOP | /NODESKTOP    是否创建桌面快捷方式（默认创建）\n"
                 L"  /STARTMENU | /NOSTARTMENU  是否创建开始菜单快捷方式（默认创建）\n"
+                L"  /NOLAUNCH                静默升级后不自动启动程序（客户端自更新用）\n"
                 L"  /HELP | /?               显示本帮助\n\n"
                 L"默认安装目录：%LOCALAPPDATA%\\Programs\\KunClient\n"
                 L"只写入当前用户，不需要管理员权限；卸载不会删除用户配置。",

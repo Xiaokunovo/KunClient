@@ -13,6 +13,7 @@
 
 #include <QDir>
 #include <QString>
+#include <QStringList>
 
 namespace kc::update {
 
@@ -59,6 +60,61 @@ inline QString buildApplyUpdateScript(const QString& currentExe,
                "pause\r\n"
                "exit /b 1\r\n")
         .arg(oldExe, newExe);
+}
+
+/// 生成「等主程序退出 → 静默安装 → 重新拉起主程序」的等待脚本（安装版更新用）。
+///
+/// 为什么需要它：安装版走 Setup /S 静默升级，而安装器只在开头检查目标 exe 是否
+/// 被占用（3.1.4 起会等待旧进程退出，但顺序仍是「谁先到谁先看」）。如果由主程序
+/// 直接启动安装器，两边在赛跑。所以把顺序固定成：
+///   ① 等主程序 PID 退出（文件解锁）
+///   ② `start /wait` 跑静默安装（等安装器真正结束）
+///   ③ 等文件落盘，启动新版本
+/// 这同时解决另一个问题：以前装完没有任何人把程序拉起来，用户看到「程序消失」，
+/// 既不知道装完没有，也不会自动回来。
+/// 老客户端（3.1.2 / 3.1.3）不会用这个脚本，由安装器的「等退出 + 自动拉起」兜底。
+///
+/// 🔴 与 buildApplyUpdateScript 同一条红线：路径必须用 Windows 原生分隔符，
+///    cmd 内建的 start / if exist 都不认正斜杠路径。
+inline QString buildUpdateRelaunchScript(const QString& appExePath, qint64 appPid,
+                                         const QString& setupPath, const QStringList& setupArgs)
+{
+    const QString appExe = QDir::toNativeSeparators(appExePath);
+    const QString setupExe = QDir::toNativeSeparators(setupPath);
+
+    // 每个参数单独加引号：/D= 可能带空格（默认安装目录就在 %LOCALAPPDATA% 下）。
+    QString setupCmd = QStringLiteral("\"") + setupExe + QStringLiteral("\"");
+    for (const QString& arg : setupArgs) {
+        setupCmd += QStringLiteral(" \"") + arg + QStringLiteral("\"");
+    }
+
+    return QStringLiteral(
+               "@echo off\r\n"
+               "chcp 65001 >nul\r\n"
+               "setlocal\r\n"
+               "set \"APP=%1\"\r\n"
+               "set \"APID=%2\"\r\n"
+               ":waitapp\r\n"
+               "tasklist /FI \"PID eq %APID%\" /NH 2>nul | find \"%APID%\" >nul\r\n"
+               "if not errorlevel 1 (\r\n"
+               "  ping -n 1 -w 300 127.0.0.1 >nul\r\n"
+               "  goto waitapp\r\n"
+               ")\r\n"
+               "rem 主程序已退出、文件已解锁：静默安装并等它结束\r\n"
+               "title KunClient 正在更新\r\n"
+               "echo.\r\n"
+               "echo  正在安装新版本，请稍候（不要关闭此窗口）...\r\n"
+               "echo.\r\n"
+               "start \"\" /wait %3\r\n"
+               "rem 给落盘 / 收尾留时间，再启动新版本\r\n"
+               "ping -n 4 -w 500 127.0.0.1 >nul\r\n"
+               "echo  安装阶段结束，正在启动 KunClient...\r\n"
+               "if exist \"%APP%\" start \"\" \"%APP%\"\r\n"
+               "start /b cmd /c del \"%~f0\" >nul 2>&1\r\n"
+               "exit /b 0\r\n")
+        .arg(appExe)
+        .arg(appPid > 0 ? appPid : 0)
+        .arg(setupCmd);
 }
 
 } // namespace kc::update

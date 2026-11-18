@@ -958,6 +958,19 @@ void testCommandLine()
         check(options.fromTemp, "/FROMTEMP is recorded");
         check(options.error.empty(), "/FROMTEMP parses cleanly");
     }
+    // /NOLAUNCH：安装器自己的「装完不启动」开关（自更新脚本负责重启，避免双开）。
+    {
+        const auto options = parse({ "/S", "/NOLAUNCH" });
+        check(options.silent, "/NOLAUNCH does not disturb /S");
+        check(options.noLaunch, "/NOLAUNCH is recorded");
+        check(options.error.empty(), "/NOLAUNCH parses cleanly");
+        check(!parse({ "/S" }).noLaunch, "launch is enabled by default");
+    }
+    // /D= 后跟 /NOLAUNCH 也必须按「开关被吞进路径」报错（通用 known-flag 检测）。
+    {
+        const auto options = parse({ "/D=C:\\a", "/NOLAUNCH" });
+        check(!options.error.empty(), "/D= followed by /NOLAUNCH is rejected");
+    }
     // nullptr argv 不崩。
     check(parseCommandLine(0, nullptr).mode == Mode::Wizard,
           "parseCommandLine(nullptr) returns the default options");

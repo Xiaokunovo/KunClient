@@ -16,6 +16,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QUrlQuery>
@@ -468,26 +469,88 @@ bool UpdateService::applyUpdateViaSetup(const QString& verifiedSetupPath, QStrin
         return false;
     }
 
-    // 🔴 静默参数：`/S` 静默、`/D=` 指定目录。
+    // 🔴 静默参数：`/S` 静默、`/NOLAUNCH` 让安装器别自己启动（本类的等待脚本
+    //    负责重启，否则会双开）、`/D=` 指定目录。
     //    /D= **必须是最后一个参数**（安装器约定：它吞掉后面所有内容），
-    //    所以绝不能把 /S 拼在它后面 —— 那会让 /S 被当成路径的一部分，
+    //    所以绝不能把 /S、/NOLAUNCH 拼在它后面 —— 那会把开关当成路径的一部分，
     //    结果是"静默升级没静默、还装到了奇怪目录"。
+    //    /NOLAUNCH 是 3.1.4 安装器新增的；更老的安装器不认识它的情况不存在 ——
+    //    安装器始终来自本次下载的新版本。
     const InstallInfo inst = detectInstallation();
-    QStringList args{ QStringLiteral("/S") };
+    QStringList args{ QStringLiteral("/S"), QStringLiteral("/NOLAUNCH") };
     if (inst.installed && !inst.installDir.isEmpty()) {
         args << (QStringLiteral("/D=") + inst.installDir);
     }
 
-    // 用 startDetached：安装器会等本进程退出后再覆盖 exe，
-    // 我们不等待它、也拿不到输出 —— 调用方紧接着应当退出程序。
-    const bool started = QProcess::startDetached(verifiedSetupPath, args);
+    // 不能在这里直接启动安装器：安装器一开始就检查目标 exe 是否被占用，
+    // 而此刻本进程还活着 —— 会静默失败（旧版正是这样）。改由等待脚本按固定顺序执行：
+    //   等本进程退出（文件解锁）→ start /wait 跑安装 → 启动新版本。
+    const QString appExe = (inst.installed && !inst.installDir.isEmpty())
+        ? QDir(inst.installDir).absoluteFilePath(
+              QFileInfo(QCoreApplication::applicationFilePath()).fileName())
+        : QCoreApplication::applicationFilePath();
+    const QString relaunchScriptPath = QDir(updateTempDir())
+        .filePath(QStringLiteral("relaunch-after-setup.cmd"));
+    QFile relaunch(relaunchScriptPath);
+    if (!relaunch.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        if (error) {
+            *error = QStringLiteral("无法创建更新脚本（临时目录不可写）");
+        }
+        return false;
+    }
+    relaunch.write(buildUpdateRelaunchScript(appExe, QCoreApplication::applicationPid(),
+                                             verifiedSetupPath, args)
+                       .toUtf8());
+    relaunch.close();
+
+    // 脱离启动，不等待：本进程马上要退出，脚本会先等它消失再开始安装。
+    const bool started = QProcess::startDetached(
+        QStringLiteral("cmd.exe"),
+        {QStringLiteral("/c"), QDir::toNativeSeparators(relaunchScriptPath)});
     if (!started) {
         if (error) {
-            *error = QStringLiteral("无法启动安装包（可能被安全软件拦截）");
+            *error = QStringLiteral("无法启动更新脚本（可能被安全软件拦截）");
         }
         return false;
     }
     return true;
+}
+
+// ── 更新结果标记（重启后确认成功 / 失败）────────────────────────────────────
+//
+// 为什么需要：更新会重启程序，成功与失败都发生在「另一个进程」里。
+// 旧进程唯一的做法是在退出前把目标版本写下来，新进程启动时对一下版本号：
+//   · 目标 == 当前 → 更新成功
+//   · 目标 != 当前 → 更新没完成（安装失败 / 安装器被拦截 / 用户中途断电）
+// 没有标记时，失败重启会静默回到旧版本，用户完全不知道发生过什么。
+
+namespace {
+constexpr auto kPendingTargetKey = "update/pendingTargetVersion";
+}
+
+void UpdateService::markUpdatePending(const QString& targetVersion)
+{
+    QSettings state(QStringLiteral("KunAwa"), QStringLiteral("KunClient"));
+    state.setValue(QString::fromLatin1(kPendingTargetKey), targetVersion);
+    state.sync();
+}
+
+QString UpdateService::consumeUpdatePending()
+{
+    QSettings state(QStringLiteral("KunAwa"), QStringLiteral("KunClient"));
+    const QString target = state.value(QString::fromLatin1(kPendingTargetKey)).toString();
+    if (!target.isEmpty()) {
+        state.remove(QString::fromLatin1(kPendingTargetKey));
+        state.sync();
+    }
+    return target;
+}
+
+void UpdateService::clearUpdatePending()
+{
+    QSettings state(QStringLiteral("KunAwa"), QStringLiteral("KunClient"));
+    state.remove(QString::fromLatin1(kPendingTargetKey));
+    state.sync();
 }
 
 } // namespace kc::update

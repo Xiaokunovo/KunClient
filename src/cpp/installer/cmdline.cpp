@@ -62,6 +62,7 @@ bool looksLikeKnownFlag(const std::string& normalized)
     static const char* const kFlags[] = {
         "/s",   "/silent", "/uninstall", "/help",      "/?",        "/desktop",
         "/nodesktop", "/startmenu", "/nostartmenu", "/fromtemp", "/allusers",
+        "/nolaunch",
     };
     for (const char* flag : kFlags) {
         if (equalsICase(normalized, flag)) return true;
@@ -153,6 +154,8 @@ Options parseCommandLine(int argc, const char* const* argv)
             options.startMenuShortcut = true;
         } else if (equalsICase(flag, "/fromtemp")) {
             options.fromTemp = true;
+        } else if (equalsICase(flag, "/nolaunch")) {
+            options.noLaunch = true;
         } else if (equalsICase(flag, "/allusers")) {
             // 预留参数：装到 Program Files 需要 UAC 提权，当前版本刻意不做
             // （装 %LOCALAPPDATA% 是「永不弹 UAC」的前提）。明确报错好过静默忽略。

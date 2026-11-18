@@ -6,8 +6,8 @@
 IDI_ICON1 ICON "logo.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 3,1,3,0
- PRODUCTVERSION 3,1,3,0
+ FILEVERSION 3,1,4,0
+ PRODUCTVERSION 3,1,4,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -20,7 +20,7 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "KunAwa"
             VALUE "FileDescription", "KunClient"
-            VALUE "FileVersion", "3.1.3"
+            VALUE "FileVersion", "3.1.4"
             VALUE "ProductName", "KunClient"
             VALUE "LegalCopyright", "Copyright (C) 2026 KunAwa. All rights reserved."
         END

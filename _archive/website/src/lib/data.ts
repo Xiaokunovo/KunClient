@@ -194,9 +194,9 @@ export interface VersionInfo {
 }
 
 export const FALLBACK_VERSION: VersionInfo = {
-  version: "3.1.3",
+  version: "3.1.4",
   buildDate: "2026-11-18",
-  changelog: "本次更新（3.1.3，2026-11-18）：MTK 功能补全\n\n【增加】\n· MTK「读回」「擦除」按钮能用了\n· MTK 新增「XML DA（实验性）」开关\n· 刷机前日志显示 MTK 设备安全位\n\n【修复】\n· 空白扇区擦除不再假成功\n· MTK 写盘在小包长时的帧传输修正\n\n【已知问题】\n· XML DA 是实验功能，未真机验证\n· MTK 全部功能仍未真机验证\n· 带 SLA 签名的锁机 MTK 设备不适用",
+  changelog: "本次更新（3.1.4，2026-11-18）：更新过程可见、结果可确认\n\n【增加】\n· 更新时显示下载百分比和大小（MB）\n· 显示下载、校验、安装、重启四个阶段\n· 安装完成后自动重启并提示「更新成功」\n\n【修复】\n· 安装版更新可能因文件占用静默失败\n· 更新失败后没有提示，不知道是否成功\n· 下载进度长时间不动、看起来像卡死\n\n【已知问题】\n· 安装阶段会短暂出现更新窗口，请勿关闭\n· 安全软件拦截时会提示更新未完成",
   downloadUrl: FALLBACK_DOWNLOAD,
   forceUpdate: false,
 };

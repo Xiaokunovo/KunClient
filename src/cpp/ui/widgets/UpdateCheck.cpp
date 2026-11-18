@@ -3,13 +3,19 @@
 #include "kc/config/ClientConfig.h"
 #include "kc/update/UpdateService.h"
 #include "kc/version.h"
+#include "ui/dialogs/AnimatedDialog.h"
 #include "ui/dialogs/ThemedMessageBox.h"
 #include "ui/widgets/NotificationBar.h"
 
 #include <QApplication>
 #include <QDebug>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QMessageBox>
-#include <QProgressDialog>
+#include <QProgressBar>
+#include <QTimer>
+#include <QVBoxLayout>
 
 namespace kc::ui {
 namespace {
@@ -22,64 +28,164 @@ kc::update::UpdateService* makeService()
     return service;
 }
 
+/// 更新进度框（2026-11-18 重做）。
+///
+/// 为什么不用 QProgressDialog：原生进度框只显示「下载 x%」，下载完直接消失，
+/// 用户看不到「正在校验 / 正在安装 / 会重启」这几个阶段，也不知道最终成没成功。
+/// 这里沿用 ThemedMessageBox 的卡片样式，把四个阶段都摆在同一个窗里：
+///   下载（百分比 + MB）→ 校验 → 安装 → 正在重启。
+/// 全程不可关闭；结束由流程自己 hide/delete（强制更新本来也没有「取消」）。
+class UpdateProgressDialog : public AnimatedDialog {
+public:
+    UpdateProgressDialog(QWidget* parent, const QString& version)
+        : AnimatedDialog(parent)
+    {
+        setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+        setAttribute(Qt::WA_TranslucentBackground, true);
+        setWindowModality(Qt::ApplicationModal);
+        setWindowTitle(QStringLiteral("KunClient 更新"));
+
+        auto* card = new QFrame(this);
+        card->setObjectName(QStringLiteral("msgRoot"));
+        card->setFixedWidth(460);
+        auto* cardLayout = new QVBoxLayout(card);
+        cardLayout->setContentsMargins(0, 0, 0, 0);
+        cardLayout->setSpacing(0);
+
+        auto* titleBar = new QFrame(card);
+        titleBar->setObjectName(QStringLiteral("msgTitleBar"));
+        auto* titleLayout = new QHBoxLayout(titleBar);
+        titleLayout->setContentsMargins(18, 10, 18, 10);
+        auto* title = new QLabel(QStringLiteral("正在升级到 %1").arg(version), titleBar);
+        title->setObjectName(QStringLiteral("msgTitle"));
+        titleLayout->addWidget(title);
+        cardLayout->addWidget(titleBar);
+
+        auto* body = new QFrame(card);
+        body->setObjectName(QStringLiteral("msgBody"));
+        auto* bodyLayout = new QVBoxLayout(body);
+        bodyLayout->setContentsMargins(20, 16, 20, 18);
+        bodyLayout->setSpacing(10);
+
+        m_stage = new QLabel(QStringLiteral("正在连接服务器…"), body);
+        m_stage->setObjectName(QStringLiteral("msgText"));
+        m_stage->setWordWrap(true);
+
+        m_bar = new QProgressBar(body);
+        m_bar->setRange(0, 100);
+        m_bar->setValue(0);
+        m_bar->setTextVisible(true);
+        m_bar->setFixedHeight(16);
+
+        m_detail = new QLabel(QStringLiteral("请稍候…"), body);
+        m_detail->setObjectName(QStringLiteral("subtitle"));
+        m_detail->setWordWrap(true);
+
+        bodyLayout->addWidget(m_stage);
+        bodyLayout->addSpacing(2);
+        bodyLayout->addWidget(m_bar);
+        bodyLayout->addWidget(m_detail);
+        cardLayout->addWidget(body);
+
+        auto* root = new QVBoxLayout(this);
+        root->setContentsMargins(0, 0, 0, 0);
+        root->addWidget(card);
+        adjustSize();
+
+        QWidget* p = parentWidget();
+        if (p) {
+            const QPoint center = p->mapToGlobal(p->rect().center());
+            move(center.x() - width() / 2, center.y() - height() / 2);
+        }
+    }
+
+    void setStage(const QString& text) { m_stage->setText(text); }
+    void setDetail(const QString& text) { m_detail->setText(text); }
+    void setPercent(int percent) { m_bar->setValue(qBound(0, percent, 100)); }
+
+protected:
+    /// 下载 / 安装期间禁止 Esc 关闭 —— 流程自己决定何时结束。
+    void reject() override {}
+
+private:
+    QLabel* m_stage = nullptr;
+    QLabel* m_detail = nullptr;
+    QProgressBar* m_bar = nullptr;
+};
+
 void startDownload(QWidget* parent, const kc::update::UpdateCheckResult& info)
 {
     auto* service = makeService();
 
-    // ── 进度窗（2026-11-17 用户要求：点击升级后要弹进度框）─────────────────
-    // 强制更新流里再加一道 UI 反馈：下了多少、剩多少、百分之多少一目了然。
-    // 便携版 / 安装版共用这个框，完成后自动消失，不挡"自动退出"。
     const QString ver = info.latestVersion.isEmpty()
                             ? QStringLiteral("新版本")
                             : QStringLiteral("v") + info.latestVersion;
-    auto* progressDialog = new QProgressDialog(
-        QStringLiteral("正在下载 %1 …").arg(ver),
-        QString(), 0, 100, parent);
-    progressDialog->setWindowTitle(QStringLiteral("正在升级"));
-    progressDialog->setCancelButton(nullptr);
-    progressDialog->setMinimumDuration(0);
-    progressDialog->setAutoClose(false);
-    progressDialog->setAutoReset(false);
-    progressDialog->setModal(true);
-    progressDialog->setValue(0);
+
+    // 进度窗：下载百分比 + MB + 阶段文字，下载/校验/安装/重启四个阶段始终可见，
+    // 用户不会遇到「窗口没了、不知道有没有成功」。
+    auto* progressDialog = new UpdateProgressDialog(parent, ver);
     progressDialog->show();
 
     service->downloadAndVerify(
         info,
         [progressDialog, ver](qint64 received, qint64 total) {
+            if (received < 0) {
+                // downloadChunked 的结束哨兵：下载收完，进入校验阶段。
+                progressDialog->setStage(QStringLiteral("下载完成，正在校验安装包…"));
+                progressDialog->setPercent(100);
+                progressDialog->setDetail(QStringLiteral("SHA-256 完整性 + ECDSA 签名校验"));
+                return;
+            }
             if (total > 0) {
                 const int percent = static_cast<int>((received * 100) / total);
-                progressDialog->setValue(percent);
                 const double recvMB = received / (1024.0 * 1024.0);
                 const double totalMB = total / (1024.0 * 1024.0);
-                progressDialog->setLabelText(
-                    QStringLiteral("正在下载 %1 …\n%2 / %3 MB（%4%）")
-                        .arg(ver)
-                        .arg(recvMB, 0, 'f', 1)
-                        .arg(totalMB, 0, 'f', 1)
-                        .arg(percent));
+                progressDialog->setStage(QStringLiteral("正在下载 %1 …").arg(ver));
+                progressDialog->setPercent(percent);
+                progressDialog->setDetail(QStringLiteral("%1 / %2 MB · %3%")
+                                              .arg(recvMB, 0, 'f', 1)
+                                              .arg(totalMB, 0, 'f', 1)
+                                              .arg(percent));
             } else {
                 const double recvMB = received / (1024.0 * 1024.0);
-                progressDialog->setLabelText(
-                    QStringLiteral("正在下载 %1 …\n已接收 %2 MB").arg(ver).arg(recvMB, 0, 'f', 1));
+                progressDialog->setStage(QStringLiteral("正在下载 %1 …").arg(ver));
+                progressDialog->setDetail(
+                    QStringLiteral("已接收 %1 MB").arg(recvMB, 0, 'f', 1));
             }
         },
-        [parent, info, service, progressDialog](bool ok, const QString& savedPath, const QString& error) {
-            progressDialog->close();
-            progressDialog->deleteLater();
-            service->deleteLater();
+        [parent, info, service, progressDialog, ver](bool ok, const QString& savedPath,
+                                                     const QString& error) {
             if (!ok) {
+                kc::update::UpdateService::clearUpdatePending();
+                progressDialog->hide();
+                progressDialog->deleteLater();
+                service->deleteLater();
                 ThemedMessageBox::critical(
                     parent, QStringLiteral("升级失败"),
                     error.isEmpty() ? QStringLiteral("下载或校验失败，请稍后重试。") : error);
                 return;
             }
+
+            progressDialog->setStage(QStringLiteral("校验通过，正在安装 %1 …").arg(ver));
+            progressDialog->setPercent(100);
+            progressDialog->setDetail(info.isInstallerEdition
+                                          ? QStringLiteral("安装完成后程序会自动重新启动。")
+                                          : QStringLiteral("替换程序文件后会自动重新启动。"));
+
+            // 目标版本标记：新进程启动时据此确认「更新成功 / 更新未完成」。
+            kc::update::UpdateService::markUpdatePending(info.latestVersion);
+
             QString applyError;
-            // 安装版：跑静默安装包（含资源/卸载项一起更）；便携版：exe 替换后重启。
+            // 安装版：跑静默安装包（含资源/卸载项一起更），装完由等待脚本拉起新版本；
+            // 便携版：exe 替换后由替换脚本重启。
             const bool applied = info.isInstallerEdition
                 ? kc::update::UpdateService::applyUpdateViaSetup(savedPath, &applyError)
                 : kc::update::UpdateService::applyUpdate(savedPath, &applyError);
             if (!applied) {
+                kc::update::UpdateService::clearUpdatePending();
+                progressDialog->hide();
+                progressDialog->deleteLater();
+                service->deleteLater();
                 ThemedMessageBox::critical(
                     parent, QStringLiteral("升级失败"),
                     applyError.isEmpty()
@@ -87,8 +193,12 @@ void startDownload(QWidget* parent, const kc::update::UpdateCheckResult& info)
                         : applyError);
                 return;
             }
-            // 便携版：替换脚本接手替换；安装版：安装器等本进程退出后覆盖文件。
-            QCoreApplication::quit();
+
+            progressDialog->setStage(QStringLiteral("更新已就绪，正在重启…"));
+            progressDialog->setDetail(
+                QStringLiteral("如果没有自动重启，请手动打开 KunClient。"));
+            service->deleteLater();
+            QTimer::singleShot(1400, qApp, [] { QCoreApplication::quit(); });
         });
 }
 
