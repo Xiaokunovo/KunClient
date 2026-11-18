@@ -3,16 +3,15 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 
 /**
- * 入场原语（v6 重写）。
+ * 入场原语（方向 A 仪器稿沿用）。
  *
- * 与旧 Reveal3D 的差别：旧版是「每帧按元素在视口里的位置连续算 transform」，
- * 全站几十个块共用一个 rAF 循环 —— 滚动时每帧都要读几十个 rect。新版改成
- * **IntersectionObserver + 一次 CSS 过渡**：
- *   · 进入视口 → 加 `.in` → 浏览器自己补间（合成层上跑，不占主线程）；
- *   · 只播一次，播完断开观察，长页面滚到底也不会有常驻循环。
+ * 与 v6 的差别只有一处**兜底**：除了 IntersectionObserver，还挂了一个 rAF 节流的
+ * scroll 兜底 —— 用户高速滚动（或程序化 jump）时，IO 可能整段跳过某个块，
+ * 那块就永远停在 `opacity:0`。兜底判断「元素顶端已经越过揭示线」就补上 `.in`，
+ * 揭示后就摘监听，常驻成本为 0。
  *
- * 3D 感来自 CSS：初始态带 `perspective(900px) rotateX(3.5deg) translateY(18px)`，
- * 落定时转正。位移量刻意做小（3.5° / 18px）—— 这是产品页，不是幻灯片。
+ * 入场本身刻意做小：只做 16px 位移 + 淡入，不做 3D 旋转 —— 仪器稿的页面是静态的，
+ * 动效只用来交代「这一块刚刚进入视野」。
  *
  * 🔴 初始隐藏态写在 `.js .rv` 下：`<html class="js">` 由 layout 的内联脚本在首帧前加上。
  *    脚本被禁用时没有这个类，内容**默认可见**，不需要 noscript 兜底。
@@ -42,18 +41,40 @@ export function Reveal({
       return;
     }
 
+    let raf = 0;
+    const reveal = () => {
+      el.classList.add("in");
+      io.disconnect();
+      window.removeEventListener("scroll", onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+
+    // 兜底：元素已经越过揭示线、或已经完全滚过去（高速滚动时 IO 可能整段跳过）
+    const check = () => {
+      raf = 0;
+      const r = el.getBoundingClientRect();
+      if (r.bottom <= 0 || r.top < window.innerHeight * 0.92) reveal();
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(check);
+    };
+
     const io = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
-          if (!e.isIntersecting) continue;
-          e.target.classList.add("in");
-          io.disconnect();
+          if (e.isIntersecting) reveal();
         }
       },
       { threshold: 0.08, rootMargin: "0px 0px -8% 0px" }
     );
     io.observe(el);
-    return () => io.disconnect();
+    window.addEventListener("scroll", onScroll, { passive: true });
+
+    return () => {
+      io.disconnect();
+      window.removeEventListener("scroll", onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
   }, []);
 
   return (

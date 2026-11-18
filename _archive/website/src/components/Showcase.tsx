@@ -19,16 +19,20 @@ function StatCell({ to, suffix, label }: { to: number; suffix: string; label: st
 }
 
 export function Stats({ site }: { site: SiteInfo }) {
-  // 前三格是结构性事实（见 data.ts SITE_STATS 注释），第四格随公测 / 收费开关变化。
-  const stats = [
-    ...SITE_STATS,
-    { to: 100, suffix: "%", label: stageCopy(site).statsLabel },
-  ];
+  // 前三格是结构性事实（见 data.ts SITE_STATS 注释）。
+  //
+  // 🔴 2026-11-17 用户决定：**删掉第四格**。
+  //    它原来渲染「100% · 订阅前无功能」（stageCopy(site).statsLabel），
+  //    与同一屏里「订阅后即解锁全部功能」直接打架：一边说订阅前什么都没有，
+  //    一边说订阅后就全都有，读起来像两套说法。数据带只留能独立成立的事实，
+  //    收费口径唯一出口是 Hero 的徽标与 FAQ，不再在这里重复一遍。
+  const stats = [...SITE_STATS];
   return (
-    <section className="sec" style={{ padding: "64px 0" }}>
+    /* 数据带自带上下 2px 框（.stats），这一节不再重复画线 */
+    <section className="sec-tight">
       <div className="wrap">
         <Reveal>
-          <div className="stats">
+          <div className="stats stats-3">
             {stats.map((s) => (
               <StatCell key={s.label} to={s.to} suffix={s.suffix} label={s.label} />
             ))}
@@ -57,8 +61,8 @@ export function Flow() {
         <Reveal>
           <div className="sec-head">
             <span className="eyebrow"><i>03</i>使用流程</span>
-            <h2 className="sec-title">四步走完一次刷机</h2>
-            <p className="sec-desc">
+            <h2 className="h-section">四步走完一次刷机</h2>
+            <p className="lede">
               每一步都可以停下来看日志、看进度，出了问题能回到上一步；
               不需要刷机时，工具组的七个页面可以单独使用。
             </p>
@@ -81,6 +85,7 @@ export function Flow() {
 
 /* ───────────────────────── 关于 / 团队 ───────────────────────── */
 
+/** 角色图标：方形线框，不用圆角（仪器稿里圆角全部归零）。 */
 function RoleIcon({ kind }: { kind: string }) {
   const common = {
     width: 22,
@@ -104,8 +109,8 @@ function RoleIcon({ kind }: { kind: string }) {
   if (kind === "server") {
     return (
       <svg {...common} aria-hidden="true">
-        <rect x="3.5" y="4" width="17" height="6.5" rx="1.5" />
-        <rect x="3.5" y="13.5" width="17" height="6.5" rx="1.5" />
+        <rect x="3.5" y="4" width="17" height="6.5" />
+        <rect x="3.5" y="13.5" width="17" height="6.5" />
         <path d="M7 7.25h.01" />
         <path d="M7 16.75h.01" />
       </svg>
@@ -113,7 +118,7 @@ function RoleIcon({ kind }: { kind: string }) {
   }
   return (
     <svg {...common} aria-hidden="true">
-      <rect x="3.5" y="4" width="17" height="16" rx="2" />
+      <rect x="3.5" y="4" width="17" height="16" />
       <path d="M3.5 9h17" />
       <path d="M9.5 9v11" />
       <path d="M13 14.5h4" />
@@ -146,9 +151,9 @@ export function Team() {
       <div className="wrap">
         <Reveal>
           <div className="sec-head">
-            <span className="eyebrow"><i>07</i>关于</span>
-            <h2 className="sec-title">由爱好者维护的工具</h2>
-            <p className="sec-desc">
+            <span className="eyebrow"><i>08</i>关于</span>
+            <h2 className="h-section">由爱好者维护的工具</h2>
+            <p className="lede">
               KunClient 由刷机爱好者一起开发维护，服务器、界面与测试都由社区成员志愿投入。
             </p>
           </div>

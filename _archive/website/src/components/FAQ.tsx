@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Reveal } from "./3d/Reveal";
 import { FAQ as FAQ_DATA, stageFaqs, type SiteInfo } from "@/lib/data";
 
-/** 常见问题（v6）：编号 + 发丝线，默认展开第一条。 */
+/** 常见问题（方向 A 仪器稿）：编号 + 1px 分隔线，默认展开第一条。 */
 export function FAQ({ site }: { site: SiteInfo }) {
   const [open, setOpen] = useState<number | null>(0);
   const items = [...stageFaqs(site), ...FAQ_DATA];
@@ -12,8 +12,8 @@ export function FAQ({ site }: { site: SiteInfo }) {
       <div className="wrap">
         <Reveal>
           <div className="sec-head">
-            <span className="eyebrow"><i>06</i>常见问题</span>
-            <h2 className="sec-title">使用前先看这里</h2>
+            <span className="eyebrow"><i>07</i>常见问题</span>
+            <h2 className="h-section">使用前先看这里</h2>
           </div>
         </Reveal>
 

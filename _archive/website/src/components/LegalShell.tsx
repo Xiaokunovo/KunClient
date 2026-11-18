@@ -1,10 +1,11 @@
 import { ADMIN_EMAIL } from "@/lib/data";
 
 /**
- * 法务页（隐私政策 / 用户协议 / 免责声明）的公共外壳（v6）。
+ * 法务页（隐私政策 / 用户协议 / 免责声明）的公共外壳（方向 A 仪器稿）。
  *
- * 首页是「仪器面板」，法务页则退回阅读器：760px 行宽、1.9 行高、发丝线分节。
- * 顶栏保留品牌与三份条款的互链，正文只负责好读 —— 这类页面不需要 3D、不需要动效。
+ * 首页是仪器面板，法务页退回阅读器：760px 行宽、1.9 行高、2px 线分节。
+ * 顶栏是 sticky 的品牌条 + 三份条款互链（路径与 LEGAL_LINKS 一律不动）；
+ * 正文只负责好读 —— 这类页面不需要 3D、不需要动效。
  */
 export const LEGAL_LINKS = [
   { href: "/privacy", label: "隐私政策" },
@@ -42,8 +43,8 @@ export function LegalShell({
         <div className="wrap">
           <div className="legal-head">
             <span className="eyebrow">法律条款</span>
-            <h1 className="sec-title">{title}</h1>
-            <p className="sec-desc">最后更新：{updated}　·　生效日期：{updated}</p>
+            <h1 className="h-section">{title}</h1>
+            <p className="lede">最后更新：{updated}　·　生效日期：{updated}</p>
           </div>
 
           <article className="legal-body">{children}</article>

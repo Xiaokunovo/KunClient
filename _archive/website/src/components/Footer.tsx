@@ -7,9 +7,10 @@ interface FooterProps {
 }
 
 /**
- * 页脚（v6）：深色收口。
- * 整站是纸白，页脚用一块深色 + 网格底纹把页面「合上」—— 深色只在这一个位置，
- * 与首屏作业台、下载发布卡构成三处同源的仪器面板。
+ * 页脚（方向 A 仪器稿）：浅色收口，不再有深色块。
+ *
+ * 整块用 --paper-2 底 + 顶部 2px 实线把页面「合上」，最上面是一行巨大的 KunClient 水印
+ * （--line-2 疏排，纯装饰、不可选）。深色全站归零后，页脚靠的是**尺寸差**而不是反色。
  */
 export function Footer({ info, site }: FooterProps) {
   const year = new Date().getFullYear();
@@ -17,9 +18,7 @@ export function Footer({ info, site }: FooterProps) {
 
   return (
     <footer className="footer">
-      <div className="wrap footer-wrap">
-        <div className="footer-mark" aria-hidden="true">Kun<em>Client</em></div>
-
+      <div className="wrap">
         <div className="footer-top">
           <a href="/" className="brand" aria-label="KunClient 首页">
             <img className="brand-mark" src="/logo.png" alt="" width={26} height={26} />

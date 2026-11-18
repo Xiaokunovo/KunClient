@@ -74,8 +74,8 @@ export function Pillars() {
         <Reveal>
           <div className="sec-head">
             <span className="eyebrow"><i>02</i>能力全景</span>
-            <h2 className="sec-title">三块模块，覆盖全部功能</h2>
-            <p className="sec-desc">
+            <h2 className="h-section">三块模块，覆盖全部功能</h2>
+            <p className="lede">
               {titles} —— 客户端十七个页面按这三块组织，
               订阅后即时解锁全部功能，无需会员或卡密，官网、控制台与程序里看到的分类是同一套。
             </p>
@@ -96,7 +96,7 @@ export function Pillars() {
                 </div>
                 <ul className="mod-list">
                   {p.items.length === 0 ? (
-                    <li style={{ color: "var(--ink-3)" }}>暂未包含功能</li>
+                    <li className="empty">暂未包含功能</li>
                   ) : (
                     p.items.map((it) => <li key={it}>{it}</li>)
                   )}

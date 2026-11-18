@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { API_BASE, FALLBACK_VERSION, FALLBACK_SITE, QQ_GROUP_URL, type SiteInfo, type VersionInfo } from "@/lib/data";
-import { useScroll } from "@/hooks/useScroll";
 import { Nav } from "@/components/Nav";
 import { Hero } from "@/components/Hero";
 import { Capabilities } from "@/components/Capabilities";
@@ -17,7 +16,6 @@ import { Footer } from "@/components/Footer";
 export default function Home() {
   const [info, setInfo] = useState<VersionInfo>(FALLBACK_VERSION);
   const [site, setSite] = useState<SiteInfo>(FALLBACK_SITE);
-  const scrolled = useScroll();
 
   useEffect(() => {
     let alive = true;
@@ -64,13 +62,12 @@ export default function Home() {
 
   return (
     <>
-      <Nav scrolled={scrolled} version={site.downloadEnabled !== false ? info.version : ""} />
+      <Nav version={site.downloadEnabled !== false ? info.version : ""} />
       <main>
-        {/* v6 段序（编号即页面上的章节号）：
+        {/* 方向 A 仪器稿段序（编号即页面上的标签号）：
              首屏 → 01 能力速览 → 02 能力全景 → 数据带 → 03 使用流程 →
-             04 界面一览 → 05 下载安装 → 06 技术规格 → 07 会员权益 →
-             08 常见问题 → 09 关于 → 页脚。
-            浅色带（sec-soft）与白底交替，靠发丝线切段，不再有「深色段 + 浅色段」拼接。 */}
+             04 界面一览 → 05 下载安装 → 06 技术规格 → 07 常见问题 → 关于。
+             全站浅色，靠 2px 结构线切段，不再有「深色段 + 浅色段」拼接。 */}
         <Hero info={info} site={site} />
         <Capabilities />
         <Pillars />

@@ -1,6 +1,6 @@
 import { Reveal } from "./3d/Reveal";
 import {
-  STEPS, CONSOLE_URL, DOWNLOAD_CLOSED_TITLE, DOWNLOAD_CLOSED_DESC,
+  STEPS, CONSOLE_URL, QQ_GROUP_URL, DOWNLOAD_CLOSED_TITLE, DOWNLOAD_CLOSED_DESC,
   type VersionInfo, type SiteInfo,
 } from "@/lib/data";
 
@@ -10,21 +10,18 @@ interface DownloadProps {
 }
 
 /**
- * 下载安装（v6）。
+ * 下载安装（方向 A 仪器稿）。
  *
- * 左侧是三步流程 + 一条「遇到问题」，右侧是深色发布卡（全站仅有的两处深色之一，
- * 另一处是首屏作业台）。发布卡承担版本号、加入 QQ 群入口、更新日志与合规声明 ——
- * 所有与「拿包」有关的信息都在一张卡里，不用上下找。
+ * 左侧是三步流程 + 一条「遇到问题」，右侧是发布卡。v6 里这块是全站仅有的两处深色之一，
+ * 仪器稿把它改成**浅色面板**：paper-2 底 + 2px 实线 + 8px 硬投影，版式与读数卡同源。
+ * 发布卡仍承担版本号、加入 QQ 群入口、更新日志与合规声明 —— 与「拿包」有关的信息都在一张卡里。
  *
  * 🔴 2026-11-17 用户要求：官网不再直接提供安装包下载，全部下载入口指向
- *    QQ 群【Kun awa Client qwq】（群文件即最新安装包）。站点里不得再出现
- *    /assets/*.exe 或 Gitee mirror 直链。
+ *    QQ 群【Kun awa Client qwq】（群文件即最新安装包）。落点只从 lib/data.ts 的
+ *    QQ_GROUP_URL 取，站点里不得再出现 /assets/*.exe 或 Gitee mirror 直链。
  */
 export function Download({ info, site }: DownloadProps) {
   const open = site.downloadEnabled !== false;
-  // 唯一的「下载」落点：加入 QQ 群。
-  const qqGroupUrl =
-    "https://qun.qq.com/universal-share/share?ac=1&authKey=jxLMeVhuhf6AgmaNQRkXj8dS%2BJNqqjP4XQFIupUhIMYQ4ahE1gxV4lkBuusp1fPN&busi_data=eyJncm91cENvZGUiOiIxMTMxMjA4MDQwIiwidG9rZW4iOiJwZ1dUWmh3WVphT1U1MmNGSElUbXNTRVMrMTV6OTdFREgrUk5Ub3U0elBDTFhxOStrSlVQYTR6OG5XUjUwZFVXIiwidWluIjoiMTQ5NzI1NTc5OSJ9&data=tSM1aKaM9O-dAn_iGh8SqOIeltMPAiJR6PljbqJznlIrmlguX7F8YKsqf6IMY5tQ2HcyLYN9YoROwUJVt3SuBQ&svctype=4&tempid=h5_group_info";
 
   if (!open) {
     return (
@@ -33,8 +30,8 @@ export function Download({ info, site }: DownloadProps) {
           <Reveal>
             <div className="sec-head">
               <span className="eyebrow"><i>05</i>下载安装</span>
-              <h2 className="sec-title">{DOWNLOAD_CLOSED_TITLE}</h2>
-              <p className="sec-desc">{DOWNLOAD_CLOSED_DESC}</p>
+              <h2 className="h-section">{DOWNLOAD_CLOSED_TITLE}</h2>
+              <p className="lede">{DOWNLOAD_CLOSED_DESC}</p>
             </div>
           </Reveal>
         </div>
@@ -48,8 +45,8 @@ export function Download({ info, site }: DownloadProps) {
         <Reveal>
           <div className="sec-head">
             <span className="eyebrow"><i>05</i>下载安装</span>
-            <h2 className="sec-title">三步开始使用</h2>
-            <p className="sec-desc">
+            <h2 className="h-section">三步开始使用</h2>
+            <p className="lede">
               安装包只在 QQ 群文件区分发；请始终下载最新版以获得完整功能与登录支持。
             </p>
           </div>
@@ -60,7 +57,7 @@ export function Download({ info, site }: DownloadProps) {
             <div className="steps">
               {STEPS.map((s, i) => (
                 <div className="step" key={s.title}>
-                  <span className="step-num">{i + 1}</span>
+                  <span className="step-num">{String(i + 1).padStart(2, "0")}</span>
                   <div>
                     <h3>{s.title}</h3>
                     <p>
@@ -95,7 +92,7 @@ export function Download({ info, site }: DownloadProps) {
                 <div className="release-meta">
                   {info.buildDate ? `发布日期：${info.buildDate}` : "发布时间以服务器为准"}
                 </div>
-                <a href={qqGroupUrl} target="_blank" rel="noreferrer" className="btn btn-primary btn-block">
+                <a href={QQ_GROUP_URL} target="_blank" rel="noreferrer" className="btn solid block">
                   加入 QQ 群获取 · Kun awa Client qwq
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M17 8h1a4 4 0 1 1 0 8h-1M7 8H6a4 4 0 1 0 0 8h1M8 12h8" />
