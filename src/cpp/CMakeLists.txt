@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 #  工具链：MSYS2 MinGW64 GCC 16.x + Qt6 (系统级安装于 mingw64/)
 # ─────────────────────────────────────────────────────────────────────────────
 
-project(KunClient VERSION 3.1.7 LANGUAGES CXX)
+project(KunClient VERSION 3.1.8 LANGUAGES CXX)
 
 # ── KC_FORCE_STATIC_DEPS：单文件构建开关 ─────────────────────────────────────
 #  让 find_library 优先选静态 .a（否则 MinGW 默认先命中 .dll.a 导入库，
@@ -141,8 +141,11 @@ endfunction()
 set(EDL_CORE_SOURCES
     core/Types.h
     core/DeviceIdentity.h        core/DeviceIdentity.cpp
+    core/BootSlotSelector.h      core/BootSlotSelector.cpp
     core/EdlMaintenance.h        core/EdlMaintenance.cpp
     core/PartitionProtection.h   core/PartitionProtection.cpp
+    # patch XML 值表达式（CRC32 / NUM_DISK_SECTORS）与 IEEE CRC-32：纯逻辑、可单测
+    core/PatchExpression.h       core/PatchExpression.cpp
     storage/GptParser.h          storage/GptParser.cpp
     storage/LunCapacity.h        storage/LunCapacity.cpp
     storage/RawProgramParser.h   storage/RawProgramParser.cpp
@@ -195,6 +198,10 @@ set(MTK_PROTO_SOURCES
     # 一样是"只认字节流"的一层。消费方是 MtkDeviceSession（DEVICE 层）。
     kc/mtk/MtkUsbTransport.h        kc/mtk/MtkUsbTransport.cpp
     kc/mtk/MtkDaFile.h              kc/mtk/MtkDaFile.cpp
+    # DA1/DA2 哈希定位/重算 + DA2 安全补丁（mtkclient C# 栈移植，纯字节处理）
+    kc/mtk/MtkDaPatch.h             kc/mtk/MtkDaPatch.cpp
+    # BROM SLA 协议（密钥由调用方注入，不在仓库中捆绑任何厂商密钥）
+    kc/mtk/MtkSla.h                 kc/mtk/MtkSla.cpp
     kc/mtk/MtkBrom.h                kc/mtk/MtkBrom.cpp
     kc/mtk/MtkXflash.h              kc/mtk/MtkXflash.cpp
     # XML（文本）DA 会话：MTK_DA_v6 XML DA 覆盖了一批 XFlash 覆盖不到的新平台。
@@ -208,6 +215,16 @@ set(MTK_DEVICE_SOURCES
     kc/mtk/MtkDevice.h              kc/mtk/MtkDevice.cpp
     kc/mtk/MtkDeviceSession.h       kc/mtk/MtkDeviceSession.cpp
     kc/mtk/MtkWorker.h              kc/mtk/MtkWorker.cpp
+)
+
+# ── MTK 深度功能层（GPT / 备份 / super / 固件包）─────────────────────────────
+#  移植自 MTK9400-Pro（GPLv3），只依赖 QtCore + 已有 EDL core（sparse / payload /
+#  OFP / Digest），不碰设备协议，单测可以整组独立编译。
+set(MTK_FEATURE_SOURCES
+    kc/mtk/MtkGpt.h                 kc/mtk/MtkGpt.cpp
+    kc/mtk/MtkBackup.h              kc/mtk/MtkBackup.cpp
+    kc/mtk/MtkSuperUnpacker.h       kc/mtk/MtkSuperUnpacker.cpp
+    kc/mtk/MtkFirmware.h            kc/mtk/MtkFirmware.cpp
 )
 
 set(KC_CORE_SOURCES
@@ -304,6 +321,7 @@ set(KC_CORE_SOURCES
     ${MTK_PARSER_SOURCES}
     ${MTK_PROTO_SOURCES}
     ${MTK_DEVICE_SOURCES}
+    ${MTK_FEATURE_SOURCES}
     kc/version.h
     # 云端引导目录（2026-11-17）：官方渠道链接清单的解析 + 内置兜底
     # （不是引导文件本体、也不分发 —— 仅「品牌/机型 → 官方下载页」）
@@ -417,6 +435,42 @@ qt_add_executable(KunClient WIN32
     ${CLI_SOURCES}
     ${RESOURCE_FILES}
     resources/app.rc              # exe 图标 + Windows 版本信息（资源管理器/任务栏）
+)
+
+# ── Y700 一键免解 Root：无界面引擎（供 Rust 版快捷功能调用）──────────────────
+#   引擎本体从 Y700Remote cold v3.2.3 移植，已随旧版发布；这里只恢复引擎，
+#   不注册 Y700RootPage / Y700DownloadPage，也不创建任何窗口。
+#   Rust 侧通过 NDJSON stdout 读日志、阶段、进度和最终结果。
+file(GLOB ROOT_ENGINE_SOURCES CONFIGURE_DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/kc/root/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/kc/root/img/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/kc/root/avb/*.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/kc/root/flow/*.cpp)
+add_executable(kun-root-cli
+    cli/RootHeadlessMain.cpp
+    cli/RootHeadlessPlatformTools.cpp
+    ${ROOT_ENGINE_SOURCES}
+    # 只带 Root 流程真正需要的 EDL 层；PayloadParser/OFP 等重型解析不进这个 exe
+    core/DeviceIdentity.cpp
+    core/BootSlotSelector.cpp
+    storage/GptParser.cpp
+    storage/LunCapacity.cpp
+    transport/SerialTransport.cpp
+    protocol/Sahara.cpp
+    protocol/Firehose.cpp
+    kc/config/AppSettings.cpp
+    kc/config/AppStatePaths.cpp
+    kc/security/Sha256.cpp
+    kc/security/Digest.cpp
+)
+target_include_directories(kun-root-cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(kun-root-cli PRIVATE
+    Qt6::Core
+    Qt6::SerialPort
+    z
+    bcrypt
+    setupapi
+    cfgmgr32
 )
 
 # ── Android 平台工具随包分发：复制 resources/platform-tools → exe 旁 platform-tools\ ──
@@ -865,11 +919,13 @@ if(BUILD_TESTING)
         # MtkTransport 的波特率 / 包间隔改成读 AppSettings（COM 速率 / 兼容模式）。
         kc/config/AppSettings.cpp
         kc/config/AppStatePaths.cpp
+        # MtkDaPatch 的 MD5/SHA-1/SHA-256 走 CNG Digest（Windows 自带）。
+        kc/security/Digest.cpp
     )
     target_include_directories(kc-mtkproto-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     # SerialPort：BromSession::openSerial 引用 SerialTransport（即便单测走假设备，
     # 该函数仍会被编进目标文件，符号必须能解析）。
-    target_link_libraries(kc-mtkproto-tests PRIVATE Qt6::Core Qt6::SerialPort)
+    target_link_libraries(kc-mtkproto-tests PRIVATE Qt6::Core Qt6::SerialPort bcrypt)
     # MTK_PROTO_SOURCES 现在含 MtkUsbTransport.cpp —— 装了 libusb 就必须在这里也把
     # 它链上（否则该目标对 libusb_* 有引用却没人解）。没装就是空操作。
     # 🔴 注意：纯解析的 kc-mtk-tests **不要**加这一行，它必须保持零外部依赖。
@@ -880,6 +936,28 @@ if(BUILD_TESTING)
         target_compile_options(kc-mtkproto-tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME mtkproto-tests COMMAND kc-mtkproto-tests)
+
+    # MTK 深度功能（GPT 备份 / 深度备份 / super 解包 / 固件包发现）单测：
+    # 只依赖 QtCore + 已有纯逻辑层（sparse / payload / OFP / Digest），不碰设备。
+    # 每个测试文件自带 main()，所以单列一个目标。
+    add_executable(kc-mtkfeature-tests
+        tests/MtkFeatureTest.cpp
+        ${MTK_FEATURE_SOURCES}
+        ${MTK_PARSER_SOURCES}
+        storage/SparseImage.cpp
+        storage/PayloadParser.cpp
+        oplus/AesCfb.cpp
+        oplus/OfpExtractor.cpp
+        kc/security/Digest.cpp
+    )
+    target_include_directories(kc-mtkfeature-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-mtkfeature-tests PRIVATE Qt6::Core bcrypt z ${KC_COMPRESSION_LIBS})
+    if(MSVC)
+        target_compile_options(kc-mtkfeature-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-mtkfeature-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME mtkfeature-tests COMMAND kc-mtkfeature-tests)
 
     # ── 停更离线版（2.0.6）：RequestSigner / EnvGuard 等联网单测已随功能移除 ──
 

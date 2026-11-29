@@ -5,6 +5,143 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 
 ---
 
+## 3.1.8：GPT Patch 的 CRC32 补丁真正落地（2026-11-29）
+
+> 发版说明见 [`docs/releases/3.1.8.md`](docs/releases/3.1.8.md)。
+
+### 修复
+
+- 🔴 `patch*.xml` 里 `value="CRC32(start_sector, num_bytes)"` 的补丁从来没被真正应用过：
+  Rust 版把表达式判成无法求值后**静默跳过**（真实 Lenovo TB-J607F 包实测每包 24 条全跳过），
+  C++ 版更糟 —— `resolvePatchExpression` 返回 false 后直接 `fail()`，**整次刷写判失败**。
+  后果是 GPT 头的「分区数组 CRC / 头 CRC」补不上，只能靠 loader 的 `fixgpt` 兜底，
+  不支持 fixgpt 的机型会刷完卡开机或报分区表校验告警。
+  现两侧都改成**按 XML 顺序逐条应用、遇到 CRC32 先回读设备当前内容再算**：前面的 patch
+  已经落盘，算出来的就是最终该写进头里的值。真实固件实测由「应用 54 条 / 跳过 24 条」
+  变为「应用 78 条 / 跳过 0 条」。
+- 🟠 C++ 侧 `start_sector="5."` 这类 Trace32 尾点写法被判「表达式解析失败」：现按 `5` 处理，
+  与 Rust 侧口径一致。
+
+### 改进
+
+- 新增可单测的补丁表达式模块：Rust `kun-storage::patch`、C++ `core/PatchExpression.{h,cpp}`。
+  两侧规则逐条对齐，并保持 fail-closed：缺容量不按 0 求值、减成负数拒绝、求值结果只放行
+  十进制 / `0x` 十六进制（防 XML 属性注入）、语法坏掉的 `CRC32(...)` 退回失败路径而非当成 CRC=0。
+- 被跳过的 patch 不再只报一个总数：逐条给出文件名 + LUN + 表达式 + 原因；汇总行区分
+  「普通补丁」与「设备侧 CRC32 补丁」的条数。
+
+### 已知问题
+
+- 本次为代码 + 单元测试 + 真实固件解析验证，**未做新的真机刷写回归**（本机无 9008 设备）。
+- MTK / OPPO VIP 相关功能本版不涉及。
+
+---
+
+## 1.0.0-beta-20261129：真机回归 + 调用链修复（Rust 测试版，未上线）
+
+> 发版说明见 [`docs/releases/1.0.0-beta-20261129.md`](docs/releases/1.0.0-beta-20261129.md)。
+
+### MI 踢 EDL 移植 C++ FDL 流程
+
+- 快捷操作「MI 踢 EDL」不再只是 `adb reboot edl`，改为 C++ `XiaomiEdlPage` 同款 FDL：
+  fastboot 端口 → `getvar unlocked` → `getvar token` 读 blob → FDL Auth 窗填 sig →
+  仅上传 sig 的临时文件 `stage` → `oem edl` → 以 9008 端口出现为判据等待。
+- 新增 CLI `edl fdl-mi --phase token|enter` 与 Slint `FdlDialog.slint`；新增 blob/sig 解析单测。
+- `cargo test --workspace` 449 项全绿；CLI/UI 已部署到 beta 目录。需小米真机在 Fastboot 下完成全流程实测。
+
+---
+
+### 重启菜单通道修正
+
+- 🔴 快捷操作「一键重启」探测不到设备就早退，adb/fastboot 一次都没被调用。现无条件先跑 adb、
+  失败再跑 fastboot，并回显两条工具的真实报错；新增 3 项单测证明工具确实被发出。
+- 🟠 高通功能补 EDL 通道：新增 CLI `edl reboot-to --target system|recovery|fastbootd --yes`
+  （跨 LUN 写 misc BCB + 回读校验 + Firehose 复位），菜单新增对应 3 项。
+- `cargo test --workspace` 449 项全绿；修复版 CLI/UI 已部署到 beta 构建目录，
+  并打包为 `20261129` 本地测试版。
+
+---
+
+## 1.0.0-beta-20261128-r2：真机回归缺陷修复（Rust 测试版，未上线）
+
+> 2026-11-28 在 TB-J607F（COM3 / 9008）做完整真机回归后修复，全部已真机复验；
+> 报告见 [`docs/real-hardware-regression-20261128.md`](docs/real-hardware-regression-20261128.md)，
+> 发版说明见 [`docs/releases/1.0.0-beta-20261128-r2.md`](docs/releases/1.0.0-beta-20261128-r2.md)。
+
+### 修复
+
+- 🔴 大分区 RAW 读会卡死设备：`sens-read` 读 32 MB `persist` 时按默认 8 MiB payload 一次请求，
+  撞上串口 4 MiB 填充预算而超时，设备继续推数据导致 Firehose 失联（需排空 24.8 MB + 复位才恢复）。
+  现 RAW 读按 1 MiB 分片，且 CLI 把 configure 协商出的 payload 灌进 FirehoseClient；`edl reset`
+  复位前先排空残留串口数据。
+- 🟠 `baseband-backup` / `oem-unlock` / `sens-read` / `sens-write` 固定查 LUN0：TB-J607F 的
+  `devinfo`/`modem` 在 LUN4、`modemst*`/`fsg`/`fsc` 在 LUN5，导致「未找到分区」。现未指定 `--lun`
+  时自动跨全部 LUN 发现（`--lun` 仍可显式限制）。
+- 🟡 `chip-info --resume` 只输出空白身份字段：现明确输出 `identityComplete:false` 与原因说明。
+- 🟡 `flash` 在设备仍停在 Firehose 时只报 Sahara 超时：现追加「改用 --resume / 先 edl reset」提示。
+- 🔴 UI 自动端口选中无设备的 COM1：`available_ports()` 现按 9008 / QDLoader / Qualcomm 优先排序，
+  「扫描端口」和未指定 `--port` 的动作不再打到空通信口（单测覆盖）。
+
+### 测试
+
+- 新增 5 项回归测试（4 MiB 传输预算下的分片读、payload 合法性、跨 LUN 默认范围、分片上限、
+  9008 端口优先排序），`cargo test --workspace` **440 项全绿**；修复版 CLI/UI 已部署进
+  `beta-20261128` 构建目录（原版留 `.bak-pre-regression-fix` / `.bak-pre-ui-bridge-fix` 备份），
+  并用 UPX/IExpress 打包为 `20261128-r2` 本地测试版。
+- 真机复验：32 MB `persist` 读取 36 MiB/s 成功；跨 LUN 备份出 204 MB ×2 modem 与 120 MB fsc；
+  `oem-unlock`（不带 `--lun`）定位 LUN4 成功并回滚；终态设备正常开机。
+- UI 层调用真机测试：新增 hardware-gated `ui_bridge_real_device_matrix`，直接驱动按钮所用的
+  `run_ui_command()`，8 项（端口/握手/自动发现引导/读 GPT/write·erase 映射+dry-run/chip-info/复位）全通过；
+  新增端口排序单测，`cargo test -p kun-ui` 全绿。详见报告第 9 节。
+
+---
+
+## 未发布：工作台分区表回填 / 选包对齐 C++
+
+### 新增 / 改进
+
+- 「连接并读分区」读回 GPT 后现在会把分区名与容量直接铺进左侧分区表（原来 CLI 已发出 `gpt` 事件但 UI 没消费，只有日志显示「完成」、表一直是空的）；已有 rawprogram XML 会按 label 重新绑定镜像。
+- 修掉「设备已连接但读表失败」的常见状态：App 重启后进程内会话缓存为空，而设备还停在上次会话的 Firehose 里，Sahara 握手必然超时。现在检测到该错误会自动改用 `--resume` 重试一次，不必手动复位设备。
+- 「选择资料」改为 C++ 同款：多选 rawprogram*.xml，解析后按 label 绑镜像 / 无 GPT 时直接铺表；新增「自动选择」按钮按目录自动发现 XML 并顺手识别同目录引导（含 9008devprg 多镜像清单）。
+- 保护分区标色按 C++ 名单同步（persist / modemst1 / fsg / oplus* 等）。
+
+## 未发布：工作台「选引导」支持 9008 多镜像 XML
+
+### 新增 / 改进
+
+- 工作台「选引导」文件对话框现在可直接选择 `qsahara_device_programmer.xml`（9008devprg 这类开发引导包），选中即按清单核对同级 8 个镜像并写回引导路径；资料目录自动发现也优先识别该清单。
+- Rust EDL 链路（CLI → Sahara）新增多镜像上传：按 XML 里的 `image_id` 逐个回发镜像，引导镜像发完后设备直接进 Firehose 也能正常交接；清单/镜像缺失在开串口前就失败，不让设备卡在 Sahara。
+- 新增解析与协议单测（8 镜像清单、路径穿越/重复 ID 拒绝、按 id 回发、目录发现优先级）。
+
+## 未发布：MTK 协议栈移植（参考 MultiFlash-Tool / SakuraEDL 初始提交）
+
+> 参考仓库初始提交含完整 mtkclient C# 栈（迁移到 Qt 时删除），本次移植其中不依赖外部 payload 的部分。
+
+### 新增 / 改进
+
+- DA1/DA2 哈希：`MtkDaPatch` 定位 DA1 中的 SHA-256/SHA-1 槽位，补丁 DA2 后重算哈希写回；支持 V5/V6 回退搜索、去签名、DA.SLA 禁用与 Carbonara 已补丁检测。纯离线文件处理。
+- BROM 扩展查询：GET_BL_VER(0xFE)、GET_PL_CAP(0xFB)、GET_ME_ID(0xE1)、READ16_A2(0xA2)、BROM 寄存器访问(0xDA)；新增看门狗禁用、ResetToBrom 与 RAM 转储（DumpBrom/DumpPreloader）。
+- BROM SLA：`MtkSla` 实现 0xE3 challenge-response（PKCS#1 v1.5 type-1 + 字节交换 + 大整数 ModPow），密钥由调用方注入，**不捆绑任何厂商密钥**。
+- DA SLA：XFlash 新增 `SET_REMOTE_SEC_POLICY` 签名上传；XML 侧沿用已有 `SECURITY-SET-FLASH-POLICY`。签名均由调用方提供。
+
+### 已知问题
+
+- USB CDC 控制传输、73 芯片 BromConfig 表、Kamakiri/Amonet/Hashimoto/HeapBait 利用链、DXCC/GCPU/SEJ/CQDMA 硬件加密引擎尚未移植；这些依赖仓库未提供的外部 payload 与真机验证。
+- 全部 MTK 改动尚未真机验证；已通过 44 项单元测试（含 70 项 MTK 协议断言）。
+
+## 未发布：EDL 协议栈对齐（参考 MultiFlash-Tool / SakuraEDL）
+
+### 新增 / 改进
+
+- GPT CRC：读表时提示头/分区数组 CRC 不匹配（不阻断解析）；独立写 GPT 与 rawprogram 的 GPT 条目在 program 前重算 CRC，避免 loader 因陈旧 CRC 拒写。
+- fixgpt：XML 刷机写完 GPT / 应用 patch 后按多策略回退尝试修复（4 种 lun=all 变体 → 逐 LUN × grow 组合）；不支持 fixgpt 的 loader 只记日志，不判刷机失败。
+- Sahara PK Hash：设备回传多个相同哈希槽位（3×32 / 3×48 字节）时只取首个唯一块，避免同一设备在不同 loader 下指纹不一致。
+- 启动激活：只在 patch XML 成功应用后，回读 GPT 按 A/B 属性判槽再激活；无 `*_a`/`*_b` 后缀分区时跳过 `setbootablestoragedrive`（UFS 强行 LUN0 会导致刷完无法开机）。此前无条件按存储类型发送 value=1/0 的行为已移除。
+
+### 已知问题
+
+- 以上 EDL 改动尚未真机验证（本机无对应设备）；已通过 44 项单元测试。
+
 ## 3.1.7：设备主页全量重排版（2026-11-18）
 
 ### 新增 / 改进

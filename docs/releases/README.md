@@ -39,6 +39,14 @@
 | 3.1.0 | [3.1.0.md](3.1.0.md) | [3.1.0.update.txt](3.1.0.update.txt) |
 | 3.1.1 | [3.1.1.md](3.1.1.md) | [3.1.1.update.txt](3.1.1.update.txt) |
 | 3.1.2 | [3.1.2.md](3.1.2.md) | [3.1.2.update.txt](3.1.2.update.txt) |
+| 3.1.3 | [3.1.3.md](3.1.3.md) | [3.1.3.update.txt](3.1.3.update.txt) |
+| 3.1.4 | [3.1.4.md](3.1.4.md) | [3.1.4.update.txt](3.1.4.update.txt) |
+| 3.1.5 | [3.1.5.md](3.1.5.md) | [3.1.5.update.txt](3.1.5.update.txt) |
+| 3.1.6 | [3.1.6.md](3.1.6.md) | [3.1.6.update.txt](3.1.6.update.txt) |
+| 3.1.7 | [3.1.7.md](3.1.7.md) | [3.1.7.update.txt](3.1.7.update.txt) |
+| 3.1.8 | [3.1.8.md](3.1.8.md) | [3.1.8.update.txt](3.1.8.update.txt) |
+| 1.0.0-beta-20261128-r2（Rust 测试版，未上线） | [1.0.0-beta-20261128-r2.md](1.0.0-beta-20261128-r2.md) | [1.0.0-beta-20261128-r2.update.txt](1.0.0-beta-20261128-r2.update.txt) |
+| 1.0.0-beta-20261129（Rust 测试版，未上线） | [1.0.0-beta-20261129.md](1.0.0-beta-20261129.md) | [1.0.0-beta-20261129.update.txt](1.0.0-beta-20261129.update.txt) |
 
 ## 命名约定
 

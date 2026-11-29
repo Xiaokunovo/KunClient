@@ -1,4 +1,4 @@
-﻿// 站点与接口配置。默认使用同源相对路径（官网由 server.js 同源托管），
+// 站点与接口配置。默认使用同源相对路径（官网由 server.js 同源托管），
 // 换域名（IP / kunflashtool.com）都无需改动；
 // 如需指向独立后端或调试环境，可在构建时用环境变量覆盖（next.config 静态导出会在构建期内联）：
 //   NEXT_PUBLIC_API_BASE / NEXT_PUBLIC_CONSOLE_URL / NEXT_PUBLIC_ADMIN_URL / NEXT_PUBLIC_ADMIN_EMAIL
@@ -194,9 +194,9 @@ export interface VersionInfo {
 }
 
 export const FALLBACK_VERSION: VersionInfo = {
-  version: "3.1.7",
-  buildDate: "2026-11-18",
-  changelog: "本次更新（3.1.7，2026-11-18）：主页改版 + 更新全程日志\n\n【增加】\n· 主页改为单栏沉浸式，操作区可折叠\n· 读数区改为列表展示\n· 更新全程记录日志，方便复盘\n\n【已知问题】\n· MTK / EDL 相关功能仍未真机验证",
+  version: "3.1.8",
+  buildDate: "2026-11-29",
+  changelog: "本次更新（3.1.8，2026-11-29）：GPT 补丁 CRC 真正落地\n\n【修复】\n· 刷机包里的 CRC32 补丁不再被跳过，刷完 GPT 校验真正有效\n· start_sector 写成 \"5.\" 这类尾点形式不再被误判为解析失败\n\n【改进】\n· 被跳过的补丁现在逐条显示原因（文件名 + 分区号 + 表达式）\n· 刷机结果区分「普通补丁」与「设备侧 CRC32 补丁」的条数\n\n【已知问题】\n· 本版为代码 + 单元测试 + 真实固件解析验证，未做新的真机刷写回归",
   downloadUrl: FALLBACK_DOWNLOAD,
   forceUpdate: false,
 };

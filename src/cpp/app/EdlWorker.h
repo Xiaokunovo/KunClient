@@ -136,6 +136,9 @@ private:
     /// 两条路都拿不到返回 false：需要 NUM_DISK_SECTORS 的动态表达式必须中止；
     /// 绝对起始扇区可由调用方跳过容量校验继续写入（不允许把 0 当容量）。
     bool resolveLunCapacity(quint32 lun, quint64* sectors);
+    /// 刷机末尾启动激活前的「安全模式回读 GPT」：只读各 LUN 主 GPT 到内存并解析，
+    /// 不发信号、不改状态机、不写缓存（与刷机前缓存严格隔离）。
+    bool readGptForActivation(QVector<PartitionInfo>* output) const;
     /// 读分区表期间给「GPT 读不出来的 LUN」补一次容量探测（只在还没有 GPT
     /// 容量时发问，成功才记日志，失败静默 —— 刷写时会给出明确错误）。
     void harvestLunCapacity(quint32 lun);

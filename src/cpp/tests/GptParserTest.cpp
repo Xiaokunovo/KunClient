@@ -1,4 +1,6 @@
+#include "core/BootSlotSelector.h"
 #include "core/DeviceIdentity.h"
+#include "core/PatchExpression.h"
 #include "core/PartitionProtection.h"
 #include "storage/GptParser.h"
 #include "storage/RawProgramParser.h"
@@ -868,6 +870,210 @@ int main(int argc, char* argv[])
         }
     }
 
-    std::cout << "GPT, VIP, rawprogram, protection, version and sparse image tests passed\n";
+    // ── GPT CRC：写入前重算 + 校验状态 ──────────────────────────────────────
+    QByteArray crcFixture = fixture;
+    QString crcError;
+    if (!swt::edl::GptParser::updatePrimaryCrcs(&crcFixture, sectorSize, &crcError)) {
+        std::cerr << "GPT primary CRC update failed: " << crcError.toStdString() << '\n';
+        return 91;
+    }
+    const swt::edl::GptCrcStatus crcOk = swt::edl::GptParser::checkCrcs(crcFixture, sectorSize);
+    if (!crcOk.structureValid || !crcOk.headerCrcOk || !crcOk.entriesCrcOk) {
+        std::cerr << "GPT CRC recomputation did not validate\n";
+        return 92;
+    }
+    QString crcWarning;
+    partitions.clear();
+    if (!swt::edl::GptParser::parse(crcFixture, sectorSize, 0, &partitions, &error, &crcWarning) ||
+        !crcWarning.isEmpty()) {
+        std::cerr << "valid GPT CRC produced a parse warning\n";
+        return 93;
+    }
+    crcFixture[entry + 1] ^= 0x01;
+    const swt::edl::GptCrcStatus crcBad = swt::edl::GptParser::checkCrcs(crcFixture, sectorSize);
+    if (crcBad.entriesCrcOk || !crcBad.headerCrcOk) {
+        std::cerr << "corrupted GPT entry CRC was not detected\n";
+        return 94;
+    }
+    QByteArray backupGptFixture(34 * sectorSize, '\0');
+    const qsizetype backupHeader = 33 * sectorSize;
+    std::memcpy(backupGptFixture.data() + backupHeader, "EFI PART", 8);
+    writeLe<quint32>(backupGptFixture, backupHeader + 12, 92);
+    writeLe<quint64>(backupGptFixture, backupHeader + 72, 2);
+    writeLe<quint32>(backupGptFixture, backupHeader + 80, 1);
+    writeLe<quint32>(backupGptFixture, backupHeader + 84, 128);
+    backupGptFixture[entry] = 0x28;
+    writeLe<quint64>(backupGptFixture, entry + 32, 2048);
+    writeLe<quint64>(backupGptFixture, entry + 40, 4095);
+    if (!swt::edl::GptParser::updateBackupRegionCrcs(&backupGptFixture, sectorSize, 0, &crcError)) {
+        std::cerr << "backup GPT CRC update failed: " << crcError.toStdString() << '\n';
+        return 95;
+    }
+    const quint32 backupEntriesCrc =
+        qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(backupGptFixture.constData() +
+                                                                 backupHeader + 88));
+    if (backupEntriesCrc == 0 ||
+        !swt::edl::GptParser::updateBackupRegionCrcs(&backupGptFixture, sectorSize, 0, &crcError) ||
+        qFromLittleEndian<quint32>(reinterpret_cast<const uchar*>(backupGptFixture.constData() +
+                                                                 backupHeader + 88)) != backupEntriesCrc) {
+        std::cerr << "backup GPT CRC recomputation is not idempotent\n";
+        return 96;
+    }
+
+    // ── A/B 启动槽位：属性判槽 + 无 A/B 跳过 + 写入计数回退 ──────────────────
+    QVector<swt::edl::PartitionInfo> abPartitions;
+    swt::edl::PartitionInfo slotA;
+    slotA.name = QStringLiteral("boot_a");
+    slotA.lun = 1;
+    slotA.attributes = (1ULL << 48) | (1ULL << 50) | (1ULL << 52); // priority 1 + active + success
+    abPartitions.push_back(slotA);
+    swt::edl::PartitionInfo slotB;
+    slotB.name = QStringLiteral("boot_b");
+    slotB.lun = 2;
+    slotB.attributes = 0;
+    abPartitions.push_back(slotB);
+    swt::edl::BootSlotDecision abDecision = swt::edl::BootSlotSelector::decide(
+        swt::edl::StorageType::Ufs, abPartitions, 0, 0);
+    if (!abDecision.hasAb || abDecision.slot != 'a' || abDecision.bootLun != 1) {
+        std::cerr << "UFS slot A detection regression\n";
+        return 97;
+    }
+    abPartitions[0].attributes = 0;
+    abPartitions[1].attributes = (1ULL << 48) | (1ULL << 50);
+    abDecision = swt::edl::BootSlotSelector::decide(
+        swt::edl::StorageType::Ufs, abPartitions, 0, 0);
+    if (abDecision.slot != 'b' || abDecision.bootLun != 2) {
+        std::cerr << "UFS slot B detection regression\n";
+        return 98;
+    }
+    QVector<swt::edl::PartitionInfo> singleSlot;
+    swt::edl::PartitionInfo plainBoot;
+    plainBoot.name = QStringLiteral("boot");
+    singleSlot.push_back(plainBoot);
+    if (swt::edl::BootSlotSelector::decide(swt::edl::StorageType::Ufs, singleSlot, 0, 0).bootLun != -1 ||
+        swt::edl::BootSlotSelector::decide(swt::edl::StorageType::Emmc, singleSlot, 0, 0).bootLun != -1) {
+        std::cerr << "single-slot device must skip boot activation\n";
+        return 99;
+    }
+    QVector<swt::edl::PartitionInfo> emmcPartitions = abPartitions;
+    for (swt::edl::PartitionInfo& partition : emmcPartitions) partition.lun = 0;
+    if (swt::edl::BootSlotSelector::decide(swt::edl::StorageType::Emmc, emmcPartitions, 0, 0).bootLun != 0) {
+        std::cerr << "eMMC A/B must map to LUN0\n";
+        return 100;
+    }
+    abPartitions[0].attributes = (1ULL << 48) | (1ULL << 50);
+    abDecision = swt::edl::BootSlotSelector::decide(
+        swt::edl::StorageType::Ufs, abPartitions, 1, 5);
+    if (abDecision.bootLun != 2) {
+        std::cerr << "ambiguous slot fallback must use written _b count\n";
+        return 101;
+    }
+
+    // ── patch XML 值表达式：CRC32 / NUM_DISK_SECTORS / fail-closed ──────────────
+    // 真实 Lenovo TB-J607F 包的 patch0.xml 里 6/24 条 DISK patch 的 value 是
+    // CRC32(...)，历史实现把它当未知表达式 → 整次刷写判失败。以下用例钉住：
+    // 语法解析、表达式求值、以及「回读设备算 CRC」所需的参数换算。
+    {
+        using swt::edl::PatchValueKind;
+        using swt::edl::planPatchValue;
+        using swt::edl::resolvePatchExpression;
+        using swt::edl::sectorsForBytes;
+
+        // 常量 / 动态表达式仍是 Scalar，且原样保留给调用方求值
+        for (const QString& raw : {QStringLiteral("0"), QStringLiteral("NUM_DISK_SECTORS-6."),
+                                   QStringLiteral("0x1f4")}) {
+            const auto plan = planPatchValue(raw);
+            if (plan.kind != PatchValueKind::Scalar || plan.start != raw) {
+                std::cerr << "plain patch value must stay scalar: " << raw.toStdString() << '\n';
+                return 102;
+            }
+        }
+        // CRC32 识别：绝对起点 / 大小写与空白 / 动态起点保留
+        {
+            const auto plan = planPatchValue(QStringLiteral("CRC32(2,4096)"));
+            if (plan.kind != PatchValueKind::Crc32 || plan.start != QStringLiteral("2") ||
+                plan.numBytes != 4096) {
+                std::cerr << "CRC32(2,4096) must parse as device read-back\n";
+                return 103;
+            }
+            const auto spaced = planPatchValue(QStringLiteral("crc32( 1 , 92 )"));
+            if (spaced.kind != PatchValueKind::Crc32 ||
+                spaced.start != QStringLiteral("1") || spaced.numBytes != 92) {
+                std::cerr << "CRC32 must be case-insensitive and tolerate spaces\n";
+                return 104;
+            }
+            const auto dynamic = planPatchValue(QStringLiteral("CRC32(NUM_DISK_SECTORS-5.,4096)"));
+            if (dynamic.kind != PatchValueKind::Crc32 ||
+                dynamic.start != QStringLiteral("NUM_DISK_SECTORS-5.") ||
+                dynamic.numBytes != 4096) {
+                std::cerr << "CRC32 dynamic start must be kept for the caller\n";
+                return 105;
+            }
+        }
+        // 语法坏掉的 CRC32 退回 Scalar（调用方随后 fail-closed），绝不当作 CRC=0
+        for (const QString& raw : {QStringLiteral("CRC32(2,4096"),
+                                   QStringLiteral("CRC32(2)"),
+                                   QStringLiteral("CRC32(,4096)"),
+                                   QStringLiteral("CRC32(2,4096,7)"),
+                                   QStringLiteral("CRC32(2,0)"),
+                                   QStringLiteral("CRC32")}) {
+            const auto plan = planPatchValue(raw);
+            if (plan.kind != PatchValueKind::Scalar || plan.start != raw) {
+                std::cerr << "malformed CRC32 must degrade to scalar: " << raw.toStdString() << '\n';
+                return 106;
+            }
+        }
+        // 表达式求值：尾点、十六进制、容量未知 fail-closed、减成负数拒绝、注入面拒绝
+        QString resolved;
+        if (!resolvePatchExpression(QStringLiteral("5."), 0, &resolved) ||
+            resolved != QStringLiteral("5")) {
+            std::cerr << "trailing dot must be stripped\n";
+            return 107;
+        }
+        if (!resolvePatchExpression(QStringLiteral("0x1f4"), 0, &resolved) ||
+            resolved != QStringLiteral("500")) {
+            std::cerr << "hex expression must convert to decimal\n";
+            return 108;
+        }
+        if (resolvePatchExpression(QStringLiteral("NUM_DISK_SECTORS-6."), 0, &resolved)) {
+            std::cerr << "dynamic expression must fail closed when capacity is unknown\n";
+            return 109;
+        }
+        if (!resolvePatchExpression(QStringLiteral("NUM_DISK_SECTORS-6."), 100, &resolved) ||
+            resolved != QStringLiteral("94")) {
+            std::cerr << "NUM_DISK_SECTORS-6. with capacity 100 must be 94\n";
+            return 110;
+        }
+        if (resolvePatchExpression(QStringLiteral("NUM_DISK_SECTORS-500"), 100, &resolved)) {
+            std::cerr << "underflowing expression must be rejected, not clamped\n";
+            return 111;
+        }
+        for (const QString& injected : {QStringLiteral("abc"),
+                                        QStringLiteral("5\" foo=\"bar")}) {
+            if (resolvePatchExpression(injected, 100, &resolved)) {
+                std::cerr << "non-numeric expression must be rejected: "
+                          << injected.toStdString() << '\n';
+                return 112;
+            }
+        }
+        // 回读扇区换算
+        if (!sectorsForBytes(4096, 4096).has_value() || *sectorsForBytes(4096, 4096) != 1 ||
+            *sectorsForBytes(92, 4096) != 1 || *sectorsForBytes(4097, 4096) != 2 ||
+            *sectorsForBytes(92, 512) != 1) {
+            std::cerr << "CRC32 byte->sector conversion is wrong\n";
+            return 113;
+        }
+        if (sectorsForBytes(0, 4096).has_value() || sectorsForBytes(4096, 0).has_value()) {
+            std::cerr << "zero byte/sector size must be rejected\n";
+            return 114;
+        }
+        // CRC-32 口径：必须与 GPT 头里存的 partition array CRC 同一套参数
+        if (swt::edl::crc32Ieee(QByteArrayView("123456789", 9)) != 0xCBF43926U) {
+            std::cerr << "CRC-32 must match the IEEE 802.3 test vector\n";
+            return 115;
+        }
+    }
+
+    std::cout << "GPT, CRC, boot slot, VIP, rawprogram, protection, version and sparse image tests passed\n";
     return 0;
 }

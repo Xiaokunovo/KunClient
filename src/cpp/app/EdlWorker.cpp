@@ -1,8 +1,10 @@
 #include "app/EdlWorker.h"
 
+#include "core/BootSlotSelector.h"
 #include "core/DeviceIdentity.h"
 #include "core/EdlMaintenance.h"
 #include "core/PartitionProtection.h"
+#include "core/PatchExpression.h"
 #include "kc/config/AppSettings.h"
 #include "protocol/Firehose.h"
 #include "protocol/Sahara.h"
@@ -43,6 +45,14 @@ namespace {
 quint64 sliceBytes()
 {
     return kc::AppSettings::current().edlSliceBytes();
+}
+
+/// rawprogram 里 GPT 条目的 label 通常是 PrimaryGPT / BackupGPT，filename
+/// 常是 gpt_main0.bin；两者任一命中即按 GPT 对待，写入前重算 CRC。
+bool looksLikeGptImage(const QString& label, const QString& filename)
+{
+    return label.contains(QLatin1String("gpt"), Qt::CaseInsensitive) ||
+           filename.contains(QLatin1String("gpt"), Qt::CaseInsensitive);
 }
 
 /// 擦除路径的字节数展示（EdlWorker 没有 MainWindow::formatBytes 可用）。
@@ -257,55 +267,6 @@ quint64 saturatingAdd(quint64 left, quint64 right)
 {
     return right > std::numeric_limits<quint64>::max() - left
         ? std::numeric_limits<quint64>::max() : left + right;
-}
-
-bool resolvePatchExpression(QString expression, quint64 diskSectors, QString* resolved)
-{
-    static const QRegularExpression token(QStringLiteral(
-        "NUM_DISK_SECTORS(?:\\s*([+-])\\s*([0-9]+)\\.?)?"),
-        QRegularExpression::CaseInsensitiveOption);
-    QRegularExpressionMatch match = token.match(expression);
-    while (match.hasMatch()) {
-        quint64 value = diskSectors;
-        if (value == 0) return false;
-        if (!match.captured(1).isEmpty()) {
-            bool ok = false;
-            const quint64 operand = match.captured(2).toULongLong(&ok);
-            if (!ok) return false;
-            if (match.captured(1) == QStringLiteral("-")) {
-                if (operand > value) return false;
-                value -= operand;
-            } else {
-                if (operand > std::numeric_limits<quint64>::max() - value) return false;
-                value += operand;
-            }
-        }
-        expression.replace(match.capturedStart(), match.capturedLength(), QString::number(value));
-        match = token.match(expression);
-    }
-    *resolved = expression.trimmed();
-    if (resolved->contains(QStringLiteral("NUM_DISK_SECTORS"), Qt::CaseInsensitive)) {
-        return false;
-    }
-    // 🔴 2026-11-14 审计：这里以前只保证「NUM_DISK_SECTORS 被换掉」，其余文本
-    //    原样返回，而调用方会把它**直接拼进 Firehose 的 XML 属性**
-    //    （<patch ... start_sector="…" value="…" />）。于是一个写成
-    //    `value="abc"` / `start_sector="5&quot; foo=&quot;bar"` 的 rawprogram/patch
-    //    就能把任意文本带进命令报文，轻则设备解析失败、重则改掉别的属性。
-    //    取值只可能是扇区号或补丁值，因此这里**fail-closed**：只放行纯十进制，
-    //    以及 Qualcomm 工具常见的 0x 十六进制写法（转成十进制再交出去）。
-    static const QRegularExpression decimalPattern(QStringLiteral("^[0-9]+$"));
-    static const QRegularExpression hexPattern(QStringLiteral("^0[xX]([0-9a-fA-F]+)$"));
-    if (decimalPattern.match(*resolved).hasMatch()) return true;
-    const QRegularExpressionMatch hex = hexPattern.match(*resolved);
-    if (hex.hasMatch()) {
-        bool ok = false;
-        const qulonglong parsed = hex.captured(1).toULongLong(&ok, 16);
-        if (!ok) return false;
-        *resolved = QString::number(parsed);
-        return true;
-    }
-    return false;
 }
 
 bool parseUnsignedText(QString text, quint64* value)
@@ -854,11 +815,15 @@ void EdlWorker::readPartitionTable()
             continue;
         }
         QVector<PartitionInfo> partitions;
-        if (!GptParser::parse(gpt, sectorSize(), lun, &partitions, &error)) {
+        QString crcWarning;
+        if (!GptParser::parse(gpt, sectorSize(), lun, &partitions, &error, &crcWarning)) {
             emit logMessage(QStringLiteral("LUN %1 GPT：%2").arg(lun).arg(error));
             lastError = error;
             harvestLunCapacity(lun);
             continue;
+        }
+        if (!crcWarning.isEmpty()) {
+            emit logMessage(QStringLiteral("LUN %1：%2").arg(lun).arg(crcWarning));
         }
         // 只有通过 GPT 结构解析的头才可提供容量，垃圾 backupLba 不能污染缓存。
         const quint64 backupLba = qFromLittleEndian<quint64>(
@@ -926,6 +891,31 @@ void EdlWorker::readPartitionTable()
     m_currentPartitions = allPartitions;
     emit partitionsReady(allPartitions);
     finish(QStringLiteral("分区表读取完成，共 %1 个分区").arg(allPartitions.size()));
+}
+
+bool EdlWorker::readGptForActivation(QVector<PartitionInfo>* output) const
+{
+    if (!output || !m_firehose) return false;
+    output->clear();
+    const quint32 lunCount = m_storage == StorageType::Ufs ? 6U : 1U;
+    const quint64 gptSectors = m_storage == StorageType::Ufs ? 6ULL : 34ULL;
+    QVector<PartitionInfo> merged;
+    for (quint32 lun = 0; lun < lunCount; ++lun) {
+        if (m_cancelled.load(std::memory_order_relaxed)) return false;
+        QByteArray gpt;
+        QString error;
+        if (!m_firehose->readToByteArray(&gpt, 0, gptSectors, lun, sectorSize(), &error)) {
+            return false;
+        }
+        QVector<PartitionInfo> partitions;
+        // 某个 LUN 没有 GPT（空盘 / 单槽）不是失败，跳过即可；只有所有 LUN
+        // 都没读到有效表才算回读失败。
+        if (!GptParser::parse(gpt, sectorSize(), lun, &partitions, &error)) continue;
+        merged += partitions;
+    }
+    if (merged.isEmpty()) return false;
+    *output = std::move(merged);
+    return true;
 }
 
 void EdlWorker::readSystemVersionInfo()
@@ -1511,6 +1501,40 @@ bool EdlWorker::programFileRange(QFile& input, quint64 fileOffset, quint64 byteC
         if (error) *error = QStringLiteral("定位镜像数据失败：%1").arg(input.errorString());
         return false;
     }
+    // GPT 镜像在 program 前重算 CRC：与独立「写入 GPT」入口同一策略。厂商包里的
+    // GPT 分区项常被 patch0 改过而 CRC 没更新，loader 会按 CRC 判定表损坏。
+    if (looksLikeGptImage(label, filename) && byteCount <= 8ULL * 1024 * 1024) {
+        QByteArray gptBytes = input.read(static_cast<qint64>(byteCount));
+        if (static_cast<quint64>(gptBytes.size()) != byteCount) {
+            if (error) *error = QStringLiteral("读取 GPT 镜像失败：%1").arg(input.errorString());
+            return false;
+        }
+        const GptCrcStatus before = GptParser::checkCrcs(gptBytes, xmlSectorSize);
+        QString crcError;
+        if (!GptParser::updatePrimaryCrcs(&gptBytes, xmlSectorSize, &crcError)) {
+            if (error) *error = QStringLiteral("GPT 镜像 CRC 重算失败：%1").arg(crcError);
+            return false;
+        }
+        const qsizetype backupHeader =
+            gptBytes.size() - static_cast<qsizetype>(xmlSectorSize);
+        if (backupHeader >= static_cast<qsizetype>(xmlSectorSize) &&
+            std::memcmp(gptBytes.constData() + backupHeader, "EFI PART", 8) == 0) {
+            QString backupError;
+            if (!GptParser::updateBackupRegionCrcs(&gptBytes, xmlSectorSize,
+                                                   targetStartSector, &backupError)) {
+                emit logMessage(QStringLiteral("备份 GPT CRC 未重算：%1").arg(backupError));
+            }
+        }
+        if (before.structureValid && (!before.headerCrcOk || !before.entriesCrcOk)) {
+            emit logMessage(QStringLiteral("GPT 镜像 %1 的 CRC 已重算后写入").arg(filename));
+        }
+        QBuffer gptBuffer;
+        gptBuffer.setData(gptBytes);
+        gptBuffer.open(QIODevice::ReadOnly);
+        // 内容已被 CRC 修正，不再登记源文件映射，避免刷后内容校验误报。
+        return programDeviceRange(gptBuffer, byteCount, targetStartSector, lun,
+                                  xmlSectorSize, label, filename, completed, total, error);
+    }
     if (!programDeviceRange(input, byteCount, targetStartSector, lun, xmlSectorSize,
                             label, filename, completed, total, error)) {
         return false;
@@ -1887,6 +1911,18 @@ void EdlWorker::flashXml(const QStringList& xmlPaths, bool allowProtected, bool 
     int activeIndex = 0;
     const int activeCount = plan.entries.size();
 
+    // 刷写末尾的 GPT 修复 / 启动激活决策输入：只统计**实际执行**的条目。
+    // A/B 计数用分区名后缀（label 优先），不依赖当前设备 GPT（可能是旧表/空盘）。
+    int wroteACount = 0;
+    int wroteBCount = 0;
+    int gptEntries = 0;
+    for (const RawProgramEntry& entry : std::as_const(plan.entries)) {
+        const QString name = entry.label.isEmpty() ? entry.filename : entry.label;
+        if (name.endsWith(QLatin1String("_a"), Qt::CaseInsensitive)) ++wroteACount;
+        else if (name.endsWith(QLatin1String("_b"), Qt::CaseInsensitive)) ++wroteBCount;
+        if (looksLikeGptImage(entry.label, entry.filename)) ++gptEntries;
+    }
+
     const auto restoreProgress = [this] {
         if (!m_firehose) return;
         m_firehose->setProgressCallback([this](quint64 current, quint64 total) {
@@ -2115,6 +2151,7 @@ void EdlWorker::flashXml(const QStringList& xmlPaths, bool allowProtected, bool 
     }
 
     int appliedPatches = 0;
+    int crcPatches = 0;
     QStringList skippedPatches;
     for (const QString& patchPath : patchPaths) {
         emit logMessage(QStringLiteral("Patch：%1").arg(QFileInfo(patchPath).fileName()));
@@ -2204,13 +2241,71 @@ void EdlWorker::flashXml(const QStringList& xmlPaths, bool allowProtected, bool 
             // 绝对表达式（纯数字）不依赖 NUM_DISK_SECTORS，LUN 容量未知时也能应用；
             // 只有动态表达式会在 diskSectors == 0 时返回 false。空盘刷写必须先让
             // 这类 patch 通过，否则 rawprogram 写了、patch 却把整次任务判失败。
-            if (!resolvePatchExpression(startExpression, diskSectors, &startSector) ||
-                !resolvePatchExpression(valueExpression, diskSectors, &value)) {
+            if (!resolvePatchExpression(startExpression, diskSectors, &startSector)) {
                 restoreProgress();
                 fail(capacityKnown
-                         ? QStringLiteral("Patch 表达式解析失败：LUN %1（%2）")
+                         ? QStringLiteral("Patch start_sector 解析失败：LUN %1（%2）")
                                .arg(lun).arg(QFileInfo(patchPath).fileName())
-                         : QStringLiteral("Patch 表达式依赖 LUN 容量（NUM_DISK_SECTORS），"
+                         : QStringLiteral("Patch start_sector 依赖 LUN 容量（NUM_DISK_SECTORS），"
+                                          "但 LUN %1 容量未知：%2")
+                               .arg(lun).arg(QFileInfo(patchPath).fileName()),
+                     false);
+                return;
+            }
+            // value 可能是常量 / NUM_DISK_SECTORS 表达式，也可能是设备侧 CRC32。
+            // CRC32 必须按 XML 顺序回读**设备此刻**的内容：前面的 patch 已经落盘，
+            // 这样算出来的才是最终该写进 GPT 头的值（历史实现直接判失败）。
+            const PatchValuePlan valuePlan = planPatchValue(valueExpression);
+            if (valuePlan.kind == PatchValueKind::Crc32) {
+                QString crcStartText;
+                if (!resolvePatchExpression(valuePlan.start, diskSectors, &crcStartText)) {
+                    restoreProgress();
+                    fail(capacityKnown
+                             ? QStringLiteral("CRC32 起点解析失败：LUN %1（%2）")
+                                   .arg(lun).arg(QFileInfo(patchPath).fileName())
+                             : QStringLiteral("CRC32 起点依赖 LUN 容量（NUM_DISK_SECTORS），"
+                                              "但 LUN %1 容量未知：%2")
+                                   .arg(lun).arg(QFileInfo(patchPath).fileName()),
+                         false);
+                    return;
+                }
+                bool startOk = false;
+                const quint64 crcStart = crcStartText.toULongLong(&startOk);
+                const std::optional<quint64> crcSectors =
+                    startOk ? sectorsForBytes(valuePlan.numBytes,
+                                              static_cast<quint32>(patchSectorSize))
+                            : std::nullopt;
+                if (!crcSectors.has_value()) {
+                    restoreProgress();
+                    fail(QStringLiteral("CRC32 参数非法：LUN %1（%2）")
+                             .arg(lun).arg(QFileInfo(patchPath).fileName()),
+                         false);
+                    return;
+                }
+                QByteArray crcSource;
+                if (!m_firehose->readToByteArray(&crcSource, crcStart, *crcSectors,
+                                                 static_cast<quint32>(lun),
+                                                 static_cast<quint32>(patchSectorSize), &error)) {
+                    restoreProgress();
+                    fail(QStringLiteral("回读设备计算 CRC32 失败：LUN %1 扇区 %2（%3）")
+                             .arg(lun).arg(crcStart).arg(error));
+                    return;
+                }
+                if (static_cast<quint64>(crcSource.size()) < valuePlan.numBytes) {
+                    restoreProgress();
+                    fail(QStringLiteral("回读字节不足：需要 %1 字节，只拿到 %2（LUN %3）")
+                             .arg(valuePlan.numBytes).arg(crcSource.size()).arg(lun));
+                    return;
+                }
+                value = QString::number(crc32Ieee(
+                    QByteArrayView(crcSource.constData(),
+                                   static_cast<qsizetype>(valuePlan.numBytes))));
+            } else if (!resolvePatchExpression(valuePlan.start, diskSectors, &value)) {
+                restoreProgress();
+                fail(capacityKnown
+                         ? QStringLiteral("Patch value 表达式解析失败：LUN %1（%2）")
+                               .arg(lun).arg(QFileInfo(patchPath).fileName())
+                         : QStringLiteral("Patch value 依赖 LUN 容量（NUM_DISK_SECTORS），"
                                           "但 LUN %1 容量未知：%2")
                                .arg(lun).arg(QFileInfo(patchPath).fileName()),
                      false);
@@ -2224,6 +2319,7 @@ void EdlWorker::flashXml(const QStringList& xmlPaths, bool allowProtected, bool 
                          .arg(QFileInfo(patchPath).fileName(), error));
                 return;
             }
+            if (valuePlan.kind == PatchValueKind::Crc32) ++crcPatches;
             ++appliedPatches;
         }
         if (reader.hasError()) {
@@ -2233,16 +2329,46 @@ void EdlWorker::flashXml(const QStringList& xmlPaths, bool allowProtected, bool 
         }
     }
     if (appliedPatches > 0) {
-        emit logMessage(QStringLiteral("GPT Patch 应用完成：%1 条 DISK patch")
-                            .arg(appliedPatches));
+        emit logMessage(crcPatches > 0
+                            ? QStringLiteral("GPT Patch 应用完成：%1 条 DISK patch"
+                                             "（含 %2 条设备侧 CRC32）")
+                                  .arg(appliedPatches).arg(crcPatches)
+                            : QStringLiteral("GPT Patch 应用完成：%1 条 DISK patch")
+                                  .arg(appliedPatches));
     }
 
-    emit logMessage(QStringLiteral("设置启动分区…"));
-    const quint32 bootableValue = m_storage == StorageType::Ufs ? 1U : 0U;
-    if (m_firehose->setBootableStorageDrive(bootableValue, &error)) {
-        emit logMessage(QStringLiteral("设置启动分区完成：value=%1").arg(bootableValue));
+    // GPT 修复（主备同步 + CRC）：只在确实写过 GPT 或应用过 DISK patch 时尝试。
+    // 多策略回退全部失败也不是致命错误 —— 分区数据已经落地，报告给用户决定。
+    if (gptEntries > 0 || appliedPatches > 0) {
+        emit logMessage(QStringLiteral("修复 GPT（主备同步 + CRC）…"));
+        if (!m_firehose->fixGpt(-1, false, &error)) {
+            emit logMessage(QStringLiteral("GPT 修复未完成：%1").arg(error));
+        }
+    }
+
+    // 启动激活安全策略（移植 SakuraEDL）：只在 patch XML 成功应用后才允许激活；
+    // 激活前回读 GPT 判断 A/B 槽位，无 A/B 分区时不发 setbootablestoragedrive ——
+    // UFS 上强行 LUN0 会让刷完的设备起不来。
+    if (appliedPatches > 0) {
+        emit logMessage(QStringLiteral("检测到已应用 patch：回读 GPT 后判定启动槽位…"));
+        QVector<PartitionInfo> gptForActivation;
+        if (!readGptForActivation(&gptForActivation)) {
+            emit logMessage(QStringLiteral("安全模式回读 GPT 失败：已跳过刷写末尾启动分区激活"));
+        } else {
+            const BootSlotDecision decision = BootSlotSelector::decide(
+                m_storage, gptForActivation, wroteACount, wroteBCount);
+            emit logMessage(QStringLiteral("启动槽位判定：%1").arg(decision.detail));
+            if (decision.bootLun < 0) {
+                emit logMessage(QStringLiteral("跳过启动分区激活（无 A/B 或槽位无法判定）"));
+            } else if (m_firehose->setBootableStorageDrive(
+                           static_cast<quint32>(decision.bootLun), &error)) {
+                emit logMessage(QStringLiteral("启动分区激活完成：LUN %1").arg(decision.bootLun));
+            } else {
+                emit logMessage(QStringLiteral("启动分区激活未确认，保留已完成刷写：%1").arg(error));
+            }
+        }
     } else {
-        emit logMessage(QStringLiteral("设置启动分区未确认，保留已完成刷写：%1").arg(error));
+        emit logMessage(QStringLiteral("本次未应用 patch XML，按安全策略跳过刷写末尾启动分区激活"));
     }
 
     restoreProgress();
@@ -2260,9 +2386,13 @@ void EdlWorker::flashXml(const QStringList& xmlPaths, bool allowProtected, bool 
         emit logMessage(QStringLiteral("刷后校验未完成：%1（不影响本次刷写结果）")
                             .arg(verifySummary));
     if (!skippedPatches.isEmpty()) {
+        // 以前只报一个总数，用户无从判断「哪个 patch 没应用、GPT 是不是被写坏了」。
+        for (const QString& skipped : skippedPatches) {
+            emit logMessage(QStringLiteral("  跳过 patch：%1").arg(QFileInfo(skipped).fileName()));
+        }
         emit logMessage(QStringLiteral(
-            "警告：%1 个 patch 因 LUN 容量未知未应用；写入已完成但 GPT 修复未生效。"
-            "请先读取分区表（或连接设备后重新刷写）让容量就位")
+            "警告：%1 个 patch 因 LUN 容量未知未应用；写入已完成，但这些 GPT 字段补丁未落地。"
+            "请先读取分区表（或连接设备后重新刷写）让容量就位后再刷一次")
                             .arg(skippedPatches.size()));
     }
     finish(doneMsg);
@@ -3120,13 +3250,30 @@ void EdlWorker::writeGptFile(const QString& path, quint32 lun)
              false);
         return;
     }
-    const QByteArray data = file.readAll();
+    QByteArray data = file.readAll();
     // fail-closed：LBA1 必须是 "EFI PART" 签名。选错文件（比如拿 rawprogram 当
     // GPT）会把分区表写花，而这类损坏在日志里毫无痕迹 —— 宁可拒绝。
     if (data.mid(static_cast<qsizetype>(sectorSize()), 8) !=
         QByteArrayLiteral("EFI PART")) {
         fail(QStringLiteral("不是有效的 GPT 文件：LBA1 缺少 EFI PART 签名"), false);
         return;
+    }
+    // 写入前重算 GPT CRC（参考 SakuraEDL edl_gpt_update_primary_crcs）。厂商
+    // 备份包里的 GPT 经常是「先改分区项、后补 patch0」留下的陈旧 CRC，某些
+    // loader 会直接拒写或写完主备不一致；重算是纯内存操作，失败则 fail-closed。
+    const GptCrcStatus before = GptParser::checkCrcs(data, sectorSize());
+    QString crcError;
+    if (!GptParser::updatePrimaryCrcs(&data, sectorSize(), &crcError)) {
+        fail(QStringLiteral("GPT CRC 重算失败，已拒绝写入：%1").arg(crcError), false);
+        return;
+    }
+    if (before.structureValid && (!before.headerCrcOk || !before.entriesCrcOk)) {
+        emit logMessage(QStringLiteral(
+            "GPT CRC 已重算：原文件头 CRC=%1 / 分区数组 CRC=%2（不匹配），写入前已修正")
+                .arg(before.headerCrcOk ? QStringLiteral("正确")
+                                        : QString::number(before.storedHeaderCrc, 16))
+                .arg(before.entriesCrcOk ? QStringLiteral("正确")
+                                         : QString::number(before.storedEntriesCrc, 16)));
     }
 
     setState(SessionState::Writing,
