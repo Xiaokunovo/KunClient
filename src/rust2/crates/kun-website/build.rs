@@ -1,0 +1,208 @@
+//! kun-website 构建脚本：
+//! 1) 读取 `docs/releases/` 目录中的发版资料（`<ver>.update.txt` / `<ver>.md`），
+//!    在构建期生成 `releases_generated.rs`（include_str! 嵌入全文），由 src/releases.rs 包含。
+//!    目录位置可用环境变量 KUN_RELEASES_DIR 覆盖（默认 <repo>/docs/releases）。
+//! 2) 计算 assets/site.css 的内容指纹（FNV-1a/64），作为 rustc-env CSS_HASH 传给代码，
+//!    用于 `/assets/site.<hash>.css` 指纹路由 + immutable Cache-Control。
+//! 3) 输出 SITE_YEAR（当前年份）用于页脚版权。
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+fn main() {
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+
+    // ── 1. 发布资料 ────────────────────────────────────────────────
+    let releases_dir = env::var("KUN_RELEASES_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| manifest.join("../../../../docs/releases"));
+    let releases_dir = releases_dir
+        .canonicalize()
+        .unwrap_or(releases_dir);
+
+    println!("cargo:rerun-if-changed={}", releases_dir.display());
+    println!("cargo:rerun-if-env-changed=KUN_RELEASES_DIR");
+
+    let mut entries = scan_releases(&releases_dir);
+    // 版本号倒序（语义化版本比较），先保证最新版在最前
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let generated = out_dir.join("releases_generated.rs");
+    fs::write(&generated, render_generated(&entries)).expect("写 releases_generated.rs 失败");
+
+    // ── 2. site.css 内容指纹 ───────────────────────────────────────
+    let css_path = manifest.join("assets/site.css");
+    println!("cargo:rerun-if-changed={}", css_path.display());
+    let css = fs::read(&css_path).expect("读取 assets/site.css 失败");
+    let hash = fnv1a64(&css);
+    println!("cargo:rustc-env=CSS_HASH={hash:016x}");
+
+    // ── 3. 当前年份（Howard Hinnant civil_from_days） ────────────────
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (year, _, _) = civil_from_days(secs / 86_400);
+    println!("cargo:rustc-env=SITE_YEAR={year}");
+}
+
+/// 一个版本的全部资料路径（拥有所有权，方便在最后统一取出）
+#[derive(Default)]
+struct VersionFiles {
+    version: [u32; 3],
+    update_txt: Option<PathBuf>,
+    notes_md: Option<PathBuf>,
+}
+
+fn scan_releases(dir: &Path) -> Vec<([u32; 3], Option<PathBuf>, Option<PathBuf>)> {
+    let mut map: std::collections::BTreeMap<[u32; 3], VersionFiles> = Default::default();
+
+    let rd = match fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => panic!(
+            "无法读取发布资料目录 {}：{e}\n\
+             如需自定义位置，请设置环境变量 KUN_RELEASES_DIR=<docs/releases 的绝对路径>",
+            dir.display()
+        ),
+    };
+
+    for ent in rd.flatten() {
+        let name = ent.file_name().to_string_lossy().into_owned();
+        if let Some(ver) = name.strip_suffix(".update.txt") {
+            if let Some(v) = parse_semver(ver) {
+                map.entry(v).or_default().update_txt = Some(ent.path());
+            }
+        } else if let Some(ver) = name.strip_suffix(".md") {
+            if ver == "README" { continue; }
+            if let Some(v) = parse_semver(ver) {
+                let e = map.entry(v).or_default();
+                e.version = v;
+                e.notes_md = Some(ent.path());
+            }
+        }
+    }
+    // .update.txt 分支只设置了 update_txt，version 保持 [0;3]；统一补齐
+    for (k, f) in map.iter_mut() {
+        f.version = *k;
+    }
+
+    // 只要有 update.txt 或 md 任一资料就算一个版本
+    map.into_values()
+        .filter(|f| f.update_txt.is_some() || f.notes_md.is_some())
+        .map(|f| (f.version, f.update_txt, f.notes_md))
+        .collect()
+}
+
+fn parse_semver(s: &str) -> Option<[u32; 3]> {
+    let mut parts = s.split('.');
+    let (a, b, c) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() { return None; }
+    let parse = |p: &str| {
+        // 只允许纯数字段（防止 "2.0.7-rc1" 之类被静默当作正式版）
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) { return None; }
+        p.parse::<u32>().ok()
+    };
+    Some([parse(a)?, parse(b)?, parse(c)?])
+}
+
+/// 从 ISO 日期（YYYY-MM-DD，固定 10 字节且全 ASCII）出现的位置提取第一个日期；没有则返回空串
+fn first_iso_date(content: &str) -> String {
+    let b = content.as_bytes();
+    if b.len() < 10 {
+        return String::new();
+    }
+    let mut i = 0;
+    while i + 10 <= b.len() {
+        let w = &b[i..i + 10];
+        let is_date = w[0].is_ascii_digit()
+            && w[1].is_ascii_digit()
+            && w[2].is_ascii_digit()
+            && w[3].is_ascii_digit()
+            && w[4] == b'-'
+            && w[5].is_ascii_digit()
+            && w[6].is_ascii_digit()
+            && w[7] == b'-'
+            && w[8].is_ascii_digit()
+            && w[9].is_ascii_digit();
+        // 全部为 ASCII，i 与 i+10 必为 char boundary，切片安全
+        if is_date {
+            return content[i..i + 10].to_string();
+        }
+        i += 1;
+    }
+    String::new()
+}
+
+fn render_generated(entries: &[( [u32; 3], Option<PathBuf>, Option<PathBuf> )]) -> String {
+    let mut out = String::new();
+    out.push_str("// @generated by build.rs —— 请勿手改，改 docs/releases 后重新构建\n");
+    out.push_str("pub(crate) struct ReleaseEntry {\n");
+    out.push_str("    pub version: &'static str,\n");
+    out.push_str("    pub date: &'static str,\n");
+    out.push_str("    pub update: &'static str,\n");
+    out.push_str("    pub notes_md: Option<&'static str>,\n");
+    out.push_str("}\n\n");
+    out.push_str("pub(crate) const RELEASES: &[ReleaseEntry] = &[\n");
+
+    for (ver, update, notes) in entries {
+        let v = format!("{}.{}.{}", ver[0], ver[1], ver[2]);
+        let date_src = notes.as_ref().or(update.as_ref());
+        let date = date_src
+            .and_then(|p| fs::read_to_string(p).ok())
+            .map(|c| first_iso_date(&c))
+            .unwrap_or_default();
+
+        let update_lit = match update {
+            Some(p) => format!("include_str!(\"{}\")", escape_path(p)),
+            None => "\"\"".to_string(),
+        };
+        let notes_lit = match notes {
+            Some(p) => format!("Some(include_str!(\"{}\"))", escape_path(p)),
+            None => "None".to_string(),
+        };
+        out.push_str(&format!(
+            "    ReleaseEntry {{ version: \"{v}\", date: \"{date}\", update: {update_lit}, notes_md: {notes_lit} }},\n"
+        ));
+    }
+    out.push_str("];\n\n");
+    match entries.first() {
+        Some((ver, _, _)) => {
+            let v = format!("{}.{}.{}", ver[0], ver[1], ver[2]);
+            out.push_str(&format!("pub(crate) const LATEST_VERSION: &str = \"{v}\";\n"));
+        }
+        None => out.push_str("pub(crate) const LATEST_VERSION: &str = \"0.0.0\";\n"),
+    }
+    out.push_str(&format!("pub(crate) const RELEASE_COUNT: usize = {};\n", entries.len()));
+    out
+}
+
+fn escape_path(p: &Path) -> String {
+    // Windows 路径分隔符转正斜杠；include_str! 在所有平台都接受正斜杠
+    p.display().to_string().replace('\\', "/").replace('"', "\\\"")
+}
+
+fn fnv1a64(data: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in data {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+/// 公历日期 ↔ Unix 天数（Howard Hinnant 算法），只用来取年份
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 1_460_096 } / 1_460_097;
+    let doe = (z - era * 1_460_097) as i64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    let y = if m <= 2 { y + 1 } else { y };
+    (y, m, d)
+}

@@ -1,0 +1,26 @@
+[package]
+name = "kun-ui"
+description = "KunClient Rust 重写：Slint 桌面壳（M0 占位，页面逐步迁移）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kun-app = { path = "../kun-app" }
+# GKI 拆解 / OFP 解包直接复用解析层（不在 UI 里重写一遍）
+kun-storage = { path = "../kun-storage" }
+# MTK 刷写：scatter 解析与作业清单生成
+kun-mtk = { path = "../kun-mtk" }
+# 内嵌 CLI：让这一个 exe 既能开界面、也能当命令行用（单文件发布）。
+kun-cli = { path = "../kun-cli" }
+ureq = "3"
+serde_json = "1"
+chrono = "0.4"
+slint = { version = "1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "compat-1-18"] }
+
+[build-dependencies]
+slint-build = "1"
+
+[dev-dependencies]
+# 端到端测试要造真实的 OFP（ZIP）包
+zip = { version = "2", default-features = false, features = ["deflate"] }

@@ -1,0 +1,194 @@
+import { Theme } from "../theme/theme.slint";
+
+// ── 主按钮：只有非危险的主操作才是实心地强调色 ──────────────────────────────
+// 危险操作按客户端红线「无实心红按钮」，只染字与描边（liquid-refine §2.3）。
+export component AccentButton {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 36px;
+    min-width: 88px;
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: root.danger ? 1px : 0;
+        border-color: Theme.danger;
+        background: !root.enabled ? Theme.track
+            : root.danger ? (danger-touch.has-hover ? Theme.danger-bg : Theme.quiet-fill)
+            : touch.has-hover ? Theme.accent-hover : Theme.accent;
+        animate background { duration: 140ms; }
+        Text {
+            text: root.text;
+            font-size: 13px;
+            font-weight: 700;
+            color: !root.enabled ? Theme.text-disabled
+                : root.danger ? Theme.danger : Theme.accent-text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        touch := TouchArea {
+            enabled: root.enabled && !root.danger;
+            mouse-cursor: pointer;
+            clicked => root.clicked();
+        }
+        danger-touch := TouchArea {
+            enabled: root.enabled && root.danger;
+            mouse-cursor: pointer;
+            clicked => root.clicked();
+        }
+    }
+}
+
+// ── 描边按钮：透明底 + 描边 + 强调色文字─────────────────────────────────────
+export component GhostButton {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <string> tone: "accent"; // accent | danger | muted
+    callback clicked();
+
+    height: 36px;
+    min-width: 72px;
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: root.tone == "danger" ? Theme.danger : Theme.line-strong-liquid;
+        background: touch.has-hover && root.enabled
+            ? (root.tone == "danger" ? Theme.danger-bg : Theme.quiet-hover)
+            : Theme.quiet-fill;
+        animate background { duration: 140ms; }
+        Text {
+            text: root.text;
+            font-size: 13px;
+            font-weight: 500;
+            color: !root.enabled ? Theme.text-disabled
+                : root.tone == "danger" ? Theme.danger
+                : root.tone == "muted" ? Theme.text-muted : Theme.btn-text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => root.clicked();
+        }
+    }
+}
+
+// ── 文本输入框（std LineEdit 之外的产品风实现）─────────────────────────────
+export component TextField {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    in property <length> box-height: 34px;
+    in property <length> box-radius: Theme.r-md;
+    // 前置图标：0=无 1=用户 2=锁（登录窗使用，避免外层再套边框造成双框）
+    in property <int> icon-kind: 0;
+    // 密码框：字符以掩码显示，且禁止复制/剪切（属性名避开 InputType.password 枚举值）
+    in property <bool> masked: false;
+    callback accepted();
+
+    height: root.box-height;
+    Rectangle {
+        border-radius: root.box-radius;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.input-focus : (touch.has-hover ? Theme.input-border-hover : Theme.input-border);
+        background: Theme.input-bg;
+        touch := TouchArea {
+            x: 0; y: 0; width: 100%; height: 100%;
+            clicked => { input.focus(); }
+        }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 8px;
+            // 图标在输入框内垂直居中（上下各放一个伸缩占位，避免贴顶）
+            if root.icon-kind != 0 : VerticalLayout {
+                width: 16px;
+                Rectangle { vertical-stretch: 1; }
+                Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    // 用户：头 + 肩
+                    if root.icon-kind == 1 : Rectangle {
+                        Rectangle { x: 4.5px; y: 1px; width: 7px; height: 7px; border-radius: 4px; background: Theme.accent; }
+                        Rectangle { x: 2px; y: 9px; width: 12px; height: 6px; border-radius: 3px; background: Theme.accent; }
+                    }
+                    // 锁：锁体 + 锁梁
+                    if root.icon-kind == 2 : Rectangle {
+                        Rectangle { x: 3px; y: 7px; width: 10px; height: 8px; border-radius: 2px; background: Theme.accent; }
+                        Rectangle { x: 4px; y: 1px; width: 8px; height: 8px; border-radius: 4px; border-width: 2px; border-color: Theme.accent; background: transparent; }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+            input := TextInput {
+                text <=> root.text;
+                enabled: root.enabled;
+                input-type: root.masked ? InputType.password : InputType.text;
+                font-size: 12px;
+                color: Theme.text;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: Theme.accent-text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                accepted => root.accepted();
+            }
+        }
+        if root.text == "" : Text {
+            text: root.placeholder;
+            font-size: 12px;
+            opacity: input.has-focus ? 0.45 : 1;
+            color: Theme.text-faint;
+            x: root.icon-kind == 0 ? 11px : 34px;
+            vertical-alignment: center;
+            width: root.icon-kind == 0 ? parent.width - 22px : parent.width - 45px;
+            overflow: elide;
+        }
+    }
+}
+
+// ── 单选/开关小圆点按钮（主题 / 模式切换用）────────────────────────────────
+export component SelectChip {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 34px;
+    min-width: 88px;
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: root.active ? Theme.accent : Theme.line-strong-liquid;
+        background: root.active ? Theme.accent-subtle : Theme.quiet-fill;
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            Text {
+                text: root.label;
+                font-size: 12px;
+                font-weight: root.active ? 700 : 500;
+                color: root.active ? Theme.accent-2 : Theme.text-muted;
+                vertical-alignment: center;
+            }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => root.clicked();
+        }
+    }
+}
+
+// ── 小节标题（卡片外的分组说明）────────────────────────────────────────────
+export component SectionLabel {
+    in property <string> text;
+    height: 20px;
+    Text {
+        text: root.text;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.5px;
+        color: Theme.text-faint;
+        vertical-alignment: center;
+    }
+}

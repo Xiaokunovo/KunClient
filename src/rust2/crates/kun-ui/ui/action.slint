@@ -1,0 +1,22 @@
+// UI → Rust 真实动作桥。所有需要外部工具/网络的按钮都经这里派发。
+export global ActionBridge {
+    /// command: 形如 "adb reboot edl" / "scrcpy" / "adb devices"；source 为页面 key
+    callback run(string, string);
+    in-out property <string> status: "空闲";
+    in-out property <string> output: "";
+    in-out property <float> progress: 0; // 0.0~1.0
+    /// 有可停止的长任务在跑（底部「停止」按钮据此启用）
+    in-out property <bool> cancelable: false;
+    /// 请求停止当前长任务
+    callback stop();
+    /// 直接打开一个命令行（辅助功能用），cwd 为空表示用户主目录
+    callback open-console(string, string);
+    /// 打开独立的投屏弹窗（ADB / OTG 鼠标 / 纯 OTG）
+    callback show-mirror();
+    /// 分区表勾选变化（row 索引），Rust 侧回写 PartitionBridge.summary
+    callback toggle-partition(int);
+    /// 表头全选 / 全不选
+    callback select-all-partitions(bool);
+    /// 双击某行 → 选该分区的镜像
+    callback pick-partition-image(int);
+}

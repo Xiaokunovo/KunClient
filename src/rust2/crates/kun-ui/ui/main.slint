@@ -1,0 +1,168 @@
+// KunClient 1.0.0 beta · Slint 桌面壳
+// 主窗口 = EDL 工作台（对齐 C++ MainWindow 排布）+ 顶部下拉菜单；
+// 菜单项进入 C++ 版已移植的各功能页。
+import { Theme } from "theme/theme.slint";
+import { FlashBus, BackendBridge, DeviceBridge, PartitionBridge, LogBus } from "state.slint";
+import { ActionBridge } from "action.slint";
+import { LoginWindow } from "LoginWindow.slint";
+import { MirrorDialog } from "MirrorDialog.slint";
+import { FdlDialog } from "FdlDialog.slint";
+import { Workbench } from "Workbench.slint";
+import { GlassPlate, GlassPill } from "widgets/glass.slint";
+
+import { AboutPage } from "pages/AboutPage.slint";
+import { AccountPage } from "pages/AccountPage.slint";
+import { AndroidToolsPage } from "pages/AndroidToolsPage.slint";
+import { AppManagerPage } from "pages/AppManagerPage.slint";
+import { BatchFlashPage } from "pages/BatchFlashPage.slint";
+import { CloudDriverPage } from "pages/CloudDriverPage.slint";
+import { CommandConsolePage } from "pages/CommandConsolePage.slint";
+import { DeviceHomePage } from "pages/DeviceHomePage.slint";
+import { EdlFlashPage } from "pages/EdlFlashPage.slint";
+import { FastbootFlashPage } from "pages/FastbootFlashPage.slint";
+import { FeedbackPage } from "pages/FeedbackPage.slint";
+import { FileTransferPage } from "pages/FileTransferPage.slint";
+import { LogsPage } from "pages/LogsPage.slint";
+import { MtkFlashPage } from "pages/MtkFlashPage.slint";
+import { OnePlusFlashPage } from "pages/OnePlusFlashPage.slint";
+import { PayloadPage } from "pages/PayloadPage.slint";
+import { RecoveryFlashPage } from "pages/RecoveryFlashPage.slint";
+import { RootSuPage } from "pages/RootSuPage.slint";
+import { ScreenMirrorPage } from "pages/ScreenMirrorPage.slint";
+import { SettingsPage } from "pages/SettingsPage.slint";
+import { VisualFlashPage } from "pages/VisualFlashPage.slint";
+import { XiaomiFastbootPage } from "pages/XiaomiFastbootPage.slint";
+
+export { BackendBridge, DeviceBridge, PartitionBridge, LogBus } from "state.slint";
+export { ActionBridge } from "action.slint";
+export { LoginWindow } from "LoginWindow.slint";
+export { MirrorDialog } from "MirrorDialog.slint";
+export { FdlDialog } from "FdlDialog.slint";
+
+export component AppWindow inherits Window {
+    title: "KunClient 测试版 · Ver 1.0.0 beta";
+    icon: @image-url("assets/logo.png");
+    // 尺寸对齐图 3（TMXF 那种紧凑窗口）：外框约 934x616，内容区约 920x590。
+    // 之前的 1180x740 太大，占了半个屏幕还显得空。
+    preferred-width: 920px;
+    preferred-height: 590px;
+    min-width: 880px;
+    min-height: 560px;
+    // liquid-refine：壁纸只作为最底层氛围，正文由 plane / card 承载。
+    background: Theme.wallpaper-bottom;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    callback show-login();
+    callback choose-dir();
+    /// 选包目录并自动发现 rawprogram XML（C++「自动选择」）
+    callback auto-select-xml();
+    callback choose-programmer();
+    /// 选 MTK 的 DA / Preloader / Auth（kind 为 "da" / "preloader" / "auth"）
+    callback choose-mtk-file(string);
+    callback navigate(string);
+    callback clear-logs();
+    callback export-logs();
+    callback export-diag();
+    callback refresh-profile();
+    callback logout();
+    /// 工作台参数同步给 Rust（菜单动作要按同一份目录/模式/LUN 执行）
+    callback sync-ctx(string, string, string, string, int, bool, bool, bool);
+
+    in-out property <string> dir;
+    in-out property <string> current-page: "";
+
+    // 壁纸层：低对比渐变 + 两团柔光，只负责氛围，不承载任何文字。
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: @linear-gradient(155deg, Theme.wallpaper-top 0%, Theme.wallpaper-bottom 100%);
+
+        Rectangle {
+            x: -150px; y: -180px; width: 560px; height: 560px;
+            border-radius: 280px; background: Theme.wallpaper-glow-a; opacity: 0.5;
+        }
+        Rectangle {
+            x: parent.width - 290px; y: parent.height - 350px; width: 540px; height: 540px;
+            border-radius: 270px; background: Theme.wallpaper-glow-b; opacity: 0.4;
+        }
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0;
+
+        // 工作台：悬浮在壁纸上，四周留呼吸边距
+        if root.current-page == "" : VerticalLayout {
+            vertical-stretch: 1;
+            padding: 10px;
+            Workbench {
+                width: 100%;
+                height: 100%;
+                dir <=> root.dir;
+                show-login => { root.show-login(); }
+                choose-dir => { root.choose-dir(); }
+                auto-select-xml => { root.auto-select-xml(); }
+                choose-programmer => { root.choose-programmer(); }
+                choose-mtk-file(kind) => { root.choose-mtk-file(kind); }
+                navigate(k) => { root.current-page = k; root.navigate(k); }
+                sync-ctx(d, m, s, p, lun, prot, keep, reboot) => {
+                    root.sync-ctx(d, m, s, p, lun, prot, keep, reboot);
+                }
+            }
+        }
+
+        // 页面态：玻璃返回胶囊浮在壁纸上，标题不再挂白底横条
+        if root.current-page != "" : Rectangle {
+            height: 46px;
+            background: transparent;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 12px;
+                GlassPill { text: "← 工作台"; clicked => { root.current-page = ""; } }
+                Text { text: root.current-page; font-size: 15px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+
+        // 页面承载面：近实色 plane，文字永远不会压在壁纸上
+        if root.current-page != "" : VerticalLayout {
+            vertical-stretch: 1;
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-bottom: 10px;
+            GlassPlate {
+                solid: true;
+                radius: Theme.r-lg;
+                clip: true;
+                width: 100%;
+                vertical-stretch: 1;
+
+            if root.current-page == "DeviceHome" : DeviceHomePage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } }
+            if root.current-page == "AndroidTools" : AndroidToolsPage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } open-mirror => { ActionBridge.show-mirror(); } }
+            if root.current-page == "ScreenMirror" : ScreenMirrorPage { width: 100%; height: 100%; }
+            if root.current-page == "CommandConsole" : CommandConsolePage { width: 100%; height: 100%; }
+            if root.current-page == "FileTransfer" : FileTransferPage { width: 100%; height: 100%; }
+            if root.current-page == "AppManager" : AppManagerPage { width: 100%; height: 100%; }
+            if root.current-page == "EdlFlash" : EdlFlashPage { width: 100%; height: 100%; }
+            if root.current-page == "FastbootFlash" : FastbootFlashPage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } }
+            if root.current-page == "MtkFlash" : MtkFlashPage { width: 100%; height: 100%; }
+            if root.current-page == "RecoveryFlash" : RecoveryFlashPage { width: 100%; height: 100%; }
+            if root.current-page == "VisualFlash" : VisualFlashPage { width: 100%; height: 100%; }
+            if root.current-page == "BatchFlash" : BatchFlashPage { width: 100%; height: 100%; }
+            if root.current-page == "RootSu" : RootSuPage { width: 100%; height: 100%; }
+            if root.current-page == "CloudDriver" : CloudDriverPage { width: 100%; height: 100%; }
+            if root.current-page == "Payload" : PayloadPage { width: 100%; height: 100%; }
+            if root.current-page == "Logs" : LogsPage { width: 100%; height: 100%; clear-logs => { root.clear-logs(); } export-logs => { root.export-logs(); } export-diag => { root.export-diag(); } }
+            if root.current-page == "Feedback" : FeedbackPage { width: 100%; height: 100%; }
+            if root.current-page == "Settings" : SettingsPage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } export-diag => { root.export-diag(); } logout => { root.logout(); } }
+            if root.current-page == "Account" : AccountPage { width: 100%; height: 100%; refresh-profile => { root.refresh-profile(); } logout => { root.logout(); } }
+            if root.current-page == "About" : AboutPage { width: 100%; height: 100%; }
+            if root.current-page == "OnePlusFlash" : OnePlusFlashPage { width: 100%; height: 100%; }
+            if root.current-page == "XiaomiFastboot" : XiaomiFastbootPage { width: 100%; height: 100%; }
+            }
+        }
+        } // 内层 VerticalLayout
+    } // 壁纸层
+}

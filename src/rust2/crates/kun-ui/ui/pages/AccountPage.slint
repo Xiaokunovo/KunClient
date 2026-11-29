@@ -1,0 +1,274 @@
+import { Theme } from "../theme/theme.slint";
+import { Card, Pill, ToolProgressBar } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, TextField, SectionLabel } from "../widgets/buttons.slint";
+import { BackendBridge } from "../state.slint";
+import { ActionBridge } from "../action.slint";
+
+// 账号：身份/权益读自 BackendBridge（服务器注入）；登录/验证码/兑换/试用/下单/订单全部经 ActionBridge 调用真实 api。
+export component AccountPage {
+    // 登录态只从服务器注入的 BackendBridge 读数派生，避免 UI 显示「已登录」而 username-text 仍为「未登录」
+    in-out property <bool> logged-in: BackendBridge.username-text != "未登录";
+    in-out property <string> email: "xiao@kunawa.cn";
+    in-out property <string> code: "";
+    in-out property <int> countdown: 0;
+    in-out property <string> status-text: "身份与权益来自服务器；操作结果见下方（ActionBridge.status / output）";
+    in-out property <string> output-text: "";
+    in-out property <string> redeem-code: "";
+    in-out property <string> redeem-result: "";
+    callback refresh-profile();
+    callback logout();
+
+    countdown-timer := Timer {
+        interval: 1000ms;
+        running: root.countdown > 0;
+        triggered => {
+            root.countdown = root.countdown - 1;
+            if (root.countdown == 0) { root.status-text = "验证码已过期，可重新发送"; }
+        }
+    }
+
+    // 所有外部动作统一走 ActionBridge，结果如实显示（服务端关闭通道时由服务器报错）。
+    function run-api(cmd: string, label: string) {
+        root.status-text = label + "：请求中…";
+        ActionBridge.run(cmd, "Account");
+        root.status-text = ActionBridge.status;
+        root.output-text = ActionBridge.output;
+    }
+
+    function send-code() {
+        if (root.email == "") { root.status-text = "请先填写邮箱"; return; }
+        root.run-api("api send-code \"" + root.email + "\"", "发送验证码");
+        if (ActionBridge.status == "API 调用成功") { root.countdown = 60; }
+    }
+
+    function login() {
+        if (root.email == "" || root.code == "") { root.status-text = "请填写邮箱和验证码"; return; }
+        root.run-api("api code-login \"" + root.email + "\" \"" + root.code + "\"", "邮箱验证码登录");
+        if (ActionBridge.status == "API 调用成功") {
+            // 不手动置 logged-in：refresh-profile 会把 username-text 更新后，派生属性自动变为 true
+            root.countdown = 0;
+            root.refresh-profile();
+        }
+    }
+
+    function redeem() {
+        if (root.redeem-code == "") { root.redeem-result = "请输入兑换码"; return; }
+        root.run-api("api redeem \"" + root.redeem-code + "\"", "兑换码");
+        root.redeem-result = ActionBridge.status.starts-with("API 失败")
+            ? ("✗ " + ActionBridge.status) : ("✓ " + ActionBridge.status);
+    }
+
+    function refresh-entitlement() {
+        root.run-api("api entitlement", "刷新权益");
+        root.refresh-profile();
+    }
+
+    Rectangle {
+        background: Theme.bg;
+
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width;
+            content-height: col.preferred-height;
+
+            col := HorizontalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 12px;
+
+                // ───── 左列：登录 / 账号卡 ─────
+                Card {
+                    width: 400px;
+                    title: "账号";
+                    subtitle: "邮箱验证码登录 · 云端权益";
+
+                    if !root.logged-in : VerticalLayout {
+                        spacing: 12px;
+
+                        SectionLabel { text: "邮箱"; }
+                        TextField { text <=> root.email; placeholder: "name@example.com"; }
+
+                        SectionLabel { text: "验证码"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            TextField { text <=> root.code; placeholder: "6 位验证码"; horizontal-stretch: 1; }
+                            GhostButton {
+                                text: root.countdown > 0 ? root.countdown + "s 后重发" : "发送验证码";
+                                enabled: root.countdown == 0;
+                                clicked => root.send-code();
+                            }
+                        }
+
+                        AccentButton { text: "登录 / 注册"; horizontal-stretch: 1; clicked => root.login(); }
+                        Text {
+                            text: "登录即表示同意《用户协议》《隐私政策》与《会员服务协议》。未登录时云端功能（订阅 / 设备绑定 / 云端驱动下载加速）不可用。";
+                            font-size: 10px;
+                            color: Theme.text-faint;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    if root.logged-in : VerticalLayout {
+                        spacing: 14px;
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            cross-axis-alignment: CrossAxisAlignment.center;
+                            Rectangle {
+                                width: 64px; height: 64px; border-radius: 8px;
+                                background: Theme.accent;
+                                Text { text: "坤"; font-size: 26px; font-weight: 700; color: Theme.accent-text; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                            VerticalLayout {
+                                spacing: 3px;
+                                Text { text: BackendBridge.username-text; font-size: 14px; font-weight: 700; color: Theme.text; }
+                                Text { text: "会员等级：" + BackendBridge.vip-text; font-size: 10px; color: Theme.text-faint; }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Pill { label: "已登录"; tone: "ok"; }
+                            Pill { label: "会员 " + BackendBridge.vip-text; tone: "info"; }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: "刷新权益"; horizontal-stretch: 1; clicked => { root.refresh-entitlement(); } }
+                            GhostButton {
+                                text: "退出登录";
+                                tone: "danger";
+                                horizontal-stretch: 1;
+                                // 不手动置 logged-in：logout 会把 BackendBridge.username-text 复位为「未登录」，派生属性自动变为 false
+                                clicked => { root.logout(); }
+                            }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                    SectionLabel { text: "登录方式"; }
+                    Text { text: "· 邮箱 + 验证码（主）\n· 密钥登录（KUN-XXXX-XXXX-XXXX，控制台「我的密钥」生成）\n· 密码登录（控制台设置后可用）"; font-size: 10px; color: Theme.text-faint; wrap: word-wrap; }
+                }
+
+                // ───── 右列：订阅状态 + 套餐 + 兑换 ─────
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+
+                    Card {
+                        title: "我的订阅";
+                        trailing: "账号当前权益、到期时间与可用动作";
+                        HorizontalLayout {
+                            spacing: 16px;
+                            StatBlock := VerticalLayout {
+                                spacing: 2px;
+                                SectionLabel { text: "当前套餐"; }
+                                Text { text: BackendBridge.subscription-text; font-size: 15px; font-weight: 700; color: Theme.text; }
+                            }
+                            VerticalLayout {
+                                spacing: 2px;
+                                SectionLabel { text: "到期时间"; }
+                                Text { text: BackendBridge.expiry-text; font-size: 15px; font-weight: 700; color: Theme.text; }
+                            }
+                            VerticalLayout {
+                                spacing: 2px;
+                                SectionLabel { text: "剩余天数"; }
+                                Text { text: "以服务器到期时间为准"; font-size: 15px; font-weight: 700; color: Theme.success; }
+                            }
+                        }
+                        ToolProgressBar { progress: 0.008; show-percent: false; }
+                        Text { text: "续费 / 下单与订单查询由真实 api 发起；支付通道是否可用以服务器返回为准。"; font-size: 10px; color: Theme.text-faint; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: "续费"; horizontal-stretch: 1; clicked => { root.run-api("api order monthly", "续费下单"); } }
+                            GhostButton { text: "订单记录"; tone: "muted"; horizontal-stretch: 1; clicked => { root.run-api("api orders", "订单列表"); } }
+                            GhostButton { text: "免费试用 7 天"; tone: "muted"; clicked => { root.run-api("api trial", "领取试用"); } }
+                            GhostButton { text: "刷新"; tone: "muted"; clicked => { root.refresh-entitlement(); } }
+                        }
+                    }
+
+                    Card {
+                        title: "选择套餐";
+                        trailing: "每个账号仅可领取一次 7 天试用";
+                        HorizontalLayout {
+                            spacing: 12px;
+                            // 月付
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 158px;
+                                border-radius: 8px;
+                                background: Theme.surface-alt;
+                                border-color: Theme.border-subtle;
+                                border-width: 1px;
+                                VerticalLayout {
+                                    padding: 14px;
+                                    spacing: 6px;
+                                    Text { text: "月付 · 专业版"; font-size: 12px; font-weight: 700; color: Theme.text-muted; }
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        cross-axis-alignment: CrossAxisAlignment.end;
+                                        Text { text: "¥25"; font-size: 30px; font-weight: 700; color: Theme.text; }
+                                        Text { text: "/ 月"; font-size: 11px; color: Theme.text-faint; vertical-alignment: bottom; }
+                                    }
+                                    Text { text: "按月续费 · 随时取消\n适合短期重度刷机"; font-size: 10px; color: Theme.text-faint; wrap: word-wrap; }
+                                    Rectangle { vertical-stretch: 1; }
+                                    GhostButton { text: "立即订阅 · 月付"; clicked => { root.run-api("api order monthly", "月付下单"); } }
+                                }
+                            }
+                            // 年付
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                height: 158px;
+                                border-radius: 8px;
+                                background: Theme.accent-subtle;
+                                border-color: Theme.accent;
+                                border-width: 1.5px;
+                                VerticalLayout {
+                                    padding: 14px;
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        spacing: 6px;
+                                        Text { text: "年付 · 专业版"; font-size: 12px; font-weight: 700; color: Theme.accent-2; }
+                                        Pill { label: "省 ¥101 · 约 6.6 折"; tone: "info"; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        cross-axis-alignment: CrossAxisAlignment.end;
+                                        Text { text: "¥199"; font-size: 30px; font-weight: 700; color: Theme.text; }
+                                        Text { text: "/ 年"; font-size: 11px; color: Theme.text-faint; vertical-alignment: bottom; }
+                                    }
+                                    Text { text: "一次买断一年 · 全部功能\n适合工作室 / 维修店"; font-size: 10px; color: Theme.text-muted; wrap: word-wrap; }
+                                    Rectangle { vertical-stretch: 1; }
+                                    AccentButton { text: "立即订阅 · 年付 ¥199"; clicked => { root.run-api("api order yearly", "年付下单"); } }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: "查看套餐列表（api plans）"; tone: "muted"; horizontal-stretch: 1; clicked => { root.run-api("api plans", "套餐列表"); } }
+                        }
+                    }
+
+                    Card {
+                        title: "兑换码";
+                        trailing: "支持续费 / 试用码";
+                        HorizontalLayout {
+                            spacing: 8px;
+                            TextField { text <=> root.redeem-code; placeholder: "KUN-XXXX-XXXX-XXXX"; horizontal-stretch: 1; }
+                            AccentButton { text: "兑换"; clicked => root.redeem(); }
+                        }
+                        if root.redeem-result != "" : Text {
+                            text: root.redeem-result;
+                            font-size: 11px;
+                            color: root.redeem-result.starts-with("✓") ? Theme.success : Theme.danger;
+                            wrap: word-wrap;
+                        }
+                        Text { text: "· 订阅与账号绑定：换设备登录同一账号即可继续使用\n· 兑换 / 续费从当前到期日之后叠加，不浪费剩余天数\n· 支付完成后可点「刷新权益」更新读数；未生效也可重启客户端"; font-size: 10px; color: Theme.text-faint; wrap: word-wrap; }
+                    }
+
+                    Text { text: root.status-text; font-size: 11px; color: Theme.accent-2; wrap: word-wrap; }
+                    Text { text: root.output-text; font-size: 10px; color: Theme.text-faint; font-family: Theme.mono-font-family; wrap: word-wrap; }
+                }
+            }
+        }
+    }
+}

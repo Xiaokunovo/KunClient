@@ -1,0 +1,29 @@
+# KunClient Rust 重写工作区（见 docs/rust-rewrite-plan.md）
+#
+# 构建：cargo build        测试：cargo test
+# 依赖策略：核心协议手写（kun-edl/kun-storage 仅 serde_json）；UI/网络用成熟 crate。
+[workspace]
+resolver = "3"
+members = [
+    "crates/kun-core",
+    "crates/kun-edl",
+    "crates/kun-storage",
+    "crates/kun-app",
+    "crates/kun-cli",
+    "crates/kun-ui",
+    "crates/kun-server",
+    "crates/kun-mtk",
+    "crates/kun-website",
+]
+
+[workspace.package]
+version = "1.0.0-beta"     # 测试版本（TEST BUILD）：界面占位、未接真机/adb/fastboot
+edition = "2024"
+license = "MIT"
+repository = "https://kunawa.cn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"          # 去符号表（免费混淆：字段名/函数名不再泄漏）
+panic = "unwind"           # FFI/FFI 边界用不到，但保底不改 abort（见历史栈教训）

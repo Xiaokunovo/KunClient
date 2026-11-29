@@ -1,0 +1,30 @@
+[package]
+name = "kun-cli"
+description = "KunClient Rust 重写：无头 NDJSON CLI（对齐 C++ headless 模式的对外契约）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# 同一个 main.rs 同时做 lib 和 bin：
+#   · bin `kunclient-cli` —— 独立 CLI（开发/脚本用）；
+#   · lib `kun_cli`       —— 供 kun-ui 内嵌，让「一个 exe」也能当 CLI 用
+#                            （busybox 模式：双击是界面，带参数是命令行）。
+# 这样不必把 1800 行拆成两个文件，也不会出现两份实现漂移。
+[lib]
+name = "kun_cli"
+path = "src/main.rs"
+
+[[bin]]
+name = "kunclient-cli"
+path = "src/main.rs"
+
+[dependencies]
+kun-core = { path = "../kun-core" }
+kun-edl = { path = "../kun-edl", features = ["serial"] }
+kun-app = { path = "../kun-app" }
+kun-storage = { path = "../kun-storage" }
+kun-mtk = { path = "../kun-mtk", features = ["serial"] }
+serde_json = "1"
+serialport = "4"
+base64 = "0.22"
+hex = "0.4"

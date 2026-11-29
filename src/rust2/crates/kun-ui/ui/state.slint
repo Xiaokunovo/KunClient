@@ -1,0 +1,101 @@
+// 日志行（Rust 侧按真实事件写入，UI 只负责渲染）
+export struct WorkLogLine {
+    time: string,
+    text: string,
+    level: int, // 0=普通(黑) 1=成功(绿) 2=信息(蓝) 3=错误(红)
+}
+
+// 分区表一行 —— 列与 C++ `m_partitionTable` 一致：
+//   [勾选] 分区名 | 文件名 | 大小 | 状态
+// status-tone：0=正常(绿) 1=警告(琥珀，如「双击选择镜像」「保护已开启」) 2=弱化
+export struct PartitionRow {
+    name: string,
+    file: string,
+    size: string,
+    status: string,
+    status-tone: int,
+    checked: bool,
+}
+
+// 跨页共享的运行态
+export global FlashBus {
+    in-out property <bool> busy: false;
+    in-out property <float> progress: 0.0;
+    in-out property <string> task: "空闲";
+}
+
+// 真实后端读数（登录态/订阅权益）
+export global BackendBridge {
+    in-out property <string> version-text: "1.0.0 beta · by 小坤ovo";
+    in-out property <string> subscription-text: "未登录";
+    in-out property <string> device-text: "● 设备：未连接（本地预览）";
+    in-out property <string> programmer-path: "";
+    in-out property <string> vip-digest: "";
+    in-out property <string> vip-sign: "";
+    in-out property <bool> vip-detected: false;
+    in-out property <string> server-text: "";
+    in-out property <string> online-text: "服务器通信状态：检测中…";
+    in-out property <string> signature-text: "";
+    in-out property <string> username-text: "未登录";
+    in-out property <string> vip-text: "";
+    in-out property <string> expiry-text: "从服务器获取";
+}
+
+// 设备读数 —— 参考图「信息」区的两行四列：
+//   品牌 / 芯片 / CPUID / 储存空间
+//   用户名 / 会员等级 / 视窗 / （空）
+export global DeviceBridge {
+    in-out property <string> brand: "未连接";
+    in-out property <string> chip: "未连接";
+    in-out property <string> cpu-id: "未连接";
+    in-out property <string> user-area: "未连接";
+    in-out property <string> mode: "未连接";
+    in-out property <string> storage-model: "未连接";
+    in-out property <string> product-name: "未连接";
+    in-out property <string> android: "未连接";
+    in-out property <string> system-version: "未连接";
+    in-out property <string> security-patch: "未连接";
+    /// 参考图里的「视窗」一格（Windows 版本）
+    in-out property <string> view-text: "Windows 11";
+
+    /// 日志上方那条状态横幅（C++ `m_stateBanner`）
+    in-out property <string> banner: "连接设备后即可开始操作";
+    /// 显示用的端口 / 引导（C++ 有隐藏 label，这里给「连接并读分区」用）
+    in-out property <string> port-value: "—";
+    in-out property <string> programmer-value: "—";
+
+    /// 两条进度（C++：当前任务 / 总体进度）
+    in-out property <float> task-progress: 0.0;
+    in-out property <float> total-progress: 0.0;
+    in-out property <string> task-text: "当前任务  0.0%";
+    in-out property <string> total-text: "总体进度  0.0%";
+    in-out property <string> speed-text: "速率  0.00 MB/s";
+
+    /// 页脚（C++ footer：协议通信状态 + ● 连接状态）
+    in-out property <string> protocol-status: "协议通信状态：正常";
+    in-out property <bool> protocol-failed: false;
+    in-out property <string> footer-status: "●  等待连接";
+    in-out property <bool> connected: false;
+
+    /// 串口下拉的真实候选项（由「扫描端口」写入）
+    in-out property <[string]> ports: ["串口"];
+}
+
+// 分区表（C++ `m_partitionTable` + `m_checkedCountLabel`）
+export global PartitionBridge {
+    in-out property <[PartitionRow]> rows: [];
+    /// 表格下方那行统计（C++ `m_checkedCountLabel`）
+    in-out property <string> summary: "尚未载入分区 · 先选 rawprogram XML 或连接设备读取分区表";
+    /// 空表时表格中央的提示（C++ `m_emptyState`）
+    in-out property <string> empty-hint:
+        "还没有分区表\n\n连上设备后点「连接并读分区」，\n未读表也可以直接点「选择资料」载入 XML 刷机";
+}
+
+// 操作日志
+export global LogBus {
+    in-out property <[WorkLogLine]> lines: [];
+    /// 供只读 TextInput 选中复制的纯文本；与 lines 同步更新。
+    in-out property <string> plain-text: "";
+    /// 每次写入自增，UI 据此滚到底部（不覆盖用户滚轮位置，除非有新日志）。
+    in-out property <int> revision: 0;
+}

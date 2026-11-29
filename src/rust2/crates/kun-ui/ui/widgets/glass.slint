@@ -1,0 +1,56 @@
+// liquid-refine 材质原语
+//
+// GlassPlate 只做「chrome 层」：半透明底 + 1px 描边 + 顶高光。
+// 正文 / 表格 / 表单容器不要用 GlassPlate，用 Theme.plane / Theme.card-solid，
+// 否则壁纸会透到文字后面（liquid-refine DESIGN.md §2.1 的红线）。
+import { Theme } from "../theme/theme.slint";
+
+export component GlassPlate inherits Rectangle {
+    in property <length> radius: Theme.r-md;
+    in property <bool> solid: false;
+    in property <bool> highlight: true;
+
+    background: root.solid ? Theme.card-solid : Theme.chrome-bg;
+    border-radius: root.radius;
+    border-width: 1px;
+    border-color: root.solid ? Theme.line-strong-liquid : Theme.chrome-line;
+
+    if root.highlight : Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: 1px;
+        border-radius: 1px;
+        background: Theme.chrome-hi;
+    }
+
+    @children
+}
+
+// 玻璃胶囊按钮：用于顶栏返回 / 状态切换等弱操作，不抢主操作。
+export component GlassPill inherits Rectangle {
+    in property <string> text;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 28px;
+    min-width: 72px;
+    border-radius: Theme.r-pill;
+    background: root.active ? Theme.accent-subtle : Theme.quiet-fill;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.chrome-line;
+
+    Text {
+        text: root.text;
+        font-size: 12px;
+        font-weight: root.active ? 700 : 500;
+        color: root.active ? Theme.accent : Theme.text-muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => root.clicked();
+    }
+}

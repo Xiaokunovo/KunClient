@@ -1,0 +1,149 @@
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { Card, Pill, ToolProgressBar } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, TextField } from "../widgets/buttons.slint";
+import { LogPanel } from "../widgets/panels.slint";
+
+// 单个驱动卡片（无下载进度回调，下载统一跳转官网下载页）
+component DriverCard {
+    in property <string> name;
+    in property <string> desc;
+    in property <string> meta;
+    callback download();
+
+    Rectangle {
+        height: 158px;
+        border-radius: 8px;
+        background: Theme.card-bg;
+        border-color: Theme.card-border;
+        border-width: 1px;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: CrossAxisAlignment.center;
+                Text {
+                    text: root.name;
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
+                }
+                Pill { label: "官网获取"; tone: "info"; }
+            }
+            Text { text: root.desc; font-size: 10px; color: Theme.text-muted; wrap: word-wrap; }
+            Text { text: root.meta; font-size: 10px; color: Theme.text-faint; font-family: Theme.mono-font-family; }
+            Rectangle { vertical-stretch: 1; }
+            AccentButton {
+                text: "前往官网下载";
+                clicked => root.download();
+            }
+        }
+    }
+}
+
+// 云端驱动：列表来自真实 api drivers；下载走官网下载页，无假下载进度
+export component CloudDriverPage {
+    in-out property <string> download-dir: "C:\\Users\\Administrator\\AppData\\Local\\KunClientState\\cache\\drivers";
+    in-out property <string> status: "空闲";
+    in-out property <float> progress: 0.0;
+
+    in-out property <string> log:
+        "[驱动] 就绪：列表来自真实 api drivers（GET /api/v2/packages/drivers）\n" +
+        "[驱动] 客户端无下载进度回调；驱动请到官网下载页获取，不会写假下载进度\n";
+
+    function do-run(cmd: string, label: string) {
+        root.progress = 0.0;
+        root.status = label + "：执行中…";
+        root.log += "[驱动] $ " + cmd + "\n";
+        ActionBridge.run(cmd, "CloudDriver");
+        root.status = ActionBridge.status;
+        root.log += "[驱动] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+        root.progress = 1.0;
+    }
+
+    function refresh() {
+        root.do-run("api drivers", "刷新列表");
+    }
+
+    function refresh-firmware() {
+        root.do-run("api firmware", "固件目录");
+    }
+
+    function open-dir() {
+        root.do-run("sys open-dir \"" + (root.download-dir == "" ? "." : root.download-dir) + "\"", "打开目录");
+    }
+
+    function open-download() {
+        root.do-run("sys open-url https://kunawa.cn/download", "打开官网下载页");
+        root.log += "[驱动] 请在浏览器打开官网下载页（https://kunawa.cn/download）获取驱动安装包\n";
+    }
+
+    Rectangle {
+        background: Theme.bg;
+
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width;
+            content-height: col.preferred-height;
+
+            col := VerticalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 12px;
+
+                VerticalLayout {
+                    spacing: 4px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Text { text: "云端驱动"; font-size: 20px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
+                        Pill { label: "真实 API / 无假进度"; tone: "ok"; }
+                    }
+                    Text { text: "GET /api/v2/packages/drivers（匿名可拉清单）· 下载请前往官网下载页（客户端无下载进度回调）"; font-size: 11px; color: Theme.text-faint; }
+                }
+
+                Card {
+                    title: "下载目录 / 数据源";
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.download-dir; placeholder: "本地缓存目录…"; horizontal-stretch: 1; }
+                        GhostButton { text: "打开目录"; tone: "muted"; clicked => root.open-dir(); }
+                        GhostButton { text: "刷新列表"; clicked => root.refresh(); }
+                        GhostButton { text: "固件目录"; clicked => root.refresh-firmware(); }
+                        GhostButton { text: "云端下载 adb"; clicked => { root.do-run("resource download tools", "云端下载 platform-tools"); } }
+                        GhostButton { text: "云端下载 scrcpy"; clicked => { root.do-run("resource download scrcpy", "云端下载 scrcpy"); } }
+                        GhostButton { text: "官网下载页"; tone: "accent"; clicked => root.open-download(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    DriverCard { name: "高通 9008 驱动"; desc: "QDLoader 9008 · Win10/11 签名驱动（x64）"; meta: "官网 /assets/drivers/ 提供安装包"; download => root.open-download(); }
+                    DriverCard { name: "MTK VCOM 驱动"; desc: "MTK VCOM USB Port（DA 加载必备）"; meta: "官网 /assets/drivers/ 提供安装包"; download => root.open-download(); }
+                    DriverCard { name: "scrcpy 2.7"; desc: "投屏后端 · win64 静态包（剔除重复 adb）"; meta: "官网 /assets/drivers/ 提供安装包"; download => root.open-download(); }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    DriverCard { name: "Minimal ADB & Fastboot"; desc: "精简 platform-tools 目录（adb / fastboot）"; meta: "官网 /assets/drivers/ 提供安装包"; download => root.open-download(); }
+                    DriverCard { name: "USB HS CDC 驱动"; desc: "USB HS 诊断端口驱动（部分 MTK 机型）"; meta: "官网 /assets/drivers/ 提供安装包"; download => root.open-download(); }
+                    DriverCard { name: "高通 HS-USB 诊断"; desc: "900E 诊断端口（Firehose 直写需要）"; meta: "官网 /assets/drivers/ 提供安装包"; download => root.open-download(); }
+                }
+
+                Card {
+                    title: "服务器驱动清单 / 执行日志";
+                    trailing: root.status;
+                    ToolProgressBar { progress: root.progress; }
+                    Text { text: "进度条仅表示命令已返回；真实清单与结果见下方日志（ActionBridge.status / output）"; font-size: 10px; color: Theme.text-faint; }
+                    LogPanel {
+                        panel-height: 180px;
+                        title: "api drivers 输出";
+                        text <=> root.log;
+                    }
+                }
+            }
+        }
+    }
+}

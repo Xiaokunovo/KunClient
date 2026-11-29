@@ -1,0 +1,341 @@
+// 登录窗口 —— 视觉语言对齐参考图（大 logo + 图标输入框 + 复选框 + 浅蓝按钮 +
+// 底部信息栏），但所有品牌/文案均为 KunClient 自有，不照抄名称。
+// 注意：窗口使用系统原生标题栏，不再自绘第二层标题栏（避免双标题栏）。
+import { Theme } from "theme/theme.slint";
+import { TextField } from "widgets/buttons.slint";
+import { CheckGlyph } from "widgets/widgets.slint";
+import { BackendBridge } from "state.slint";
+
+export component LoginWindow inherits Window {
+    title: "KunClient 测试版 · 登录";
+    icon: @image-url("assets/logo.png");
+    width: 320px;
+    height: 400px;
+    background: Theme.wallpaper-bottom;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    in-out property <string> username;
+    in-out property <string> password;
+    // Key 登录使用的卡密/密钥，与账号密码分开保存
+    in-out property <string> key;
+    in-out property <bool> remember: true;
+    in-out property <bool> remember-key: false;
+    in-out property <bool> key-auth;
+    in-out property <string> message: "";
+    in-out property <bool> message-error: false;
+    in-out property <bool> busy: false;
+    in-out property <int> tab: 1; // 0=关于 1=登录
+
+    callback login(string, string, string, bool, bool, bool);
+
+    VerticalLayout {
+        spacing: 0;
+
+        // ── 标签：玻璃 chrome + 强调色下划线 ──────────────────────────────
+        Rectangle {
+            height: 36px;
+            background: Theme.chrome-bg;
+            HorizontalLayout {
+                padding-left: 16px;
+                spacing: 4px;
+                Rectangle {
+                    width: 44px;
+                    height: 100%;
+                    Text {
+                        text: "关于";
+                        width: 100%;
+                        font-size: 12px;
+                        color: root.tab == 0 ? Theme.accent : Theme.text-muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        y: parent.height - 2px;
+                        width: 100%;
+                        height: 2px;
+                        background: Theme.accent;
+                        visible: root.tab == 0;
+                    }
+                    TouchArea { clicked => { root.tab = 0; } }
+                }
+                Rectangle {
+                    width: 44px;
+                    height: 100%;
+                    Text {
+                        text: "登录";
+                        width: 100%;
+                        font-size: 12px;
+                        font-weight: root.tab == 1 ? 700 : 400;
+                        color: root.tab == 1 ? Theme.accent : Theme.text-muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        y: parent.height - 2px;
+                        width: 100%;
+                        height: 2px;
+                        background: Theme.accent;
+                        visible: root.tab == 1;
+                    }
+                    TouchArea { clicked => { root.tab = 1; } }
+                }
+            }
+            Rectangle { y: parent.height - 1px; width: 100%; height: 1px; background: Theme.line-strong-liquid; }
+        }
+
+        // ── 内容卡片 ──────────────────────────────────────────────────────
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.card-solid;
+            border-color: Theme.line-strong-liquid;
+            border-width: 1px;
+            border-radius: Theme.r-lg;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+
+                if root.tab == 0 : VerticalLayout {
+                    alignment: center;
+                    spacing: 7px;
+                    Image {
+                        source: @image-url("assets/logo.png");
+                        width: 60px;
+                        height: 60px;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "KunClient";
+                        font-size: 18px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "1.0.0 beta · 测试版本";
+                        font-family: Theme.mono-font-family;
+                        font-size: 11px;
+                        color: Theme.text-faint;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "高通 / 联发科刷机工具 · 一个窗口管住整条刷机链路";
+                        font-size: 12px;
+                        color: Theme.text-muted;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "本版本未接真机刷写，仅供功能预览";
+                        font-size: 11px;
+                        color: Theme.warning;
+                        horizontal-alignment: center;
+                    }
+                }
+
+                if root.tab == 1 : VerticalLayout {
+                    spacing: 6px;
+
+                    // 大 logo（视觉中心）
+                    Rectangle {
+                        height: 54px;
+                        Image {
+                            source: @image-url("assets/logo.png");
+                            width: 54px;
+                            height: 54px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // 账号密码模式：用户名 + 掩码密码（密码不可见、不可复制）
+                    if !root.key-auth : TextField {
+                        text <=> root.username;
+                        placeholder: "用户名";
+                        icon-kind: 1;
+                        box-height: 32px;
+                        box-radius: Theme.r-sm;
+                        horizontal-stretch: 1;
+                        accepted => { root.message = ""; root.busy = true; root.login(root.username, root.password, root.key, root.remember, root.key-auth, root.remember-key); }
+                    }
+                    if !root.key-auth : TextField {
+                        text <=> root.password;
+                        placeholder: "密码";
+                        icon-kind: 2;
+                        masked: true;
+                        box-height: 32px;
+                        box-radius: Theme.r-sm;
+                        horizontal-stretch: 1;
+                        accepted => { root.message = ""; root.busy = true; root.login(root.username, root.password, root.key, root.remember, root.key-auth, root.remember-key); }
+                    }
+
+                    // Key 登录模式：单独的卡密/密钥输入框
+                    if root.key-auth : TextField {
+                        text <=> root.key;
+                        placeholder: "卡密 / 密钥";
+                        icon-kind: 2;
+                        box-height: 32px;
+                        box-radius: Theme.r-sm;
+                        horizontal-stretch: 1;
+                        accepted => { root.message = ""; root.busy = true; root.login(root.username, root.password, root.key, root.remember, root.key-auth, root.remember-key); }
+                    }
+
+                    // 记住登录凭证 / Key 认证
+                    HorizontalLayout {
+                        height: 22px;
+                        spacing: 18px;
+                        Rectangle {
+                            width: 122px;
+                            height: 22px;
+                            visible: !root.key-auth;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                cross-axis-alignment: center;
+                                Rectangle {
+                                    width: 14px;
+                                    height: 14px;
+                                    border-radius: 4px;
+                                    border-color: root.remember ? Theme.accent : Theme.text-disabled;
+                                    border-width: 1.5px;
+                                    background: root.remember ? Theme.accent : transparent;
+                                    if root.remember : CheckGlyph {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        glyph-size: 9px;
+                                    }
+                                }
+                                Text {
+                                    text: "记住登录凭证";
+                                    font-size: 11px;
+                                    color: Theme.text-muted;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 0;
+                                }
+                            }
+                            TouchArea { clicked => { root.remember = !root.remember; } }
+                        }
+                        Rectangle {
+                            width: 90px;
+                            height: 22px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                cross-axis-alignment: center;
+                                Rectangle {
+                                    width: 14px;
+                                    height: 14px;
+                                    border-radius: 4px;
+                                    border-color: root.key-auth ? Theme.accent : Theme.text-disabled;
+                                    border-width: 1.5px;
+                                    background: root.key-auth ? Theme.accent : transparent;
+                                    if root.key-auth : CheckGlyph {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        glyph-size: 9px;
+                                    }
+                                }
+                                Text {
+                                    text: "Key认证";
+                                    font-size: 11px;
+                                    color: Theme.text-muted;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 0;
+                                }
+                            }
+                            TouchArea { clicked => {
+                                root.key-auth = !root.key-auth;
+                                if (!root.key-auth) {
+                                    root.remember-key = false;
+                                    root.key = "";
+                                }
+                            } }
+                        }
+                    }
+
+                    // Key 登录专属：记住密钥（加密落盘，下次自动回填）
+                    if root.key-auth : HorizontalLayout {
+                        height: 22px;
+                        Rectangle {
+                            width: 110px;
+                            height: 22px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                cross-axis-alignment: center;
+                                Rectangle {
+                                    width: 14px;
+                                    height: 14px;
+                                    border-radius: 4px;
+                                    border-color: root.remember-key ? Theme.accent : Theme.text-disabled;
+                                    border-width: 1.5px;
+                                    background: root.remember-key ? Theme.accent : transparent;
+                                    if root.remember-key : CheckGlyph {
+                                        x: (parent.width - self.width) / 2;
+                                        y: (parent.height - self.height) / 2;
+                                        glyph-size: 9px;
+                                    }
+                                }
+                                Text {
+                                    text: "记住密钥";
+                                    font-size: 11px;
+                                    color: Theme.text-muted;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 0;
+                                }
+                            }
+                            TouchArea { clicked => { root.remember-key = !root.remember-key; } }
+                        }
+                    }
+
+                    // 主操作：唯一的实心强调色按钮
+                    Rectangle {
+                        height: 34px;
+                        border-radius: Theme.r-md;
+                        background: root.busy ? Theme.accent-hover : Theme.accent;
+                        Text {
+                            text: root.busy ? "登录中…" : "登录";
+                            width: 100%;
+                            font-size: 13px;
+                            font-weight: 700;
+                            color: Theme.accent-text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            enabled: !root.busy;
+                            clicked => {
+                                root.message = "";
+                                root.busy = true;
+                                root.login(root.username, root.password, root.key, root.remember, root.key-auth, root.remember-key);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 底部信息栏 ────────────────────────────────────────────────────
+        Rectangle {
+            height: 46px;
+            background: Theme.chrome-bg;
+            Rectangle { y: 0; width: 100%; height: 1px; background: Theme.line-strong-liquid; }
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 6px;
+                spacing: 4px;
+                Text {
+                    text: "信息";
+                    font-size: 11px;
+                    color: Theme.text-muted;
+                    font-weight: 600;
+                }
+                Text {
+                    text: root.message == "" ? "测试版本 1.0.0 beta · 未接真机刷写，仅供功能预览" : root.message;
+                    font-size: 12px;
+                    color: root.message == "" ? Theme.text-faint : (root.message-error ? Theme.danger : Theme.success);
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

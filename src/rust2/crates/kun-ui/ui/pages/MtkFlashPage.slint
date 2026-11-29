@@ -1,0 +1,210 @@
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { Card, Pill, ToolProgressBar, CheckRow } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, TextField, SectionLabel } from "../widgets/buttons.slint";
+import { LogPanel } from "../widgets/panels.slint";
+
+// MTK（联发科）刷写页：scan / da / info / flash 经 ActionBridge 派发真实 cli mtk 命令；flash 需二次确认
+export component MtkFlashPage {
+    in-out property <string> da-path: "";
+    in-out property <string> port: "";
+    in-out property <string> jobs: "";
+    in-out property <string> log:
+        "[mtk] 就绪：cli mtk scan / da / info / flash 经 ActionBridge 派发真实命令\n" +
+        "[mtk] 请先扫描端口并填写 DA、jobs.json 真实路径；刷写为危险操作，请备份数据\n";
+    in-out property <string> status: "空闲";
+    in-out property <string> pending: "";
+    in-out property <float> progress: 0.0;
+
+    in-out property <bool> sel-preloader: true;
+    in-out property <bool> sel-lk: true;
+    in-out property <bool> sel-boot: true;
+    in-out property <bool> sel-dtbo: true;
+    in-out property <bool> sel-vbmeta: true;
+    in-out property <bool> sel-system: true;
+    in-out property <bool> sel-vendor: false;
+    in-out property <bool> sel-userdata: false;
+
+    private property <int> selected-count:
+        (root.sel-preloader ? 1 : 0) + (root.sel-lk ? 1 : 0) + (root.sel-boot ? 1 : 0) +
+        (root.sel-dtbo ? 1 : 0) + (root.sel-vbmeta ? 1 : 0) + (root.sel-system ? 1 : 0) +
+        (root.sel-vendor ? 1 : 0) + (root.sel-userdata ? 1 : 0);
+
+    function do-run(cmd: string, label: string) {
+        root.pending = "";
+        root.progress = 0.0;
+        root.status = label + "：执行中…";
+        root.log += "[mtk] $ " + cmd + "\n";
+        ActionBridge.run(cmd, "MtkFlash");
+        root.status = ActionBridge.status;
+        root.log += "[mtk] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+        root.progress = 1.0;
+    }
+
+    function confirm-danger(label: string) -> bool {
+        if (root.pending != label) {
+            root.pending = label;
+            root.status = "再次点击确认：" + label + "（危险操作请备份数据）";
+            root.log += "[mtk] " + root.status + "\n";
+            return false;
+        }
+        root.pending = "";
+        return true;
+    }
+
+    function open-dir(path: string) {
+        root.do-run("sys open-dir \"" + (path == "" ? "." : path) + "\"", "打开目录");
+    }
+
+    function start-flash() {
+        if (!root.confirm-danger("刷写")) { return; }
+        if (root.port == "" || root.da-path == "" || root.jobs == "") {
+            root.pending = "";
+            root.status = "请填写端口、DA 与 jobs.json（真实路径）";
+            root.log += "[mtk] ✗ " + root.status + "\n";
+            return;
+        }
+        root.do-run("cli mtk flash --port \"" + root.port + "\" --da \"" + root.da-path + "\" --jobs \"" + root.jobs + "\" --yes", "刷写");
+    }
+
+    function load-da() {
+        if (root.da-path == "") {
+            root.status = "请先填写 DA 文件（真实路径）";
+            root.log += "[mtk] ✗ " + root.status + "\n";
+            return;
+        }
+        root.do-run("cli mtk da --file \"" + root.da-path + "\"", "加载 DA");
+    }
+
+    function read-info() {
+        if (root.port == "") {
+            root.status = "请先填写 COM 口（例如 COM3）";
+            root.log += "[mtk] ✗ " + root.status + "\n";
+            return;
+        }
+        root.do-run("cli mtk info --port \"" + root.port + "\"", "读取设备信息");
+    }
+
+    function set-all(v: bool) {
+        root.sel-preloader = v; root.sel-lk = v; root.sel-boot = v; root.sel-dtbo = v;
+        root.sel-vbmeta = v; root.sel-system = v; root.sel-vendor = v; root.sel-userdata = v;
+    }
+
+    Rectangle {
+        background: Theme.bg;
+
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width;
+            content-height: col.preferred-height;
+
+            col := HorizontalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 12px;
+
+                Card {
+                    width: 372px;
+                    title: "MediaTek";
+                    subtitle: "BROM 握手 · DA 直写：真实 cli mtk 命令";
+                    trailing: "单设备架构";
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Pill { label: "BROM"; tone: "info"; }
+                        Pill { label: "真实命令"; tone: "ok"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text { text: "危险操作请备份数据"; font-size: 10px; color: Theme.log-warning; vertical-alignment: center; }
+                    }
+
+                    SectionLabel { text: "COM 口（从扫描结果填写）"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.port; placeholder: "如 COM3"; horizontal-stretch: 1; }
+                        GhostButton { text: "扫描端口"; clicked => { root.do-run("cli mtk scan", "扫描端口"); } }
+                    }
+
+                    SectionLabel { text: "DA（Download Agent）"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.da-path; placeholder: "输入 DA 文件（真实路径）…"; horizontal-stretch: 1; }
+                        GhostButton { text: "打开目录"; clicked => { root.open-dir(root.da-path); } }
+                    }
+                    GhostButton { text: "加载 DA"; tone: "muted"; horizontal-stretch: 1; clicked => root.load-da(); }
+
+                    SectionLabel { text: "刷写任务（jobs.json）"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.jobs; placeholder: "输入 jobs.json（真实路径）…"; horizontal-stretch: 1; }
+                        GhostButton { text: "打开目录"; clicked => { root.open-dir(root.jobs); } }
+                    }
+
+                    Rectangle {
+                        background: Theme.surface-alt;
+                        border-radius: 8px;
+                        border-color: Theme.border-subtle;
+                        border-width: 1px;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 4px;
+                            Text { text: "真实执行说明"; font-size: 11px; font-weight: 700; color: Theme.text-muted; }
+                            Text { text: "· scan 枚举 BROM 端口；info 读取该端口设备信息"; font-size: 10px; color: Theme.log-success; }
+                            Text { text: "· flash 使用 --port / --da / --jobs 执行，按分区写入 jobs.json"; font-size: 10px; color: Theme.text-faint; }
+                            Text { text: "· 刷写需二次点击确认，执行前请备份数据"; font-size: 10px; color: Theme.log-warning; }
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    AccentButton {
+                        text: root.pending == "刷写" ? "再次点击确认刷写…" : "开始刷写";
+                        clicked => root.start-flash();
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        GhostButton { text: "读取设备信息"; tone: "muted"; horizontal-stretch: 1; clicked => root.read-info(); }
+                        GhostButton { text: "重新扫描"; tone: "muted"; horizontal-stretch: 1; clicked => { root.do-run("cli mtk scan", "扫描端口"); } }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+
+                    Card {
+                        title: "分区勾选（记录用）";
+                        trailing: "已选 " + root.selected-count + " / 8";
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: "全选"; tone: "muted"; height: 26px; clicked => root.set-all(true); }
+                            GhostButton { text: "全不选"; tone: "muted"; height: 26px; clicked => root.set-all(false); }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text { text: "实际写入范围由 jobs.json 定义"; font-size: 10px; color: Theme.text-faint; vertical-alignment: center; }
+                        }
+                        CheckRow { checked <=> root.sel-preloader; label: "preloader"; detail: "由 jobs.json 定义"; show-action: false; }
+                        CheckRow { checked <=> root.sel-lk; label: "lk"; detail: "由 jobs.json 定义"; show-action: false; }
+                        CheckRow { checked <=> root.sel-boot; label: "boot"; detail: "由 jobs.json 定义"; show-action: false; }
+                        CheckRow { checked <=> root.sel-dtbo; label: "dtbo"; detail: "由 jobs.json 定义"; show-action: false; }
+                        CheckRow { checked <=> root.sel-vbmeta; label: "vbmeta"; detail: "由 jobs.json 定义"; show-action: false; }
+                        CheckRow { checked <=> root.sel-system; label: "system"; detail: "由 jobs.json 定义"; show-action: false; }
+                        CheckRow { checked <=> root.sel-vendor; label: "vendor"; detail: "由 jobs.json 定义"; show-action: false; }
+                        CheckRow { checked <=> root.sel-userdata; label: "userdata"; detail: "由 jobs.json 定义"; show-action: false; }
+                    }
+
+                    Card {
+                        title: "执行状态 / 日志";
+                        trailing: root.status;
+                        ToolProgressBar { progress: root.progress; }
+                        Text { text: "进度条仅表示命令已返回，真实结果见下方日志（ActionBridge.status / output）"; font-size: 10px; color: Theme.text-faint; }
+                        LogPanel {
+                            panel-height: 190px;
+                            title: "MTK 日志";
+                            text <=> root.log;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

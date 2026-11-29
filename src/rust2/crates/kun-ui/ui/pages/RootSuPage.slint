@@ -1,0 +1,35 @@
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { Card } from "../widgets/widgets.slint";
+import { AccentButton } from "../widgets/buttons.slint";
+
+// ADB 提权 SU：通过真实 adb 命令执行（测试版不保证所有机型可用）
+export component RootSuPage {
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        Card {
+            Text { text: "ADB 提权 SU"; font-size: 16px; font-weight: 700; color: Theme.text; }
+            Text { text: "通过 adb root / adb shell su 尝试获取 root；需要设备已开启 USB 调试并授权。"; font-size: 11px; color: Theme.text-muted; wrap: word-wrap; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            AccentButton {
+                text: "adb root";
+                clicked => { ActionBridge.run("adb root", "RootSu"); }
+            }
+            AccentButton {
+                text: "检查 SU 权限";
+                clicked => { ActionBridge.run("adb shell id", "RootSu"); }
+            }
+            AccentButton {
+                text: "adb devices";
+                clicked => { ActionBridge.run("adb devices", "RootSu"); }
+            }
+        }
+        Card {
+            Text { text: "状态：" + ActionBridge.status; font-size: 11px; color: Theme.text; }
+            Text { text: ActionBridge.output; font-size: 11px; color: Theme.text-muted; wrap: word-wrap; }
+        }
+    }
+}

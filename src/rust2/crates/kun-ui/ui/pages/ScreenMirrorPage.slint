@@ -1,0 +1,213 @@
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { Card, Pill } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, TextField, SectionLabel, SelectChip } from "../widgets/buttons.slint";
+import { LogPanel } from "../widgets/panels.slint";
+
+// 投屏：scrcpy / adb 全经 ActionBridge 派发真实命令；快捷键/截图/录屏走 adb shell
+export component ScreenMirrorPage {
+    in-out property <bool> mirroring: false;
+    in-out property <string> resolution: "1920x1080";
+    in-out property <string> bitrate: "8M";
+    in-out property <string> fps: "60";
+    in-out property <bool> opt-audio: true;
+    in-out property <bool> opt-awake: true;
+    // opt-crop 已移除：scrcpy 的 --crop 必须带 x:y:w:h 值，页面没有输入该值的字段，留开关只会生成无效参数
+    in-out property <bool> opt-otg: false;
+    in-out property <bool> opt-dim: false;
+    in-out property <bool> wifi-mode: false;
+    in-out property <string> device-ip: "192.168.1.73:5555";
+    in-out property <string> status-text: "空闲 · 点「开始投屏」启动真实 scrcpy";
+    in-out property <string> log:
+        "[投屏] 就绪：scrcpy / adb 全经 ActionBridge 派发真实命令\n" +
+        "[投屏] scrcpy 需从官网 https://kunawa.cn/download 获取并放到工具目录\n";
+
+    function run(cmd: string, label: string) {
+        root.status-text = label + "：执行中…";
+        root.log += "[投屏] $ " + cmd + "\n";
+        ActionBridge.run(cmd, "ScreenMirror");
+        root.status-text = ActionBridge.status;
+        root.log += "[投屏] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+    }
+
+    // scrcpy --max-size 只接受单个数字，"1920x1080" 整体传入非法。
+    // Slint 1.19 无 split/substring：把 'x' 换成小数点后 to-float，再 floor 取整即 'x' 前的宽度。
+    pure function max-size-value(res: string) -> string {
+        if (res == "原始" || res == "") { return ""; }
+        let dotted = res.to-lowercase().replace-all("x", ".");
+        if (dotted.is-float()) {
+            let width = floor(dotted.to-float());
+            if (width > 0) { return "" + width; }
+        }
+        // 兜底：UI 固定预设，避免区域小数点设置导致 to-float 失败时丢掉参数
+        if (res == "1920x1080") { return "1920"; }
+        if (res == "1280x720") { return "1280"; }
+        return "";
+    }
+
+    function start-mirror() {
+        let max-size = root.max-size-value(root.resolution);
+        let params = (root.wifi-mode ? " -s " + root.device-ip : "")
+            + (max-size != "" ? " --max-size " + max-size : "")
+            + " --bit-rate " + root.bitrate + " --max-fps " + root.fps
+            + (root.opt-audio ? "" : " --no-audio")
+            + (root.opt-awake ? " --stay-awake" : "")
+            + (root.opt-otg ? " --otg" : "")
+            + (root.opt-dim ? " --turn-screen-off" : "");
+        root.status-text = "启动中…";
+        root.log += "[投屏] $ scrcpy" + params + "\n";
+        ActionBridge.run("scrcpy" + params, "ScreenMirror");
+        root.mirroring = ActionBridge.status == "投屏已启动";
+        root.status-text = ActionBridge.status;
+        root.log += "[投屏] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+    }
+
+    function stop-mirror() {
+        if (!root.mirroring) { return; }
+        ActionBridge.run("scrcpy-stop", "ScreenMirror");
+        root.mirroring = false;
+        root.status-text = ActionBridge.status;
+        root.log += "[投屏] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+    }
+
+    function keyevent(code: int, name: string) {
+        root.run("adb shell input keyevent " + code, "按键 " + name);
+    }
+
+    Rectangle {
+        background: Theme.bg;
+
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width;
+            content-height: col.preferred-height;
+
+            col := HorizontalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 12px;
+
+                Card {
+                    width: 400px;
+                    title: "scrcpy";
+                    subtitle: "真实 scrcpy 镜像与键鼠控制";
+                    trailing: "DETACHED";
+
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Pill { label: "真实 scrcpy"; tone: "info"; }
+                        Pill { label: root.mirroring ? "投屏中" : "空闲"; tone: root.mirroring ? "ok" : "muted"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        AccentButton {
+                            text: "获取 scrcpy（官网）";
+                            clicked => {
+                                root.run("sys open-url https://kunawa.cn/download", "打开官网下载页");
+                                root.log += "[投屏] scrcpy 需从官网获取后放到工具目录；客户端不内置下载器\n";
+                            }
+                        }
+                    }
+
+                    SectionLabel { text: "连接方式"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        SelectChip { label: "USB"; active: !root.wifi-mode; clicked => { root.wifi-mode = false; root.log += "[投屏] 连接方式 → USB\n"; } }
+                        SelectChip { label: "WiFi / 网络"; active: root.wifi-mode; clicked => { root.wifi-mode = true; root.log += "[投屏] 连接方式 → WiFi（scrcpy -s IP:port）\n"; } }
+                    }
+                    if root.wifi-mode : HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.device-ip; horizontal-stretch: 1; placeholder: "IP:5555"; }
+                        GhostButton { text: "adb connect"; clicked => { root.run("adb connect " + root.device-ip, "adb connect"); } }
+                    }
+
+                    SectionLabel { text: "画面"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        GhostButton { text: "原始"; tone: root.resolution == "原始" ? "accent" : "muted"; clicked => { root.resolution = "原始"; } }
+                        GhostButton { text: "1920x1080"; tone: root.resolution == "1920x1080" ? "accent" : "muted"; clicked => { root.resolution = "1920x1080"; } }
+                        GhostButton { text: "1280x720"; tone: root.resolution == "1280x720" ? "accent" : "muted"; clicked => { root.resolution = "1280x720"; } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        GhostButton { text: "8M"; tone: root.bitrate == "8M" ? "accent" : "muted"; clicked => { root.bitrate = "8M"; } }
+                        GhostButton { text: "4M"; tone: root.bitrate == "4M" ? "accent" : "muted"; clicked => { root.bitrate = "4M"; } }
+                        GhostButton { text: "2M"; tone: root.bitrate == "2M" ? "accent" : "muted"; clicked => { root.bitrate = "2M"; } }
+                        Rectangle { width: 8px; }
+                        GhostButton { text: "60fps"; tone: root.fps == "60" ? "accent" : "muted"; clicked => { root.fps = "60"; } }
+                        GhostButton { text: "30fps"; tone: root.fps == "30" ? "accent" : "muted"; clicked => { root.fps = "30"; } }
+                    }
+
+                    SectionLabel { text: "行为"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        SelectChip { label: "音频"; active: root.opt-audio; clicked => { root.opt-audio = !root.opt-audio; } }
+                        SelectChip { label: "保持唤醒"; active: root.opt-awake; clicked => { root.opt-awake = !root.opt-awake; } }
+                        SelectChip { label: "OTG"; active: root.opt-otg; clicked => { root.opt-otg = !root.opt-otg; } }
+                        SelectChip { label: "熄屏投屏"; active: root.opt-dim; clicked => { root.opt-dim = !root.opt-dim; } }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if !root.mirroring : AccentButton {
+                            text: "开始投屏";
+                            horizontal-stretch: 1;
+                            clicked => root.start-mirror();
+                        }
+                        if root.mirroring : AccentButton {
+                            text: "停止投屏";
+                            danger: true;
+                            horizontal-stretch: 1;
+                            clicked => root.stop-mirror();
+                        }
+                        GhostButton {
+                            text: "截图";
+                            tone: "muted";
+                            enabled: root.mirroring;
+                            clicked => { root.run("adb shell screencap -p /sdcard/kun_shot.png", "截图"); }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+
+                    Card {
+                        title: "快捷操作";
+                        trailing: "需投屏中";
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: "返回 (4)"; horizontal-stretch: 1; enabled: root.mirroring; clicked => root.keyevent(4, "back"); }
+                            GhostButton { text: "主页 (3)"; horizontal-stretch: 1; enabled: root.mirroring; clicked => root.keyevent(3, "home"); }
+                            GhostButton { text: "最近 (187)"; horizontal-stretch: 1; enabled: root.mirroring; clicked => root.keyevent(187, "recents"); }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: "电源 (26)"; horizontal-stretch: 1; enabled: root.mirroring; clicked => root.keyevent(26, "power"); }
+                            GhostButton { text: "音量+ (24)"; horizontal-stretch: 1; enabled: root.mirroring; clicked => root.keyevent(24, "volup"); }
+                            GhostButton { text: "音量- (25)"; horizontal-stretch: 1; enabled: root.mirroring; clicked => root.keyevent(25, "voldown"); }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: "录屏 (10s)"; horizontal-stretch: 1; enabled: root.mirroring; clicked => { root.run("adb shell screenrecord --time-limit 10 /sdcard/kun_rec.mp4", "录屏"); } }
+                            GhostButton { text: "全屏"; horizontal-stretch: 1; enabled: root.mirroring; clicked => { root.run("scrcpy --fullscreen -f", "全屏投屏"); } }
+                            GhostButton { text: "回到顶部"; horizontal-stretch: 1; enabled: root.mirroring; clicked => root.keyevent(268, "scroll-top"); }
+                        }
+                    }
+
+                    Card {
+                        title: "投屏状态 / 日志";
+                        trailing: root.status-text;
+                        LogPanel {
+                            panel-height: 320px;
+                            title: "scrcpy / adb 输出";
+                            text <=> root.log;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

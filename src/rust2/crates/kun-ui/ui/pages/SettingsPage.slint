@@ -1,0 +1,266 @@
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { BackendBridge } from "../state.slint";
+import { Card, Pill } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, SectionLabel, SelectChip, TextField } from "../widgets/buttons.slint";
+
+// 设置：主题（浅/深）+ 界面字体 + 刷机引擎 + 账号入口 + 检查更新 + 环境检测
+export component SettingsPage {
+    callback navigate(string);
+    callback export-diag();
+    callback logout();
+
+    in-out property <string> status-text: "外观与字体即时生效（仅本次会话，重启恢复默认）";
+    in-out property <string> output-text: "";
+    in-out property <string> font-choice: "system"; // system | yahei | simhei | mono
+    in-out property <string> font-display-name: "默认（系统字体）";
+    in-out property <string> baud: "921600";
+    in-out property <bool> compat-mode: false;
+    in-out property <bool> post-verify: true;
+    in-out property <bool> env-check: false;
+    in-out property <bool> checking-update: false;
+
+    function pick-font(choice: string, family: string, label: string) {
+        root.font-choice = choice;
+        Theme.font-family = family;
+        Theme.mono-font-family = "Consolas, 'Cascadia Mono', monospace";
+        root.font-display-name = label;
+        root.status-text = "界面字体已切换为 " + label + "（本次会话生效）";
+    }
+
+    function check-update() {
+        root.checking-update = true;
+        ActionBridge.run("api update-check", "Settings");
+        root.status-text = ActionBridge.status;
+        root.output-text = ActionBridge.output;
+        root.checking-update = false;
+    }
+
+    function apply-update() {
+        root.checking-update = true;
+        ActionBridge.run("update apply", "Settings");
+        root.status-text = ActionBridge.status;
+        root.output-text = ActionBridge.output;
+        root.checking-update = false;
+    }
+
+    function upload-logs() {
+        ActionBridge.run("logs upload", "Settings");
+        root.status-text = ActionBridge.status;
+        root.output-text = ActionBridge.output;
+    }
+
+    function env-report() {
+        ActionBridge.run("env report", "Settings");
+        root.status-text = ActionBridge.status;
+        root.output-text = ActionBridge.output;
+    }
+
+    function open-state-dir() {
+        ActionBridge.run("sys open-dir \"%LOCALAPPDATA%\\KunClientState\"", "Settings");
+        root.status-text = ActionBridge.status;
+        root.output-text = ActionBridge.output;
+    }
+
+    function tools-check() {
+        ActionBridge.run("tools check", "Settings");
+        root.status-text = ActionBridge.status;
+        root.output-text = ActionBridge.output;
+    }
+
+    Rectangle {
+        background: Theme.bg;
+
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width;
+            content-height: col.preferred-height;
+
+            col := VerticalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 12px;
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text { text: "设置"; font-size: 20px; font-weight: 700; color: Theme.text; }
+                    Text { text: "外观、字体与刷机行为 — 外观即时生效（本次会话），其余项暂无持久化接口"; font-size: 11px; color: Theme.text-faint; }
+                }
+
+                HorizontalLayout {
+                    spacing: 12px;
+
+                    // ───── 左列：外观 + 刷机引擎 ─────
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 12px;
+
+                        Card {
+                            title: "外观";
+                            trailing: "2 套主题 · 即时生效";
+                            SectionLabel { text: "主题"; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                // 浅色预览块
+                                Rectangle {
+                                    width: 150px; height: 96px;
+                                    border-radius: 8px;
+                                    border-width: Theme.dark ? 1.5px : 2.5px;
+                                    border-color: Theme.dark ? Theme.card-border : Theme.accent;
+                                    background: #F6F7F9;
+                                    VerticalLayout {
+                                        padding: 8px;
+                                        spacing: 4px;
+                                        Rectangle { height: 16px; border-radius: 8px; background: #007AFF; }
+                                        Rectangle { height: 24px; border-radius: 4px; background: #FFFFFF; border-color: #E4E7EC; border-width: 1px; }
+                                        Rectangle { height: 24px; border-radius: 4px; background: #FFFFFF; border-color: #E4E7EC; border-width: 1px; }
+                                    }
+                                    TouchArea { mouse-cursor: pointer; clicked => { Theme.dark = false; root.status-text = "主题 → 浅色（产品风 · 白面分层，本次会话生效）"; } }
+                                }
+                                // 深色预览块
+                                Rectangle {
+                                    width: 150px; height: 96px;
+                                    border-radius: 8px;
+                                    border-width: Theme.dark ? 2.5px : 1.5px;
+                                    border-color: Theme.dark ? Theme.accent : Theme.card-border;
+                                    background: #0E1116;
+                                    VerticalLayout {
+                                        padding: 8px;
+                                        spacing: 4px;
+                                        Rectangle { height: 16px; border-radius: 8px; background: #0A84FF; }
+                                        Rectangle { height: 24px; border-radius: 4px; background: Theme.surface; border-color: Theme.card-border; border-width: 1px; }
+                                        Rectangle { height: 24px; border-radius: 4px; background: #151A21; border-color: #2A313B; border-width: 1px; }
+                                    }
+                                    TouchArea { mouse-cursor: pointer; clicked => { Theme.dark = true; root.status-text = "主题 → 深色（产品风 · 石墨台面，本次会话生效）"; } }
+                                }
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    Text { text: Theme.dark ? "当前：深色" : "当前：浅色"; font-size: 12px; font-weight: 700; color: Theme.text; }
+                                    Text { text: "深色 = 石墨台面（默认）\n浅色 = 白面分层"; font-size: 10px; color: Theme.text-faint; wrap: word-wrap; }
+                                }
+                            }
+
+                            SectionLabel { text: "界面字体"; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                SelectChip { label: "默认（系统）"; active: root.font-choice == "system"; clicked => root.pick-font("system", "Microsoft YaHei, SimHei, PingFang SC, sans-serif", "默认（系统字体）"); }
+                                SelectChip { label: "微软雅黑"; active: root.font-choice == "yahei"; clicked => root.pick-font("yahei", "Microsoft YaHei", "微软雅黑"); }
+                                SelectChip { label: "SimHei"; active: root.font-choice == "simhei"; clicked => root.pick-font("simhei", "SimHei", "SimHei 黑体"); }
+                                SelectChip { label: "Cascadia Mono"; active: root.font-choice == "mono"; clicked => root.pick-font("mono", "Cascadia Mono, Consolas, monospace", "Cascadia Mono"); }
+                            }
+                            Text { text: "当前：" + root.font-display-name + " · 命令行 / 日志保持等宽"; font-size: 10px; color: Theme.text-faint; }
+                        }
+
+                        Card {
+                            title: "刷机引擎";
+                            trailing: "MTK 串口 / EDL 校验";
+                            SectionLabel { text: "串口波特率（MTK 引导）"; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                GhostButton { text: "115200"; tone: root.baud == "115200" ? "accent" : "muted"; clicked => { root.baud = "115200"; } }
+                                GhostButton { text: "460800"; tone: root.baud == "460800" ? "accent" : "muted"; clicked => { root.baud = "460800"; } }
+                                GhostButton { text: "921600（推荐）"; tone: root.baud == "921600" ? "accent" : "muted"; clicked => { root.baud = "921600"; } }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                SelectChip { label: "兼容模式（牺牲速度换稳定）"; active: root.compat-mode; clicked => { root.compat-mode = !root.compat-mode; } }
+                                SelectChip { label: "刷后回读校验（推荐）"; active: root.post-verify; clicked => { root.post-verify = !root.post-verify; } }
+                            }
+                            SectionLabel { text: "EDL 刷后校验"; }
+                            Text { text: root.post-verify ? "抽样校验：首块 + 分片边界 + 32 个随机点" : "关闭（最快，不验证写入内容）"; font-size: 10px; color: Theme.text-faint; }
+                        }
+                    }
+
+                    // ───── 右列：账号 / 更新 / 诊断 ─────
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 12px;
+
+                        Card {
+                            title: "账号";
+                            trailing: "订阅与兑换";
+                            HorizontalLayout {
+                                spacing: 12px;
+                                cross-axis-alignment: CrossAxisAlignment.center;
+                                Rectangle {
+                                    width: 52px; height: 52px; border-radius: 4px;
+                                    background: Theme.accent;
+                                    Text { text: "坤"; font-size: 20px; font-weight: 700; color: Theme.accent-text; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                                VerticalLayout {
+                                    spacing: 3px;
+                                    Text { text: BackendBridge.username-text; font-size: 13px; font-weight: 700; color: Theme.text; }
+                                    Text { text: "身份与权益来自服务器（BackendBridge）"; font-size: 10px; color: Theme.text-faint; }
+                                }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                SectionLabel { text: "订阅状态"; }
+                                Pill { label: BackendBridge.subscription-text; tone: "ok"; }
+                            }
+                            Text { text: "订阅方案、续费与兑换码请到「账号」页管理"; font-size: 10px; color: Theme.text-faint; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                GhostButton { text: "账号 / 订阅 ›"; horizontal-stretch: 1; clicked => root.navigate("Account"); }
+                                GhostButton { text: "退出登录"; tone: "danger"; clicked => { root.logout(); } }
+                            }
+                        }
+
+                        Card {
+                            title: "关于 / 更新";
+                            trailing: "1.0.0 beta";
+                            VerticalLayout {
+                                spacing: 6px;
+                                Text { text: "KunClient（Rust 重写预览）"; font-size: 13px; font-weight: 700; color: Theme.text; }
+                                Text { text: "当前版本 " + BackendBridge.version-text + " · EDL 引擎 v1.9.4 · Slint 1.19 · GPL-3.0"; font-size: 10px; color: Theme.text-faint; font-family: Theme.mono-font-family; wrap: word-wrap; }
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                AccentButton {
+                                    text: root.checking-update ? "检查中…" : "检查更新";
+                                    enabled: !root.checking-update;
+                                    horizontal-stretch: 1;
+                                    clicked => { root.check-update(); }
+                                }
+                                GhostButton { text: "一键更新并安装"; tone: "accent"; horizontal-stretch: 1; clicked => { root.apply-update(); } }
+                            }
+                            Text { text: "更新包必须先通过 SHA-256 + ECDSA P-256 双层校验才会安装；未配置验签公钥时一律拒绝。"; font-size: 10px; color: Theme.text-faint; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                GhostButton { text: "打开日志目录"; tone: "muted"; horizontal-stretch: 1; clicked => { root.open-state-dir(); } }
+                                GhostButton { text: "导出诊断信息"; tone: "muted"; horizontal-stretch: 1; clicked => { root.export-diag(); } }
+                                GhostButton { text: "上传日志"; tone: "muted"; horizontal-stretch: 1; clicked => { root.upload-logs(); } }
+                            }
+                            if root.output-text != "" : Text {
+                                text: root.output-text;
+                                font-size: 10px;
+                                color: Theme.text-faint;
+                                font-family: Theme.mono-font-family;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        Card {
+                            title: "诊断与日志";
+                            trailing: "工具检测";
+                            SelectChip { label: "环境检测上报（反作弊）"; active: root.env-check; clicked => { root.env-check = !root.env-check; root.status-text = root.env-check ? "已开启环境检测上报（显式同意）" : "已关闭环境检测上报"; } }
+                            Text { text: "隐私口径：默认不检测、不上报。只有设置 KUN_ENV_REPORT=1 后才会上报最小环境信息（操作系统 / 架构 / 应用版本），不采集路径、用户名、IP、进程、硬件指纹。"; font-size: 10px; color: Theme.text-faint; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                GhostButton { text: "环境检测（tools check）"; tone: "muted"; horizontal-stretch: 1; clicked => { root.tools-check(); } }
+                                GhostButton { text: "环境上报"; tone: "muted"; horizontal-stretch: 1; clicked => { root.env-report(); } }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text { text: root.status-text; font-size: 11px; color: Theme.accent-2; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                    Text { text: "外观 / 字体即时生效（仅本次会话）；引擎参数无持久化接口，重启后恢复默认。"; font-size: 10px; color: Theme.text-faint; vertical-alignment: center; wrap: word-wrap; }
+                }
+            }
+        }
+    }
+}

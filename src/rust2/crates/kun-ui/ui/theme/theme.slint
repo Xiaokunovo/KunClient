@@ -1,0 +1,109 @@
+// KunClient Slint 主题 —— 产品风令牌 + liquid-refine 材质层
+//
+// 视觉方向来自 prototype/liquid-refine/DESIGN.md（2026-11-01 选定）：
+//   · chrome 层（玻璃）只用于顶栏 / 胶囊 / 悬浮层，低不透明度；
+//   · content 层（plane / card）承载正文与数据，高不透明度，绝不透出壁纸；
+//   · 强调色只在主操作上实心，危险操作只染字与描边。
+// 原产品风令牌保留为别名，避免 19 个页面一次性改色造成大面积回归。
+export global Theme {
+    // ── 当前是否深色主题（默认深色，与 M0 预览一致）──────────────────────
+    in-out property <bool> dark: false; // 对齐客户端 kLightTokens（默认浅色）
+
+    // ── 基础面板 ──────────────────────────────────────────────────────────
+    out property <color> bg: dark ? #0E1116 : #F6F7F9;
+    out property <color> surface: dark ? #151A21 : #FFFFFF;
+    out property <color> surface-alt: dark ? #1A2028 : #F8FAFC;
+    out property <color> surface-elevated: dark ? #212832 : #FFFFFF;
+    out property <color> card-bg: dark ? #151A21 : #FFFFFF;
+    out property <color> card-border: dark ? #2A313B : #E4E7EC;
+
+    // ── liquid-refine 材质层 ────────────────────────────────────────────
+    // 壁纸（只铺在窗口最底层，正文永远不会直接压在它上面）
+    out property <color> wallpaper-top: dark ? #0D1015 : #E8EEF7;
+    out property <color> wallpaper-bottom: dark ? #161B24 : #F7F3EE;
+    out property <color> wallpaper-glow-a: dark ? #1C3350 : #C7DBF7;
+    out property <color> wallpaper-glow-b: dark ? #2A2038 : #F4DCC8;
+    // chrome：玻璃顶栏 / 胶囊 / 悬浮层
+    out property <color> chrome-bg: dark ? #12151B6B : #FFFFFF8F;
+    out property <color> chrome-line: dark ? #FFFFFF1F : #FFFFFFB8;
+    out property <color> chrome-hi: dark ? #FFFFFF14 : #FFFFFFCC;
+    // content：承载面（plane 是页面地面，card 是卡片，card-solid 是近实色面板）
+    out property <color> plane: dark ? #0D1015BD : #FAFBFDD1;
+    out property <color> content-card: dark ? #1C2028A8 : #FFFFFFBD;
+    out property <color> card-solid: dark ? #181C23F0 : #FFFFFFF5;
+    // 细线 / 安静控件
+    out property <color> line-liquid: dark ? #FFFFFF18 : #0E131C15;
+    out property <color> line-strong-liquid: dark ? #FFFFFF2B : #0E131C29;
+    out property <color> label-scrim: dark ? #0D1015CC : #FFFFFFE6;
+    out property <color> quiet-fill: dark ? #FFFFFF0F : #0E131C0A;
+    out property <color> quiet-hover: dark ? #FFFFFF18 : #0E131C12;
+
+    // ── 圆角 / 间距（liquid-refine：8 / 12 / 16 / 22 / 28）──────────────
+    out property <length> r-sm: 8px;
+    out property <length> r-md: 12px;
+    out property <length> r-lg: 16px;
+    out property <length> r-xl: 22px;
+    out property <length> r-pill: 999px;
+
+    // ── 文字四级（liquid-refine 的 rgba 灰阶）────────────────────────────
+    out property <color> text: dark ? #FFFFFFF2 : #101318;
+    out property <color> text-muted: dark ? #E2E9F499 : #1013188F;
+    out property <color> text-faint: dark ? #E2E9F45C : #1013185C;
+    out property <color> text-disabled: dark ? #5C6672 : #98A2B3;
+
+    // ── 强调色（liquid-refine：#0A84FF / #007AFF，压白底 4.6:1）─────────
+    out property <color> accent: dark ? #0A84FF : #007AFF;
+    out property <color> accent-2: dark ? #5AC8FA : #2B8AFF;
+    out property <color> accent-text: dark ? #06121F : #FFFFFF;
+    out property <color> accent-subtle: dark ? #16283C : #EAF3FF;
+    out property <color> accent-hover: dark ? #5AC8FA : #0071E3;
+    out property <color> accent-pressed: dark ? #0A6FD4 : #0062C4;
+    out property <color> btn-text: dark ? #8CBDFF : #0062C4;
+
+    // ── 悬停 / 按下 ──────────────────────────────────────────────────────
+    out property <color> hover: dark ? #1F2731 : #F1F4F8;
+    out property <color> press: dark ? #28313D : #E8EDF3;
+    out property <color> row-selected: dark ? #17293D : #EFF4FF;
+
+    // ── 输入控件 ─────────────────────────────────────────────────────────
+    out property <color> input-bg: dark ? #1A2028 : #FFFFFF;
+    out property <color> input-border: dark ? #2E3641 : #D0D5DD;
+    out property <color> input-border-hover: dark ? #3D4653 : #98A2B3;
+    out property <color> input-focus: dark ? #6EA8FF : #2563EB;
+    out property <color> border-subtle: dark ? #232A34 : #EEF1F5;
+
+    // ── 语义色（liquid-refine 色阶；危险色只用于字与描边）─────────────────
+    out property <color> success: dark ? #32D74B : #248A3D;
+    out property <color> success-bg: dark ? #10291B : #ECFDF3;
+    out property <color> warning: dark ? #FFD60A : #B25000;
+    out property <color> warning-bg: dark ? #2B2312 : #FFFAEB;
+    out property <color> danger: dark ? #FF453A : #D70015;
+    out property <color> danger-bg: dark ? #2C1717 : #FEF3F2;
+    out property <color> danger-solid: dark ? #E5534B : #D92D20;
+    out property <color> info-bg: dark ? #16283C : #EAF3FF;
+
+    // ── 进度轨道 / 网格 ──────────────────────────────────────────────────
+    out property <color> track: dark ? #262E3A : #E7ECF3;
+    out property <color> grid: dark ? #232A34 : #EEF1F5;
+
+    // ── 日志色（对应 LogInfo / LogSuccess / LogWarning / LogError）──────
+    out property <color> log-info: dark ? #8CBDFF : #1D4ED8;
+    out property <color> log-success: dark ? #4ADE80 : #087443;
+    out property <color> log-warning: dark ? #F2B44C : #B54708;
+    out property <color> log-error: dark ? #FF7B72 : #B42318;
+
+    // ── 阴影 / 遮罩 ──────────────────────────────────────────────────────
+    out property <color> shadow: dark ? #00000000 : #050F172A;
+    out property <color> overlay: dark ? #00000099 : #0E111699; // #RRGGBBAA：两主题均用半透明深色 scrim
+
+    // ── 字体 ──────────────────────────────────────────────────────────
+    //
+    // 这里是「中文歪歪扭扭」的根因，别改回去：
+    //   · 系统里装的是 `Microsoft YaHei UI`，**没有** `Microsoft YaHei` 这个族名
+    //     （GDI 的 new Font("Microsoft YaHei") 能回退，但 Slint 按族名精确匹配，
+    //     查不到就落到别的字体上，中文字形会被凑出来 —— 笔画粗细不均、高低不齐）。
+    //   · 所以族名必须写系统里真实存在的那个，并按优先级排成回退链。
+    //   · 尽量只用一个族：多族混排会让同一段中文里出现两种字形。
+    in-out property <string> font-family: "Microsoft YaHei UI";
+    in-out property <string> mono-font-family: "Consolas";
+}

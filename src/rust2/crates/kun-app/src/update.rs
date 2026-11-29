@@ -1,0 +1,439 @@
+//! 更新链路：版本比较、更新包校验、安装脚本 —— 移植自 `kc/update/{UpdateVerifier,UpdateService,ApplyScript}.h/cpp`。
+//!
+//! 🔴 安全口径（与 C++ SECURITY.md 一致）：只比对 SHA-256 **不够**——哈希与包来自同一服务器，
+//!    必须再验 ECDSA P-256 签名。公钥未配置 / 哈希不符 / 签名无效 → 一律失败关闭。
+//! 签名覆盖明文固定为 `version\nfile\nsha256`。
+//! 安装脚本中的路径必须是 Windows 原生反斜杠（cmd 内建 move/copy/start 不认正斜杠）。
+
+use base64::Engine;
+use serde_json::Value;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PackageManifest {
+    pub version: String,
+    pub file: String,
+    pub sha256: String,
+    pub signature_base64: String,
+}
+
+impl PackageManifest {
+    pub fn signed_payload(&self) -> Vec<u8> {
+        format!("{}\n{}\n{}", self.version, self.file, self.sha256).into_bytes()
+    }
+}
+
+fn str_field(v: &Value, key: &str) -> String {
+    v.get(key).and_then(Value::as_str).unwrap_or("").trim().to_string()
+}
+
+fn first_nonempty(a: String, b: String) -> String {
+    if a.is_empty() { b } else { a }
+}
+
+pub fn parse_manifest(json: &[u8]) -> Result<PackageManifest, String> {
+    let doc: Value = serde_json::from_slice(json).map_err(|e| format!("签名清单 JSON 解析失败: {}", e))?;
+    let obj = doc.as_object().ok_or_else(|| "签名清单顶层不是对象".to_string())?;
+    let data = obj.get("data").unwrap_or(&doc);
+    let manifest = PackageManifest {
+        version: str_field(data, "version"),
+        file: str_field(data, "file"),
+        sha256: str_field(data, "sha256").to_lowercase(),
+        signature_base64: first_nonempty(str_field(data, "sig"), str_field(data, "signatureBase64")),
+    };
+    if manifest.version.is_empty() || manifest.file.is_empty() {
+        return Err("签名清单缺少 version / file".to_string());
+    }
+    if manifest.sha256.len() != 64 || !manifest.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("签名清单 sha256 不是 64 位十六进制".to_string());
+    }
+    if manifest.signature_base64.is_empty() {
+        return Err("签名清单缺少 sig".to_string());
+    }
+    Ok(manifest)
+}
+
+pub fn file_sha256(path: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 128 * 1024];
+    loop {
+        match std::io::Read::read(&mut file, &mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(_) => return String::new(),
+        }
+    }
+    hex::encode(hasher.finalize())
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VerifyResult {
+    pub ok: bool,
+    pub hash_ok: bool,
+    pub sig_ok: bool,
+    pub error: String,
+}
+
+/// 签名验证器抽象。生产用 [`P256Verifier`]，测试可注入假实现。
+pub trait SignatureVerifier {
+    /// 是否已配置验签材料；未配置的验证器必须返回 false（失败关闭）。
+    fn configured(&self) -> bool {
+        true
+    }
+    fn verify(&self, payload: &[u8], signature_base64: &str) -> bool;
+}
+
+/// 内置 P-256 公钥（base64 of 65-byte uncompressed SEC1 point）。空串 = 未配置 → 失败关闭。
+pub const UPDATE_PUBLIC_KEY_BASE64: &str = "";
+
+pub const ENV_UPDATE_PUBLIC_KEY_BASE64: &str = "KUN_UPDATE_PUBLIC_KEY_BASE64";
+pub const ENV_UPDATE_PUBLIC_KEY_FILE: &str = "KUN_UPDATE_PUBLIC_KEY_FILE";
+
+/// 读取验签公钥：环境变量优先，其次是文件。两者都没有（或读取失败）返回 `None`。
+/// trim 后为空视为未配置 —— 默认失败关闭。
+pub fn update_public_key() -> Option<String> {
+    if let Ok(value) = std::env::var(ENV_UPDATE_PUBLIC_KEY_BASE64) {
+        let value = value.trim();
+        if !value.is_empty() {
+            return Some(value.to_string());
+        }
+    }
+    if let Ok(path) = std::env::var(ENV_UPDATE_PUBLIC_KEY_FILE) {
+        let path = path.trim();
+        if !path.is_empty() {
+            if let Ok(content) = std::fs::read_to_string(path) {
+                let value = content.trim();
+                if !value.is_empty() {
+                    return Some(value.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+pub struct P256Verifier {
+    public_key_base64: String,
+}
+
+impl P256Verifier {
+    pub fn new(public_key_base64: impl Into<String>) -> Self {
+        Self { public_key_base64: public_key_base64.into() }
+    }
+
+    /// 从环境构造验证器；未配置时得到空串，[`SignatureVerifier::configured`] 返回 false。
+    pub fn from_env() -> Self {
+        Self::new(update_public_key().unwrap_or_default())
+    }
+
+    pub fn configured(&self) -> bool {
+        !self.public_key_base64.trim().is_empty()
+    }
+}
+
+impl SignatureVerifier for P256Verifier {
+    fn configured(&self) -> bool {
+        !self.public_key_base64.trim().is_empty()
+    }
+    fn verify(&self, payload: &[u8], signature_base64: &str) -> bool {
+        use p256::ecdsa::signature::DigestVerifier;
+        use p256::ecdsa::{Signature, VerifyingKey};
+        use sha2::{Digest, Sha256};
+        if !self.configured() {
+            return false;
+        }
+        let Ok(key_bytes) = base64::engine::general_purpose::STANDARD.decode(self.public_key_base64.trim().as_bytes()) else {
+            return false;
+        };
+        let Ok(key) = VerifyingKey::from_sec1_bytes(&key_bytes) else {
+            return false;
+        };
+        let Ok(sig_bytes) = base64::engine::general_purpose::STANDARD.decode(signature_base64.trim().as_bytes()) else {
+            return false;
+        };
+        // Node crypto.sign 产出 DER；同时容忍 P1363（raw r||s）以兼容不同签名端。
+        let signature = Signature::from_der(&sig_bytes)
+            .or_else(|_| Signature::from_slice(&sig_bytes))
+            .ok();
+        let Some(signature) = signature else { return false };
+        key.verify_digest(Sha256::new_with_prefix(payload), &signature).is_ok()
+    }
+}
+
+pub fn verify_signature_only(
+    payload: &[u8],
+    signature_base64: &str,
+    verifier: &dyn SignatureVerifier,
+) -> bool {
+    verifier.verify(payload, signature_base64)
+}
+
+/// 两层校验：哈希不匹配时不验签（反正已不可信）；公钥未配置直接失败。
+pub fn verify_package(
+    path: &std::path::Path,
+    manifest: &PackageManifest,
+    verifier: &dyn SignatureVerifier,
+) -> VerifyResult {
+    let mut result = VerifyResult::default();
+    if !verifier.configured() {
+        result.error = "更新签名公钥未配置，拒绝安装".to_string();
+        return result;
+    }
+    let actual = file_sha256(path);
+    if actual.is_empty() {
+        result.error = "读取更新包失败".to_string();
+        return result;
+    }
+    if actual != manifest.sha256 {
+        result.error = "更新包哈希不匹配（可能传输损坏或被替换）".to_string();
+        return result;
+    }
+    result.hash_ok = true;
+    if !verifier.verify(&manifest.signed_payload(), &manifest.signature_base64) {
+        result.error = "更新包签名校验失败".to_string();
+        return result;
+    }
+    result.sig_ok = true;
+    result.ok = true;
+    result
+}
+
+// ───────────────────── 版本比较 ─────────────────────
+
+/// 比较 `a > b`（点分数字版本，缺失段按 0）。
+pub fn version_newer(a: &str, b: &str) -> bool {
+    let parse = |s: &str| -> Vec<u64> {
+        s.trim().trim_start_matches('v')
+            .split(|c: char| c == '.' || c == '-' || c == '+')
+            .map(|p| p.parse::<u64>().unwrap_or(0))
+            .collect()
+    };
+    let (va, vb) = (parse(a), parse(b));
+    let n = va.len().max(vb.len());
+    for i in 0..n {
+        let x = *va.get(i).unwrap_or(&0);
+        let y = *vb.get(i).unwrap_or(&0);
+        if x != y {
+            return x > y;
+        }
+    }
+    false
+}
+
+// ───────────────────── 安装脚本（纯字符串） ─────────────────────
+
+pub fn native_path(path: &str) -> String {
+    path.replace('/', "\\")
+}
+
+/// 生成「替换 exe 并重启」的 cmd 脚本。
+pub fn build_apply_update_script(current_exe: &str, verified_package_path: &str) -> String {
+    let old = native_path(current_exe);
+    let new = native_path(verified_package_path);
+    format!(
+        "@echo off\r\nchcp 65001 >nul\r\nsetlocal\r\nset \"OLD={old}\"\r\nset \"NEW={new}\"\r\nset \"BAK={old}.bak\"\r\n\
+\r\nrem 等原进程退出（最多 30 秒）\r\nset /a tries=0\r\n:wait\r\nset /a tries+=1\r\nif %tries% gtr 60 goto fail\r\n\
+move /y \"%OLD%\" \"%BAK%\" >nul 2>&1\r\nif errorlevel 1 (\r\n  ping -n 1 -w 500 127.0.0.1 >nul\r\n  goto wait\r\n)\r\n\
+\r\nrem 放新文件\r\ncopy /y \"%NEW%\" \"%OLD%\" >nul 2>&1\r\nif errorlevel 1 goto rollback\r\n\
+\r\nstart \"\" \"%OLD%\"\r\ndel \"%NEW%\" >nul 2>&1\r\nstart /b cmd /c del \"%~f0\" >nul 2>&1\r\nexit /b 0\r\n\
+\r\n:rollback\r\nmove /y \"%BAK%\" \"%OLD%\" >nul 2>&1\r\n:fail\r\necho.\r\n\
+echo 更新失败，已回滚到原版本。请到官网手动下载新版本。\r\npause\r\nexit /b 1\r\n"
+    )
+}
+
+/// 生成「等退出 → 静默安装 → 拉起」的 cmd 脚本（安装版更新）。
+pub fn build_update_relaunch_script(app_exe: &str, pid: i64, setup_path: &str, setup_args: &[String]) -> String {
+    let app = native_path(app_exe);
+    let setup = native_path(setup_path);
+    let mut setup_cmd = format!("\"{}\"", setup);
+    for arg in setup_args {
+        setup_cmd.push_str(&format!(" \"{}\"", arg));
+    }
+    format!(
+        "@echo off\r\nchcp 65001 >nul\r\nsetlocal\r\nset \"APP={app}\"\r\nset \"APID={}\"\r\n:waitapp\r\n\
+tasklist /FI \"PID eq %APID%\" /NH 2>nul | find \"%APID%\" >nul\r\nif not errorlevel 1 (\r\n\
+  ping -n 1 -w 300 127.0.0.1 >nul\r\n  goto waitapp\r\n)\r\n\
+rem 主程序已退出、文件已解锁：静默安装并等它结束\r\ntitle KunClient 正在更新\r\n\
+echo.\r\necho  正在安装新版本，请稍候（不要关闭此窗口）...\r\necho.\r\n\
+start \"\" /wait {setup_cmd}\r\nping -n 4 -w 500 127.0.0.1 >nul\r\n\
+echo  安装阶段结束，正在启动 KunClient...\r\nif exist \"%APP%\" start \"\" \"%APP%\"\r\n\
+start /b cmd /c del \"%~f0\" >nul 2>&1\r\nexit /b 0\r\n",
+        pid.max(0)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_parse_and_payload() {
+        let doc = serde_json::json!({
+            "version": "3.1.8",
+            "file": "KunClient-3.1.8.exe",
+            "sha256": "A".repeat(64),
+            "sig": "c2ln"
+        });
+        let m = parse_manifest(doc.to_string().as_bytes()).unwrap();
+        assert_eq!(m.sha256, "a".repeat(64));
+        assert_eq!(String::from_utf8(m.signed_payload()).unwrap(), format!("3.1.8\nKunClient-3.1.8.exe\n{}", "a".repeat(64)));
+        let bad = serde_json::json!({ "version": "x" });
+        assert!(parse_manifest(bad.to_string().as_bytes()).is_err());
+    }
+
+    struct FakeVerifier(bool);
+    impl SignatureVerifier for FakeVerifier {
+        fn verify(&self, _payload: &[u8], _signature_base64: &str) -> bool { self.0 }
+    }
+
+    #[test]
+    fn verify_hash_mismatch_short_circuits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pkg.exe");
+        std::fs::write(&path, b"MZdata").unwrap();
+        let manifest = PackageManifest {
+            version: "1".into(),
+            file: "pkg.exe".into(),
+            sha256: "0".repeat(64),
+            signature_base64: "sig".into(),
+        };
+        let r = verify_package(&path, &manifest, &FakeVerifier(true));
+        assert!(!r.ok && !r.hash_ok);
+    }
+
+    /// 与 `tools/sign-update.mjs` 的真实口径互操作：DER 签名 + 65 字节未压缩 SEC1 公钥。
+    /// 这枚密钥是测试内随机生成的临时密钥，不用于任何发布包。
+    #[test]
+    fn p256_verifier_accepts_sign_tool_signature() {
+        use base64::Engine as _;
+        use p256::ecdsa::signature::Signer;
+        use p256::ecdsa::{Signature, SigningKey};
+        use p256::elliptic_curve::rand_core::OsRng;
+        use sha2::{Digest, Sha256};
+
+        let key = SigningKey::random(&mut OsRng);
+        let public_b64 = base64::engine::general_purpose::STANDARD.encode(
+            key.verifying_key().to_encoded_point(false).as_bytes(),
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("KunClient-test.exe");
+        let bytes = b"MZ-signed-package";
+        std::fs::write(&path, bytes).unwrap();
+        let mut manifest = PackageManifest {
+            version: "1.0.1".into(),
+            file: "KunClient-test.exe".into(),
+            sha256: hex::encode(Sha256::digest(bytes)),
+            signature_base64: String::new(),
+        };
+        let sig: Signature = key.sign(&manifest.signed_payload());
+        manifest.signature_base64 = base64::engine::general_purpose::STANDARD.encode(sig.to_der().as_bytes());
+
+        let verifier = P256Verifier::new(&public_b64);
+        let ok = verify_package(&path, &manifest, &verifier);
+        assert!(ok.ok && ok.hash_ok && ok.sig_ok, "{ok:?}");
+
+        // 换一个公钥必须失败（失败关闭）
+        let other = P256Verifier::new("AAAA");
+        assert!(!verify_package(&path, &manifest, &other).ok);
+
+        // 包被篡改：哈希不符时短电路，不验签
+        std::fs::write(&path, b"MZ-tampered").unwrap();
+        let bad = verify_package(&path, &manifest, &verifier);
+        assert!(!bad.ok && !bad.hash_ok);
+    }
+
+    #[test]
+    fn version_and_scripts() {
+        assert!(version_newer("3.1.8", "3.1.7"));
+        assert!(version_newer("3.2.0", "3.1.9"));
+        assert!(!version_newer("3.1.7", "3.1.7"));
+        let script = build_apply_update_script("E:/app/KunClient.exe", "E:/tmp/new.exe");
+        assert!(!script.contains("E:/"));
+        assert!(script.contains("E:\\app\\KunClient.exe"));
+        assert!(script.contains(":rollback"));
+        let relaunch = build_update_relaunch_script("E:/app/KunClient.exe", 1234, "E:/tmp/Setup.exe", &["/S".into()]);
+        assert!(!relaunch.contains("E:/"));
+        assert!(relaunch.contains("\"E:\\tmp\\Setup.exe\" \"/S\""));
+    }
+
+    // 环境变量是进程全局状态：本模块的用例串行执行并在结束时恢复原值。
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    struct EnvGuard {
+        base64: Option<String>,
+        file: Option<String>,
+    }
+
+    impl EnvGuard {
+        fn new() -> Self {
+            let guard = Self {
+                base64: std::env::var(ENV_UPDATE_PUBLIC_KEY_BASE64).ok(),
+                file: std::env::var(ENV_UPDATE_PUBLIC_KEY_FILE).ok(),
+            };
+            unsafe {
+                std::env::remove_var(ENV_UPDATE_PUBLIC_KEY_BASE64);
+                std::env::remove_var(ENV_UPDATE_PUBLIC_KEY_FILE);
+            }
+            guard
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            unsafe {
+                match &self.base64 {
+                    Some(v) => std::env::set_var(ENV_UPDATE_PUBLIC_KEY_BASE64, v),
+                    None => std::env::remove_var(ENV_UPDATE_PUBLIC_KEY_BASE64),
+                }
+                match &self.file {
+                    Some(v) => std::env::set_var(ENV_UPDATE_PUBLIC_KEY_FILE, v),
+                    None => std::env::remove_var(ENV_UPDATE_PUBLIC_KEY_FILE),
+                }
+            }
+        }
+    }
+
+    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn verifier_from_env_is_fail_closed_by_default() {
+        let _lock = env_lock();
+        let _guard = EnvGuard::new();
+        assert!(update_public_key().is_none());
+        let verifier = P256Verifier::from_env();
+        assert!(!verifier.configured());
+        assert!(!verifier.verify(b"payload", "c2ln"));
+    }
+
+    #[test]
+    fn update_public_key_reads_env_then_file() {
+        let _lock = env_lock();
+        let _guard = EnvGuard::new();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("key.b64");
+        std::fs::write(&file, "  KEY-FROM-FILE  \r\n").unwrap();
+
+        unsafe {
+            std::env::set_var(ENV_UPDATE_PUBLIC_KEY_FILE, file.to_string_lossy().as_ref());
+        }
+        assert_eq!(update_public_key().as_deref(), Some("KEY-FROM-FILE"));
+        assert!(P256Verifier::from_env().configured());
+
+        unsafe {
+            std::env::set_var(ENV_UPDATE_PUBLIC_KEY_BASE64, "  KEY-FROM-ENV \n");
+        }
+        assert_eq!(update_public_key().as_deref(), Some("KEY-FROM-ENV"));
+        assert!(P256Verifier::from_env().configured());
+
+        unsafe {
+            std::env::set_var(ENV_UPDATE_PUBLIC_KEY_BASE64, "   ");
+        }
+        assert_eq!(update_public_key().as_deref(), Some("KEY-FROM-FILE"));
+    }
+}

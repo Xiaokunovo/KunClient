@@ -1,0 +1,8 @@
+[package]
+name = "kun-core"
+description = "KunClient Rust 重写：基础类型 / 错误 / CRC32 / 字节序工具（零依赖）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

@@ -1,0 +1,193 @@
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { Card, Pill } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, SectionLabel, SelectChip } from "../widgets/buttons.slint";
+import { BackendBridge, LogBus } from "../state.slint";
+
+// 日志 / 诊断：分级日志视图 + 导出 + 真实工具体检（tools check / adb info-all）
+export component LogsPage {
+    in-out property <int> filter: -1; // -1 全部 · 0/1/2/3 指定级别
+    callback clear-logs();
+    callback export-logs();
+    callback export-diag();
+
+    in-out property <string> status-text: "运行日志来自真实事件（由 Rust 写入 LogBus）";
+    in-out property <string> check-status: "未开始";
+    in-out property <string> tools-output: "";
+    in-out property <string> device-output: "";
+
+    function tools-check() {
+        root.status-text = "工具检测执行中…";
+        ActionBridge.run("tools check", "Logs");
+        root.check-status = ActionBridge.status;
+        root.status-text = ActionBridge.status;
+        root.tools-output = ActionBridge.output;
+    }
+
+    function device-info() {
+        root.status-text = "读取设备信息中…";
+        ActionBridge.run("adb info-all", "Logs");
+        root.check-status = ActionBridge.status;
+        root.status-text = ActionBridge.status;
+        root.device-output = ActionBridge.output;
+    }
+
+    pure function level-color(l: int) -> color {
+        if (l == 1) { return Theme.log-success; }
+        if (l == 2) { return Theme.log-warning; }
+        if (l == 3) { return Theme.log-error; }
+        return Theme.log-info;
+    }
+    pure function level-name(l: int) -> string {
+        if (l == 1) { return "成功"; }
+        if (l == 2) { return "警告"; }
+        if (l == 3) { return "错误"; }
+        return "信息";
+    }
+
+    Rectangle {
+        background: Theme.bg;
+
+        VerticalLayout {
+            padding: 14px;
+            spacing: 12px;
+
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: "日志 / 诊断"; font-size: 20px; font-weight: 700; color: Theme.text; }
+                Text { text: "分级日志视图 · 导出诊断信息 · 工具体检（tools check / adb info-all 真实执行）"; font-size: 11px; color: Theme.text-faint; }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                vertical-stretch: 1;
+
+                // ───── 左列：日志视图 ─────
+                Card {
+                    horizontal-stretch: 1;
+                    title: "运行日志";
+                    trailing: root.status-text;
+                    vertical-stretch: 1;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        GhostButton { text: "全部"; tone: root.filter == -1 ? "accent" : "muted"; height: 26px; clicked => { root.filter = -1; } }
+                        GhostButton { text: "信息"; tone: root.filter == 0 ? "accent" : "muted"; height: 26px; clicked => { root.filter = 0; } }
+                        GhostButton { text: "成功"; tone: root.filter == 1 ? "accent" : "muted"; height: 26px; clicked => { root.filter = 1; } }
+                        GhostButton { text: "警告"; tone: root.filter == 2 ? "accent" : "muted"; height: 26px; clicked => { root.filter = 2; } }
+                        GhostButton { text: "错误"; tone: root.filter == 3 ? "accent" : "muted"; height: 26px; clicked => { root.filter = 3; } }
+                        Rectangle { horizontal-stretch: 1; }
+                        GhostButton { text: "导出日志"; tone: "muted"; height: 26px; clicked => { root.export-logs(); } }
+                        GhostButton { text: "清空"; tone: "danger"; height: 26px; clicked => { root.clear-logs(); root.status-text = "日志已清空"; } }
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: Theme.surface-alt;
+                        border-color: Theme.border-subtle;
+                        border-width: 1px;
+                        border-radius: 8px;
+                        clip: true;
+
+                        Flickable {
+                            width: 100%;
+                            height: 100%;
+                            content-width: self.width;
+                            content-height: lines-col.preferred-height + 12px;
+
+                            lines-col := VerticalLayout {
+                                x: 10px;
+                                y: 6px;
+                                width: parent.width - 20px;
+                                spacing: 1px;
+                                for line in LogBus.lines : Text {
+                                    visible: root.filter == -1 || line.level == root.filter;
+                                    text: line.time + "  " + line.text;
+                                    font-size: 11px;
+                                    font-family: Theme.mono-font-family;
+                                    color: root.level-color(line.level);
+                                    wrap: word-wrap;
+                                }
+                                if LogBus.lines.length == 0 : Text {
+                                    text: "（暂无日志）";
+                                    font-size: 11px;
+                                    color: Theme.text-faint;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ───── 右列：诊断信息 + 体检 ─────
+                VerticalLayout {
+                    width: 400px;
+                    spacing: 12px;
+
+                    Card {
+                        title: "诊断信息";
+                        trailing: "只读 · 来自真实读数";
+                        VerticalLayout {
+                            spacing: 4px;
+                            HorizontalLayout {
+                                Text { text: "版本"; font-size: 11px; color: Theme.text-faint; width: 128px; }
+                                Text { text: BackendBridge.version-text; font-size: 11px; color: Theme.text; horizontal-stretch: 1; overflow: elide; }
+                            }
+                            HorizontalLayout {
+                                Text { text: "工具状态"; font-size: 11px; color: Theme.text-faint; width: 128px; }
+                                Text { text: root.tools-output == "" ? "未检测（点「一键体检」）" : root.tools-output; font-size: 11px; color: Theme.text; horizontal-stretch: 1; overflow: elide; }
+                            }
+                            HorizontalLayout {
+                                Text { text: "设备信息"; font-size: 11px; color: Theme.text-faint; width: 128px; }
+                                Text { text: root.device-output == "" ? "未检测（点「设备信息」）" : root.device-output; font-size: 11px; color: Theme.text; horizontal-stretch: 1; overflow: elide; }
+                            }
+                        }
+                    }
+
+                    Card {
+                        title: "一键体检";
+                        trailing: root.check-status;
+                        VerticalLayout {
+                            spacing: 8px;
+                            Text { text: "真实执行 tools check / adb info-all，结果与工具状态见下方（ActionBridge.status / output）。"; font-size: 10px; color: Theme.text-faint; wrap: word-wrap; }
+                            AccentButton {
+                                text: "一键体检（tools check）";
+                                clicked => { root.tools-check(); }
+                            }
+                            GhostButton {
+                                text: "设备信息（adb info-all）";
+                                tone: "muted";
+                                clicked => { root.device-info(); }
+                            }
+                            Text { text: "状态：" + root.check-status; font-size: 11px; color: Theme.accent-2; wrap: word-wrap; }
+                            Flickable {
+                                height: 120px;
+                                width: 100%;
+                                content-width: self.width;
+                                content-height: out-col.preferred-height;
+                                out-col := VerticalLayout {
+                                    x: 4px;
+                                    y: 2px;
+                                    width: parent.width - 8px;
+                                    spacing: 4px;
+                                    Text { text: "工具检测输出："; font-size: 10px; color: Theme.text-faint; }
+                                    Text { text: root.tools-output == "" ? "（未检测）" : root.tools-output; font-size: 10px; color: Theme.text; font-family: Theme.mono-font-family; wrap: word-wrap; }
+                                    Text { text: "设备信息输出："; font-size: 10px; color: Theme.text-faint; }
+                                    Text { text: root.device-output == "" ? "（未检测）" : root.device-output; font-size: 10px; color: Theme.text; font-family: Theme.mono-font-family; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                    }
+
+                    Card {
+                        title: "快速导出";
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: "导出全部日志"; horizontal-stretch: 1; clicked => { root.export-logs(); } }
+                            GhostButton { text: "导出诊断包"; horizontal-stretch: 1; clicked => { root.export-diag(); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

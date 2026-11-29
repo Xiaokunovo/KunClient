@@ -1,0 +1,196 @@
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { Card, ToolProgressBar } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, TextField } from "../widgets/buttons.slint";
+import { LogPanel, FilePickerDialog } from "../widgets/panels.slint";
+
+// 文件传输：push / pull / 安装 / ls / 目录浏览全部经 ActionBridge 调用真实 adb
+export component FileTransferPage {
+    in-out property <string> push-local: "D:\\files\\ota_patch.zip";
+    in-out property <string> push-dir: "D:\\files";
+    in-out property <string> push-remote: "/sdcard/Download/ota_patch.zip";
+    in-out property <string> pull-remote: "/sdcard/DCIM/Camera/IMG_20261118.jpg";
+    in-out property <string> pull-local: "D:\\pull\\IMG_20261118.jpg";
+    in-out property <string> pull-dir: "D:\\pull";
+    in-out property <string> batch-dir: "D:\\apk";
+    in-out property <string> batch-apk: "D:\\apk\\selected.apk";
+    in-out property <string> device-path: "/sdcard/";
+    in-out property <bool> busy: false;
+    in-out property <float> progress: 0.0;
+    in-out property <string> status-text: "空闲";
+    in-out property <bool> pick-push: false;
+    in-out property <bool> pick-batch: false;
+    in-out property <string> ls-output: "（点「ls -la」读取真实设备目录）";
+    in-out property <string> log: "";
+
+    function run-adb(label: string, cmd: string) {
+        root.busy = true;
+        root.progress = 0.0;
+        root.status-text = "执行中…";
+        root.log += "[传输] $ " + cmd + "\n";
+        ActionBridge.run(cmd, "FileTransfer");
+        root.busy = false;
+        root.progress = 1.0;
+        root.status-text = ActionBridge.status;
+        root.log += "[" + label + "] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+    }
+
+    function open-dir(path: string) {
+        root.run-adb("浏览", "sys open-dir \"" + path + "\"");
+    }
+
+    function ls() {
+        root.run-adb("目录", "adb shell ls -la " + root.device-path);
+        root.ls-output = ActionBridge.output == "" ? "（adb ls 无输出）" : ActionBridge.output;
+    }
+
+    Rectangle {
+        background: Theme.bg;
+
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width;
+            content-height: col.preferred-height;
+
+            col := HorizontalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 12px;
+
+                // ── 左列：推送 / 拉取 / 批量安装 ──
+                VerticalLayout {
+                    width: 420px;
+                    spacing: 12px;
+
+                    Card {
+                        title: "推送到设备";
+                        HorizontalLayout {
+                            spacing: 8px;
+                            TextField { text <=> root.push-local; placeholder: "本地文件…"; horizontal-stretch: 1; }
+                            GhostButton { text: "浏览…"; enabled: !root.busy; clicked => root.open-dir(root.push-dir); }
+                        }
+                        TextField { text <=> root.push-remote; placeholder: "设备路径"; }
+                        AccentButton {
+                            text: root.busy ? "传输中…" : "adb push";
+                            enabled: !root.busy;
+                            clicked => root.run-adb("推送", "adb push " + root.push-local + " " + root.push-remote);
+                        }
+                        GhostButton {
+                            text: "从文件列表选择…";
+                            tone: "muted";
+                            enabled: !root.busy;
+                            clicked => { root.pick-push = true; }
+                        }
+                    }
+
+                    Card {
+                        title: "从设备拉取";
+                        TextField { text <=> root.pull-remote; placeholder: "设备路径，如 /sdcard/DCIM/…"; }
+                        TextField { text <=> root.pull-local; placeholder: "本地保存路径"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            TextField { text <=> root.pull-dir; placeholder: "本地保存目录…"; horizontal-stretch: 1; }
+                            GhostButton { text: "浏览…"; enabled: !root.busy; clicked => root.open-dir(root.pull-dir); }
+                        }
+                        AccentButton {
+                            text: root.busy ? "传输中…" : "adb pull";
+                            enabled: !root.busy;
+                            clicked => root.run-adb("拉取", "adb pull " + root.pull-remote + " " + root.pull-local);
+                        }
+                    }
+
+                    Card {
+                        title: "批量安装 APK";
+                        HorizontalLayout {
+                            spacing: 8px;
+                            TextField { text <=> root.batch-dir; placeholder: "APK 目录…"; horizontal-stretch: 1; }
+                            GhostButton { text: "浏览…"; enabled: !root.busy; clicked => root.open-dir(root.batch-dir); }
+                            GhostButton { text: "选择 APK…"; enabled: !root.busy; clicked => { root.pick-batch = true; } }
+                        }
+                        TextField { text <=> root.batch-apk; placeholder: "APK 文件路径…"; }
+                        AccentButton {
+                            text: root.busy ? "安装中…" : "adb install -r";
+                            enabled: !root.busy;
+                            clicked => root.run-adb("安装", "adb install -r " + root.batch-apk);
+                        }
+                    }
+                }
+
+                // ── 右列：设备文件浏览 + 进度 + 日志 ──
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+
+                    Card {
+                        title: "设备文件浏览";
+                        trailing: root.status-text;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton {
+                                text: "上级";
+                                tone: "muted";
+                                clicked => {
+                                    root.device-path = root.device-path == "/sdcard/" ? "/" : "/sdcard/";
+                                    root.ls();
+                                }
+                            }
+                            TextField {
+                                text <=> root.device-path;
+                                horizontal-stretch: 1;
+                                accepted => root.ls();
+                            }
+                            GhostButton { text: "ls -la"; clicked => root.ls(); }
+                            GhostButton { text: "df"; tone: "muted"; clicked => root.run-adb("存储", "adb shell df -h /data"); }
+                        }
+                        LogPanel {
+                            panel-height: 190px;
+                            title: "设备文件列表（adb shell ls -la 真实输出）";
+                            text <=> root.ls-output;
+                        }
+                        Text {
+                            text: "列表内容来自真实 adb shell ls -la 输出；拉取路径请在上方输入框指定。";
+                            font-size: 10px;
+                            color: Theme.text-faint;
+                        }
+                    }
+
+                    Card {
+                        title: "传输进度 / 日志";
+                        trailing: root.status-text;
+                        ToolProgressBar { progress: root.progress; }
+                        LogPanel {
+                            panel-height: 170px;
+                            title: "adb 输出";
+                            text <=> root.log;
+                        }
+                    }
+                }
+            }
+        }
+
+        FilePickerDialog {
+            open: root.pick-push;
+            title: "选择要推送的文件";
+            options: [
+                "D:\\files\\ota_patch.zip",
+                "D:\\files\\boot_magisk.img",
+                "D:\\files\\families.conf",
+                "D:\\files\\crash_dump_20261118.log",
+            ];
+            picked(p) => { root.push-local = p; root.pick-push = false; root.log += "[传输] 待推送文件：" + p + "（点 adb push 实际发送）\n"; }
+            cancelled => { root.pick-push = false; }
+        }
+        FilePickerDialog {
+            open: root.pick-batch;
+            title: "选择要安装的 APK";
+            options: [
+                "D:\\apk\\selected.apk",
+                "D:\\apk\\app-a.apk",
+                "D:\\apk\\app-b.apk",
+            ];
+            picked(p) => { root.batch-apk = p; root.pick-batch = false; root.log += "[传输] 待安装 APK：" + p + "（点 adb install 实际发送）\n"; }
+            cancelled => { root.pick-batch = false; }
+        }
+    }
+}

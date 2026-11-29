@@ -1,0 +1,220 @@
+import { Theme } from "theme/theme.slint";
+import { ActionBridge } from "action.slint";
+import { Card, Pill } from "widgets/widgets.slint";
+import { AccentButton, GhostButton, TextField, SectionLabel, SelectChip } from "widgets/buttons.slint";
+import { LogPanel } from "widgets/panels.slint";
+
+// 独立投屏弹窗：移植 YukiMirror 的三种模式（ADB / OTG 物理鼠标 UHID / 纯 OTG AOA）。
+// 尺寸与配色与主工作台一致；所有动作仍经 ActionBridge 派发真实 scrcpy / adb 命令。
+export component MirrorDialog inherits Window {
+    title: "KunClient · 手机投屏";
+    preferred-width: 920px;
+    preferred-height: 590px;
+    min-width: 880px;
+    min-height: 560px;
+    background: Theme.wallpaper-bottom;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    in-out property <string> serial: "";
+    in-out property <int> mode: 0; // 0=ADB 投屏, 1=OTG 鼠标(UHID), 2=纯 OTG(AOA)
+    in-out property <string> resolution: "1280x720";
+    in-out property <string> bitrate: "8";
+    in-out property <string> fps: "60";
+    in-out property <bool> opt-audio: true;
+    in-out property <bool> opt-top: false;
+    in-out property <bool> mirroring: false;
+    in-out property <string> status-text: "空闲";
+    in-out property <string> log:
+        "[投屏] 已就绪：ADB 投屏 / OTG 鼠标（UHID）/ 纯 OTG（AOA）\n" +
+        "[投屏] 纯 OTG 无需 USB 调试，但 scrcpy 官方限制没有画面；OTG 鼠标保留画面并在手机上显示物理指针\n";
+
+    callback close-dialog();
+    callback refresh-devices();
+    in-out property <string> device-hint: "";
+
+    pure function max-size-value(res: string) -> string {
+        if (res == "原始" || res == "") { return ""; }
+        let dotted = res.to-lowercase().replace-all("x", ".");
+        if (dotted.is-float()) {
+            let width = floor(dotted.to-float());
+            if (width > 0) { return "" + width; }
+        }
+        if (res == "1280x720") { return "1280"; }
+        if (res == "1920x1080") { return "1920"; }
+        return "";
+    }
+
+    function run(cmd: string, label: string) {
+        root.status-text = label + "：执行中…";
+        root.log += "[投屏] $ " + cmd + "\n";
+        ActionBridge.run(cmd, "MirrorDialog");
+        root.status-text = ActionBridge.status;
+        root.log += "[投屏] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+    }
+
+    function detect-uhid() {
+        if (root.serial == "") {
+            root.status-text = "请先填设备序列号";
+            return;
+        }
+        root.run("adb -s " + root.serial + " shell ls /dev/uhid", "检测 UHID");
+    }
+
+    function build-and-start() {
+        let max-size = root.max-size-value(root.resolution);
+        if (root.mode == 2) {
+            // 纯 OTG：libusb/AOA 直接接管 USB，不能传 -s，也没有画面。
+            let params = " --otg --keyboard=aoa --mouse=aoa --no-audio"
+                + (root.opt-top ? " --always-on-top" : "");
+            root.run("scrcpy" + params, "开始投屏（纯 OTG）");
+        } else {
+            let head = (root.serial == "" ? "" : " -s " + root.serial)
+                + (max-size == "" ? "" : " --max-size " + max-size);
+            let quality = " --video-bit-rate " + root.bitrate + "K --max-fps " + root.fps;
+            let flags = (root.opt-audio ? "" : " --no-audio")
+                + (root.opt-top ? " --always-on-top" : "")
+                + (root.mode == 1 ? " --keyboard=uhid --mouse=uhid" : "");
+            root.run("scrcpy" + head + quality + flags,
+                root.mode == 1 ? "开始投屏（OTG 鼠标）" : "开始投屏（ADB）");
+        }
+        root.mirroring = ActionBridge.status == "投屏已启动";
+    }
+
+    function stop-mirror() {
+        if (!root.mirroring) { return; }
+        root.run("scrcpy-stop", "停止投屏");
+        root.mirroring = false;
+    }
+
+    Rectangle {
+        width: 100%; height: 100%;
+        background: @linear-gradient(155deg, Theme.wallpaper-top 0%, Theme.wallpaper-bottom 100%);
+        Rectangle { x: -150px; y: -180px; width: 560px; height: 560px; border-radius: 280px; background: Theme.wallpaper-glow-a; opacity: 0.5; }
+        Rectangle { x: parent.width - 290px; y: parent.height - 350px; width: 540px; height: 270px; border-radius: 270px; background: Theme.wallpaper-glow-b; opacity: 0.4; }
+
+        VerticalLayout {
+            width: 100%; height: 100%;
+            padding: 14px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: "手机投屏"; font-size: 20px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
+                Pill { label: "scrcpy 真实投屏"; tone: "ok"; }
+                Rectangle { horizontal-stretch: 1; }
+                Pill { label: root.mirroring ? "投屏中" : "空闲"; tone: root.mirroring ? "ok" : "muted"; }
+                GhostButton { text: "关闭"; tone: "muted"; clicked => { root.close-dialog(); } }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+
+                Card {
+                    width: 400px;
+                    title: "投屏设置";
+                    subtitle: "ADB / OTG 鼠标 / 纯 OTG";
+                    trailing: root.status-text;
+
+                    SectionLabel { text: "投屏模式"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        SelectChip { label: "ADB 投屏"; active: root.mode == 0; clicked => { root.mode = 0; } }
+                        SelectChip { label: "OTG 鼠标"; active: root.mode == 1; clicked => { root.mode = 1; } }
+                        SelectChip { label: "纯 OTG"; active: root.mode == 2; clicked => { root.mode = 2; } }
+                    }
+                    Text {
+                        text: root.mode == 2
+                            ? "纯 OTG：不需要 USB 调试，电脑键鼠变成手机的物理外设；scrcpy 官方限制此模式没有画面。"
+                            : (root.mode == 1
+                                ? "OTG 鼠标：画面仍走 adb，键鼠经 UHID 模拟物理 HID，手机出现真实鼠标指针（需 /dev/uhid）。"
+                                : "ADB 投屏：画面走 adb，鼠标用 sdk 注入为触控事件。");
+                        font-size: 10px; color: Theme.text-faint; wrap: word-wrap;
+                    }
+
+                    SectionLabel { text: "设备（USB 序列号 / WiFi IP:5555）"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.serial; placeholder: "留空自动选择第一台设备"; horizontal-stretch: 1; enabled: root.mode != 2; }
+                        GhostButton { text: "刷新"; tone: "muted"; enabled: root.mode != 2; clicked => { root.refresh-devices(); } }
+                    }
+                    Text { text: root.device-hint; font-size: 10px; color: Theme.text-faint; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        GhostButton { text: "检测 UHID"; tone: "muted"; enabled: root.mode == 1; clicked => { root.detect-uhid(); } }
+                        Text { text: root.mode == 2 ? "纯 OTG 不经过 adb，无需序列号" : "OTG 鼠标需设备支持 /dev/uhid（Android 9+）"; font-size: 10px; color: Theme.text-faint; vertical-alignment: center; }
+                    }
+
+                    SectionLabel { text: "画面"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        GhostButton { text: "原始"; tone: root.resolution == "原始" ? "accent" : "muted"; clicked => { root.resolution = "原始"; } }
+                        GhostButton { text: "1920x1080"; tone: root.resolution == "1920x1080" ? "accent" : "muted"; clicked => { root.resolution = "1920x1080"; } }
+                        GhostButton { text: "1280x720"; tone: root.resolution == "1280x720" ? "accent" : "muted"; clicked => { root.resolution = "1280x720"; } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        GhostButton { text: "8M"; tone: root.bitrate == "8" ? "accent" : "muted"; enabled: root.mode != 2; clicked => { root.bitrate = "8"; } }
+                        GhostButton { text: "4M"; tone: root.bitrate == "4" ? "accent" : "muted"; enabled: root.mode != 2; clicked => { root.bitrate = "4"; } }
+                        GhostButton { text: "2M"; tone: root.bitrate == "2" ? "accent" : "muted"; enabled: root.mode != 2; clicked => { root.bitrate = "2"; } }
+                        Rectangle { width: 8px; }
+                        GhostButton { text: "60fps"; tone: root.fps == "60" ? "accent" : "muted"; enabled: root.mode != 2; clicked => { root.fps = "60"; } }
+                        GhostButton { text: "30fps"; tone: root.fps == "30" ? "accent" : "muted"; enabled: root.mode != 2; clicked => { root.fps = "30"; } }
+                    }
+
+                    SectionLabel { text: "行为"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if root.mode != 2 : SelectChip { label: "音频"; active: root.opt-audio; clicked => { root.opt-audio = !root.opt-audio; } }
+                        SelectChip { label: "置顶"; active: root.opt-top; clicked => { root.opt-top = !root.opt-top; } }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        if !root.mirroring : AccentButton { text: "开始投屏"; horizontal-stretch: 1; clicked => { root.build-and-start(); } }
+                        if root.mirroring : AccentButton { text: "停止投屏"; danger: true; horizontal-stretch: 1; clicked => { root.stop-mirror(); } }
+                        GhostButton { text: "截图"; tone: "muted"; enabled: root.mirroring && root.mode != 2; clicked => { root.run("adb shell screencap -p /sdcard/kun_shot.png", "截图"); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        GhostButton { text: "云端下载 / 更新 scrcpy"; tone: "muted"; horizontal-stretch: 1; clicked => { root.run("resource download scrcpy", "云端下载 scrcpy"); } }
+                        GhostButton { text: "云端下载 / 更新 adb"; tone: "muted"; horizontal-stretch: 1; clicked => { root.run("resource download tools", "云端下载 platform-tools"); } }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+                    Card {
+                        title: "设备快捷操作";
+                        trailing: "需 USB 调试";
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: "返回"; horizontal-stretch: 1; enabled: root.mirroring && root.mode != 2; clicked => { root.run("adb shell input keyevent 4", "返回"); } }
+                            GhostButton { text: "主页"; horizontal-stretch: 1; enabled: root.mirroring && root.mode != 2; clicked => { root.run("adb shell input keyevent 3", "主页"); } }
+                            GhostButton { text: "最近任务"; horizontal-stretch: 1; enabled: root.mirroring && root.mode != 2; clicked => { root.run("adb shell input keyevent 187", "最近任务"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: "电源"; horizontal-stretch: 1; enabled: root.mirroring && root.mode != 2; clicked => { root.run("adb shell input keyevent 26", "电源"); } }
+                            GhostButton { text: "音量+"; horizontal-stretch: 1; enabled: root.mirroring && root.mode != 2; clicked => { root.run("adb shell input keyevent 24", "音量+"); } }
+                            GhostButton { text: "音量-"; horizontal-stretch: 1; enabled: root.mirroring && root.mode != 2; clicked => { root.run("adb shell input keyevent 25", "音量-"); } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: "录屏 10s"; horizontal-stretch: 1; enabled: root.mirroring && root.mode != 2; clicked => { root.run("adb shell screenrecord --time-limit 10 /sdcard/kun_rec.mp4", "录屏"); } }
+                            GhostButton { text: "WiFi 连接"; horizontal-stretch: 1; enabled: root.mode != 2; clicked => { root.run("adb connect " + (root.serial == "" ? "192.168.1.73:5555" : root.serial), "adb connect"); } }
+                        }
+                    }
+                    Card {
+                        title: "投屏日志";
+                        trailing: root.status-text;
+                        LogPanel { panel-height: 260px; title: "scrcpy / adb"; text <=> root.log; }
+                    }
+                }
+            }
+        }
+    }
+}

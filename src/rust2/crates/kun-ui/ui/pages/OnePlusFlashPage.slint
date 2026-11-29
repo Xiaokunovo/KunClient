@@ -1,0 +1,181 @@
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { Card, Pill, ToolProgressBar } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, TextField, SectionLabel } from "../widgets/buttons.slint";
+import { LogPanel, FilePickerDialog } from "../widgets/panels.slint";
+
+// 欧加线刷：所有动作经 ActionBridge 派发真实 fastboot 命令；写/擦/格式化需二次确认
+export component OnePlusFlashPage {
+    in-out property <string> pack: "D:\\roms\\oplus\\images";
+    in-out property <string> partition: "boot";
+    in-out property <string> image: "";
+    in-out property <string> devices-output: "（尚未检测）";
+    in-out property <string> info-output: "（尚未读取）";
+    in-out property <string> status: "空闲";
+    in-out property <string> pending: "";
+    in-out property <float> progress: 0.0;
+    in-out property <bool> pick-pack: false;
+
+    in-out property <string> log:
+        "[欧加] 就绪：所有操作经 ActionBridge 派发真实 fastboot 命令\n" +
+        "[欧加] 请先把线刷包解出 .img；写/擦/格式化为危险操作，请先备份数据\n";
+
+    function do-run(cmd: string, label: string) {
+        root.pending = "";
+        root.progress = 0.0;
+        root.status = label + "：执行中…";
+        root.log += "[欧加] $ " + cmd + "\n";
+        ActionBridge.run(cmd, "OnePlusFlash");
+        root.status = ActionBridge.status;
+        root.log += "[欧加] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+        root.progress = 1.0;
+    }
+
+    function confirm-danger(label: string) -> bool {
+        if (root.pending != label) {
+            root.pending = label;
+            root.status = "再次点击确认：" + label + "（危险操作请备份数据）";
+            root.log += "[欧加] " + root.status + "\n";
+            return false;
+        }
+        root.pending = "";
+        return true;
+    }
+
+    function scan-devices() {
+        root.do-run("fastboot devices", "扫描设备");
+        root.devices-output = ActionBridge.output == "" ? "（无设备）" : ActionBridge.output;
+    }
+
+    function read-info() {
+        root.do-run("fastboot getvar all", "读取分区表");
+        root.info-output = ActionBridge.output == "" ? "（无输出）" : ActionBridge.output;
+    }
+
+    function flash-selected() {
+        if (root.image == "") {
+            root.pending = "";
+            root.log += "[欧加] ✗ 请先填写真实镜像路径\n";
+            return;
+        }
+        root.do-run("fastboot flash \"" + root.partition + "\" \"" + root.image + "\"", "写入 " + root.partition);
+    }
+
+    Rectangle {
+        background: Theme.bg;
+
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width;
+            content-height: col.preferred-height;
+
+            col := HorizontalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 12px;
+
+                Card {
+                    width: 440px;
+                    title: "欧加线刷";
+                    subtitle: "OPPO / 一加 · 真实 fastboot 命令";
+                    trailing: "ActionBridge";
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Pill { label: "fastboot"; tone: "info"; }
+                        Pill { label: "真实命令"; tone: "ok"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text { text: "写/擦/格式化请备份"; font-size: 10px; color: Theme.log-warning; vertical-alignment: center; }
+                    }
+
+                    SectionLabel { text: "固件目录（需自行解出 .img）"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.pack; placeholder: "固件目录…"; horizontal-stretch: 1; }
+                        GhostButton { text: "选择…"; tone: "muted"; clicked => { root.pick-pack = true; } }
+                        GhostButton { text: "打开目录"; tone: "muted"; clicked => { root.do-run("sys open-dir \"" + (root.pack == "" ? "." : root.pack) + "\"", "打开目录"); } }
+                    }
+
+                    SectionLabel { text: "设备（真实输出）"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        GhostButton { text: "检测设备"; horizontal-stretch: 1; clicked => root.scan-devices(); }
+                        GhostButton { text: "读取分区表"; tone: "muted"; horizontal-stretch: 1; clicked => root.read-info(); }
+                    }
+                    Rectangle {
+                        min-height: 56px;
+                        background: Theme.surface-alt;
+                        border-color: Theme.border-subtle;
+                        border-width: 1px;
+                        border-radius: 8px;
+                        Text { x: 8px; y: 8px; width: parent.width - 16px; text: "设备：" + root.devices-output + "\n读数：" + root.info-output; font-size: 10px; font-family: Theme.mono-font-family; color: Theme.text; wrap: word-wrap; }
+                    }
+
+                    SectionLabel { text: "分区刷写（fastboot flash <分区> <镜像>）"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.partition; placeholder: "分区名（boot/system…）"; horizontal-stretch: 1; }
+                        TextField { text <=> root.image; placeholder: "镜像路径（真实 .img）"; horizontal-stretch: 2; }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    AccentButton {
+                        text: root.pending == "写入分区" ? "再次点击确认写入…" : "一键刷写（写入所选分区）";
+                        clicked => { if (root.confirm-danger("写入分区")) { root.flash-selected(); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        GhostButton {
+                            text: root.pending == "擦除分区" ? "再次点击确认擦除…" : "擦除分区";
+                            tone: "danger";
+                            horizontal-stretch: 1;
+                            clicked => { if (root.confirm-danger("擦除分区")) { root.do-run("fastboot erase " + root.partition, "擦除 " + root.partition); } }
+                        }
+                        GhostButton {
+                            text: root.pending == "格式化数据" ? "再次点击确认格式化…" : "格式化数据 (-w)";
+                            tone: "danger";
+                            horizontal-stretch: 1;
+                            clicked => { if (root.confirm-danger("格式化数据")) { root.do-run("fastboot -w", "格式化数据"); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        GhostButton { text: "重启 FastbootD"; tone: "muted"; horizontal-stretch: 1; clicked => { root.do-run("fastboot reboot fastboot", "重启 FastbootD"); } }
+                        GhostButton { text: "提取 Payload"; tone: "muted"; horizontal-stretch: 2; clicked => { root.do-run("cli storage payload-extract --file \"" + root.pack + "\\payload.bin\" --out \"" + root.pack + "\\extracted\" --yes", "提取 Payload"); } }
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+
+                    Card {
+                        title: "执行状态 / 日志";
+                        trailing: root.status;
+                        ToolProgressBar { progress: root.progress; }
+                        Text { text: "进度条仅表示命令已返回；真实结果见下方日志（ActionBridge.status / output）"; font-size: 10px; color: Theme.text-faint; }
+                        LogPanel {
+                            panel-height: 420px;
+                            title: "输出日志";
+                            text <=> root.log;
+                        }
+                    }
+                }
+            }
+        }
+
+        FilePickerDialog {
+            open: root.pick-pack;
+            title: "选择固件目录";
+            options: [
+                "D:\\roms\\oplus\\images",
+                "D:\\roms\\oplus\\PLQ110_11.A.11_full",
+                "D:\\downloads\\oplus_flash",
+            ];
+            picked(p) => { root.pack = p; root.pick-pack = false; root.log += "[欧加] 固件目录 → " + p + "\n"; }
+            cancelled => { root.pick-pack = false; }
+        }
+    }
+}
