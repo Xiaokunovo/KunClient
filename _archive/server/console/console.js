@@ -709,6 +709,9 @@
     el.view.scrollTop = 0;
     return Promise.resolve().then(function () {
       return def.render({ el: el.inner, route: route });
+    }).then(function () {
+      /* 路由切换完成后再触发进场动效 —— 此时内容已经在 DOM 里 */
+      ANIM.enterView();
     }).catch(function (e) {
       el.inner.innerHTML = '<div class="panel"><div class="empty">' +
         '<b>页面加载失败</b>' + esc(e && e.message ? e.message : '未知错误') + '</div></div>';
@@ -4284,10 +4287,69 @@
     'admin/bans': { label: '封禁', group: '管理', rank: 3, render: adminBansRender }
   };
 
+  /* ── 动效层（2026-12-12） ────────────────────────────────────────────────
+     与业务逻辑完全解耦：只加 class、只读 DOM、只改 transform/opacity。
+     ① 路由切换时给 #viewInner 加 .view-enter，让新内容整体上浮淡入；
+     ② 面板 / 表格行 / 列表条目按顺序错峰进场（纯 CSS nth-child）；
+     ③ 读数条里的纯数字做一次短促的滚动（起点是终值的 55%，900ms 指数缓出），
+        终值由 SSR/接口直出，动画只是补刀 —— 动画没跑也一定是正确的数字；
+     ④ 侧栏选中项的白色胶囊在切换时滑到新位置。
+     全部遵守 prefers-reduced-motion：命中就什么都不做。 */
+  var ANIM = {
+    reduced: false,
+    /* 数字滚动：只处理纯整数（含负数），其余原样显示 */
+    countUp: function (node) {
+      if (this.reduced) return;
+      var raw = (node.textContent || '').trim();
+      if (!/^-?\d+$/.test(raw)) return;
+      var to = parseInt(raw, 10);
+      if (!isFinite(to) || Math.abs(to) > 9999999) return;
+      var from = Math.round(to * 0.55);
+      if (from === to) return;
+      var t0 = performance.now();
+      var dur = 900;
+      var tick = function (now) {
+        var p = Math.min(1, (now - t0) / dur);
+        var eased = 1 - Math.pow(2, -10 * p);
+        node.textContent = String(Math.round(from + (to - from) * eased));
+        if (p < 1) requestAnimationFrame(tick);
+        else node.textContent = String(to);
+      };
+      node.textContent = String(from);
+      requestAnimationFrame(tick);
+    },
+    /* 路由进场 */
+    enterView: function () {
+      var root = document.getElementById('viewInner');
+      if (!root) return;
+      root.classList.remove('view-enter');
+      /* 强制回流，保证连续两次进入时动画都会重放 */
+      void root.offsetWidth;
+      root.classList.add('view-enter');
+      if (this.reduced) return;
+      var stats = root.querySelectorAll('.stat .v');
+      for (var i = 0; i < stats.length; i++) {
+        (function (node, delay) {
+          setTimeout(function () { ANIM.countUp(node); }, delay);
+        })(stats[i], 120 + i * 60);
+      }
+    },
+    init: function () {
+      try {
+        this.reduced = !!(window.matchMedia &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      } catch (e) { this.reduced = false; }
+      if (this.reduced) {
+        document.documentElement.classList.add('no-motion');
+      }
+    }
+  };
+
   /* ── 启动 ─────────────────────────────────────────────────────────────── */
   hooks.onLogout = resetAuth;
   onAuthed = function () { enterApp(); };
 
+  ANIM.init();
   initShell();
   bindActions(document);
   initAccountFileInputs();

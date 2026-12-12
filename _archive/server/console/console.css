@@ -914,10 +914,15 @@ html[data-rail="min"] .rail-ver { display: none; }
   animation: toast-in .26s var(--ease-out) both;
   pointer-events: auto;
 }
+/* Toast：进入时轻微缩放 + 上浮（回弹曲线，见动效层） */
+.toast {
+  animation: toast-in .3s cubic-bezier(.34, 1.4, .64, 1) both;
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(10px) scale(.94); }
+}
 .toast.out { animation: toast-out .2s var(--ease) both; }
-@keyframes toast-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
-@keyframes toast-out { to { opacity: 0; transform: translateY(4px); } }
-.toast .ic { flex: 0 0 auto; display: inline-flex; }
+@keyframes toast-out { to { opacity: 0; transform: translateY(4px); } }.toast .ic { flex: 0 0 auto; display: inline-flex; }
 .toast .ic svg { width: 15px; height: 15px; }
 .toast.ok .ic { color: #30d158; }
 .toast.err .ic { color: #ff6961; }
@@ -1395,7 +1400,178 @@ html[data-rail="min"] .rail-ver { display: none; }
 .mb-16 { margin-bottom: 16px; }
 .hr { height: 1px; margin: 16px 0; background: var(--border-subtle); border: 0; }
 
-/* ── 20. 响应式 ────────────────────────────────────────────────────────── */
+/* ── 21. 动效层（2026-12-12） ───────────────────────────────────────────────
+   Apple 风格的克制动效：
+     · 路由切换 → 内容整体上浮淡入（.view-enter）
+     · 面板 / 表格行 / 列表条目 → 顺序错峰进场
+     · 读数数字 → 短促滚动（JS 在 console.js 的 ANIM 里做，终值直出）
+     · 悬停反馈 → 极小的位移与阴影变化
+   🔴 全部遵守 prefers-reduced-motion：命中就什么都不做（html.no-motion）。
+   🔴 错峰用 nth-child 且**封顶**（:nth-child(n) 的 n 有上限），
+      超过上限的行不参与动画，避免长列表末尾突然全亮。
+   ───────────────────────────────────────────────────────────────────────── */
+
+/* 路由进场 */
+.view-inner.view-enter > * {
+  animation: con-view-in .42s var(--ease-out) both;
+}
+@keyframes con-view-in {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* 面板错峰进场。
+   🔴 用后代选择器而不是 `> .panel`：实际 DOM 里面板常常嵌在
+      .split > div 之类的一层里（overview 的两个面板就在 .split 里），
+      直接子选择器会一个都命中不了。只做前 8 个。 */
+.view-inner.view-enter .panel:nth-child(-n+8) {
+  animation: con-panel-in .5s var(--ease-out) both;
+}
+.view-inner.view-enter .panel:nth-child(1) { animation-delay: .04s; }
+.view-inner.view-enter .panel:nth-child(2) { animation-delay: .09s; }
+.view-inner.view-enter .panel:nth-child(3) { animation-delay: .14s; }
+.view-inner.view-enter .panel:nth-child(4) { animation-delay: .19s; }
+.view-inner.view-enter .panel:nth-child(5) { animation-delay: .24s; }
+.view-inner.view-enter .panel:nth-child(6) { animation-delay: .29s; }
+.view-inner.view-enter .panel:nth-child(7) { animation-delay: .34s; }
+.view-inner.view-enter .panel:nth-child(8) { animation-delay: .39s; }
+@keyframes con-panel-in {
+  from { opacity: 0; transform: translateY(14px) scale(.995); }
+  to { opacity: 1; transform: none; }
+}
+
+/* 面板内部的读数条错峰 */
+.view-inner.view-enter .stats {
+  animation: con-panel-in .45s var(--ease-out) both;
+  animation-delay: 60ms;
+}
+
+/* 表格行错峰：只做前 12 行 */
+.view-inner.view-enter .tbl tbody tr:nth-child(-n+12) {
+  animation: con-row-in .34s var(--ease-out) both;
+}
+.view-inner.view-enter .tbl tbody tr:nth-child(1) { animation-delay: .08s; }
+.view-inner.view-enter .tbl tbody tr:nth-child(2) { animation-delay: .11s; }
+.view-inner.view-enter .tbl tbody tr:nth-child(3) { animation-delay: .14s; }
+.view-inner.view-enter .tbl tbody tr:nth-child(4) { animation-delay: .17s; }
+.view-inner.view-enter .tbl tbody tr:nth-child(5) { animation-delay: .2s; }
+.view-inner.view-enter .tbl tbody tr:nth-child(6) { animation-delay: .23s; }
+.view-inner.view-enter .tbl tbody tr:nth-child(7) { animation-delay: .26s; }
+.view-inner.view-enter .tbl tbody tr:nth-child(8) { animation-delay: .29s; }
+.view-inner.view-enter .tbl tbody tr:nth-child(9) { animation-delay: .32s; }
+.view-inner.view-enter .tbl tbody tr:nth-child(10) { animation-delay: .35s; }
+.view-inner.view-enter .tbl tbody tr:nth-child(11) { animation-delay: .38s; }
+.view-inner.view-enter .tbl tbody tr:nth-child(12) { animation-delay: .41s; }
+@keyframes con-row-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* 列表条目错峰：只做前 8 条 */
+.view-inner.view-enter .item:nth-child(-n+8) {
+  animation: con-row-in .38s var(--ease-out) both;
+}
+.view-inner.view-enter .item:nth-child(1) { animation-delay: .08s; }
+.view-inner.view-enter .item:nth-child(2) { animation-delay: .13s; }
+.view-inner.view-enter .item:nth-child(3) { animation-delay: .18s; }
+.view-inner.view-enter .item:nth-child(4) { animation-delay: .23s; }
+.view-inner.view-enter .item:nth-child(5) { animation-delay: .28s; }
+.view-inner.view-enter .item:nth-child(6) { animation-delay: .33s; }
+.view-inner.view-enter .item:nth-child(7) { animation-delay: .38s; }
+.view-inner.view-enter .item:nth-child(8) { animation-delay: .43s; }
+
+/* 读数条：进场时轻微上浮 */
+.view-inner.view-enter .stat {
+  animation: con-stat-in .4s var(--ease-out) both;
+}
+.view-inner.view-enter .stat:nth-child(1) { animation-delay: .06s; }
+.view-inner.view-enter .stat:nth-child(2) { animation-delay: .11s; }
+.view-inner.view-enter .stat:nth-child(3) { animation-delay: .16s; }
+.view-inner.view-enter .stat:nth-child(4) { animation-delay: .21s; }
+.view-inner.view-enter .stat:nth-child(5) { animation-delay: .26s; }
+@keyframes con-stat-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* 侧栏选中项：白色胶囊在切换时淡入 */
+.rail-i.on {
+  animation: con-rail-on .3s var(--ease-out) both;
+}
+@keyframes con-rail-on {
+  from { opacity: .4; transform: translateX(-3px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* 悬停微交互：面板极轻地抬起 */
+.panel {
+  transition: transform .3s var(--ease-out), box-shadow .3s var(--ease-out);
+}
+.panel:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .07);
+}
+
+/* 表格行：悬停时左移一点点 + 背景（已有背景，加一个位移动效） */
+.tbl tbody tr td {
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+
+/* 徽标：淡入 */
+.view-inner.view-enter .badge {
+  animation: con-row-in .3s var(--ease-out) both;
+}
+
+/* 页头：先于面板出现，让「这是哪一页」先被看到 */
+.view-inner.view-enter .phead {
+  animation: con-view-in .4s var(--ease-out) both;
+}
+
+/* 按钮按下更有回弹感 */
+.btn:active { transform: scale(.96); }
+
+/* 骨架屏：加一层扫过的光 */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .65), transparent);
+  animation: sk-sweep 1.4s ease-in-out infinite;
+}
+@keyframes sk-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+/* 空状态：轻微浮现 */
+.view-inner.view-enter .empty {
+  animation: con-row-in .4s var(--ease-out) both;
+  animation-delay: .12s;
+}
+
+/* 开关旋钮：切换时加一点回弹 */
+.sw.on::after { transition: transform .26s cubic-bezier(.34, 1.56, .64, 1); }
+
+/* reduced-motion：一律关掉 */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+html.no-motion *,
+html.no-motion *::before,
+html.no-motion *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+/* ── 22. 响应式 ────────────────────────────────────────────────────────── */
 @media (max-width: 1080px) {
   :root { --rail-w: 200px; }
   .view-inner { padding: 28px 22px 64px; }

@@ -1,4 +1,5 @@
 import { Reveal } from "./3d/Reveal";
+import { Parallax } from "./3d/Parallax";
 
 /**
  * 界面一览（apple.com 式，真实截图）。
@@ -6,6 +7,9 @@ import { Reveal } from "./3d/Reveal";
  * Apple 展示软件界面时：深色底、截图放在 28px 圆角的「窗口」里，
  * 顶部一条极窄的标题栏（红黄绿三点 + 窗口名），阴影很重但不刺眼；
  * 图注在窗口下方左对齐，标题 19px 半粗、说明 14px 灰。
+ *
+ * 动效：每个窗口在进入视口时轻微上浮 + 缩放（0.98 → 1），
+ * 鼠标悬停时窗口再抬 4px；窗口内的图片用视差跟随滚动。
  *
  * 🔴 截图由客户端自带探针生成：
  *    KunClient.exe --screenshot <png> --page <key>
@@ -67,7 +71,7 @@ export function Shots() {
 
         <div className="shots">
           {SHOTS.map((s, i) => (
-            <Reveal key={s.key} className={`shot-cell ${s.span}`} delay={0.04 * i}>
+            <Reveal key={s.key} className={`shot-cell ${s.span}`} delay={0.04 * i} variant="scale">
               <figure style={{ margin: 0 }}>
                 <div className="win">
                   <div className="win-bar">
@@ -78,7 +82,7 @@ export function Shots() {
                     </span>
                     <span className="win-title">KunClient — {s.title}</span>
                   </div>
-                  <div className="win-body">
+                  <Parallax className="win-body" speed={0.06}>
                     <img
                       src={s.src}
                       alt={s.alt}
@@ -87,7 +91,7 @@ export function Shots() {
                       loading="lazy"
                       decoding="async"
                     />
-                  </div>
+                  </Parallax>
                 </div>
                 <figcaption className="shot-note">
                   <b>{s.title}</b>

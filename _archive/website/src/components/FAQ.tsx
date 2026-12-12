@@ -1,3 +1,5 @@
+"use client";
+
 import { useState } from "react";
 import { Reveal } from "./3d/Reveal";
 import { FAQ as FAQ_DATA, stageFaqs, type SiteInfo } from "@/lib/data";
@@ -8,6 +10,9 @@ import { FAQ as FAQ_DATA, stageFaqs, type SiteInfo } from "@/lib/data";
  * Apple 的 FAQ 是「无卡片」的：一条发丝线分隔一个问题，
  * 问题 19px 半粗、答案 16px 灰字，箭头在右侧、展开时 180° 旋转。
  * 编号是可选的 —— 这里保留，因为它让长列表更好扫。
+ *
+ * 动效：展开用 grid-template-rows 0fr→1fr（高度自适应，不用 JS 测高），
+ * 箭头旋转，答案文字带 120ms 延迟的淡入。
  */
 export function FAQ({ site }: { site: SiteInfo }) {
   const [open, setOpen] = useState<number | null>(0);

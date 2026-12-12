@@ -1,4 +1,5 @@
 import { Reveal } from "./3d/Reveal";
+import { CountUp } from "./3d/CountUp";
 import { SITE_STATS, type SiteInfo } from "@/lib/data";
 
 /* ───────────────────────── 数据带 ───────────────────────── */
@@ -6,19 +7,15 @@ import { SITE_STATS, type SiteInfo } from "@/lib/data";
 /**
  * 单个数字格。
  *
- * 🔴 2026-12-11 改动：**去掉数字滚动**（原来用 useCountUp 从 0 数上去）。
- *    两个原因：
- *      ① 静态导出 + 首屏外区块时，IO 不触发就会永远停在 0 —— 截图/爬虫/慢网下
- *         看到的是「0 功能页面」，是实打实的错误信息；
- *      ② apple.com 的规格数字从来不做滚动动画，数字就是数字。
- *    现在数字由服务端直出目标值，只跟随整块的 Reveal 淡入。
+ * 🔴 2026-12-12：数字改用 CountUp —— 起点是目标的 55%（不是 0）、900ms 指数缓出，
+ *    是 Apple 发布会页那种「短促地跑到位」的节奏。SSR 直出的就是终值，
+ *    动画只是客户端补刀，爬虫/无头/慢网看到的始终是正确数字。
  */
 function StatCell({ to, suffix, label }: { to: number; suffix: string; label: string }) {
   return (
     <div className="stat">
       <b>
-        {to}
-        {suffix}
+        <CountUp to={to} suffix={suffix} />
       </b>
       <i>{label}</i>
     </div>
@@ -81,7 +78,7 @@ export function Flow() {
 
         <Reveal delay={0.05}>
           <div className="flow">
-            {FLOW.map((s) => (
+            {FLOW.map((s, i) => (
               <div className="flow-item" key={s.n}>
                 <span className="flow-node">{s.n}</span>
                 <h3>{s.title}</h3>

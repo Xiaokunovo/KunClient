@@ -1,4 +1,9 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import { CONSOLE_URL, stageCopy, type SiteInfo, type VersionInfo } from "@/lib/data";
+import { Parallax } from "./3d/Parallax";
+import { RevealTitle } from "./3d/RevealTitle";
 
 interface HeroProps {
   info: VersionInfo;
@@ -11,15 +16,12 @@ interface HeroProps {
  * 版式：**居中单栏**。Apple 的产品页首屏从不做左右分栏——
  * 一句话标题、一句副标题、两个 CTA，然后产品图整宽登场，让图自己说话。
  *
- * 结构：
- *   · 深色背景 + 顶部一层极淡的蓝色径向光（不是渐变块，是打光）
- *   · 徽标胶囊（版本 + 免费版）
- *   · 超大标题，关键词用蓝->青渐变填充（Apple 的 "Pro" 常用这种处理）
- *   · 副标题 21px、最大 640px 宽
- *   · 两个胶囊按钮：主按钮实心蓝、次按钮描边
- *   · 真实截图整宽，圆角只有上半部分，下沿被视口"切掉"——这是 Apple 常用的
- *     「产品从页面里溢出来」的手法
- *   · 六格协议条收口
+ * 动效（Apple 发布会页的开场节奏）：
+ *   ① 标题逐词浮现（8px 上浮 + 淡入，每词 28ms 错峰）
+ *   ② 徽标 / 副标题 / 按钮依次跟进（60ms 一档）
+ *   ③ 整屏内容进入时整体上浮一次
+ *   ④ 截图随视差缓慢上移，产生「产品从页面里浮出来」的深度感
+ *   ⑤ 顶部蓝色径向光做 14s 的极缓慢呼吸
  *
  * 🔴 截图必须来自客户端 --screenshot 探针，不要手绘 mockup。
  * 🔴 下载关闭时（site.downloadEnabled === false）不渲染任何下载入口与版本号。
@@ -31,27 +33,29 @@ export function Hero({ info, site }: HeroProps) {
   return (
     <section className="hero" id="top">
       <div className="wrap">
-        <div className="hero-inner">
+        <div className="hero-inner hero-enter">
           <div className="hero-copy">
-            <span className={`hero-pill${open ? "" : " closed"}`}>
+            <span className={`hero-pill hero-enter-item${open ? "" : " closed"}`} style={{ "--i": 0 } as React.CSSProperties}>
               <i className="dot" />
               {open ? `v${info.version} · ${copy.pill}` : "内测中 · 暂不开放下载"}
             </span>
 
-            <h1>
-              把设备
+            <h1 className="hero-enter-item" style={{ "--i": 1 } as React.CSSProperties}>
+              <RevealTitle text="把设备" />
               <br />
-              从<span className="u">砖</span>里救回来
+              <RevealTitle text="从砖里救回来" />
             </h1>
 
-            <p className="hero-tag">Qualcomm · MediaTek / EDL · Fastboot · BROM</p>
+            <p className="hero-tag hero-enter-item" style={{ "--i": 2 } as React.CSSProperties}>
+              Qualcomm · MediaTek / EDL · Fastboot · BROM
+            </p>
 
-            <p className="hero-sub">
+            <p className="hero-sub hero-enter-item" style={{ "--i": 3 } as React.CSSProperties}>
               接上设备后自动判断它处在 ADB、Fastboot 还是 EDL 9008，联发科机型走 BROM。
               读分区表、勾选分区、解析固件、写入并复位 —— 全在同一个窗口里。
             </p>
 
-            <div className="hero-cta">
+            <div className="hero-cta hero-enter-item" style={{ "--i": 4 } as React.CSSProperties}>
               {open ? (
                 <a href={info.downloadUrl} className="btn solid lg" target="_blank" rel="noreferrer">
                   加入 QQ 群获取
@@ -67,10 +71,12 @@ export function Hero({ info, site }: HeroProps) {
               </a>
             </div>
 
-            <p className="hero-note">单文件免安装 · Windows 10 / 11 64 位 · 无需额外运行时</p>
+            <p className="hero-note hero-enter-item" style={{ "--i": 5 } as React.CSSProperties}>
+              单文件免安装 · Windows 10 / 11 64 位 · 无需额外运行时
+            </p>
           </div>
 
-          <div className="hero-visual">
+          <Parallax className="hero-visual" speed={0.1}>
             <div className="hero-shot">
               <img
                 src="/shots/device-home.png"
@@ -82,7 +88,7 @@ export function Hero({ info, site }: HeroProps) {
               />
             </div>
             <p className="hero-caption">设备主页 · v{open ? info.version : "3.1.3"} 实际界面</p>
-          </div>
+          </Parallax>
         </div>
       </div>
 

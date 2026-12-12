@@ -7,6 +7,8 @@ import { CAPS } from "@/lib/data";
  * Apple 的「技术规格摘要」网格：无边框、无阴影，靠 #f5f5f7 的浅灰卡片
  * 与 18px 间距分隔；每格左上协议名（蓝色小字）、右上编号（等宽灰），
  * 中间一句粗体短标题，下面两行说明。
+ *
+ * 动效：六格以 70ms 一档错峰上浮；悬停时卡片抬起 4px、阴影加深、协议名变实色。
  */
 export function Capabilities() {
   return (
@@ -25,8 +27,8 @@ export function Capabilities() {
 
         <Reveal delay={0.08}>
           <div className="caps-grid">
-            {CAPS.map((c) => (
-              <article className="cap" key={c.no}>
+            {CAPS.map((c, i) => (
+              <article className="cap" key={c.no} style={{ "--i": i } as React.CSSProperties}>
                 <div className="cap-top">
                   <span className="cap-proto">{c.proto}</span>
                   <span className="cap-no">{c.no}</span>
