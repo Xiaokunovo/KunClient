@@ -64,7 +64,7 @@ server.listen(PORT, async () => {
   }
 
   console.log('\n检查内链锚点：');
-  for (const h of ['#caps', '#features', '#flow', '#shots', '#download', '#specs', '#faq', '#about']) {
+  for (const h of ['#caps', '#features', '#flow', '#shots', '#download', '#specs', '#records', '#faq', '#about']) {
     const ok = home.body.includes('id="' + h.slice(1) + '"');
     if (!ok) bad++;
     console.log((ok ? 'OK  ' : 'FAIL') + ' ' + h);
@@ -73,7 +73,9 @@ server.listen(PORT, async () => {
   console.log('\n关键内容：');
   // 2026-10-19 v6 重写后同步：'三步开始使用' → '四步走完一次刷机'、'关于我们' → '由爱好者维护的工具'。
   // '更新内容' 撤掉：它只在拿到 /api/app/version 后才渲染，静态产物里本来就没有（不是丢失）。
-  for (const s of ['下载安装', '四步走完一次刷机', '常见问题', '由爱好者维护的工具', '控制台']) {
+  for (const s of ['下载安装', '四步走完一次刷机', '常见问题', '由爱好者维护的工具', '控制台',
+    // 2026-12-12：刷机记录区块（只支持 Rust 客户端上报）
+    '每次刷机，都有回溯', 'Rust 客户端限定', 'C++ 版客户端不上报']) {
     const ok = home.body.includes(s);
     if (!ok) bad++;
     console.log((ok ? 'OK  ' : 'FAIL') + ' ' + s);

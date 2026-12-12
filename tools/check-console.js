@@ -173,6 +173,10 @@ const all = html + '\n' + css + '\n' + js;
     'QQ_GROUP_URL',               // 下载唯一入口
     'kun_rail',                   // 侧栏折叠持久化
     'user/account/delete',        // 账号自助注销（仅控制台，客户端不提供）
+    // 2026-12-12 刷机记录只支持 Rust 客户端上报：
+    //   'flash-records' 是接口路径标记；
+    //   '仅 Rust 客户端上报' 是对外口径 —— 少了它，用户会以为「记录丢了」。
+    'flash-records', '仅 Rust 客户端上报',
   ];
   const miss = marks.filter((m) => !all.includes(m));
   miss.length ? bad('缺失关键功能标记: ' + miss.join(', '))

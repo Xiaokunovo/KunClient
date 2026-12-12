@@ -3522,6 +3522,41 @@ async function start() {
   )`);
   try { db.run("CREATE INDEX IF NOT EXISTS idx_client_logs_user ON client_logs(user_id, created_at)"); } catch(e) {}
 
+  // ====== 刷机记录（2026-12-12）======
+  // 与 client_logs 的区别：client_logs 是用户**手动上传的日志文件**（排查问题用）；
+  // 本表是**每一次刷机操作的机读记录**，回答「谁、什么时候、对哪台设备、做了什么、
+  // 成功没有、耗时多久」。
+  //
+  // 🔴 **只支持 Rust 客户端**（用户 2026-12-12 明确要求）：
+  //    刷机记录的上报端只存在于 Rust 客户端；C++ 客户端（src/cpp）没有这个上报点。
+  //    所以服务端额外存一列 client_kind = 'rust'，作为**硬闸门**：
+  //    非 Rust 来源的上报一律拒收（见下面 flashRecordsReport）。
+  //    这样「只支持 Rust」是服务端强制的，不依赖客户端自觉 —— 将来若有人给 C++
+  //    补上报点，不会静默混进 Rust 的记录里。
+  //
+  // 所有字段都可为空：老客户端不上报也不该报错。
+  db.run(`CREATE TABLE IF NOT EXISTS flash_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    username TEXT DEFAULT '',
+    operation TEXT DEFAULT '',
+    device TEXT DEFAULT '',
+    package TEXT DEFAULT '',
+    partitions TEXT DEFAULT '',
+    success INTEGER DEFAULT 0,
+    message TEXT DEFAULT '',
+    duration_ms INTEGER DEFAULT 0,
+    client_time_ms INTEGER DEFAULT 0,
+    ip TEXT DEFAULT '',
+    app_version TEXT DEFAULT '',
+    client_kind TEXT DEFAULT 'rust',
+    created_at TEXT DEFAULT (datetime('now'))
+  )`);
+  try { db.run("CREATE INDEX IF NOT EXISTS idx_flash_records_user ON flash_records(user_id, id DESC)"); } catch(e) {}
+  try { db.run("CREATE INDEX IF NOT EXISTS idx_flash_records_created ON flash_records(created_at DESC)"); } catch(e) {}
+  // 存量行（若曾由别的路径写入）统一标记为 rust：本表只服务 Rust 上报链路。
+  try { db.run("UPDATE flash_records SET client_kind = 'rust' WHERE client_kind IS NULL OR client_kind = ''"); } catch(e) {}
+
   // Add columns if missing
   try { db.run("ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''"); } catch {}
   try { db.run("ALTER TABLE users ADD COLUMN signature TEXT DEFAULT ''"); } catch {}
@@ -5920,6 +5955,175 @@ async function start() {
     } catch (e) {
       res.status(500).json({ success: false, message: '保存日志失败：' + e.message });
     }
+  });
+
+  // ====== 刷机记录（2026-12-12）—— 只支持 Rust 客户端上报 ======
+  //
+  // 契约与 Rust 服务端（src/rust2/crates/kun-server/src/routes/client_api.rs
+  // 的 flash_records_report / flash_records_mine）完全一致，
+  // 这样生产跑 Node 与将来切回 Rust 时，控制台与客户端都不用改。
+  //
+  // 🔴 **只支持 Rust**（用户 2026-12-12 明确要求），服务端硬闸门：
+  //    上报必须带 clientKind === 'rust'，否则 400 拒收。
+  //    Rust 客户端在 src/rust2/crates/kun-ui/src/edl_job.rs 里带上这个字段。
+  //    理由：刷机记录是「这台设备刷过什么」的可信回溯，C++ 客户端的行为、
+  //    分区语义与 Rust 版本并不完全一致，混在一张表里会让记录失去意义。
+  const FLASH_CLIENT_KIND = 'rust';
+
+  // 上报：Rust 客户端刷机/擦除后异步打一条。
+  //   · **鉴权可选**：带 token 记账号，不带记匿名（IP）—— 「没登录就刷了」也能回溯；
+  //   · **限流**：同账号（或同 IP）每分钟最多 120 条，防刷库；
+  //   · **上报失败绝不影响刷机**：所以这里返回 200 + stored:false，客户端也不会崩。
+  app.post('/api/v2/client/flash-records', (req, res) => {
+    const body = req.body || {};
+
+    // 🔴 硬闸门：只接受 Rust 客户端。
+    if (String(body.clientKind || '') !== FLASH_CLIENT_KIND) {
+      return res.status(400).json({
+        success: false, code: 'CLIENT_KIND_NOT_SUPPORTED',
+        message: '刷机记录目前只支持 Rust 客户端上报',
+      });
+    }
+
+    // 鉴权可选：能验出账号就记账号，验不出就记匿名。
+    let userId = null, username = '';
+    const actor = (function () {
+      const h = req.headers.authorization;
+      if (!h || !h.startsWith('Bearer ')) return null;
+      try {
+        const payload = jwt.verify(h.split(' ')[1], JWT_SECRET);
+        const fresh = loadActorById(payload.userId);
+        if (!fresh) return null;
+        if (fresh.status && fresh.status !== 'active') return null;
+        return fresh;
+      } catch { return null; }
+    })();
+    if (actor) { userId = Number(actor.id); username = String(actor.username || ''); }
+
+    const ip = clientIpOf(req) || '';
+    const take = (key, max) => String((body && body[key]) != null ? body[key] : '').slice(0, max);
+
+    // 限流：同账号（或同 IP）每分钟 120 条。
+    const recentSql = userId
+      ? "SELECT COUNT(*) FROM flash_records WHERE user_id = ? AND datetime(created_at) > datetime('now', '-1 minute')"
+      : "SELECT COUNT(*) FROM flash_records WHERE ip = ? AND datetime(created_at) > datetime('now', '-1 minute')";
+    const recentParam = userId != null ? [userId] : [ip];
+    const recent = db.exec(recentSql, recentParam);
+    const recentCount = recent.length ? Number(recent[0].values[0][0]) : 0;
+    if (recentCount >= 120) {
+      // 返回 200 但不落库：客户端不该因为限流而中断刷机流程。
+      return res.json({ success: true, data: { stored: false, reason: 'rate_limited' } });
+    }
+
+    const operation = take('operation', 120);
+    const device = take('device', 120);
+    const packageName = take('package', 400);
+    const partitions = take('partitions', 2000);
+    const message = take('message', 2000);
+    const appVersion = take('appVersion', 40);
+    const success = body && body.success ? 1 : 0;
+    const durationMs = Math.max(0, parseInt(body && body.durationMs, 10) || 0);
+    const clientTimeMs = Math.max(0, parseInt(body && body.timeMs, 10) || 0);
+
+    // 空记录不入库：客户端异常调用不该产生一堆空行。
+    if (!operation && !device && !message) {
+      return res.json({ success: true, data: { stored: false, reason: 'empty' } });
+    }
+
+    try {
+      db.run(
+        "INSERT INTO flash_records " +
+        "(user_id, username, operation, device, package, partitions, success, message, duration_ms, client_time_ms, ip, app_version, client_kind) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [userId, username, operation, device, packageName, partitions, success, message,
+         durationMs, clientTimeMs, ip, appVersion, FLASH_CLIENT_KIND]
+      );
+      const idRow = db.exec("SELECT last_insert_rowid()");
+      const id = idRow.length ? Number(idRow[0].values[0][0]) : 0;
+      saveDb();
+      res.json({ success: true, data: { id, stored: true } });
+    } catch (e) {
+      // 落库失败也返回 200：上报是旁路，绝不能因为它把客户端刷机流程带崩。
+      console.error('[FlashRecords] 写入失败:', e.message);
+      res.json({ success: true, data: { stored: false, reason: 'db_error' } });
+    }
+  });
+
+  // 用户查自己的刷机记录（控制台「刷机记录」页用）。
+  // 只返回**当前登录账号**的记录，靠 user_id 过滤，不接受任何「查别人」的参数。
+  app.get('/api/v2/client/flash-records', authMiddleware, (req, res) => {
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500);
+    const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+    const rows = rowsToArr(db.exec(
+      "SELECT id, operation, device, package, partitions, success, message, duration_ms, client_time_ms, app_version, client_kind, created_at " +
+      "FROM flash_records WHERE user_id = ? ORDER BY id DESC LIMIT " + limit + " OFFSET " + offset,
+      [req.user.userId]));
+    const totalRow = db.exec("SELECT COUNT(*) FROM flash_records WHERE user_id = ?", [req.user.userId]);
+    const total = totalRow.length ? Number(totalRow[0].values[0][0]) : 0;
+    res.json({ success: true, data: { items: rows, total, limit, offset, clientKind: FLASH_CLIENT_KIND } });
+  });
+
+  // 管理端：所有账号的刷机操作回溯。staff（管理员 + 开发者）即可查看。
+  app.get('/api/v2/admin/flash-records', authMiddleware, adminMiddleware, (req, res) => {
+    const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500);
+    const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+
+    // 动态拼条件：后台要「这个用户的失败记录」这类组合查询，写死 SQL 只能全表拉回内存筛。
+    // 所有拼接都走 ? 占位符，参数值不参与 SQL 文本。
+    const where = [];
+    const params = [];
+    const q = req.query || {};
+    if (q.username) { where.push("username = ?"); params.push(String(q.username)); }
+    if (q.device) { where.push("device LIKE ?"); params.push('%' + String(q.device) + '%'); }
+    if (q.operation) { where.push("operation LIKE ?"); params.push('%' + String(q.operation) + '%'); }
+    if (q.success !== undefined && q.success !== '') {
+      const n = parseInt(q.success, 10);
+      if (Number.isFinite(n)) { where.push("success = ?"); params.push(n); }
+    }
+    if (q.since) { where.push("datetime(created_at) >= datetime(?)"); params.push(String(q.since)); }
+    if (q.until) { where.push("datetime(created_at) <= datetime(?)"); params.push(String(q.until)); }
+    const whereSql = where.length ? " WHERE " + where.join(" AND ") : "";
+
+    const rows = rowsToArr(db.exec(
+      "SELECT id, user_id, username, operation, device, package, partitions, success, message, " +
+      "duration_ms, client_time_ms, ip, app_version, client_kind, created_at " +
+      "FROM flash_records" + whereSql + " ORDER BY id DESC LIMIT " + limit + " OFFSET " + offset,
+      params));
+    const totalRow = db.exec("SELECT COUNT(*) FROM flash_records" + whereSql, params);
+    const total = totalRow.length ? Number(totalRow[0].values[0][0]) : 0;
+    res.json({ success: true, data: rows, total, limit, offset, clientKind: FLASH_CLIENT_KIND });
+  });
+
+  // 管理端：统计摘要（总记录 / 失败 / 今日 / 涉及账号 / 近 7 天趋势）。
+  app.get('/api/v2/admin/flash-records/stats', authMiddleware, adminMiddleware, (req, res) => {
+    const one = (sql, params) => {
+      const r = db.exec(sql, params || []);
+      return r.length ? Number(r[0].values[0][0]) : 0;
+    };
+    const daily = rowsToArr(db.exec(
+      "SELECT date(created_at) AS day, COUNT(*) AS total, " +
+      "SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) AS failed " +
+      "FROM flash_records WHERE datetime(created_at) >= datetime('now', '-7 days') " +
+      "GROUP BY day ORDER BY day"));
+    res.json({ success: true, data: {
+      total: one("SELECT COUNT(*) FROM flash_records"),
+      failed: one("SELECT COUNT(*) FROM flash_records WHERE success = 0"),
+      today: one("SELECT COUNT(*) FROM flash_records WHERE datetime(created_at) >= date('now')"),
+      users: one("SELECT COUNT(DISTINCT user_id) FROM flash_records WHERE user_id IS NOT NULL"),
+      daily,
+      clientKind: FLASH_CLIENT_KIND,
+    }});
+  });
+
+  // 管理端：删除单条记录。
+  app.delete('/api/v2/admin/flash-records/:id', authMiddleware, adminMiddleware, (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isFinite(id)) return res.status(400).json({ success: false, message: '无效的记录编号' });
+    const row = rowToObj(db.exec("SELECT id FROM flash_records WHERE id = ?", [id]));
+    if (!row) return res.status(404).json({ success: false, message: '记录不存在或已删除' });
+    db.run("DELETE FROM flash_records WHERE id = ?", [id]);
+    saveDb();
+    res.json({ success: true, message: '已删除' });
   });
 
   // ====== 用户申诉（2026-09-30）======

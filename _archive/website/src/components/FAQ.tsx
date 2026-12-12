@@ -23,7 +23,7 @@ export function FAQ({ site }: { site: SiteInfo }) {
       <div className="wrap">
         <Reveal>
           <div className="sec-head">
-            <span className="eyebrow"><i>07</i>常见问题</span>
+            <span className="eyebrow"><i>08</i>常见问题</span>
             <h2 className="h-section">使用前先看这里</h2>
           </div>
         </Reveal>

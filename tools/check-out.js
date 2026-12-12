@@ -60,6 +60,11 @@ const MUST_HAVE = [
   'hero-shot', 'win-body', 'shot-note',
   '清辞', '反馈人员', '河南省省长-青墨', '皓皓的小月',
   'h-section', 'faq-item', 'nav-ver',
+  // 2026-12-12 刷机记录区块（只支持 Rust 客户端上报）：
+  //   'rust-note' / 'rust-badge' 是这套区块的结构标记；
+  //   'Rust 客户端限定' 是官网的对��口径 —— 少了它，用户会以为「记录丢了」。
+  //   （控制台那边用的是「仅 Rust 客户端上报」，由 check-console.js 另行把关。）
+  'rust-note', 'rust-badge', 'Rust 客户端限定',
 ];
 
 // ⚠️ 下面三项**只存在于 CSS / 别的 HTML 里**，不能塞进 MUST_HAVE 查 index.html：

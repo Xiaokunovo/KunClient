@@ -10,6 +10,7 @@ import { Stats, Flow, Team } from "@/components/Showcase";
 import { Shots } from "@/components/Shots";
 import { Download } from "@/components/Download";
 import { Specs } from "@/components/Specs";
+import { FlashRecords } from "@/components/FlashRecords";
 import { FAQ } from "@/components/FAQ";
 import { Footer } from "@/components/Footer";
 
@@ -76,6 +77,7 @@ export default function Home() {
         <Shots />
         <Download info={info} site={site} />
         <Specs info={info} site={site} />
+        <FlashRecords site={site} />
         <FAQ site={site} />
         <Team />
       </main>

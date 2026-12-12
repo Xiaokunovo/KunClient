@@ -164,7 +164,7 @@ export function Team() {
       <div className="wrap">
         <Reveal>
           <div className="sec-head">
-            <span className="eyebrow"><i>08</i>关于</span>
+            <span className="eyebrow"><i>09</i>关于</span>
             <h2 className="h-section">由爱好者维护的工具</h2>
             <p className="lede">
               KunClient 由刷机爱好者一起开发维护，服务器、界面与测试都由社区成员志愿投入。

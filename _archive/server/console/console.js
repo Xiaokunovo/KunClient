@@ -2795,10 +2795,20 @@
 
   /* ── 刷机记录（用户自查）：只显示自己的记录 ────────────────────────── */
 
+  /// 刷机记录**只支持 Rust 客户端**上报（2026-12-12 用户要求）。
+  /// 服务端是硬闸门（缺 clientKind / 值不是 rust 一律 400 拒收），
+  /// 这里的文案只是把这件事说清楚，别让用户以为是「记录丢了」。
+  var FLASH_RUST_NOTE =
+    '<div class="callout" style="margin-bottom:16px">' +
+      icon('dot', 14) +
+      '<span><b>仅 Rust 客户端上报。</b>刷机记录由 Rust 版客户端在每次刷机 / 擦除后自动上传；' +
+      'C++ 版客户端不上报，因此这里只包含 Rust 客户端产生的记录。</span>' +
+    '</div>';
+
   /// 把一个记录数组渲染成表格 HTML（管理员页与用户页共用）。
   function flashTableHtml(rows, total) {
     if (!rows.length) {
-      return empty('暂无刷机记录', '客户端每次刷机/擦除后会自动上报一条。', 'activity');
+      return empty('暂无刷机记录', 'Rust 客户端每次刷机 / 擦除后会自动上报一条，这里会同步显示。', 'activity');
     }
     return '<div class="tbl-wrap"><table class="tbl compact"><thead><tr>' +
       '<th style="width:150px">时间</th><th>动作</th>' +
@@ -2833,6 +2843,7 @@
         sub: '你的刷机操作历史。记录跟账号绑定，换设备登录也能查到。',
         actions: '<button class="btn sm ghost" data-act="fl.refresh">' + icon('refresh', 13) + '刷新</button>'
       }) +
+      FLASH_RUST_NOTE +
       card({ title: '我的记录', flush: true, body: '<div id="flList">' + loading() + '</div>' });
     loadMyFlashRecords();
   }
@@ -2863,6 +2874,7 @@
         sub: '所有账号的刷机操作回溯：谁、什么时候、对哪台设备、做了什么、成功没有。',
         actions: '<button class="btn sm ghost" data-act="af.refresh">' + icon('refresh', 13) + '刷新</button>'
       }) +
+      FLASH_RUST_NOTE +
       card({
         title: '概览',
         body: '<div id="afStats">' + loading() + '</div>'
@@ -2922,7 +2934,7 @@
       var rows = j.data || [];
       // 管理员表格多「账号」一列，其余与用户页一致
       if (!rows.length) {
-        box.innerHTML = empty('暂无刷机记录', '客户端每次刷机/擦除后会自动上报一条。', 'activity');
+        box.innerHTML = empty('暂无刷机记录', 'Rust 客户端每次刷机 / 擦除后会自动上报一条，这里会同步显示。', 'activity');
         return;
       }
       box.innerHTML = '<div class="tbl-wrap"><table class="tbl compact"><thead><tr>' +
