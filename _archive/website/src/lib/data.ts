@@ -24,7 +24,7 @@ export const FALLBACK_DOWNLOAD = QQ_GROUP_URL;
 export const NAV_LINKS = [
   { href: "/", label: "首页" },
   { href: "#features", label: "功能" },
-  { href: "#faq", label: "订阅" },
+  { href: "#faq", label: "免费版" },
   { href: "/terms", label: "用户协议" },
   { href: "/privacy", label: "隐私政策" },
   { href: "/disclaimer", label: "免责声明" },
@@ -181,7 +181,7 @@ export const FAQ = [
   { q: "命令行页能做什么？", a: "它是一个 ADB / Fastboot 指令台：常用指令有可视化入口，也可直接输入原始命令，输出原样回显，适合排查设备状态或执行工具里没做成按钮的操作。" },
   { q: "云端驱动是什么？", a: "把常用的 USB / ADB / Fastboot / 联发科驱动集中在一处下载安装，避免装机时到处找驱动；驱动包由服务器统一分发，打开即可取用。" },
   { q: "账号在哪里注册？", a: "在控制台首页即可注册，注册需要填写邮箱并输入邮件验证码；登录邮件通知可在注册时自行选择是否开启。" },
-  { q: "KunClient 需要订阅吗？", a: "需要。全部功能需要订阅才可使用：没有会员等级、没有卡密、没有每日次数限制，订阅后即可使用并获得技术支持。订阅方案为￥28/月或￥128/年（年付相当于￥10.67/月，性价比更高）。订阅后即刻解锁全部功能并获得技术支持。" },
+  { q: "KunClient 需要订阅吗？", a: "不需要。KunClient 是免费版：登录账号后全部功能即可使用，没有会员等级、卡密、付费墙或每日次数限制。" },
   { q: "刷机有风险吗？", a: "有风险。刷机可能导致数据丢失或设备无法开机，操作前请务必备份重要数据，并自行承担相应后果。本工具仅供学习交流使用。" },
 ];
 
@@ -224,7 +224,7 @@ export interface SiteInfo {
 }
 
 export const FALLBACK_SITE: SiteInfo = {
-  stage: "beta",
+  stage: "free",
   freeNow: true,
   paidMode: false,
   vipRequired: false,
@@ -241,10 +241,10 @@ export const DOWNLOAD_CLOSED_DESC =
   "当前为内测阶段，暂不开放下载；开放时间请关注控制台公告。";
 
 /** 收费口径说明 —— 与控制台/客户端关于页的「关于收费」保持一字不差，避免三端口径打架 */
-// 2026-10-20：付费体系下线，站点全免费，无需会员或卡密。
-const CHARGE_NOTE = "KunClient 订阅制：全部功能需要订阅才可使用，没有内购、卡密或一次性付费项目，只有月度/年度订阅两种选择方式；";
+// 2026-12-04：免费版，全部功能对登录账号开放，不再有订阅/付费口径。
+const CHARGE_NOTE = "KunClient 为免费版：全部功能开放，没有内购、卡密、订阅或一次性付费项目；";
 
-/** 支持订阅制的阶段文案 —— 官网首页运行时拉 /api/site/info，所以管理员切换后刷新即生效，不需要重新构建/部署本站；这里的 STAGE_COPY 只在接口不可达时兜底。 */
+/** 免费版阶段文案 —— 官网首页运行时拉 /api/site/info；这里的 STAGE_COPY 只在接口不可达时兜底。 */
 const STAGE_COPY: Record<SiteStage, {
   pill: string;        // Hero 徽标「当前版本 vX · ___」
   license: string;     // 技术规格「使用许可」
@@ -253,18 +253,18 @@ const STAGE_COPY: Record<SiteStage, {
   faqA: string;
 }> = {
   beta: {
-    pill: "订阅前",
-    license: "订阅前",
-    statsLabel: "订阅前无功能",
-    faqQ: "未订阅前收费吗？",
-    faqA: "当前为订阅验证阶段：需订阅（月度 / 年度）才可使用全部功能，没有卡密、也没有每日次数限制。" + CHARGE_NOTE,
+    pill: "免费版",
+    license: "免费版",
+    statsLabel: "全部功能免费开放",
+    faqQ: "KunClient 收费吗？",
+    faqA: "完全免费：登录账号后全部功能开放，没有卡密、订阅或每日次数限制。" + CHARGE_NOTE,
   },
   free: {
-    pill: "已订阅",
-    license: "已订阅",
-    statsLabel: "订阅后全部功能开放",
+    pill: "免费版",
+    license: "免费版",
+    statsLabel: "全部功能免费开放",
     faqQ: "KunClient 需要订阅吗？",
-    faqA: "需要。全部功能需要订阅才可使用：没有会员等级、没有卡密、没有每日次数限制，订阅（月度 / 年度）后即开放全部功能。" + CHARGE_NOTE,
+    faqA: "不需要。全部功能免费开放：没有会员等级、卡密、付费墙或每日次数限制，登录账号即可使用。" + CHARGE_NOTE,
   },
 };
 

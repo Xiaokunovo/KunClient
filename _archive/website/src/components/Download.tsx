@@ -10,15 +10,16 @@ interface DownloadProps {
 }
 
 /**
- * 下载安装（方向 A 仪器稿）。
+ * 下载安装（apple.com 式）。
  *
- * 左侧是三步流程 + 一条「遇到问题」，右侧是发布卡。v6 里这块是全站仅有的两处深色之一，
- * 仪器稿把它改成**浅色面板**：paper-2 底 + 2px 实线 + 8px 硬投影，版式与读数卡同源。
- * 发布卡仍承担版本号、加入 QQ 群入口、更新日志与合规声明 —— 与「拿包」有关的信息都在一张卡里。
+ * Apple 的下载区是「左步骤 / 右版本卡」：
+ *   · 左列步骤用 34px 圆圈数字 + 发丝线分隔，没有卡片外壳；
+ *   · 右侧版本卡是白底 28px 圆角 + 极轻阴影，版本号 40px，
+ *     按钮整宽实心蓝，更新日志在卡片下半部分用等宽字体铺开（浅灰底）。
  *
- * 🔴 2026-11-17 用户要求：官网不再直接提供安装包下载，全部下载入口指向
- *    QQ 群【Kun awa Client qwq】（群文件即最新安装包）。落点只从 lib/data.ts 的
- *    QQ_GROUP_URL 取，站点里不得再出现 /assets/*.exe 或 Gitee mirror 直链。
+ * 🔴 下载入口统一收口到 QQ 群（群文件即最新安装包）。
+ *    落点只从 lib/data.ts 的 QQ_GROUP_URL 取，站点里不得再出现
+ *    /assets/*.exe 或 Gitee mirror 直链。
  */
 export function Download({ info, site }: DownloadProps) {
   const open = site.downloadEnabled !== false;
@@ -94,7 +95,7 @@ export function Download({ info, site }: DownloadProps) {
                 </div>
                 <a href={QQ_GROUP_URL} target="_blank" rel="noreferrer" className="btn solid block">
                   加入 QQ 群获取 · Kun awa Client qwq
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <path d="M17 8h1a4 4 0 1 1 0 8h-1M7 8H6a4 4 0 1 0 0 8h1M8 12h8" />
                   </svg>
                 </a>

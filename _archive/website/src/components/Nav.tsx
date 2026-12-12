@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { NAV_LINKS, CONSOLE_URL } from "@/lib/data";
 import { useActiveSection } from "@/hooks/useActiveSection";
 
@@ -10,53 +10,72 @@ interface NavProps {
 }
 
 /**
- * 顶部导航（方向 A 仪器稿）。
+ * 顶部导航（apple.com 式）。
  *
- * 从 fixed + 毛玻璃改成 **sticky + 2px 底线**：仪器稿里分层靠线不靠模糊，
- * 吸顶的那条 2px 线本身就是「导航结束、页面开始」的结构线。
- * 右侧版本号是酸性黄标签 —— 全站唯一常驻的黄色块，因为它是「这一版是活的」这件事。
+ * 与旧版的差别：
+ *   · 高度 48px（Apple 的全局导航就是 48），字号 12px，链接之间 30px；
+ *   · 首屏是深色，所以导航默认**黑底半透明 + 磨砂**，文字反白；
+ *   · 滚过首屏后转成浅色磨砂（.scrolled），文字转墨色 —— 这是 apple.com
+ *     在深色 hero + 浅色正文页面上的标准做法，不需要换主题变量；
+ *   · 右侧只留版本号与控制台入口，不做「按钮」形状（Apple 导航里没有实心按钮）。
  */
 export function Nav({ version = "" }: NavProps) {
   const [menu, setMenu] = useState(false);
-  const ids = useMemo(() => NAV_LINKS.map((l) => l.href.replace("#", "")), []);
-  const active = useActiveSection(ids);
+  const [scrolled, setScrolled] = useState(false);
+  const ids = useActiveSection(NAV_LINKS.map((l) => l.href.replace("#", "")));
+  const active = ids;
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 40);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    // 移动菜单展开时锁滚动，行为对齐 Apple 的全局菜单
+    document.body.style.overflow = menu ? "hidden" : "";
+    return () => { document.body.style.overflow = ""; };
+  }, [menu]);
 
   return (
-    <nav className="nav">
-      <div className="wrap nav-inner">
-        <a href="/" className="brand" aria-label="KunClient 首页">
-          <img className="brand-mark" src="/logo.png" alt="" width={26} height={26} />
-          <span className="brand-text">Kun<em>Client</em></span>
-        </a>
+    <>
+      <nav className={`nav${scrolled ? " scrolled" : ""}`}>
+        <div className="nav-inner">
+          <a href="/" className="brand" aria-label="KunClient 首页">
+            <img className="brand-mark" src="/logo.png" alt="" width={22} height={22} />
+            <span className="brand-text">Kun<em>Client</em></span>
+          </a>
 
-        <div className="nav-links">
-          {NAV_LINKS.map((l) => (
-            <a
-              key={l.href}
-              href={l.href}
-              className={active === l.href.replace("#", "") ? "active" : ""}
+          <div className="nav-links">
+            {NAV_LINKS.map((l) => (
+              <a
+                key={l.href}
+                href={l.href}
+                className={active === l.href.replace("#", "") ? "active" : ""}
+              >
+                {l.label}
+              </a>
+            ))}
+          </div>
+
+          <div className="nav-right">
+            {version ? <span className="nav-ver">v{version}</span> : null}
+            <a href={CONSOLE_URL} className="btn sm">控制台</a>
+            <button
+              type="button"
+              className="nav-toggle"
+              aria-label="菜单"
+              aria-expanded={menu}
+              onClick={() => setMenu((v) => !v)}
             >
-              {l.label}
-            </a>
-          ))}
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                {menu ? <path d="M6 6l12 12M6 18L18 6" /> : <path d="M4 8h16M4 16h16" />}
+              </svg>
+            </button>
+          </div>
         </div>
-
-        <div className="nav-right">
-          {version ? <span className="nav-ver">v{version}</span> : null}
-          <a href={CONSOLE_URL} className="btn sm">控制台</a>
-          <button
-            type="button"
-            className="nav-toggle"
-            aria-label="菜单"
-            aria-expanded={menu}
-            onClick={() => setMenu((v) => !v)}
-          >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              {menu ? <path d="M6 6l12 12M6 18L18 6" /> : <path d="M4 7h16M4 12h16M4 17h16" />}
-            </svg>
-          </button>
-        </div>
-      </div>
+      </nav>
 
       <div className={`mobile-menu${menu ? " open" : ""}`}>
         <div>
@@ -68,6 +87,6 @@ export function Nav({ version = "" }: NavProps) {
           </div>
         </div>
       </div>
-    </nav>
+    </>
   );
 }

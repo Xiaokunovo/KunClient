@@ -1,19 +1,16 @@
 import { Reveal } from "./3d/Reveal";
 
 /**
- * 界面一览（v7，真实截图）。
+ * 界面一览（apple.com 式，真实截图）。
  *
- * 🔴 2026-11-17 第二版重写。上一版这里是三张**手绘的 HTML mockup**
- *    （用 div 摆出分区表、进度条、日志），用户评价「好丑」，而且那是
- *    「用假 UI 假装产品」—— 官网最该避免的东西。
+ * Apple 展示软件界面时：深色底、截图放在 28px 圆角的「窗口」里，
+ * 顶部一条极窄的标题栏（红黄绿三点 + 窗口名），阴影很重但不刺眼；
+ * 图注在窗口下方左对齐，标题 19px 半粗、说明 14px 灰。
  *
- * 本版全部换成客户端真实截图，由自带探针生成：
+ * 🔴 截图由客户端自带探针生成：
  *    KunClient.exe --screenshot <png> --page <key>
- * 页面 key 见 src/cpp/ui/MainShell.cpp 的 addPage()：
- *    DeviceHome / EdlFlash / FastbootFlash / MtkFlash / Payload / Settings ...
- *
- * 换版流程：重跑截图脚本 → 覆盖 public/shots/*.png → 提交。
- * **不要**再回到手绘 mockup：截图会随客户端自动更新，mockup 不会，只会越来越假。
+ *    换版流程：重跑截图 → 覆盖 public/shots/*.png → 提交。
+ *    **不要**回到手绘 mockup：截图会随客户端自动更新，mockup 不会。
  */
 
 const SHOTS = [
@@ -53,7 +50,7 @@ const SHOTS = [
 
 export function Shots() {
   return (
-    <section id="shots" className="sec sec-soft">
+    <section id="shots" className="sec sec-dark">
       <div className="wrap">
         <Reveal>
           <div className="sec-head">

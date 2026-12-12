@@ -1,0 +1,40 @@
+/* ==========================================================================
+   KunClient 官网 · 磨砂玻璃（原生 CSS，不经压缩管线）
+   --------------------------------------------------------------------------
+   🔴 为什么单独放一个文件：
+      Next 16 用 Lightning CSS 压缩 globals.css，它会把
+      `backdrop-filter` 规范成只剩 `-webkit-backdrop-filter`，
+      而当前 Chrome / Edge **不支持**那个前缀（CSS.supports 返回 false），
+      结果磨砂导航实际不生效（computed backdropFilter = none）。
+
+      public/ 下的文件是**原样拷贝**、不经过压缩管线，
+      把这两条声明放这里就能保证两个前缀都在。
+
+      改动提醒：这里的规则与 globals.css 里的同名选择器是「叠加」关系，
+      globals.css 负责底色/尺寸，这里只负责 backdrop-filter。
+      不要在两边写同一条属性，否则顺序决定胜负。
+   ========================================================================== */
+
+/* 全站导航（首屏深色时黑底磨砂，滚动后转浅色磨砂） */
+.nav {
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+}
+
+/* 移动端展开菜单 */
+.mobile-menu {
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+}
+
+/* 法务页顶栏 */
+.legal-top {
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+}
+
+/* 回顶悬浮按钮 */
+.totop {
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+}

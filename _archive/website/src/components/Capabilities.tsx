@@ -2,11 +2,11 @@ import { Reveal } from "./3d/Reveal";
 import { CAPS } from "@/lib/data";
 
 /**
- * 能力速览（方向 A 仪器稿）。
+ * 能力速览（apple.com 式）。
  *
- * 六格「编号 / 协议名 / 一句话」。整块是一张 2px 实线表，格与格之间用 1px 分隔线
- * （由 grid gap + 容器底色生成，改列数不必重算 nth-child 边框）——
- * 与下一节的三块模块形成「速览 → 全景」的层级。
+ * Apple 的「技术规格摘要」网格：无边框、无阴影，靠 #f5f5f7 的浅灰卡片
+ * 与 18px 间距分隔；每格左上协议名（蓝色小字）、右上编号（等宽灰），
+ * 中间一句粗体短标题，下面两行说明。
  */
 export function Capabilities() {
   return (

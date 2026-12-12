@@ -1,22 +1,23 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="light">
+<html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="light">
 <title>KunClient 控制台</title>
 <link rel="icon" href="/favicon.ico" type="image/x-icon">
 <link rel="apple-touch-icon" href="/assets/logo.png">
-<link rel="stylesheet" href="./css.v2/console.css">
+<link rel="stylesheet" href="./console.css">
 <script>
-/* 主题必须在首帧之前定下来，否则深色用户会看到一次白闪。
-   与 js/core/state.js 的读法保持一致（同一个 localStorage 键）。 */
+/* 首帧只需要一件事：把侧栏收起态先定下来，否则宽→窄会闪一下。
+   全站恒为浅色 —— 这里没有主题读写，也不再跟随 prefers-color-scheme。 */
 (function () {
   try {
-    var t = localStorage.getItem('kun_theme');
-    if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    document.documentElement.setAttribute('data-theme', t === 'dark' ? 'dark' : 'light');
-  } catch (e) { }
+    if (localStorage.getItem('kun_rail') === 'min') document.documentElement.setAttribute('data-rail', 'min');
+    else document.documentElement.setAttribute('data-rail', 'wide');
+  } catch (e) {
+    document.documentElement.setAttribute('data-rail', 'wide');
+  }
 })();
 </script>
 </head>
@@ -30,14 +31,14 @@
       <h1 class="tagline">一个窗口<br>管住整条刷机链路</h1>
       <p class="lede">
         账户、密钥与反馈都在这里。与桌面端同一套身份 ——
-        官网下载、客户端登录、刷写记录，用的是同一个账号。
+客户端与控制台共用账号，可管理登录密钥、账号资料与反馈。
       </p>
       <div class="spec">
         <div class="spec-row"><span class="k">引擎</span><span class="v">Qualcomm EDL · MediaTek BROM</span></div>
         <div class="spec-row"><span class="k">平台</span><span class="v">Windows 10 / 11 · 64 位</span></div>
         <div class="spec-row"><span class="k">登录态</span><span class="v">Bearer Token · 支持邮箱二次验证</span></div>
       </div>
-      <p class="foot" id="loginFoot">单文件免安装 · 无需运行时</p>
+      <p class="foot">单文件免安装 · 无需运行时</p>
     </aside>
 
     <section class="login-card">
@@ -62,7 +63,7 @@
           <label for="lPass">密码</label>
           <input class="input" id="lPass" type="password" placeholder="密码" autocomplete="current-password">
         </div>
-        <button class="btn pri wide" id="lBtn" data-act="auth.login">登录</button>
+        <button class="btn solid wide" id="lBtn" data-act="auth.login">登录</button>
         <div style="text-align:right;margin-top:10px">
           <button class="link-btn" data-act="auth.mode" data-mode="forgot">忘记密码？</button>
         </div>
@@ -81,7 +82,7 @@
             <button class="btn" id="eSend" data-act="auth.sendCode" data-kind="login" style="width:112px;flex:0 0 auto">发送验证码</button>
           </div>
         </div>
-        <button class="btn pri wide" id="eBtn" data-act="auth.emailLogin">邮箱登录</button>
+        <button class="btn solid wide" id="eBtn" data-act="auth.emailLogin">邮箱登录</button>
       </div>
 
       <!-- 注册 -->
@@ -109,7 +110,7 @@
           <label for="rCode">邮箱验证码</label>
           <input class="input" id="rCode" placeholder="6 位验证码" inputmode="numeric" autocomplete="one-time-code">
         </div>
-        <label class="check" style="margin-bottom:6px">
+        <label class="check" style="margin-bottom:8px">
           <input type="checkbox" id="rAgree">
           <span>我已阅读并同意
             <a href="/terms/" target="_blank" rel="noopener">《用户协议》</a>
@@ -117,7 +118,7 @@
             <a href="/disclaimer/" target="_blank" rel="noopener">《免责声明》</a>
           </span>
         </label>
-        <label class="check" style="margin-bottom:6px">
+        <label class="check" style="margin-bottom:8px">
           <input type="checkbox" id="rCross">
           <span><strong>单独同意个人信息出境</strong>：我的账号信息与登录日志将被传输至
             <strong>中国香港</strong>的服务器存储与处理（依据与范围见
@@ -125,7 +126,7 @@
             此同意独立于上述条款，可随时撤回。</span>
         </label>
         <p class="hint">两个勾选项都不勾无法创建账户。注册即表示您已阅读、理解并接受上述全部条款。</p>
-        <button class="btn pri wide" id="rBtn" data-act="auth.register" style="margin-top:12px">创建账户</button>
+        <button class="btn solid wide" id="rBtn" data-act="auth.register" style="margin-top:12px">创建账户</button>
       </div>
 
       <!-- 找回密码 -->
@@ -149,7 +150,7 @@
           <label for="fPass2">确认新密码</label>
           <input class="input" id="fPass2" type="password" placeholder="再次输入新密码" autocomplete="new-password">
         </div>
-        <button class="btn pri wide" id="fBtn" data-act="auth.reset">重置密码</button>
+        <button class="btn solid wide" id="fBtn" data-act="auth.reset">重置密码</button>
         <div class="back"><button class="link-btn" data-act="auth.mode" data-mode="pwd">返回登录</button></div>
       </div>
 
@@ -163,7 +164,7 @@
           </div>
         </div>
         <p class="hint" id="tTip">验证码已发送至你的绑定邮箱，10 分钟内有效。</p>
-        <button class="btn pri wide" id="tBtn" data-act="auth.verify2fa" style="margin-top:12px">验证并登录</button>
+        <button class="btn solid wide" id="tBtn" data-act="auth.verify2fa" style="margin-top:12px">验证并登录</button>
         <div class="back"><button class="link-btn" data-act="auth.back2fa">返回登录</button></div>
       </div>
 
@@ -179,42 +180,39 @@
 </div>
 
 <!-- ═══════════ 应用 ═══════════ -->
-<div class="app" id="appView" hidden data-rail="wide">
+<div class="app" id="appView" hidden>
   <aside class="rail">
-    <div class="rail-head">
-      <div class="brand brand-text"><b>Kun</b><i>Client</i></div>
-      <span class="brand-tag">控制台</span>
+    <div class="rail-h">
+      <span class="brand"><b>Kun</b><i>Client</i></span>
+      <span class="tt">CONSOLE</span>
     </div>
     <div class="rail-scroll" id="railNav"></div>
     <div class="rail-foot">
-      <button class="icon-btn rail-toggle" data-act="shell.rail" title="收起侧栏" aria-label="收起侧栏">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
-      </button>
-      <button class="icon-btn" data-act="shell.theme" title="切换主题" aria-label="切换主题">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13.2A8.2 8.2 0 1 1 10.8 4a6.6 6.6 0 0 0 9.2 9.2z"/></svg>
-      </button>
-      <button class="icon-btn" data-act="shell.logout" title="退出登录" aria-label="退出登录">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v8M6.3 6.5a8 8 0 1 0 11.4 0"/></svg>
-      </button>
+      <div class="rail-btns">
+        <button class="ib" data-act="shell.rail" title="收起侧栏" aria-label="收起侧栏">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+        </button>
+        <button class="ib" data-act="shell.logout" title="退出登录" aria-label="退出登录">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v8M6.3 6.5a8 8 0 1 0 11.4 0"/></svg>
+        </button>
+      </div>
+      <div class="rail-ver" id="appVer"></div>
     </div>
   </aside>
 
-  <div class="main">
-    <header class="topbar">
+  <div class="cmain">
+    <header class="ctop">
       <nav class="crumb" id="crumb" aria-label="面包屑"></nav>
-      <div class="topbar-spacer"></div>
-      <button class="search-trigger" data-act="palette.open" title="搜索与跳转（Ctrl K）">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
-        <span>搜索或跳转</span>
+      <span class="sp"></span>
+      <button class="searchbox" data-act="palette.open" title="搜索与跳转（Ctrl K）">
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16.5 16.5L21 21"/></svg>
+        <span class="lb">搜索或跳转</span>
         <span class="sp"></span>
         <kbd class="kbd">Ctrl K</kbd>
       </button>
-      <button class="icon-btn" data-act="shell.theme" title="切换主题" aria-label="切换主题">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13.2A8.2 8.2 0 1 1 10.8 4a6.6 6.6 0 0 0 9.2 9.2z"/></svg>
-      </button>
       <button class="who" id="whoBtn" data-act="shell.usermenu" title="账号菜单">
-        <span class="avatar" id="whoAv">?</span>
-        <span style="text-align:left">
+        <span class="av" id="whoAv">?</span>
+        <span class="who-tx">
           <span class="nm" id="whoName">-</span>
           <span class="rl" id="whoRole">-</span>
         </span>
@@ -231,6 +229,6 @@
 
 <input type="file" id="avFile" hidden accept="image/png,image/jpeg,image/webp">
 
-<script type="module" src="./js.v2/main.js"></script>
+<script src="./console.js" defer></script>
 </body>
 </html>

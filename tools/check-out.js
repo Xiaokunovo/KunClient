@@ -28,28 +28,20 @@ const html = fs.readFileSync(path.join(OUT, 'index.html'), 'utf8');
 //       被 CF 缓存死，复用无版本号 URL 等于官网导回旧包）
 // 2026-10-12 二轮（官网/控制台 IA 重做）：MTK 上线 + 能力面重排后同步 4 条 ——
 //   ⑩ '三种刷机通道，一个窗口' → '三块模块，覆盖全部功能'
-//      原「核心能力」三卡换成了与服务端 MODULE_CATALOG 同源的三块模块；
-//      同时原「能力速览」（圆环）与「核心能力」说的是同一件事，已合并为「速览 → 全景」一条线。
 //   ⑪ '深色专业界面' → '两条芯片线，同一套界面'
-//      界面一览的第三个 mockup 由「编出来的 EDL 工具清单」换成 MTK 刷写页（原清单里
-//      「设置槽位 A/B」「开启 OEM 解锁」「读取字库品牌」这些按钮客户端并不存在）。
 //   ⑫ '无需安装，原生单文件' → '无需额外运行时'
-//      技术规格表删掉了「运行环境」行（并进「程序大小 · 免安装单文件」），
-//      但「不依赖 .NET 运行时」这个事实断言要继续守着，改挂到首屏那句上。
 //   ⑬ '高通 EDL 刷机工具' → '高通 / 联发科刷机工具'
-//      站点标题也去掉了「只支持高通」的口径。
-//   另新增：三块模块名（'刷写与擦除' '读取与备份' '专项与工具'）、'能力全景'、
-//   'MTK BROM'、'云端驱动'、'命令行' —— 这几项正是「官网不符合现在的工具」的缺口，丢了要报警。
+// 2026-11-17 方向 A「仪器稿」全站换肤后同步（本次）：
+//   ⑭ 首屏从「3D 作业台 + 网格地面」换成「仪器读数卡」：
+//      'hero-floor' / 'deck' 已随 Deck.tsx、GridFloor.tsx 一起删除（用户明确要求），
+//      护栏改为守新结构 'rig'（读数卡）、'gpt-t'（GPT 小表）、'proto-in'（协议条）；
+//      'btn-primary' 换成仪器稿的四角色按钮 'btn solid' / 'btn acid'。
+//   ⑮ 发布卡与页脚不再是深色块：'release' 仍在，但断言改成不再出现旧深色令牌。
+//   ⑯ 下载入口 2026-11-17 已统一收口到 QQ 群：产物里**不允许**出现任何
+//      /assets/KunClient*.exe|.7z 链接（见下方 MUST_NOT_HAVE 与单列检查段）。
+//      —— 旧版这两条 MUST_HAVE 是历史遗留，与「QQ_GROUP_URL 是唯一下载落点」相冲突，
+//         留着只会逼人改回直链，故删除。
 const MUST_HAVE = [
-  // 2026-10-19 v6「工程制图」全站重写后同步：
-  //   ① 首屏从「居中大字号 + 堆叠窗口」改成「左文案 + 右 3D 作业台 + 协议条」，
-  //      新结构标记：hero-floor（透视网格）、deck（Z 轴分层）、proto-row（协议条）。
-  //   ② 能力速览从 3×2 文字格改成带说明的表格格（caps-grid），
-  //      能力全景从三张图标卡改成三列清单（mods）。
-  //   ③ 章节号 01~08 进入正文，段序：速览 → 全景 → 流程 → 界面 → 下载 → 会员 → 问题 → 关于。
-  //   ④ 旧 3D（orbit / scene-bridge / deck-panel）整组删除，护栏改为守新结构。
-  //   ⑤ 首屏标题的「砖」带一层实心色块下划线，DOM 里被 <span> 切开，
-  //      '从砖里' 不再是连续字符串 —— 断言改成后半句 '救回来'。
   '把设备', '救回来',
   '十七个页面，收进一个窗口', '三块模块，覆盖全部功能',
   '四步走完一次刷机', '两条芯片线，同一套界面',
@@ -57,28 +49,57 @@ const MUST_HAVE = [
   '高通 / 联发科刷机工具', '下载安装',
   '能力全景', '刷写与擦除', '读取与备份', '专项与工具',
   'MTK BROM', '云端驱动', '命令行',
-  'hero-floor', 'deck', 'proto-row', 'caps-grid', 'mods',
+  // 2026-11-17 v7「与客户端一致」重写后的新结构：
+  //   首屏 = 真实截图 + 协议条；界面一览 = 四张真实截图。
+  //   仪器稿那一版（rig / gpt-t / CAPABILITIES / 黑框 / 酸性黄）已被用户否决并整体删除，
+  //   下面的标记换成 v7 真正存在的东西 —— 尤其是**真实截图的引用**，
+  //   这条最关键：它保证产物里不会又退回手绘 mockup 或干脆没图。
+  'proto-in', 'caps-grid', 'mods',
+  '/shots/device-home.png', '/shots/edl.png', '/shots/mtk.png',
+  '/shots/tools.png', '/shots/settings.png',
+  'hero-shot', 'win-body', 'shot-note',
   '清辞', '反馈人员', '河南省省长-青墨', '皓皓的小月',
-  'sec-title', 'btn-primary', 'faq-item',
+  'h-section', 'faq-item', 'nav-ver',
 ];
 
 // ⚠️ 下面三项**只存在于 CSS / 别的 HTML 里**，不能塞进 MUST_HAVE 查 index.html：
-//   · 'legal-scene'            只在三个法务页的 HTML 与 CSS 里（首页没有它）
+//   · 'legal-top'/'legal-body' 只在三个法务页的 HTML 里（首页没有它们）
 //   · 'page-enter'/'page-leave' 是运行时挂到 <body> 的类名，只在 CSS 里
 //   2026-10-10 我先按同口径塞进 MUST_HAVE，结果三条全 MISS —— 那是**护栏写错了
 //   检查位置**，不是产物真的丢了。护栏报错必须能一眼分清「产物坏了」还是「判据错了」，
 //   所以分开成独立的检查段。
-const MUST_HAVE_IN_CSS = ['page-enter', 'page-leave', 'hero-floor', 'footer-mark'];
+// 2026-12-11 Apple 风格重写：全站令牌改名（--accent → --blue / --ink / --paper），
+// 判据跟着走 —— 守卫的意义是拦「意外丢失」，不是拦有意的设计系统更换。
+const MUST_HAVE_IN_CSS = ['page-enter', 'page-leave', '--blue', '--ink'];
 const MUST_HAVE_IN_LEGAL = ['legal-top', 'legal-body'];
 // 旧强调色回归护栏（**在构建产物里查，不是只查源码**）：
 //   v1 蓝  #2D7AF0 / #0067c0 / #2f8bff
 //   v2 墨绿 #0f6b4f / #1e8f63 / #2e9e73 / #45b183 / #6fcfa4 / #8fdcb9
-//   v2 成功绿 #16a34a（新版成功色是 #34a06a，与天空蓝强调色刻意分开）
+//   v2 成功绿 #16a34a
+//   v6 品牌蓝 #0071e3 / #0060c0 / 深色区 #0a0c10 / #12151a / #191d24 / #262b33
+//   v6 发丝线 #e2e5ea、浅灰底 #f4f5f7 / #eceef2
 // 换色是整站级的，漏一处就会在某个角落里留一块旧色补丁 —— 只靠肉眼翻页面必漏。
+//
+// 🔴 2026-12-11 Apple 风格重写：**#0071e3 / #0060c0 从黑名单里移除**，
+//    它们现在是本版的设计基准色（apple.com 的强调蓝），留着会永远误报。
+//    同时新增本次禁止回归的旧令牌（v7「与客户端一致」那套蓝黑灰）。
 const OLD_ACCENTS = ['#2D7AF0', '#0067c0', '#0067C0', '#2f8bff', '#2F8BFF', '#7ab8f3', '#7AB8F3',
-  '#0f6b4f', '#1e8f63', '#2e9e73', '#45b183', '#6fcfa4', '#8fdcb9', '#16a34a'];
+  '#0f6b4f', '#1e8f63', '#2e9e73', '#45b183', '#6fcfa4', '#8fdcb9', '#16a34a',
+  '#eef6ff', '#0a0c10', '#12151a', '#191d24', '#262b33',
+  '#e2e5ea', '#f4f5f7', '#eceef2', '#4d9fff', '#3fbf9a'];
+// Apple 重写里同样被整批替换的 v7 令牌：旧灰阶与旧强调色
+const OLD_V7_TOKENS = ['#0f172a', '#475467', '#667085', '#98a2b3', '#2563eb', '#1d4ed8',
+  '#eff4ff', '#f6f7f9', '#e4e7ec', '#eef1f5', '#d0d5dd', '#f1f4f8', '#f8fafc',
+  '#087443', '#b54708', '#b42318', '#ecfdf3', '#fffaeb', '#fef3f2'];
 const MUST_NOT_HAVE = ['/user', '免费开源', '全机型', '通常已自带', 'LoginModal',
-  'orbit-ring', 'scene-bridge', 'deck-panel'].concat(OLD_ACCENTS);
+  'orbit-ring', 'scene-bridge', 'deck-panel',
+  // 仪器稿那一版的标记（2026-11-17 已整体删除，回来就说明旧结构被带回来了）
+  'hero-floor', 'class="deck"', 'dk-float', 'dotgrid', '--acid',
+  // 2026-11-17 v7：btn-primary / eyebrow 是**新设计系统正在用的类**，
+  // 它们曾在仪器稿被禁用（当时换成了 'btn solid'），v7 已恢复，故从禁用名单移除。
+  // 这里改留一个真正该消失的 v4 旧类，守住「不再退回旧结构」的本意。
+  'hero-deck', 'sec-soft-dark',
+  'data-theme', 'backdrop-filter'].concat(OLD_ACCENTS);
 
 let bad = 0;
 console.log('--- 必须包含 ---');
@@ -98,20 +119,36 @@ for (const s of MUST_NOT_HAVE) {
 const css = fs.readdirSync(path.join(OUT, '_next/static/chunks')).filter((f) => f.endsWith('.css'));
 console.log('--- css chunks ---', css.join(', '));
 const cssText = css.map((f) => fs.readFileSync(path.join(OUT, '_next/static/chunks', f), 'utf8')).join('\n');
-console.log('css 含 --accent 变量: ' + /--accent:\s*#[0-9a-fA-F]{3,6}/.test(cssText));
+// 🔴 圆角：2026-12-11 Apple 风格重写后**改为 5 档令牌制**
+//    980px 胶囊（按钮）/ 28px 卡片 / 18px 中等块 / 12px 小控件 / 8px 微件，
+//    外加 50%（指示灯）与 6px（logo 图标的图片容器）。
+//    v7 的「只用 4 / 8 两档」是配合桌面客户端 ThemeManager 的约束；
+//    本版官网不再跟客户端主题绑定（用户明确要求按 apple.com 做），判据随之放开，
+//    但仍然禁止**裸写像素** —— 必须走 var(--r-*)，改一档是改一个变量的事。
+console.log('css 含 --blue #0071e3: ' + /--blue:\s*#0071e3/.test(cssText));
+console.log('css 含 --paper-2 #f5f5f7: ' + /--paper-2:\s*#f5f5f7/.test(cssText));
 console.log('css 含 .dl: ' + cssText.includes('.dl'));
+{
+  const radii = [...cssText.matchAll(/border-radius:\s*([^;}]+)/g)].map((m) => m[1].trim());
+  // 允许：令牌变量（含多值写法，如 "var(--r-xl) var(--r-xl) 0 0"）、50%、999px/980px/99px、0、6px。
+  const ALLOW = /^(var\(--r-(pill|xl|lg|md|sm)\)(\s+var\(--r-(pill|xl|lg|md|sm)\))*( \/)?( \d+)?|var\(--r-(pill|xl|lg|md|sm)\)(\s+var\(--r-(pill|xl|lg|md|sm)\))*( 0){0,2}|50%|999px|980px|99px|0|6px)$/;
+  const offenders = radii.filter((v) => !ALLOW.test(v));
+  if (offenders.length) bad++;
+  console.log((offenders.length ? 'BAD  ' : 'OK   ') + `圆角只用 var(--r-*) 五档 + 胶囊（违规 ${offenders.length}）`
+    + (offenders.length ? ' ← ' + [...new Set(offenders)].slice(0, 6).join(' | ') : ''));
+}
 
 // 🔴 旧色回归护栏必须**查 CSS**：强调色是写在 CSS 里的，只查 HTML 等于没查
 //    （HTML 里根本没有 hex）。大小写归一后再比，否则 #0F6B4F 会被漏掉。
 console.log('--- css 旧色残留 ---');
 const cssLower = cssText.toLowerCase();
-for (const c of OLD_ACCENTS) {
+for (const c of [...OLD_ACCENTS, ...OLD_V7_TOKENS]) {
   const found = cssLower.includes(c.toLowerCase());
   if (found) bad++;
   console.log((found ? 'BAD  ' : 'OK   ') + c);
 }
 
-// 只在 CSS 里存在的结构类（转场 / 法务页场景）—— 检查位置与 MUST_HAVE 不同，
+// 只在 CSS 里存在的结构类（转场 / 仪器稿令牌）—— 检查位置与 MUST_HAVE 不同，
 // 详见文件顶部 MUST_HAVE_IN_CSS 的注释。
 console.log('--- css 专属结构类 ---');
 for (const s of MUST_HAVE_IN_CSS) {
@@ -120,8 +157,8 @@ for (const s of MUST_HAVE_IN_CSS) {
   console.log((ok ? 'OK   ' : 'MISS ') + s);
 }
 
-// 三个法务页：必须有背景 3D 场景容器 + Reveal3D 入场节点
-console.log('--- 法务页 3D ---');
+// 三个法务页：必须有顶栏与正文容器
+console.log('--- 法务页 ---');
 for (const page of ['privacy', 'terms', 'disclaimer']) {
   const p = fs.readFileSync(path.join(OUT, page, 'index.html'), 'utf8');
   for (const s of MUST_HAVE_IN_LEGAL) {
@@ -136,51 +173,46 @@ const m = html.match(/href="([^"]*assets[^"]*)"/g);
 console.log('--- assets 链接 ---', m ? m.join(' | ') : '(无)');
 console.log('console 链接: ' + (html.match(/href="[^"]*console[^"]*"/g) || []).join(' | '));
 
-// 🔴 下载 URL 必须带版本号（2026-10-12 纳入护栏）：
-//   /assets/KunClient.exe 被 Cloudflare 缓存成旧 .NET 包且手里 token 无 purge 权限，
-//   官网一旦导回这个裸 URL，用户点下载拿到的就是旧包——2026-10-11 就是这么翻车的。
-//
-// 2026-10-14 改状态感知：官网新增「官网下载」开关（控制台 运营 › 官网展示 › 官网下载），
-//   关闭态（内测 / 暂不发版）下静态产物**故意**不渲染「三步开始使用」与任何下载链接，
-//   只留一句内测说明 —— 再无条件断言「必须有带版本号的 exe/7z 链接」就是把有意改动
-//   判成故障（护栏的本意是拦**意外**丢失）。核心隐患（裸 /assets/KunClient.exe、
-//   以及任何不带版本号的下载链接）在**任何状态下**都继续守着。
-console.log('--- 官网下载开关（状态感知） ---');
+// 🔴 下载落点（2026-11-17 口径）：唯一的对外下载入口是 QQ 群，
+//    产物里**任何** /assets/*.exe|.7z 链接都属于回归 —— 那正是 CF 缓存旧包的老坑。
+//    （历史：2026-10-12 / 10-14 曾要求 exe 链接必须带版本号；11-17 起一律不许出现。）
+console.log('--- 下载落点（QQ 群唯一） ---');
 {
   const DL_CLOSED_LABEL = '内测中';
   const closed = html.includes(DL_CLOSED_LABEL);
 
-  const bare = html.includes('href="/assets/KunClient.exe"');
-  if (bare) bad++;
-  console.log((bare ? 'BAD  ' : 'OK   ') + '裸 URL href="/assets/KunClient.exe" 不存在');
+  const assetLinks = html.match(/href="[^"]*\/assets\/[^"]*"/g) || [];
+  if (assetLinks.length) {
+    bad++;
+    console.log('BAD  出现 /assets 下载直链：' + assetLinks.join(' | '));
+  } else {
+    console.log('OK   不含任何 /assets 直链');
+  }
 
-  const exeLinks = html.match(/href="\/assets\/KunClient-[0-9.]+\.exe"/g) || [];
-  const zipLinks = html.match(/href="\/assets\/KunClient-[0-9.]+\.7z"/g) || [];
-  // 任何指向 assets 的 .exe 链接都不许不带版本号（版本号段允许 x.y.z.w 多段）
-  const allExeHrefs = html.match(/href="[^"]*assets\/KunClient[^"]*\.exe"/g) || [];
-  const unversioned = allExeHrefs.filter((h) => !/KunClient-\d[\d.]*\.exe/.test(h));
+  const anyExe = html.match(/href="[^"]*(?:\.exe|\.7z)"/g) || [];
+  if (anyExe.length) {
+    bad++;
+    console.log('BAD  出现安装包直链：' + anyExe.join(' | '));
+  } else {
+    console.log('OK   不含 .exe / .7z 直链');
+  }
+
+  const gitee = /gitee\.com/i.test(html);
+  if (gitee) bad++;
+  console.log((gitee ? 'BAD  ' : 'OK   ') + '不含 Gitee mirror 直链');
+
+  const qq = /qun\.qq\.com/.test(html);
+  if (!qq) bad++;
+  console.log((qq ? 'OK   ' : 'MISS ') + 'QQ 群落点存在');
 
   if (closed) {
     console.log('OK   关闭态：出现「内测中」说明');
     if (!html.includes('下载安装')) { bad++; console.log('MISS 关闭态仍应保留「下载安装」区块标题'); }
     else console.log('OK   关闭态仍保留「下载安装」区块');
-    if (exeLinks.length || zipLinks.length) {
-      bad++; console.log('BAD  关闭态却仍渲染下载链接：' + exeLinks.concat(zipLinks).join(' | '));
-    } else {
-      console.log('OK   关闭态未渲染任何下载链接');
-    }
   } else {
-    if (!exeLinks.length) { bad++; console.log('MISS href="/assets/KunClient-<ver>.exe"'); }
-    else console.log('OK   href="/assets/KunClient-<ver>.exe" x' + exeLinks.length);
-    // 7z 备选包（2026-10-12 双轨分发）：必须与 exe 同版本号，漏传 assets 上的 .7z 就是 404。
-    if (!zipLinks.length) { bad++; console.log('MISS 7z 备选包 href="/assets/KunClient-<ver>.7z"'); }
-    else console.log('OK   7z 备选包 href="' + zipLinks[0] + '"');
     if (!html.includes('三步开始使用')) { bad++; console.log('MISS 三步开始使用'); }
     else console.log('OK   三步开始使用');
   }
-
-  if (unversioned.length) { bad++; console.log('BAD  存在不带版本号的下载链接：' + unversioned.join(' | ')); }
-  else console.log('OK   所有下载链接均带版本号');
 }
 
 console.log(bad === 0 ? '\nALL CHECKS PASSED' : `\n${bad} CHECK(S) FAILED`);

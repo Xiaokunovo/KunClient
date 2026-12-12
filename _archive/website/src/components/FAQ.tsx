@@ -2,7 +2,13 @@ import { useState } from "react";
 import { Reveal } from "./3d/Reveal";
 import { FAQ as FAQ_DATA, stageFaqs, type SiteInfo } from "@/lib/data";
 
-/** 常见问题（方向 A 仪器稿）：编号 + 1px 分隔线，默认展开第一条。 */
+/**
+ * 常见问题（apple.com 式）。
+ *
+ * Apple 的 FAQ 是「无卡片」的：一条发丝线分隔一个问题，
+ * 问题 19px 半粗、答案 16px 灰字，箭头在右侧、展开时 180° 旋转。
+ * 编号是可选的 —— 这里保留，因为它让长列表更好扫。
+ */
 export function FAQ({ site }: { site: SiteInfo }) {
   const [open, setOpen] = useState<number | null>(0);
   const items = [...stageFaqs(site), ...FAQ_DATA];
@@ -29,7 +35,7 @@ export function FAQ({ site }: { site: SiteInfo }) {
                 >
                   <span className="qno">{String(i + 1).padStart(2, "0")}</span>
                   <span className="qt">{f.q}</span>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
                     <path d="M6 9l6 6 6-6" />
                   </svg>
                 </button>

@@ -3,7 +3,6 @@ import "./globals.css";
 import { ScrollProgress } from "@/components/ScrollProgress";
 import { ToTop } from "@/components/ToTop";
 import { PageTransition } from "@/components/PageTransition";
-
 export const metadata: Metadata = {
   title: "KunClient - 高通 / 联发科刷机工具",
   description: "KunClient 是面向高通与联发科设备的刷机工具，支持 ADB / Fastboot / EDL 9008 / MTK BROM，欧加与小米线刷、可视分区管理与投屏控制。",
@@ -11,7 +10,7 @@ export const metadata: Metadata = {
   icons: { icon: "/favicon.ico" },
   openGraph: {
     title: "KunClient - 高通 / 联发科刷机工具",
-    description: "支持 ADB / Fastboot / EDL / MTK BROM 多模式刷写，订阅制：月度 / 年度任选，订阅后即开放全部功能。",
+    description: "支持 ADB / Fastboot / EDL / MTK BROM 多模式刷写的免费工具：登录账号后全部功能开放，无订阅与付费墙。",
     type: "website",
   },
 };
@@ -29,6 +28,11 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="zh-CN" suppressHydrationWarning>
+      <head>
+        {/* 磨砂玻璃单独走 public/ 下的原生 CSS —— Next 的压缩器会丢掉未加前缀的
+            backdrop-filter，导致导航磨砂实际不生效。详见 public/css/frost.css 头注。 */}
+        <link rel="stylesheet" href="/css/frost.css" />
+      </head>
       <body>
         {/* 🔴 入场动画的初始隐藏态写在 `.js .rv` 下，这个类必须**在首帧之前**加上：
             否则会先画出完整内容、再瞬间消失、再淡入（白闪一下）。

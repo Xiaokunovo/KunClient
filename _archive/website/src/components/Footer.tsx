@@ -7,10 +7,11 @@ interface FooterProps {
 }
 
 /**
- * 页脚（方向 A 仪器稿）：浅色收口，不再有深色块。
+ * 页脚（apple.com 式）。
  *
- * 整块用 --paper-2 底 + 顶部 2px 实线把页面「合上」，最上面是一行巨大的 KunClient 水印
- * （--line-2 疏排，纯装饰、不可选）。深色全站归零后，页脚靠的是**尺寸差**而不是反色。
+ * Apple 的页脚是「浅灰底 + 一组 12px 灰字链接 + 一条发丝线 + 法务声明」：
+ * 不用大字水印、不用深色反色、不加图标。
+ * 顺序：品牌 + 站点链接 → 法务链接 → 版权与免责。
  */
 export function Footer({ info, site }: FooterProps) {
   const year = new Date().getFullYear();
@@ -21,7 +22,7 @@ export function Footer({ info, site }: FooterProps) {
       <div className="wrap">
         <div className="footer-top">
           <a href="/" className="brand" aria-label="KunClient 首页">
-            <img className="brand-mark" src="/logo.png" alt="" width={26} height={26} />
+            <img className="brand-mark" src="/logo.png" alt="" width={22} height={22} />
             <span className="brand-text">Kun<em>Client</em></span>
           </a>
 
@@ -46,7 +47,7 @@ export function Footer({ info, site }: FooterProps) {
 
         <div className="footer-bottom">
           <p className="footer-note">
-            本工具采用订阅制模式，订阅后即可使用全部功能，仅限对本人合法拥有、或已获得所有者明确授权的设备使用，
+            本工具为免费版，登录账号后即可使用全部功能，仅限对本人合法拥有、或已获得所有者明确授权的设备使用，
             严禁用于来历不明、遗失或被盗的设备，严禁用于绕开设备的防盗与账号保护机制。刷机存在风险，
             可能导致数据丢失或设备无法开机，请在操作前备份重要数据并自行承担相应后果。
             详见<a href="/disclaimer">《免责声明》</a>、<a href="/terms">《用户协议》</a>与

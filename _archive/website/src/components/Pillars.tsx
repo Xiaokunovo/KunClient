@@ -29,15 +29,13 @@ interface LiveLimits {
 const MODULE_NO: Record<string, string> = { m1: "01", m2: "02", m3: "03" };
 
 /**
- * 能力全景（v6）。
+ * 能力全景（apple.com 式）。
  *
  * 数据契约不变：优先读 /api/app/limits 下发的模块与功能归属（控制台里迁移功能后
  * 官网刷新即同步），拉不到就用 data.ts 的 MODULES 兜底（由 check-modules-drift.js 对账）。
  *
- * 视觉上从「三张带图标的卡」改成「三列功能清单」：
- *   · 模块名 / 编号 / 功能数在顶部一行，下面是密排的功能行 —— 用户是来查「这个功能在不在」的，
- *     不是来看图标的；
- *   · 卡底标注归属模块，与控制台「增值模块」里的编号对得上。
+ * 视觉：Apple 的「三张白卡 + 极轻阴影 + 28px 圆角」，卡内是密排的功能行，
+ * 行之间一条 #ededf0 发丝线。不做大图标 —— 用户是来查「这个功能在不在」的。
  */
 export function Pillars() {
   const [pillars, setPillars] = useState<PillarData[] | null>(null);
@@ -77,7 +75,7 @@ export function Pillars() {
             <h2 className="h-section">三块模块，覆盖全部功能</h2>
             <p className="lede">
               {titles} —— 客户端十七个页面按这三块组织，
-              订阅后即时解锁全部功能，无需会员或卡密，官网、控制台与程序里看到的分类是同一套。
+              登录账号后全部功能即时开放，官网、控制台与程序里看到的分类是同一套。
             </p>
           </div>
         </Reveal>
@@ -101,7 +99,7 @@ export function Pillars() {
                     p.items.map((it) => <li key={it}>{it}</li>)
                   )}
                 </ul>
-                <div className="mod-foot">归入模块 {p.no} · 会员授权按模块开通</div>
+                <div className="mod-foot">归入模块 {p.no}</div>
               </article>
             </Reveal>
           ))}

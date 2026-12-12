@@ -7,9 +7,11 @@ interface SpecsProps {
 }
 
 /**
- * 技术规格（方向 A 仪器稿）。
- * 用定义列表（dt/dd）而不是四张卡：规格是拿来逐行核对的，表格比卡片好扫。
- * 「使用许可」跟订阅开关走；「当前版本」跟官网下载开关走。
+ * 技术规格（apple.com 式）。
+ *
+ * Apple 的 "Tech Specs" 就是一张两列定义列表：左列浅灰标签、右列深色值，
+ * 行之间一条 1px 发丝线，没有卡片、没有图标。
+ * 「使用许可」跟免费/收费口径走；「当前版本」跟官网下载开关走。
  */
 export function Specs({ info, site }: SpecsProps) {
   const open = site.downloadEnabled !== false;
@@ -24,7 +26,7 @@ export function Specs({ info, site }: SpecsProps) {
         <Reveal>
           <div className="sec-head">
             <span className="eyebrow"><i>06</i>技术规格</span>
-            <h2 className="h-section">运行环境一目了然</h2>
+            <h2 className="h-section">运行环境</h2>
           </div>
         </Reveal>
 

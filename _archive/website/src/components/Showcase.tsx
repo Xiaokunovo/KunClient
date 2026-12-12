@@ -1,16 +1,23 @@
 import { Reveal } from "./3d/Reveal";
-import { useInView } from "@/hooks/useInView";
-import { useCountUp } from "@/hooks/useCountUp";
-import { SITE_STATS, stageCopy, type SiteInfo } from "@/lib/data";
+import { SITE_STATS, type SiteInfo } from "@/lib/data";
 
 /* ───────────────────────── 数据带 ───────────────────────── */
 
+/**
+ * 单个数字格。
+ *
+ * 🔴 2026-12-11 改动：**去掉数字滚动**（原来用 useCountUp 从 0 数上去）。
+ *    两个原因：
+ *      ① 静态导出 + 首屏外区块时，IO 不触发就会永远停在 0 —— 截图/爬虫/慢网下
+ *         看到的是「0 功能页面」，是实打实的错误信息；
+ *      ② apple.com 的规格数字从来不做滚动动画，数字就是数字。
+ *    现在数字由服务端直出目标值，只跟随整块的 Reveal 淡入。
+ */
 function StatCell({ to, suffix, label }: { to: number; suffix: string; label: string }) {
-  const { ref, value } = useCountUp(to, 1500);
   return (
-    <div className="stat" ref={ref}>
+    <div className="stat">
       <b>
-        {Math.round(value)}
+        {to}
         {suffix}
       </b>
       <i>{label}</i>
@@ -18,18 +25,17 @@ function StatCell({ to, suffix, label }: { to: number; suffix: string; label: st
   );
 }
 
+/**
+ * 数据带（apple.com 式）。
+ *
+ * Apple 在深色段里放数字时：超大、等宽、白字，下面是 15px 灰字标签，
+ * 三列等分、居中，没有边框也没有分隔线 —— 间距本身就是分隔。
+ * 第四格仍按 2026-11-17 的决定不恢复（口径打架，见旧版注释）。
+ */
 export function Stats({ site }: { site: SiteInfo }) {
-  // 前三格是结构性事实（见 data.ts SITE_STATS 注释）。
-  //
-  // 🔴 2026-11-17 用户决定：**删掉第四格**。
-  //    它原来渲染「100% · 订阅前无功能」（stageCopy(site).statsLabel），
-  //    与同一屏里「订阅后即解锁全部功能」直接打架：一边说订阅前什么都没有，
-  //    一边说订阅后就全都有，读起来像两套说法。数据带只留能独立成立的事实，
-  //    收费口径唯一出口是 Hero 的徽标与 FAQ，不再在这里重复一遍。
   const stats = [...SITE_STATS];
   return (
-    /* 数据带自带上下 2px 框（.stats），这一节不再重复画线 */
-    <section className="sec-tight">
+    <section className="sec-tight sec-dark" style={{ paddingTop: 88, paddingBottom: 88 }}>
       <div className="wrap">
         <Reveal>
           <div className="stats stats-3">
@@ -52,11 +58,15 @@ const FLOW = [
   { n: "04", title: "刷写与复位", desc: "实时进度与速率反馈，完成后自动重启；全程日志可保存回溯。" },
 ];
 
+/**
+ * 使用流程（apple.com 式）。
+ *
+ * Apple 讲流程时用「四列 + 顶部一条发丝线 + 每列之间竖线」的极简表格，
+ * 编号是小号蓝色字而不是圆圈图形。这里保持同一套：编号 13px、蓝色、字重 600。
+ */
 export function Flow() {
-  const { ref, visible } = useInView<HTMLDivElement>(0.12);
-
   return (
-    <section id="flow" className="sec sec-soft">
+    <section id="flow" className="sec">
       <div className="wrap">
         <Reveal>
           <div className="sec-head">
@@ -69,15 +79,17 @@ export function Flow() {
           </div>
         </Reveal>
 
-        <div className="flow" ref={ref}>
-          {FLOW.map((s) => (
-            <div className={`flow-item${visible ? " in" : ""}`} key={s.n}>
-              <span className="flow-node">{s.n}</span>
-              <h3>{s.title}</h3>
-              <p>{s.desc}</p>
-            </div>
-          ))}
-        </div>
+        <Reveal delay={0.05}>
+          <div className="flow">
+            {FLOW.map((s) => (
+              <div className="flow-item" key={s.n}>
+                <span className="flow-node">{s.n}</span>
+                <h3>{s.title}</h3>
+                <p>{s.desc}</p>
+              </div>
+            ))}
+          </div>
+        </Reveal>
       </div>
     </section>
   );
@@ -85,7 +97,7 @@ export function Flow() {
 
 /* ───────────────────────── 关于 / 团队 ───────────────────────── */
 
-/** 角色图标：方形线框，不用圆角（仪器稿里圆角全部归零）。 */
+/** 角色图标：细线、圆角端点，Apple SF Symbols 的描边规格（1.5px stroke）。 */
 function RoleIcon({ kind }: { kind: string }) {
   const common = {
     width: 22,
@@ -93,7 +105,7 @@ function RoleIcon({ kind }: { kind: string }) {
     viewBox: "0 0 24 24",
     fill: "none",
     stroke: "currentColor",
-    strokeWidth: 1.7,
+    strokeWidth: 1.5,
     strokeLinecap: "round" as const,
     strokeLinejoin: "round" as const,
   };
@@ -109,23 +121,27 @@ function RoleIcon({ kind }: { kind: string }) {
   if (kind === "server") {
     return (
       <svg {...common} aria-hidden="true">
-        <rect x="3.5" y="4" width="17" height="6.5" />
-        <rect x="3.5" y="13.5" width="17" height="6.5" />
-        <path d="M7 7.25h.01" />
-        <path d="M7 16.75h.01" />
+        <rect x="3.5" y="4.5" width="17" height="6" rx="1.6" />
+        <rect x="3.5" y="13.5" width="17" height="6" rx="1.6" />
+        <path d="M7 7.5h.01M7 16.5h.01" />
       </svg>
     );
   }
   return (
     <svg {...common} aria-hidden="true">
-      <rect x="3.5" y="4" width="17" height="16" />
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.6" />
       <path d="M3.5 9h17" />
-      <path d="M9.5 9v11" />
-      <path d="M13 14.5h4" />
+      <path d="M9.5 9v10.5" />
     </svg>
   );
 }
 
+/**
+ * 关于（apple.com 式）。
+ *
+ * Apple 的「团队 / 支持」区块永远是三张浅灰卡 + 一组胶囊标签，
+ * 人名用 21px 半粗体，QQ 号用等宽小字。没有边框、没有阴影。
+ */
 export function Team() {
   const team = [
     { icon: "dev", title: "开发者", name: "小坤ovo", sub: "QQ: 2089449185" },

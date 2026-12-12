@@ -70,7 +70,13 @@ export function Reveal({
     io.observe(el);
     window.addEventListener("scroll", onScroll, { passive: true });
 
+    // 🔴 兜底中的兜底：如果因为任何原因（IO 未触发、被祖先 transform 截断、
+    //    无头截图 / 打印 / 极端慢网）没能揭示，1.2s 后无条件显示。
+    //    内容不可见比动效丢帧严重得多 —— 页面绝不能出现「永远空白」。
+    const failSafe = window.setTimeout(reveal, 1200);
+
     return () => {
+      window.clearTimeout(failSafe);
       io.disconnect();
       window.removeEventListener("scroll", onScroll);
       if (raf) cancelAnimationFrame(raf);
