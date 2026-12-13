@@ -18,8 +18,16 @@
   /* 墨色四级 */
   --text: #1d1d1f;
   --text-muted: #6e6e73;
-  --text-faint: #86868b;
-  --text-disabled: #a1a1a6;
+  /* 🔴 2026-12-13 整页玻璃化后调深：这两个在玻璃底上实测不达标 ——
+     --text-faint #86868b 只有 3.52:1（AA 普通文本要 4.5:1）；
+     --text-disabled #a1a1a6 只有 2.33:1。
+     背景变杂之后更需要保证可读性，所以：
+       --text-faint   → #6e6e73（= --text-muted，4.93:1）
+       --text-disabled→ #86868b（3.52:1 —— disabled 态本就不承载关键信息，
+                        但仍从 2.33 提到 3.52 以便区分「弱化」与「禁用」）
+     弱化层级靠**字号/字重**拉开，不再靠把颜色调得越来越淡。 */
+  --text-faint: #6e6e73;
+  --text-disabled: #86868b;
 
   /* 面 */
   --bg: #f5f5f7;
@@ -143,8 +151,10 @@ input[type="checkbox"], input[type="radio"] {
   gap: 10px;
   padding: 18px 22px 12px;
   min-height: 0;
-  border-bottom: 0;
-  background: var(--surface);
+  /* 玻璃上用半透明白线分隔（纯黑线在透明底上太重） */
+  border-bottom: 1px solid rgba(0, 0, 0, .06);
+  /* 透明 —— 让卡片玻璃透上来（底下 §23 会统一覆盖） */
+  background: transparent;
 }
 .panel-h .ht { flex: 1 1 auto; min-width: 0; }
 .panel-h .t {
@@ -213,22 +223,52 @@ input[type="checkbox"], input[type="radio"] {
 }
 
 /* ── 3. 外壳 ───────────────────────────────────────────────────────────── */
+/* 🔴 整页磨砂玻璃（2026-12-13）：与官网同一套做法。
+   backdrop-filter 模糊的是**背后已画好的东西** —— 背后若是纯色，模糊结果与原色
+   相同，玻璃就等于没做。所以必须先铺一层有颜色的环境光，再把各表面做成半透明。
+
+   环境光放在 body 之下、页面内容之下（z-index:-1 的 fixed 层），
+   **不参与滚动** —— 内容滚过去时底色保持稳定，不会有「背景跟着一起滑」的廉价感。
+   🔴 环境光**不做动画**：它一动，所有 backdrop-filter 区域每帧都要重新模糊，
+   滚动时明显掉帧。动态感由卡片上的光斑提供（只在悬停时重绘）。 */
+.console-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(1100px 780px at 10% -8%, rgba(0, 113, 227, 0.20), transparent 62%),
+    radial-gradient(900px 700px at 94% 6%, rgba(175, 82, 222, 0.15), transparent 60%),
+    radial-gradient(1000px 820px at 82% 64%, rgba(0, 190, 165, 0.15), transparent 62%),
+    radial-gradient(880px 680px at 14% 82%, rgba(255, 138, 76, 0.13), transparent 60%),
+    linear-gradient(180deg, #f7f8fb 0%, #eef1f7 52%, #f6f7fa 100%);
+}
+
+/* body 需要 isolation:isolate —— 否则 z-index:-1 的环境光层会被 body 背景
+   吃掉或提升到内容之上，表现是「环境光看不见，玻璃还是平的」。 */
+body { isolation: isolate; }
+
 .app {
   display: grid;
   grid-template-columns: var(--rail-w) minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
-  background: var(--bg);
+  /* 半透明玻璃底：环境光从背后透上来 */
+  background: rgba(255, 255, 255, 0.34);
+  -webkit-backdrop-filter: saturate(150%) blur(24px);
+  backdrop-filter: saturate(150%) blur(24px);
 }
 html[data-rail="min"] .app { grid-template-columns: var(--rail-w-min) minmax(0, 1fr); }
 
-/* 侧栏：浅灰底、无分隔线、选中项是白色胶囊（macOS 侧边栏的做法） */
+/* 侧栏：玻璃 + 无分隔线、选中项是白色胶囊（macOS 侧边栏的做法） */
 .rail {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  background: #f0f0f2;
+  background: rgba(240, 240, 242, 0.52);
+  -webkit-backdrop-filter: saturate(150%) blur(22px);
+  backdrop-filter: saturate(150%) blur(22px);
   border-right: 0;
 }
 .rail-h {
@@ -269,7 +309,8 @@ html[data-rail="min"] .app { grid-template-columns: var(--rail-w-min) minmax(0, 
   font-weight: 600;
   letter-spacing: .06em;
   text-transform: uppercase;
-  color: var(--text-disabled);
+  /* 分组标签是导航结构的一部分，不是「禁用态」—— 用 --text-faint（4.93:1） */
+  color: var(--text-faint);
   padding: 0 10px 6px;
   white-space: nowrap;
 }
@@ -362,7 +403,10 @@ html[data-rail="min"] .rail-ver { display: none; }
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--bg);
+  /* 主区玻璃：比 .app 更透一点，让侧栏与主区有层次 */
+  background: rgba(255, 255, 255, 0.22);
+  -webkit-backdrop-filter: saturate(150%) blur(24px);
+  backdrop-filter: saturate(150%) blur(24px);
 }
 .ctop {
   display: flex;
@@ -1168,7 +1212,10 @@ html[data-rail="min"] .rail-ver { display: none; }
   min-height: 100vh;
   min-height: 100dvh;
   padding: 40px 24px;
-  background: var(--bg);
+  /* 登录页整屏玻璃：环境光透上来 */
+  background: rgba(255, 255, 255, 0.3);
+  -webkit-backdrop-filter: saturate(150%) blur(24px);
+  backdrop-filter: saturate(150%) blur(24px);
 }
 .login-shell {
   display: grid;
@@ -1176,13 +1223,19 @@ html[data-rail="min"] .rail-ver { display: none; }
   width: fit-content;
   max-width: 100%;
   border-radius: var(--r-lg);
-  background: var(--surface);
-  box-shadow: 0 30px 90px rgba(0, 0, 0, .12), 0 2px 8px rgba(0, 0, 0, .05);
+  /* 登录卡外壳：玻璃 + 重投影（否则玻璃在浅底上看不出来） */
+  background: rgba(255, 255, 255, 0.42);
+  -webkit-backdrop-filter: saturate(160%) blur(26px);
+  backdrop-filter: saturate(160%) blur(26px);
+  box-shadow: 0 30px 90px rgba(0, 0, 0, .16), 0 2px 8px rgba(0, 0, 0, .06);
   overflow: hidden;
 }
 .login-side {
   padding: 52px 40px;
-  background: #000;
+  /* 深色玻璃：环境光从背后透出来 */
+  background: rgba(0, 0, 0, 0.66);
+  -webkit-backdrop-filter: saturate(140%) blur(26px);
+  backdrop-filter: saturate(140%) blur(26px);
   color: #f5f5f7;
   display: flex;
   flex-direction: column;
@@ -1619,19 +1672,20 @@ html.no-motion *::after {
 
 /* 半透明玻璃底：覆盖上面的不透明 --surface / --surface-2 */
 .panel {
-  background: rgba(255, 255, 255, .78);
-  -webkit-backdrop-filter: saturate(160%) blur(16px);
-  backdrop-filter: saturate(160%) blur(16px);
+  background: rgba(255, 255, 255, 0.42);
+  -webkit-backdrop-filter: saturate(160%) blur(20px);
+  backdrop-filter: saturate(160%) blur(20px);
 }
 .plan-card {
-  background: rgba(255, 255, 255, .78);
-  -webkit-backdrop-filter: saturate(160%) blur(16px);
-  backdrop-filter: saturate(160%) blur(16px);
+  background: rgba(255, 255, 255, 0.42);
+  -webkit-backdrop-filter: saturate(160%) blur(20px);
+  backdrop-filter: saturate(160%) blur(20px);
 }
 .login-card {
-  background: rgba(255, 255, 255, .84);
-  -webkit-backdrop-filter: saturate(160%) blur(16px);
-  backdrop-filter: saturate(160%) blur(16px);
+  /* 登录卡在玻璃外壳之内：再透一点，让外壳的环境光透上来 */
+  background: rgba(255, 255, 255, 0.3);
+  -webkit-backdrop-filter: saturate(160%) blur(20px);
+  backdrop-filter: saturate(160%) blur(20px);
 }
 
 /* 玻璃上的次级面：原本是不透明浅灰，玻璃化后要让底色透上来 */

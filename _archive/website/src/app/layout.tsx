@@ -43,6 +43,12 @@ export default function RootLayout({
         />
         <ScrollProgress />
         <PageTransition />
+        {/* 整页磨砂玻璃的「底」：环境光层。
+            backdrop-filter 模糊的是元素背后已画好的东西 —— 背后若是纯色，
+            模糊结果与原色相同，玻璃就等于没做。这层带颜色的环境光铺在页面内容之下，
+            各区块的半透明表面才能真的折射出光。
+            不参与滚动（fixed），内容滚过去时底色稳定。 */}
+        <div className="page-ambient" aria-hidden="true" />
         {/* 磨砂玻璃卡片的指针层：光斑跟随 + 边缘提亮 + ≤4° 倾斜。
             事件委托挂在 document 上，新增 .glass 卡片自动生效。 */}
         <GlassCards />

@@ -23,6 +23,12 @@
 </head>
 <body>
 
+<!-- 整页磨砂玻璃的「底」：环境光层。
+     backdrop-filter 模糊的是元素背后已画好的东西 —— 背后若是纯色，模糊结果与原色
+     相同，玻璃就等于没做。这层带颜色的环境光铺在页面内容之下，各表面才能真的
+     折射出光。不参与滚动（fixed），内容滚过去时底色稳定。 -->
+<div class="console-ambient" aria-hidden="true"></div>
+
 <!-- ═══════════ 登录 ═══════════ -->
 <div class="login" id="loginView" hidden>
   <div class="login-shell">

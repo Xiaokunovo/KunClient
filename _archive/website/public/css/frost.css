@@ -58,22 +58,118 @@
        移出时靠这条过渡平滑复原。
    ========================================================================== */
 
-/* 材质：半透明底 + 背景模糊。双类选择器确保覆盖 globals.css 里的不透明底 */
+/* ==========================================================================
+   整页磨砂玻璃
+   --------------------------------------------------------------------------
+   🔴 为什么整页玻璃需要「环境光」这一层：
+      backdrop-filter 模糊的是**元素背后已经画好的东西**。如果背后是纯色，
+      模糊的结果和原色一样 —— 玻璃等于没做（这是最常见的「加了 backdrop-filter
+      却看不出效果」的原因）。
+      所以整页玻璃必须先铺一层**有颜色、有形状的环境光**，页面表面再做成半透明，
+      才能真的看到「光被折射、被磨开」。
+
+      环境光放在 html/body 之下、页面内容之下（z-index: -1 的固定层），
+      **不参与滚动**（fixed）—— 内容滚过去时玻璃下的底色保持稳定，
+      不会出现「背景跟着一起滑」的廉价感。
+
+      🔴 环境光**不做动画**：它一旦动，所有 backdrop-filter 区域每帧都要重新
+      模糊一遍，滚动时会明显掉帧。动态感由卡片上的光斑提供（只在悬停时重绘）。
+
+   适用表面：hero / 各 sec / 页脚 / 法务页正文区。
+   卡片（.glass）叠在区块之上，形成「玻璃里的玻璃」的层次。
+   ========================================================================== */
+
+/* 环境光层：铺在页面内容之下 */
+.page-ambient {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(1100px 780px at 12% -6%, rgba(0, 113, 227, 0.20), transparent 62%),
+    radial-gradient(900px 700px at 92% 8%, rgba(175, 82, 222, 0.16), transparent 60%),
+    radial-gradient(1000px 820px at 78% 62%, rgba(0, 190, 165, 0.16), transparent 62%),
+    radial-gradient(880px 680px at 18% 78%, rgba(255, 138, 76, 0.14), transparent 60%),
+    linear-gradient(180deg, #f7f8fb 0%, #eef1f7 48%, #f6f7fa 100%);
+}
+
+/* 🔴 body 必须 **isolation: isolate** —— 否则 z-index:-1 的环境光层会被
+   提升到 body 背景之上、或者被 body 的 stacking context 吃掉，
+   表现是「环境光看不见，玻璃还是平的」。
+   isolate 给 body 建一个独立的 stacking context，-1 的子元素就稳定地
+   落在 body 内容之下、body 背景之上。 */
+body {
+  isolation: isolate;
+}
+
+/* 页面底色交给环境光层 */
+html {
+  background: #f2f4f8;
+}
+
+/* ── 整页表面玻璃化 ─────────────────────────────────────────────────────── */
+
+/* 首屏：深色玻璃（半透明黑 + 模糊），环境光从背后透出来 */
+.hero {
+  background: rgba(8, 8, 10, 0.62);
+  -webkit-backdrop-filter: saturate(150%) blur(28px);
+  backdrop-filter: saturate(150%) blur(28px);
+}
+
+/* 浅色区块：半透明白 + 模糊 */
+.sec {
+  background: rgba(255, 255, 255, 0.42);
+  -webkit-backdrop-filter: saturate(150%) blur(22px);
+  backdrop-filter: saturate(150%) blur(22px);
+}
+
+/* 浅灰区块：更透一点，和 .sec 拉开层次 */
+.sec-soft {
+  background: rgba(255, 255, 255, 0.26);
+  -webkit-backdrop-filter: saturate(150%) blur(22px);
+  backdrop-filter: saturate(150%) blur(22px);
+}
+
+/* 深色区块：半透明黑 */
+.sec-dark {
+  background: rgba(10, 10, 12, 0.58);
+  -webkit-backdrop-filter: saturate(140%) blur(26px);
+  backdrop-filter: saturate(140%) blur(26px);
+}
+
+/* 页脚 */
+.footer {
+  background: rgba(245, 245, 247, 0.42);
+  -webkit-backdrop-filter: saturate(150%) blur(22px);
+  backdrop-filter: saturate(150%) blur(22px);
+}
+
+/* 法务页正文区（没有 .sec 包裹，单独处理） */
+.legal-main {
+  background: rgba(255, 255, 255, 0.42);
+  -webkit-backdrop-filter: saturate(150%) blur(22px);
+  backdrop-filter: saturate(150%) blur(22px);
+}
+
+/* 卡片比区块更透、模糊更强 —— 玻璃叠玻璃才有层次。
+   0.5 偏白（叠在 0.26~0.42 的区块上会显得「白纸块」），收到 0.34 才透得出底下的光。 */
 .glass.glass {
   position: relative;
-  background: rgba(255, 255, 255, 0.76);
-  -webkit-backdrop-filter: saturate(160%) blur(18px);
-  backdrop-filter: saturate(160%) blur(18px);
+  background: rgba(255, 255, 255, 0.34);
+  -webkit-backdrop-filter: saturate(165%) blur(24px);
+  backdrop-filter: saturate(165%) blur(24px);
   transition: transform 0.55s var(--ease-out), box-shadow 0.4s var(--ease);
   transform-style: preserve-3d;
   will-change: transform;
 }
 
-/* 深色卡片（截图窗口）：光斑与边缘提亮用白光 */
+/* 深色卡片（截图窗口）：光斑与边缘提亮用白光。
+   底色比上一版更透 —— 整页玻璃化后，深色区块后面的环境光也要能透上来，
+   0.78 太实，会把「玻璃里的光」挡掉。 */
 .glass.win.glass {
   --glass-spot: rgba(255, 255, 255, 0.14);
   --glass-edge: rgba(255, 255, 255, 0.55);
-  background: rgba(16, 16, 18, 0.78);
+  background: rgba(16, 16, 18, 0.52);
 }
 
 /* 光斑：跟随光标的柔和径向光，悬停时淡入（覆盖在内容之上 —— 玻璃反光本就在表面） */
