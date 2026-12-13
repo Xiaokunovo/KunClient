@@ -1503,19 +1503,9 @@ html[data-rail="min"] .rail-ver { display: none; }
   to { opacity: 1; transform: none; }
 }
 
-/* 悬停微交互：面板极轻地抬起 */
-.panel {
-  transition: transform .3s var(--ease-out), box-shadow .3s var(--ease-out);
-}
-.panel:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 22px rgba(0, 0, 0, .07);
-}
-
 /* 表格行：悬停时左移一点点 + 背景（已有背景，加一个位移动效） */
 .tbl tbody tr td {
-  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
-}
+  transition: background var(--fast) var(--ease), color var(--fast) var(--ease);}
 
 /* 徽标：淡入 */
 .view-inner.view-enter .badge {
@@ -1598,5 +1588,130 @@ html.no-motion *::after {
     animation-duration: .01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: .01ms !important;
+  }
+}
+
+/* ── 23. 磨砂玻璃卡片（光斑 + 边缘提亮 + 3D 倾斜）───────────────────────
+   与官网同一套交互契约（见 _archive/website/public/css/frost.css
+   与官网 components/3d/GlassCards.tsx）：
+     · 指针在卡片内移动 → 写 --mx / --my（光斑与边缘提亮的位置）
+                            --rx / --ry（倾斜角，≤4°）
+                            --spot（光斑可见度）
+       并加 .is-tilting（该类下 transform 不做过渡 → 1:1 跟手）；
+     · 移出 → 移除 is-tilting 与 inline transform，--spot 归 0，
+       靠 .55s 的 transform 过渡平滑复原。
+
+   适用卡片：.panel（主卡片）、.plan-card（套餐卡）、.login-card（登录卡）。
+   🔴 控制台整体是浅色，玻璃底用半透明白 + 模糊；内容压在光斑之下
+      （z-index 1），光斑(2)与边缘提亮(3)浮在内容之上。
+   ───────────────────────────────────────────────────────────────────────── */
+.panel,
+.plan-card,
+.login-card {
+  --glass-spot: rgba(0, 113, 227, 0.09);
+  --glass-edge: rgba(0, 113, 227, 0.34);
+  position: relative;
+  isolation: isolate;
+  transform-style: preserve-3d;
+  will-change: transform;
+  transition: transform .55s var(--ease-out), box-shadow .4s var(--ease);
+}
+
+/* 半透明玻璃底：覆盖上面的不透明 --surface / --surface-2 */
+.panel {
+  background: rgba(255, 255, 255, .78);
+  -webkit-backdrop-filter: saturate(160%) blur(16px);
+  backdrop-filter: saturate(160%) blur(16px);
+}
+.plan-card {
+  background: rgba(255, 255, 255, .78);
+  -webkit-backdrop-filter: saturate(160%) blur(16px);
+  backdrop-filter: saturate(160%) blur(16px);
+}
+.login-card {
+  background: rgba(255, 255, 255, .84);
+  -webkit-backdrop-filter: saturate(160%) blur(16px);
+  backdrop-filter: saturate(160%) blur(16px);
+}
+
+/* 玻璃上的次级面：原本是不透明浅灰，玻璃化后要让底色透上来 */
+.panel > .panel-h,
+.panel > .panel-f {
+  background: transparent;
+}
+.panel > .panel-f {
+  background: rgba(0, 0, 0, .02);
+}
+
+/* 光斑：跟随光标的柔和径向光（覆盖在内容之上 —— 玻璃反光本就在表面） */
+.panel::before,
+.plan-card::before,
+.login-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    340px circle at var(--mx, 50%) var(--my, 50%),
+    var(--glass-spot),
+    transparent 65%
+  );
+  opacity: var(--spot, 0);
+  transition: opacity .35s var(--ease);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* 边缘提亮：距光斑越近的边框越亮（mask 只留 1.5px 的边框环） */
+.panel::after,
+.plan-card::after,
+.login-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: radial-gradient(
+    260px circle at var(--mx, 50%) var(--my, 50%),
+    var(--glass-edge),
+    transparent 70%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  opacity: var(--spot, 0);
+  transition: opacity .35s var(--ease);
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* 卡片内容压在光斑之下 */
+.panel > *,
+.plan-card > *,
+.login-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* 跟踪中：transform 不做过渡（1:1 跟手）；移出后走上面的 .55s 平滑复原 */
+.panel.is-tilting,
+.plan-card.is-tilting,
+.login-card.is-tilting {
+  transition-property: box-shadow;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel, .plan-card, .login-card,
+  .panel::before, .plan-card::before, .login-card::before,
+  .panel::after, .plan-card::after, .login-card::after {
+    transition: none !important;
+  }
+  .panel, .plan-card, .login-card {
+    transform: none !important;
+  }
+  .panel::before, .plan-card::before, .login-card::before,
+  .panel::after, .plan-card::after, .login-card::after {
+    opacity: 0 !important;
   }
 }

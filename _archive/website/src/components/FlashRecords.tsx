@@ -46,7 +46,7 @@ export function FlashRecords({ site }: FlashRecordsProps) {
         </Reveal>
 
         <Reveal delay={0.14}>
-          <div className="rust-note">
+          <div className="rust-note glass">
             <div className="rust-note-head">
               <span className="rust-badge">Rust 客户端限定</span>
               <p>

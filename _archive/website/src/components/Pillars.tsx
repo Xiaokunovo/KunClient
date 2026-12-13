@@ -83,7 +83,7 @@ export function Pillars() {
         <div className="mods">
           {shown.map((p, i) => (
             <Reveal key={p.no} delay={0.06 * i}>
-              <article className="mod">
+              <article className="mod glass">
                 <div className="mod-head">
                   <div className="mod-top">
                     <span className="mod-no">MODULE {p.no}</span>

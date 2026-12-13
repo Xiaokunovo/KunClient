@@ -11,8 +11,10 @@
       把这两条声明放这里就能保证两个前缀都在。
 
       改动提醒：这里的规则与 globals.css 里的同名选择器是「叠加」关系，
-      globals.css 负责底色/尺寸，这里只负责 backdrop-filter。
-      不要在两边写同一条属性，否则顺序决定胜负。
+      globals.css 负责底色/尺寸，这里负责 backdrop-filter 与磨砂卡片
+      （光斑 / 边缘提亮 / 3D 倾斜）。磨砂卡片统一走 `.glass` 类 +
+      `.glass.glass` 双类选择器 —— 确保稳赢 globals.css 里的旧声明，
+      与样式表加载顺序无关。
    ========================================================================== */
 
 /* 全站导航（首屏深色时黑底磨砂，滚动后转浅色磨砂） */
@@ -37,4 +39,106 @@
 .totop {
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   backdrop-filter: saturate(180%) blur(20px);
+}
+
+/* ==========================================================================
+   磨砂玻璃卡片 · 光斑 + 边缘提亮 + 3D 倾斜
+   --------------------------------------------------------------------------
+   🔴 这一整块也放本文件（而不是 globals.css）：除了 backdrop-filter，
+      还用到了 mask-composite / color 叠加这类被压缩管线改写风险高的属性；
+      而且这些规则必须**稳赢** globals.css 里同名单类的旧声明
+      （旧的是不透明底 + 固定 hover 位移），所以统一用 `.glass.glass`
+      双类选择器提高优先级 —— 与样式表加载顺序无关。
+
+   交互契约（由 components/3d/GlassCards.tsx 驱动）：
+     · 悬停：光标在卡片内移动时写入 --mx / --my（光标在卡片内的坐标）、
+       --rx / --ry（倾斜角，≤4°）、--spot（光斑可见度）；
+     · 移出：移除 inline transform 与 is-tilting，--spot 归 0；
+     · transform 的过渡只在「未倾斜」时启用 —— 跟踪时 1:1 跟手，
+       移出时靠这条过渡平滑复原。
+   ========================================================================== */
+
+/* 材质：半透明底 + 背景模糊。双类选择器确保覆盖 globals.css 里的不透明底 */
+.glass.glass {
+  position: relative;
+  background: rgba(255, 255, 255, 0.76);
+  -webkit-backdrop-filter: saturate(160%) blur(18px);
+  backdrop-filter: saturate(160%) blur(18px);
+  transition: transform 0.55s var(--ease-out), box-shadow 0.4s var(--ease);
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+/* 深色卡片（截图窗口）：光斑与边缘提亮用白光 */
+.glass.win.glass {
+  --glass-spot: rgba(255, 255, 255, 0.14);
+  --glass-edge: rgba(255, 255, 255, 0.55);
+  background: rgba(16, 16, 18, 0.78);
+}
+
+/* 光斑：跟随光标的柔和径向光，悬停时淡入（覆盖在内容之上 —— 玻璃反光本就在表面） */
+.glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(
+    340px circle at var(--mx, 50%) var(--my, 50%),
+    var(--glass-spot, rgba(0, 113, 227, 0.1)),
+    transparent 65%
+  );
+  opacity: var(--spot, 0);
+  transition: opacity 0.35s var(--ease);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* 边缘提亮：距光斑越近的边框越亮（mask 只留 1.5px 的边框环） */
+.glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: radial-gradient(
+    260px circle at var(--mx, 50%) var(--my, 50%),
+    var(--glass-edge, rgba(0, 113, 227, 0.38)),
+    transparent 70%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  opacity: var(--spot, 0);
+  transition: opacity 0.35s var(--ease);
+  pointer-events: none;
+  z-index: 3;
+}
+
+/* 跟踪中：transform 不做过渡（1:1 跟手）；移出后类被移除，走上面的 .55s 平滑复原 */
+.glass.is-tilting {
+  transition-property: box-shadow;
+}
+
+/* 卡片内容压在光斑之下（z-index 1），光斑(2)与边缘提亮(3)浮在内容之上 ——
+   玻璃反光本来就在表面，文字不该被光斑吃掉对比度。 */
+.glass > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* reduced-motion：全部动效关掉，材质保留（半透明 + 模糊是静态的，不晕） */
+@media (prefers-reduced-motion: reduce) {
+  .glass,
+  .glass::before,
+  .glass::after {
+    transition: none !important;
+  }
+  .glass {
+    transform: none !important;
+  }
+  .glass::before,
+  .glass::after {
+    opacity: 0 !important;
+  }
 }

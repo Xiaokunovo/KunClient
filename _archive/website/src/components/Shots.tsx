@@ -73,7 +73,7 @@ export function Shots() {
           {SHOTS.map((s, i) => (
             <Reveal key={s.key} className={`shot-cell ${s.span}`} delay={0.04 * i} variant="scale">
               <figure style={{ margin: 0 }}>
-                <div className="win">
+                <div className="win glass">
                   <div className="win-bar">
                     <span className="win-dots">
                       <i />

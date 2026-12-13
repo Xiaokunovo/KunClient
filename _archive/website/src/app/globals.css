@@ -714,13 +714,14 @@ button { font-family: inherit; }
   border-radius: var(--r-xl);
   background: var(--paper);
   box-shadow: var(--sh-card);
-  transition: transform .32s var(--ease-out), box-shadow .32s var(--ease-out);
+  /* transform 过渡交给 frost.css 的 .glass（光斑/倾斜/复原都在那边），
+     这里只留颜色过渡，避免两套 transform 规则互相打架。 */
+  transition: color .3s var(--ease);
 }
+/* 悬停只加深阴影；位移与倾斜由光标驱动（≤4°），不再用固定 translateY */
 .cap:hover {
-  transform: translateY(-4px);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.1);
 }
-.cap:active { transform: translateY(-1px) scale(.995); }
 /* 协议名在悬停时从浅蓝转实蓝，是 Apple 卡片上那种「强调色很克制」的处理 */
 .cap-proto { transition: color .3s var(--ease); }
 .cap:hover .cap-proto { color: var(--blue-hover); }
@@ -772,10 +773,9 @@ button { font-family: inherit; }
   border-radius: var(--r-xl);
   box-shadow: var(--sh-card);
   overflow: hidden;
-  transition: transform .32s var(--ease-out), box-shadow .32s var(--ease-out);
+  /* transform 过渡交给 frost.css 的 .glass */
 }
 .mod:hover {
-  transform: translateY(-4px);
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.1);
 }
 .mod-head { padding: 32px 30px 20px; }
@@ -897,10 +897,10 @@ button { font-family: inherit; }
   background: #101012;
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
-  transition: transform .45s var(--ease-out), box-shadow .45s var(--ease-out);
+  /* transform 过渡交给 frost.css 的 .glass（光斑/倾斜/复原） */
+  transition: box-shadow .45s var(--ease-out);
 }
 .win:hover {
-  transform: translateY(-6px);
   box-shadow: 0 30px 90px rgba(0, 0, 0, 0.58);
 }
 .win-bar {
@@ -1017,10 +1017,10 @@ button { font-family: inherit; }
   border-radius: var(--r-xl);
   box-shadow: var(--sh-card);
   overflow: hidden;
-  transition: box-shadow .35s var(--ease-out), transform .35s var(--ease-out);
+  /* transform 过渡交给 frost.css 的 .glass */
+  transition: box-shadow .35s var(--ease-out);
 }
 .release:hover {
-  transform: translateY(-3px);
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.1);
 }
 .release-top { padding: 34px 32px 30px; }
@@ -1133,10 +1133,10 @@ button { font-family: inherit; }
   justify-content: space-between;
   gap: 24px;
   flex-wrap: wrap;
-  transition: box-shadow .32s var(--ease-out), transform .32s var(--ease-out);
+  /* transform 过渡交给 frost.css 的 .glass */
+  transition: box-shadow .32s var(--ease-out);
 }
 .rust-note:hover {
-  transform: translateY(-3px);
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.1);
 }
 .rust-note-head { display: flex; align-items: flex-start; gap: 14px; min-width: 0; flex: 1 1 420px; }
@@ -1234,10 +1234,10 @@ button { font-family: inherit; }
   padding: 30px 28px 32px;
   border-radius: var(--r-xl);
   background: var(--paper-2);
-  transition: transform .32s var(--ease-out), background .32s var(--ease);
+  /* transform 过渡交给 frost.css 的 .glass */
+  transition: background .32s var(--ease);
 }
 .team-card:hover {
-  transform: translateY(-4px);
   background: var(--paper);
 }
 .team-ico {

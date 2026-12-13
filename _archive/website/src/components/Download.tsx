@@ -84,7 +84,7 @@ export function Download({ info, site }: DownloadProps) {
           </Reveal>
 
           <Reveal delay={0.12}>
-            <div className="release">
+            <div className="release glass">
               <div className="release-top">
                 <div className="release-ver">
                   <b>v{info.version}</b>

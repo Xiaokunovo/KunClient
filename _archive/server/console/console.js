@@ -4357,11 +4357,112 @@
     }
   };
 
+  /* ── 磨砂玻璃卡片（2026-12-13）─────────────────────────────────────────
+     与官网同一套交互契约（见 _archive/website/public/css/frost.css 与
+     官网 components/3d/GlassCards.tsx）：
+       · 指针在卡片内移动 → 写 --mx / --my（光斑与边缘提亮的位置）
+                              --rx / --ry（倾斜角，≤4°）
+                              --spot（光斑可见度）
+         并加 .is-tilting（该类下 transform 不做过渡 → 1:1 跟手）；
+       · 移出 → 移除 is-tilting 与 inline transform，--spot 归 0，
+         靠 CSS 里 .55s 的 transform 过渡平滑复原。
+
+     用事件委托而不是给每张卡片挂监听：控制台的卡片是 innerHTML 拼出来的
+     （换路由就换一批 DOM），逐个挂会漏；委托只要一个 document 监听。
+
+     边界：
+       · 只在「支持悬停的精确指针」下启用 —— 触屏没有 hover，tilt 无意义；
+       · prefers-reduced-motion 下完全停用；
+       · 滚动时光标不动但卡片在动 —— 监听 scroll 用最后一次坐标重算。
+     ────────────────────────────────────────────────────────────────────── */
+  var GLASS = {
+    MAX_TILT: 4,
+    SELECTOR: '.panel, .plan-card, .login-card',
+    reduced: false,
+    enabled: false,
+    raf: 0,
+    card: null,
+    localX: 0,
+    localY: 0,
+
+    apply: function () {
+      this.raf = 0;
+      var card = this.card;
+      if (!card) return;
+      var rect = card.getBoundingClientRect();
+      if (rect.width < 4 || rect.height < 4) return;
+      // 归一化到 0..1 再映射到 ±MAX_TILT：光标越靠边倾斜越大，中心保持水平。
+      var nx = Math.min(Math.max(this.localX / rect.width, 0), 1);
+      var ny = Math.min(Math.max(this.localY / rect.height, 0), 1);
+      var rx = (0.5 - ny) * 2 * this.MAX_TILT;
+      var ry = (nx - 0.5) * 2 * this.MAX_TILT;
+      card.style.setProperty('--mx', this.localX.toFixed(1) + 'px');
+      card.style.setProperty('--my', this.localY.toFixed(1) + 'px');
+      card.style.setProperty('--rx', rx.toFixed(2) + 'deg');
+      card.style.setProperty('--ry', ry.toFixed(2) + 'deg');
+      card.style.setProperty('--spot', '1');
+      card.style.transform =
+        'perspective(1100px) translateY(-3px) ' +
+        'rotateX(' + rx.toFixed(2) + 'deg) rotateY(' + ry.toFixed(2) + 'deg)';
+    },
+
+    schedule: function () {
+      if (!this.raf) this.raf = requestAnimationFrame(this.apply.bind(this));
+    },
+
+    resetCard: function (card) {
+      card.classList.remove('is-tilting');
+      card.style.removeProperty('transform');
+      card.style.setProperty('--spot', '0');
+    },
+
+    reset: function () {
+      if (this.raf) { cancelAnimationFrame(this.raf); this.raf = 0; }
+      if (this.card) { this.resetCard(this.card); this.card = null; }
+    },
+
+    onPointerMove: function (e) {
+      var target = e.target;
+      var el = (target && target.closest) ? target.closest(this.SELECTOR) : null;
+      if (el !== this.card) {
+        if (this.card) this.resetCard(this.card);
+        this.card = el || null;
+      }
+      if (!this.card) return;
+      var rect = this.card.getBoundingClientRect();
+      this.localX = e.clientX - rect.left;
+      this.localY = e.clientY - rect.top;
+      if (!this.card.classList.contains('is-tilting')) this.card.classList.add('is-tilting');
+      this.schedule();
+    },
+
+    onScroll: function () {
+      // 滚动时指针没动但卡片相对视口在动 —— 用最后一次局部坐标重算。
+      if (this.card) this.schedule();
+    },
+
+    init: function () {
+      this.reduced = !!(window.matchMedia &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      if (this.reduced) return;
+      var fine = !!(window.matchMedia &&
+        window.matchMedia('(hover: hover) and (pointer: fine)').matches);
+      if (!fine) return;
+      this.enabled = true;
+      var self = this;
+      document.addEventListener('pointermove', function (e) { self.onPointerMove(e); }, { passive: true });
+      document.addEventListener('pointerleave', function () { self.reset(); });
+      window.addEventListener('blur', function () { self.reset(); });
+      window.addEventListener('scroll', function () { self.onScroll(); }, { passive: true });
+    }
+  };
+
   /* ── 启动 ─────────────────────────────────────────────────────────────── */
   hooks.onLogout = resetAuth;
   onAuthed = function () { enterApp(); };
 
   ANIM.init();
+  GLASS.init();
   initShell();
   bindActions(document);
   initAccountFileInputs();

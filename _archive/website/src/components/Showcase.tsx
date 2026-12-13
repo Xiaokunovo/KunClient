@@ -175,7 +175,7 @@ export function Team() {
         <div className="team">
           {team.map((t, i) => (
             <Reveal key={t.title} delay={0.06 * i}>
-              <div className="team-card">
+              <div className="team-card glass">
                 <span className="team-ico"><RoleIcon kind={t.icon} /></span>
                 <h3>{t.title}</h3>
                 <p>{t.name}</p>

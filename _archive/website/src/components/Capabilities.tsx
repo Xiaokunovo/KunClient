@@ -28,7 +28,7 @@ export function Capabilities() {
         <Reveal delay={0.08}>
           <div className="caps-grid">
             {CAPS.map((c, i) => (
-              <article className="cap" key={c.no} style={{ "--i": i } as React.CSSProperties}>
+              <article className="cap glass" key={c.no} style={{ "--i": i } as React.CSSProperties}>
                 <div className="cap-top">
                   <span className="cap-proto">{c.proto}</span>
                   <span className="cap-no">{c.no}</span>

@@ -3,6 +3,7 @@ import "./globals.css";
 import { ScrollProgress } from "@/components/ScrollProgress";
 import { ToTop } from "@/components/ToTop";
 import { PageTransition } from "@/components/PageTransition";
+import { GlassCards } from "@/components/3d/GlassCards";
 export const metadata: Metadata = {
   title: "KunClient - 高通 / 联发科刷机工具",
   description: "KunClient 是面向高通与联发科设备的刷机工具，支持 ADB / Fastboot / EDL 9008 / MTK BROM，欧加与小米线刷、可视分区管理与投屏控制。",
@@ -42,6 +43,9 @@ export default function RootLayout({
         />
         <ScrollProgress />
         <PageTransition />
+        {/* 磨砂玻璃卡片的指针层：光斑跟随 + 边缘提亮 + ≤4° 倾斜。
+            事件委托挂在 document 上，新增 .glass 卡片自动生效。 */}
+        <GlassCards />
         {children}
         <ToTop />
       </body>
