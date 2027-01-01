@@ -26,3 +26,12 @@
 4. **代码签名**：单文件 exe 仍为 UPX 压缩、无 Authenticode 签名（非违法项，影响杀软误报与信任）。
 5. **`third_party/swt-edl` 来源**：原始上游出处无法查证，README 已加来源说明；如您是权利人可联系更正。
 6. **凭据**：`docs/releases/*-DEPLOY.md` 等文档仍含服务器地址/SSH 端口（历史已公开信息），如需彻底脱敏请另行处理。
+
+## 提交与远端同步结果
+
+- 主整改提交 `cd39b04`：1294 个文件（含 `src/beta-1.0` 全量源码、rootkit 许可文件），已推送 GitHub `origin/main` 与 Gitee `gitee/main`。
+- 许可文件标准化提交 `e2fbd52`：`LICENSE` 改为 GPLv3 全文，中文授权说明移到 `LICENSE-NOTICE.md`，`pack-single.py` 同步打包 `LICENSE-NOTICE.md`，已推送两个远端。
+- `LICENSE` / `LICENSE-GPL-3.0.txt` 最终替换为 SPDX 官方 GPLv3 标准文本（提交 `abb866b`）；GitHub API 已识别仓库许可为 `GPL-3.0`（GNU General Public License v3.0）。
+- 源码 tag `v1.0.18` 指向 `abb866b`，已推送到 GitHub 与 Gitee。
+- 说明：工作区另有一组 `src/beta-1.0/crates/kun-ui/**` 的未提交改动（移除 AndroidToolsPage 等），不是本次整改产生的，未纳入以上提交，原样保留在工作区。
+
