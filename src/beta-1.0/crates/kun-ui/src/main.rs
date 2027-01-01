@@ -9957,6 +9957,14 @@ fn main() -> Result<(), slint::PlatformError> {
         std::process::exit(kun_cli::run_args(&argv));
     }
 
+    // ── 1.0.26 起渲染后端改为 Vulkan（FemtoVG on wgpu），不再使用 OpenGL ──
+    // 显式指定 winit + femtovg-wgpu + Vulkan，避免驱动缺失时静默回退到 OpenGL。
+    slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .renderer_name("femtovg-wgpu".into())
+        .require_vulkan()
+        .select()?;
+
     // ── 重新启动从干净状态开始 ──────────────────────────────────────
     // 清掉上一轮留下的日志（session-*.log / 诊断日志 / 临时日志）与旧版运行残留；
     // 正常退出时 cleanup_runtime_on_exit 已经清过，这里兜底强杀/崩溃/旧版本遗留。

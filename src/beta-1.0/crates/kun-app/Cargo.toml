@@ -19,7 +19,7 @@ aes = "0.8"
 base64 = "0.22"
 getrandom = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-ureq = { version = "3", default-features = true }
+ureq = { version = "3", default-features = false, features = ["gzip", "native-tls-no-default"] }
 url = "2"
 p256 = "0.13"
 hex = "0.4"

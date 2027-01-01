@@ -12,7 +12,7 @@
 #   2. cargo build --release -p kun-ui，把资源包摘要编入程序，启动展开前强制核对
 #   3. strip → UPX（必须先压主程序，再追加资源包；反过来 UPX 会拒绝/压坏）
 #   4. 追加同一份 XZ 资源包 + 24 字节尾部索引（offset u64 | size u64 | "KCEMBED1"）
-#   5. 脱环境冒烟：--version 出 JSON；GUI 启动 10 秒不崩；KUN_STATE_ROOT 隔离目录里真的展开出 adb.exe / legal 许可
+#   5. 脱环境冒烟：--version 出 JSON；GUI 启动 10 秒不崩；KUN_STATE_ROOT 隔离目录里真的展开出 legal 许可资源
 $ErrorActionPreference = 'Stop'
 $SRC = 'E:\flashtool\src\beta-1.0'
 $MSYS = 'E:\msys64'

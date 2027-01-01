@@ -153,15 +153,27 @@ impl Resolver for RouteResolver {
     }
 }
 
+/// 1.0.26：HTTPS 改用 Windows 原生 TLS（Schannel / 系统证书库），
+/// 去掉随包编译的 rustls + ring + webpki-roots，显著减小主程序体积；
+/// 证书校验仍走平台验证器（Windows 系统根证书），安全性不降级。
+fn tls_config() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build()
+}
+
 fn build_agent(route: Route, kind: AgentKind) -> ureq::Agent {
     let config = match kind {
         AgentKind::Api => ureq::Agent::config_builder()
+            .tls_config(tls_config())
             .timeout_connect(Some(CONNECT_TIMEOUT))
             .timeout_global(Some(Duration::from_secs(30)))
             // 4xx/5xx 也返回 Response，交给上层读取 code/message 并分类。
             .http_status_as_error(false)
             .build(),
         AgentKind::Download => ureq::Agent::config_builder()
+            .tls_config(tls_config())
             .http_status_as_error(false)
             .timeout_resolve(Some(Duration::from_secs(15)))
             .timeout_connect(Some(CONNECT_TIMEOUT))
@@ -172,6 +184,11 @@ fn build_agent(route: Route, kind: AgentKind) -> ureq::Agent {
             .build(),
     };
     ureq::Agent::with_parts(config, DefaultConnector::default(), RouteResolver { route })
+}
+
+/// 供其它自建 ureq Agent 的地方（如 miotaV3 查询）复用同一套原生 TLS 配置。
+pub fn native_tls_config() -> ureq::tls::TlsConfig {
+    tls_config()
 }
 
 fn api_agent_for(route: Route) -> &'static ureq::Agent {
@@ -217,6 +234,7 @@ pub fn select_route(direct: Option<Duration>, cdn: Option<Duration>) -> Route {
 
 fn probe_one(route: Route, url: &str) -> Option<Duration> {
     let config = ureq::Agent::config_builder()
+        .tls_config(tls_config())
         .timeout_connect(Some(PROBE_TIMEOUT))
         .timeout_global(Some(PROBE_TIMEOUT + Duration::from_millis(500)))
         .http_status_as_error(false)

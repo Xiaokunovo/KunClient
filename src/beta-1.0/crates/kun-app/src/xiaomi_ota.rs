@@ -213,6 +213,7 @@ pub fn query_ota(codename: &str, rom_version: &str, android_version: &str) -> Re
     let body = build_request_body(codename.trim(), rom_version.trim(), android_version.trim())?;
     // 全局 20 秒超时：UI 的工具弹窗是同步等这条命令返回的，不能无限挂住界面。
     let agent = ureq::Agent::config_builder()
+        .tls_config(crate::route::native_tls_config())
         .timeout_global(Some(std::time::Duration::from_secs(20)))
         .build()
         .new_agent();

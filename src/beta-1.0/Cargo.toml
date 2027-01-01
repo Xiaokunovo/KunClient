@@ -17,7 +17,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.25"    # 正常版本（1.0.x 主线；4.1.0 Qt 正式版在 src/cpp）
+version = "1.0.26"    # 正常版本（1.0.x 主线；4.1.0 Qt 正式版在 src/cpp）
 edition = "2024"
 # 🔴 必须与仓库根 LICENSE 一致：那里是 GPL-3.0-only。
 # 旧值 "MIT" 是官网把许可证写错成 MIT 的源头（2026-12-05 修正）。
@@ -29,9 +29,15 @@ repository = "https://github.com/Xiaokunovo/KunClient"
 # 安全加固不等同于 VMProtect 虚拟化；保留 unwind，避免破坏既有 FFI/运行时依赖。
 lto = "fat"
 codegen-units = 1
-opt-level = "z"            # 1.0.25 起优先压体积（19.3 MB → UPX 后 7.5 MB）；配合云端工具包 exe 约 7.2 MB
+opt-level = "z"            # 1.0.25 起优先压体积（未压缩 19.3 MB → UPX 后 7.5 MB）；1.0.26 Vulkan-only + 原生 TLS 约 7.56 MB
 strip = "symbols"          # 去符号表（字段名/函数名不再随发行包泄漏）
 debug = false
 incremental = false
 overflow-checks = true     # 不让损坏的长度/索引在 release 中静默回绕
 panic = "unwind"           # FFI/FFI 边界用不到，但保底不改 abort（见历史栈教训）
+
+[patch.crates-io]
+# 1.0.26：Vulkan-only 定制（只启用 wgpu 的 vulkan/wgsl/std，去掉 dx12/gles/webgpu 冗余后端）
+i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
+# 1.0.26：去掉每个窗口 new_suspended() 时重复枚举 Vulkan 适配器的启动开销
+i-slint-backend-winit = { path = "vendor/i-slint-backend-winit" }
