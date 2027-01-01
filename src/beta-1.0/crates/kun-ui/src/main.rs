@@ -1946,6 +1946,7 @@ struct CloudDriverEntry {
 
 static CLOUD_DRIVERS: OnceLock<Mutex<Vec<CloudDriverEntry>>> = OnceLock::new();
 static DRIVER_DOWNLOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static DRIVER_FETCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn drivers_cache_dir() -> std::path::PathBuf {
     kun_app::config::paths::cache("drivers")
@@ -2118,7 +2119,8 @@ fn refresh_cloud_drivers(weak: slint::Weak<AppWindow>) {
 }
 
 /// 下载云端驱动到本地缓存目录（8 段并发 + 真实进度）。
-fn download_cloud_driver(weak: slint::Weak<AppWindow>, url_key: String) {
+/// auto_run = true：下载完成后自动以管理员身份拉起驱动安装包（辅助功能菜单「云端驱动」直装路径）。
+fn download_cloud_driver(weak: slint::Weak<AppWindow>, url_key: String, auto_run: bool) {
     use std::sync::atomic::Ordering as AtomicOrdering;
     if DRIVER_DOWNLOADING.swap(true, AtomicOrdering::SeqCst) {
         if let Some(a) = weak.upgrade() {
@@ -2172,8 +2174,10 @@ fn download_cloud_driver(weak: slint::Weak<AppWindow>, url_key: String) {
             }
         };
         let weak_p = weak.clone();
+        let weak_milestone = weak.clone();
         let total_hint = entry.size;
         let last_pct = std::cell::Cell::new(-1i64);
+        let last_milestone = std::cell::Cell::new(0i64);
         let progress = move |done: i64, total: i64| {
             let total = if total > 0 { total } else { total_hint as i64 };
             let pct = if total > 0 { (done.max(0).saturating_mul(100) / total).clamp(0, 100) } else { 0 };
@@ -2192,6 +2196,20 @@ fn download_cloud_driver(weak: slint::Weak<AppWindow>, url_key: String) {
             } else {
                 format!("{pct}%")
             };
+            if auto_run {
+                let milestone = if pct >= 75 { 75 } else if pct >= 50 { 50 } else if pct >= 25 { 25 } else { 0 };
+                if milestone > last_milestone.get() {
+                    last_milestone.set(milestone);
+                    if let Some(store) = LOG_STORE.get() {
+                        push_log(
+                            &weak_milestone,
+                            store,
+                            &format!("[云端驱动] 下载中 {pct}% · {text}"),
+                            0,
+                        );
+                    }
+                }
+            }
             let weak_p = weak_p.clone();
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(a) = weak_p.upgrade() else { return };
@@ -2232,8 +2250,11 @@ fn download_cloud_driver(weak: slint::Weak<AppWindow>, url_key: String) {
             format!("下载失败：{error}")
         };
         DRIVER_DOWNLOADING.store(false, AtomicOrdering::SeqCst);
+        let weak_done = weak.clone();
+        let file_name_done = file_name.clone();
+        let error_done = error.clone();
         let _ = slint::invoke_from_event_loop(move || {
-            let Some(a) = weak.upgrade() else { return };
+            let Some(a) = weak_done.upgrade() else { return };
             let b = a.global::<DriverBridge>();
             b.set_items(driver_items_model(&entries_now, &dir_now));
             b.set_busy(false);
@@ -2250,6 +2271,28 @@ fn download_cloud_driver(weak: slint::Weak<AppWindow>, url_key: String) {
                 append_driver_log(&b, &lines);
             }
             append_driver_log(&b, &final_line);
+            if auto_run {
+                if let Some(store) = LOG_STORE.get() {
+                    if ok {
+                        push_log(
+                            &weak_done,
+                            store,
+                            &format!("[云端驱动] {file_name_done} 下载完成，正在启动安装程序…"),
+                            1,
+                        );
+                    } else {
+                        push_log(
+                            &weak_done,
+                            store,
+                            &format!("[云端驱动] {file_name_done} 下载失败：{error_done}"),
+                            3,
+                        );
+                    }
+                }
+                if ok {
+                    run_cloud_driver_installer(weak_done.clone(), file_name_done);
+                }
+            }
         });
     });
 }
@@ -2261,12 +2304,18 @@ fn run_cloud_driver_installer(weak: slint::Weak<AppWindow>, name: String) {
     let Some(safe_name) = safe_driver_name(&name) else {
         append_driver_log(&b, "[驱动] 启动失败：驱动文件名非法，已拒绝");
         b.set_status("驱动文件名非法".into());
+        if let Some(store) = LOG_STORE.get() {
+            push_log(&weak, store, "[云端驱动] 启动失败：驱动文件名非法，已拒绝", 3);
+        }
         return;
     };
     let path = drivers_cache_dir().join(&safe_name);
     if !path.is_file() {
         append_driver_log(&b, &format!("[驱动] 请先下载 {safe_name}，再运行安装包"));
         b.set_status("请先下载驱动安装包".into());
+        if let Some(store) = LOG_STORE.get() {
+            push_log(&weak, store, &format!("[云端驱动] 未找到安装包 {safe_name}，请稍后重试"), 3);
+        }
         return;
     }
     let escaped = path.to_string_lossy().replace('\'', "''");
@@ -2285,12 +2334,90 @@ fn run_cloud_driver_installer(weak: slint::Weak<AppWindow>, name: String) {
                 ),
             );
             b.set_status("已启动驱动安装程序，请按安装向导完成安装".into());
+            if let Some(store) = LOG_STORE.get() {
+                push_log(
+                    &weak,
+                    store,
+                    &format!("[云端驱动] 已打开驱动安装程序：{safe_name}（如系统弹出权限确认，请点「是」）"),
+                    1,
+                );
+            }
         }
         Err(e) => {
             append_driver_log(&b, &format!("[驱动] 启动安装程序失败：{e}"));
             b.set_status("启动安装程序失败".into());
+            if let Some(store) = LOG_STORE.get() {
+                push_log(&weak, store, &format!("[云端驱动] 启动安装程序失败：{e}"), 3);
+            }
         }
     }
+}
+
+/// 辅助功能「云端驱动」一键直装（2027-01-01 用户要求：不再打开云端驱动页面，
+/// 点击后直接获取云端驱动清单 → 没下载就下载到缓存目录 → 以管理员身份拉起安装包）。
+fn install_cloud_driver_direct(weak: slint::Weak<AppWindow>) {
+    use std::sync::atomic::Ordering as AtomicOrdering;
+    if DRIVER_DOWNLOADING.load(AtomicOrdering::SeqCst) || DRIVER_FETCHING.swap(true, AtomicOrdering::SeqCst) {
+        if let Some(store) = LOG_STORE.get() {
+            push_log(&weak, store, "[云端驱动] 驱动正在下载或准备中，请稍候…", 0);
+        }
+        return;
+    }
+    if let Some(store) = LOG_STORE.get() {
+        push_log(&weak, store, "[云端驱动] 正在获取云端驱动列表…", 0);
+    }
+    let base = kun_app::config::client_config::server_url();
+    std::thread::spawn(move || {
+        let (ok, doc) = api_request("GET", "/api/v2/packages/drivers", None);
+        let entries = if ok { parse_cloud_drivers(&doc, &base) } else { Vec::new() };
+        if let Some(g) = CLOUD_DRIVERS.get() {
+            if let Ok(mut g) = g.lock() {
+                *g = entries.clone();
+            }
+        }
+        let err_msg = doc.get("message").and_then(Value::as_str).unwrap_or("").to_string();
+        // 云端驱动列表目前只有「刷机驱动（第一次刷机必须安装）.exe」一个条目；优先选名字带「驱动」的，
+        // 否则取第一个，避免以后列表里多出文件时选错。
+        let chosen = entries
+            .iter()
+            .find(|e| e.name.contains("驱动") || e.name.to_ascii_lowercase().ends_with(".exe"))
+            .or_else(|| entries.first())
+            .cloned();
+        let _ = slint::invoke_from_event_loop(move || {
+            DRIVER_FETCHING.store(false, AtomicOrdering::SeqCst);
+            let Some(entry) = chosen else {
+                let why = if err_msg.is_empty() { "网络未响应或云端驱动列表为空".to_string() } else { err_msg };
+                if let Some(store) = LOG_STORE.get() {
+                    push_log(&weak, store, &format!("[云端驱动] 获取驱动列表失败：{why}"), 3);
+                }
+                return;
+            };
+            let Some(name) = safe_driver_name(&entry.name) else {
+                if let Some(store) = LOG_STORE.get() {
+                    push_log(&weak, store, "[云端驱动] 驱动文件名非法，已拒绝", 3);
+                }
+                return;
+            };
+            let dir = drivers_cache_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            if driver_is_downloaded(&dir, &entry) {
+                if let Some(store) = LOG_STORE.get() {
+                    push_log(&weak, store, &format!("[云端驱动] {name} 已下载，直接启动安装程序…"), 1);
+                }
+                run_cloud_driver_installer(weak, name);
+            } else {
+                if let Some(store) = LOG_STORE.get() {
+                    push_log(
+                        &weak,
+                        store,
+                        &format!("[云端驱动] 开始下载 {name}（{}）…", driver_format_size(entry.size)),
+                        0,
+                    );
+                }
+                download_cloud_driver(weak, entry.url.clone(), true);
+            }
+        });
+    });
 }
 
 fn open_drivers_dir(weak: slint::Weak<AppWindow>) {
@@ -9509,6 +9636,70 @@ fn show_super_merge_dialog_window(app: &AppWindow, d: &SuperMergeDialog) {
     let _ = d.show();
 }
 
+/// 辅助功能三个独立小窗（APK 管理 / 文件传输 / GPT 分区）：各自 new 一个顶层 Window，
+/// 打开前同步主窗主题并居中（与 RootDialog 同款）；关闭按钮直接隐藏窗口。
+fn show_app_manager_dialog_window(app: &AppWindow, d: &AppManagerDialog) {
+    sync_theme_globals(&app.global::<Theme>(), &d.global::<Theme>());
+    center_window_before_show(d, Some(app.window()), (1160.0, 690.0), WindowFrame::Resizable);
+    let _ = d.show();
+}
+
+fn show_file_transfer_dialog_window(app: &AppWindow, d: &FileTransferDialog) {
+    sync_theme_globals(&app.global::<Theme>(), &d.global::<Theme>());
+    center_window_before_show(d, Some(app.window()), (1100.0, 700.0), WindowFrame::Resizable);
+    let _ = d.show();
+}
+
+fn show_gpt_partition_dialog_window(app: &AppWindow, d: &GptPartitionDialog) {
+    sync_theme_globals(&app.global::<Theme>(), &d.global::<Theme>());
+    center_window_before_show(d, Some(app.window()), (1040.0, 720.0), WindowFrame::Resizable);
+    let _ = d.show();
+}
+
+/// 独立小窗的 ActionBridge 是「本窗自己的一份 global」：页面的「刷新 / 安装 / 推送 / 读取分区表…
+/// 都靠 ActionBridge.run 同步拿 status/output，这里给本窗的 global 注册 on_run：走同一套
+/// subscription_block 闸门 + dispatch_action，同步写回本窗 global，并同步记到主窗操作日志。
+macro_rules! wire_aux_dialog_run_and_close {
+    ($dialog:expr, $app:expr) => {{
+        let weak_dlg_run = $dialog.as_weak();
+        let weak_app_run = $app.as_weak();
+        $dialog.global::<ActionBridge>().on_run(move |command, source| {
+            let cmd = command.trim().to_string();
+            if cmd.is_empty() {
+                return;
+            }
+            if let Some(reason) = subscription_block(&cmd) {
+                if let Some(d) = weak_dlg_run.upgrade() {
+                    let g = d.global::<ActionBridge>();
+                    g.set_status(reason.clone().into());
+                    g.set_output("".into());
+                }
+                if let Some(a) = weak_app_run.upgrade() {
+                    show_notice_dialog(&a, &reason);
+                }
+                return;
+            }
+            let (status, output) = dispatch_action(&cmd);
+            if let Some(d) = weak_dlg_run.upgrade() {
+                let g = d.global::<ActionBridge>();
+                g.set_status(status.clone().into());
+                g.set_output(output.clone().into());
+                g.set_progress(1.0);
+            }
+            if let Some(store) = LOG_STORE.get() {
+                let level = if command_status_failed(&status) { 3 } else { 1 };
+                push_log(&weak_app_run, store, &format!("[{source}] {cmd}：{status}"), level);
+            }
+        });
+        let weak_dlg_close = $dialog.as_weak();
+        $dialog.on_close_dialog(move || {
+            if let Some(d) = weak_dlg_close.upgrade() {
+                let _ = d.hide();
+            }
+        });
+    }};
+}
+
 /// 三个固件小窗（ROM 工具箱 / Payload 提取 / Super 合并）底栏的互相跳转：
 /// 先把三个小窗都收起（点的是其中一个小窗的底栏链接），再打开目标小窗；
 /// 其它页面名（如 "Logs"）照旧交回主窗切页（set_current_page + invoke_navigate）。
@@ -10554,7 +10745,45 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // 云端驱动页：真实拉取清单 / 8 段并发下载 / 运行安装包。
+    // ── 辅助功能三个独立顶层小窗（2027-01-01 用户要求：APK 管理 / 文件传输 / GPT 分区
+    //    不再占主窗整页，做成和一键 ROOT 一样的独立窗口；内容仍复用原页面，命令走真实 adb / cli）──
+    let app_manager_dialog = AppManagerDialog::new()?;
+    {
+        wire_aux_dialog_run_and_close!(app_manager_dialog, app);
+        let weak_app_show = app.as_weak();
+        let weak_dlg_show = app_manager_dialog.as_weak();
+        app.global::<ActionBridge>().on_show_app_manager(move || {
+            if let (Some(a), Some(d)) = (weak_app_show.upgrade(), weak_dlg_show.upgrade()) {
+                show_app_manager_dialog_window(&a, &d);
+            }
+        });
+    }
+    let file_transfer_dialog = FileTransferDialog::new()?;
+    {
+        wire_aux_dialog_run_and_close!(file_transfer_dialog, app);
+        let weak_app_show = app.as_weak();
+        let weak_dlg_show = file_transfer_dialog.as_weak();
+        app.global::<ActionBridge>().on_show_file_transfer(move || {
+            if let (Some(a), Some(d)) = (weak_app_show.upgrade(), weak_dlg_show.upgrade()) {
+                show_file_transfer_dialog_window(&a, &d);
+            }
+        });
+    }
+    let gpt_partition_dialog = GptPartitionDialog::new()?;
+    {
+        wire_aux_dialog_run_and_close!(gpt_partition_dialog, app);
+        let weak_app_show = app.as_weak();
+        let weak_dlg_show = gpt_partition_dialog.as_weak();
+        app.global::<ActionBridge>().on_show_gpt_partition(move || {
+            if let (Some(a), Some(d)) = (weak_app_show.upgrade(), weak_dlg_show.upgrade()) {
+                show_gpt_partition_dialog_window(&a, &d);
+            }
+        });
+    }
+
+    // 云端驱动（2027-01-01 用户要求：不再打开云端驱动页面）：主窗「云端驱动」菜单直接走
+    // install_cloud_driver_direct —— 拉清单 → 必要时下载 → 以管理员身份拉起安装包。
+    // DriverBridge 的刷新 / 下载 / 运行安装包回调保留给下载完成自动拉起复用。
     {
         let bridge_driver = app.global::<DriverBridge>();
         let weak_driver_refresh = app.as_weak();
@@ -10563,7 +10792,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
         let weak_driver_download = app.as_weak();
         bridge_driver.on_download(move |url| {
-            download_cloud_driver(weak_driver_download.clone(), url.to_string());
+            download_cloud_driver(weak_driver_download.clone(), url.to_string(), false);
         });
         let weak_driver_open = app.as_weak();
         bridge_driver.on_open_dir(move || {
@@ -10575,13 +10804,9 @@ fn main() -> Result<(), slint::PlatformError> {
         });
         bridge_driver
             .set_download_dir(drivers_cache_dir().to_string_lossy().to_string().into());
-        // 页面切到「云端驱动」时自动拉一次真实清单（Slint init 在 Rust 注册回调前触发，
-        // 不能依赖页面 init，否则首次进入会一直停在「正在获取」）。
-        let weak_driver_nav = app.as_weak();
-        app.on_navigate(move |page| {
-            if page.as_str() == "CloudDriver" {
-                refresh_cloud_drivers(weak_driver_nav.clone());
-            }
+        let weak_driver_install = app.as_weak();
+        app.global::<ActionBridge>().on_install_cloud_driver(move || {
+            install_cloud_driver_direct(weak_driver_install.clone());
         });
     }
 

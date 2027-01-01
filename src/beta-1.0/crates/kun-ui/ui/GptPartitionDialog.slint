@@ -1,0 +1,52 @@
+// GPT 分区独立小窗（2027-01-01 用户要求：不再占主窗整页，改为一键 ROOT 同款独立窗口）。
+// 内容直接复用 VisualFlashPage：读取 GPT 分区表 / 写入分区 / 生成 rawprogram / payload 等仍走真实 cli / fastboot。
+import { Theme } from "theme/theme.slint";
+import { GhostButton } from "widgets/buttons.slint";
+import { VisualFlashPage } from "pages/VisualFlashPage.slint";
+
+export component GptPartitionDialog inherits Window {
+    title: "KunClient · GPT 分区";
+    icon: @image-url("assets/logo.png");
+    preferred-width: 1040px;
+    preferred-height: 720px;
+    min-width: 940px;
+    min-height: 620px;
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    callback close-dialog();
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "GPT 分区";
+                font-size: 16px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "GPT 分区表 / 写入分区 / 固件操作 · 独立窗口";
+                font-size: 10px;
+                color: Theme.text-faint;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            GhostButton { text: "关闭"; clicked => { root.close-dialog(); } }
+        }
+        Rectangle { height: 1px; background: Theme.card-border; }
+
+        Rectangle {
+            vertical-stretch: 1;
+            VisualFlashPage {
+                width: 100%;
+                height: 100%;
+            }
+        }
+    }
+}

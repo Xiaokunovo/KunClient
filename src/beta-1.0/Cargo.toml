@@ -17,7 +17,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.21"    # 正常版本（1.0.x 主线；4.1.0 Qt 正式版在 src/cpp）
+version = "1.0.22"    # 正常版本（1.0.x 主线；4.1.0 Qt 正式版在 src/cpp）
 edition = "2024"
 # 🔴 必须与仓库根 LICENSE 一致：那里是 GPL-3.0-only。
 # 旧值 "MIT" 是官网把许可证写错成 MIT 的源头（2026-12-05 修正）。

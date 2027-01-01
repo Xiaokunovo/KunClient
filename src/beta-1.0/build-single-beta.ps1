@@ -77,7 +77,9 @@ Remove-Item $bundle -Force
 Write-Host "  offset=$offset size=$size，新文件 $((Get-Item $outExe).Length) 字节"
 
 Write-Host "[5/5] 脱环境冒烟（隔离 KUN_STATE_ROOT）"
-$smoke = Join-Path $env:TEMP ("kc-beta-smoke-" + [Guid]::NewGuid().ToString('N').Substring(0,8))
+# 隔离状态目录放在 E:\flashtool\tmp 下：部分机器的 %TEMP% / target 目录带拒绝建子目录的 ACL（os error 5），
+# 而实际默认状态目录 %LOCALAPPDATA%\KunClientState 不受影响；这里只验证资源展开逻辑。
+$smoke = Join-Path 'E:\flashtool\tmp' ("kc-beta-smoke-" + [Guid]::NewGuid().ToString('N').Substring(0,8))
 New-Item -ItemType Directory -Force -Path $smoke | Out-Null
 $cleanPath = ($env:PATH -split ';' | Where-Object { $_ -notmatch 'msys64\\(mingw64|ucrt64|usr)\\bin' -and $_ -notmatch '\.cargo\\bin' }) -join ';'
 $oldPath = $env:PATH; $oldRoot = $env:KUN_STATE_ROOT; $oldPrev = $env:KUN_UI_PREVIEW

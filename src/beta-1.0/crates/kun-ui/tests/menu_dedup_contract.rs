@@ -153,7 +153,7 @@ fn removed_entries_keep_their_capability_via_the_single_remaining_entry() {
     let wb = read("ui/Workbench.slint");
     let main = read("ui/main.slint");
     let app_mgr = read("ui/pages/AppManagerPage.slint");
-    let console = read("ui/pages/CommandConsolePage.slint");
+    let transfer = read("ui/pages/FileTransferPage.slint");
     let rom = read("ui/RomToolsDialog.slint");
 
     let menus = all_menus(&wb);
@@ -161,19 +161,30 @@ fn removed_entries_keep_their_capability_via_the_single_remaining_entry() {
     let rom_items = &menus["rom"];
     let advanced = &menus["advanced"];
 
-    // APK 安装：只留 APK 管理页里的入口。
+    // APK 安装：只留 APK 管理窗口里的入口（主窗不再有 AppManager 页面路由）。
     assert!(aux.iter().any(|i| i == "APK 管理"), "APK 管理入口必须在辅助功能菜单");
     assert!(app_mgr.contains("安装 APK"), "APK 管理页应保留「安装 APK（adb install -r）」能力");
-    // 文件传输：只留「文件传输」页。
+    assert!(!main.contains("current-page == \"AppManager\""), "APK 管理不再占主窗整页，改为独立窗口");
+    assert!(wb.contains("if (item == \"APK 管理\") { ActionBridge.show-app-manager(); return; }"));
+    // 文件传输：只留「文件传输」独立窗口（主窗不再有 FileTransfer 页面路由）。
     assert!(aux.iter().any(|i| i == "文件传输"));
-    assert!(main.contains("if root.current-page == \"FileTransfer\" :"), "文件传输页仍需挂载");
+    assert!(transfer.contains("adb push") && transfer.contains("adb pull"), "文件传输能力仍在窗口内容里");
+    assert!(!main.contains("current-page == \"FileTransfer\""), "文件传输不再占主窗整页，改为独立窗口");
+    assert!(wb.contains("if (item == \"文件传输\") { ActionBridge.show-file-transfer(); return; }"));
     // 刷机记录 / 日志：只留 Logs 一个入口。
     assert!(advanced.iter().any(|i| i == "刷机记录"));
     assert!(main.contains("if root.current-page == \"Logs\" :"));
-    // 命令行页：仍含 adb / fastboot / cmd 三种原样模式（被删的「直连」能力在它里面）。
+    // 命令行：不再有主窗页面，直接开 cmd 窗口（和之前命令行（新窗口）一致）。
     assert!(aux.iter().any(|i| i == "命令行"));
-    assert!(main.contains("if root.current-page == \"CommandConsole\" :"));
-    assert!(console.contains("adb") && console.contains("fastboot"), "命令行页应覆盖 adb/fastboot 模式");
+    assert!(!main.contains("current-page == \"CommandConsole\""), "命令行不再占主窗整页");
+    assert!(
+        wb.contains("if (item == \"命令行\") { ActionBridge.open-console(\"cmd.exe\", root.dir); return; }"),
+        "命令行应直接调用 cmd.exe 窗口"
+    );
+    // 云端驱动：不再有主窗页面，点击直接下载并打开安装。
+    assert!(aux.iter().any(|i| i == "云端驱动"));
+    assert!(!main.contains("current-page == \"CloudDriver\""), "云端驱动不再占主窗整页");
+    assert!(wb.contains("if (item == \"云端驱动\") { ActionBridge.install-cloud-driver(); return; }"));
     // 高通功能：恢复出厂只留「恢复出厂」；EDL 重启只留「Firehose 重启」。
     assert!(advanced.iter().any(|i| i == "恢复出厂"));
     assert!(advanced.iter().any(|i| i == "Firehose 重启"));

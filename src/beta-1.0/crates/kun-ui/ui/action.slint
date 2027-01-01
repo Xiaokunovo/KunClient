@@ -38,6 +38,12 @@ export global ActionBridge {
     callback show-mirror();
     /// 打开独立的一键 ROOT 小窗（与投屏小窗同为顶层窗口，不再嵌在工作台里）
     callback show-root();
+    /// 辅助功能：APK 管理 / 文件传输 / GPT 分区各开一个一键 ROOT 同款独立顶层窗口（不再切主窗整页）
+    callback show-app-manager();
+    callback show-file-transfer();
+    callback show-gpt-partition();
+    /// 辅助功能「云端驱动」：不打开页面，直接拉取云端驱动清单 → 下载 → 拉起安装包
+    callback install-cloud-driver();
     /// 打开独立的 ROM 工具箱子窗（Meta Super 合成 / OFP 解包；2027-01-01 起不再用主窗覆盖层）
     callback show-rom-tools();
     /// 打开独立的「镜像与 ROM 工具」子窗（不做卡片，与一键 ROOT 小窗同款独立顶层窗口）。

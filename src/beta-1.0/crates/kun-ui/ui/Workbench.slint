@@ -829,12 +829,8 @@ export component Workbench inherits Rectangle {
     pure function page-key(item: string) -> string {
         if (item == "刷机记录") { return "Logs"; }
         if (item == "问题反馈") { return "Feedback"; }
-        // 2027-01-01：安卓工具箱卡片页删除后，原来只能从卡片进的内嵌子页改由顶部「辅助功能」菜单进入。
-        if (item == "命令行") { return "CommandConsole"; }
-        if (item == "APK 管理") { return "AppManager"; }
-        if (item == "文件传输") { return "FileTransfer"; }
-        if (item == "GPT 分区") { return "VisualFlash"; }
-        if (item == "云端驱动") { return "CloudDriver"; }
+        // 2027-01-01：辅助功能里的 命令行 / APK 管理 / 文件传输 / GPT 分区 / 云端驱动 不再占主窗整页：
+        // 命令行直接开 cmd、云端驱动直接下载并拉起安装包，其余三个各开一键 ROOT 同款独立小窗（见 run-menu）。
         // 参考 4.0.0.46 的 ROM 页：本地固件工具集中到一个入口；页面内再选择具体工具。
         // 2027-01-01 去重后只有「ROM 工具箱」一个入口（窗口里自带 Meta Super 合成 / OFP 解包 页签）。
         // 「Payload 提取」「Super 合并」不在这里：它们各有独立小窗（见 run-menu 的 show-payload /
@@ -909,7 +905,12 @@ export component Workbench inherits Rectangle {
         if (key != "") { root.navigate(key); return; }
         // 「设置」是主窗内覆盖层：改完直接关掉就回到工作台，不用切走再切回来。
         if (item == "设置") { root.open-settings(); return; }
+        if (item == "命令行") { ActionBridge.open-console("cmd.exe", root.dir); return; }
         if (item == "命令行（新窗口）") { ActionBridge.open-console("cmd.exe", root.dir); return; }
+        if (item == "APK 管理") { ActionBridge.show-app-manager(); return; }
+        if (item == "文件传输") { ActionBridge.show-file-transfer(); return; }
+        if (item == "GPT 分区") { ActionBridge.show-gpt-partition(); return; }
+        if (item == "云端驱动") { ActionBridge.install-cloud-driver(); return; }
         if (item == "快捷投屏" || item == "屏幕镜像") { ActionBridge.show-mirror(); return; }
         if (item == "设备管理器") { ActionBridge.run("sys devmgmt", "辅助功能"); return; }
         if (item == "生成 OCDT") { root.ocdt-open = true; return; }

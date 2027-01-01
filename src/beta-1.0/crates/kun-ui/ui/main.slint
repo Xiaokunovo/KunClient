@@ -15,21 +15,8 @@ import { Workbench } from "Workbench.slint";
 import { GlassPill } from "widgets/glass.slint";
 import { NewYearBackdrop, NewYearGreeting, NewYearPetals } from "widgets/newyear.slint";
 
-import { AppManagerPage } from "pages/AppManagerPage.slint";
-import { BatchFlashPage } from "pages/BatchFlashPage.slint";
-import { CloudDriverPage } from "pages/CloudDriverPage.slint";
-import { CommandConsolePage } from "pages/CommandConsolePage.slint";
-import { DeviceHomePage } from "pages/DeviceHomePage.slint";
-import { EdlFlashPage } from "pages/EdlFlashPage.slint";
-import { FastbootFlashPage } from "pages/FastbootFlashPage.slint";
 import { FeedbackPage } from "pages/FeedbackPage.slint";
-import { FileTransferPage } from "pages/FileTransferPage.slint";
 import { LogsPage } from "pages/LogsPage.slint";
-import { OnePlusFlashPage } from "pages/OnePlusFlashPage.slint";
-import { RecoveryFlashPage } from "pages/RecoveryFlashPage.slint";
-import { ScreenMirrorPage } from "pages/ScreenMirrorPage.slint";
-import { VisualFlashPage } from "pages/VisualFlashPage.slint";
-import { XiaomiFastbootPage } from "pages/XiaomiFastbootPage.slint";
 
 export { BackendBridge, DeviceBridge, PartitionBridge, LogBus, MtkBridge, MtkPartitionRow, CloudBridge, LoaderOption, DriverBridge, DriverItem } from "state.slint";
 export { ActionBridge, PayloadPart } from "action.slint";
@@ -49,6 +36,10 @@ export { ImageToolsDialog } from "ImageToolsDialog.slint";
 // 卡片式的安卓工具箱页也于 2027-01-01 整页删除（见下方页面路由区注释）。
 export { PayloadDialog } from "PayloadDialog.slint";
 export { SuperMergeDialog } from "SuperMergeDialog.slint";
+// 辅助功能里的 APK 管理 / 文件传输 / GPT 分区：2027-01-01 起不再占主窗整页，各一个独立顶层窗口。
+export { AppManagerDialog } from "AppManagerDialog.slint";
+export { FileTransferDialog } from "FileTransferDialog.slint";
+export { GptPartitionDialog } from "GptPartitionDialog.slint";
 export { FdlDialog } from "FdlDialog.slint";
 export { AuthDialog } from "AuthDialog.slint";
 // SettingsDialog 是主窗内覆盖层（Rectangle），不能 export：Slint 只为 Window 生成类型。
@@ -212,24 +203,12 @@ export component AppWindow inherits Window {
                 vertical-stretch: 1;
                 background: Theme.bg;
 
-                if root.current-page == "DeviceHome" : DeviceHomePage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } }
-                // 2027-01-01 用户要求：类似「安卓工具箱」的卡片式工具页全部删除。
-                // 该卡片网格页已整页移除，不再保留页面路由；
-                // 各工具改由工作台菜单 / ROM功能 菜单打开的独立小窗（一键 ROOT 同款）进入。
-                if root.current-page == "ScreenMirror" : ScreenMirrorPage { width: 100%; height: 100%; }
-                if root.current-page == "CommandConsole" : CommandConsolePage { width: 100%; height: 100%; }
-                if root.current-page == "FileTransfer" : FileTransferPage { width: 100%; height: 100%; }
-                if root.current-page == "AppManager" : AppManagerPage { width: 100%; height: 100%; }
-                if root.current-page == "EdlFlash" : EdlFlashPage { width: 100%; height: 100%; }
-                if root.current-page == "FastbootFlash" : FastbootFlashPage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } }
-                if root.current-page == "RecoveryFlash" : RecoveryFlashPage { width: 100%; height: 100%; }
-                if root.current-page == "VisualFlash" : VisualFlashPage { width: 100%; height: 100%; }
-                if root.current-page == "BatchFlash" : BatchFlashPage { width: 100%; height: 100%; }
-                if root.current-page == "CloudDriver" : CloudDriverPage { width: 100%; height: 100%; }
+                // 2027-01-01 用户要求：类似「安卓工具箱」的卡片式工具页全部删除，辅助功能里的
+                // 命令行 / APK 管理 / 文件传输 / GPT 分区 / 云端驱动 / 固件校验也不再占主窗整页：
+                // 命令行直接开 cmd、云端驱动直接下载并拉起安装包，APK 管理 / 文件传输 / GPT 分区
+                // 各自是一键 ROOT 同款独立顶层窗口；主窗只保留工作台、刷机记录（Logs）与问题反馈。
                 if root.current-page == "Logs" : LogsPage { width: 100%; height: 100%; clear-logs => { root.clear-logs(); } export-logs => { root.export-logs(); } export-diag => { root.export-diag(); } refresh-history => { root.refresh-history(); } remote-history => { root.remote-history(); } }
                 if root.current-page == "Feedback" : FeedbackPage { width: 100%; height: 100%; }
-                if root.current-page == "OnePlusFlash" : OnePlusFlashPage { width: 100%; height: 100%; }
-                if root.current-page == "XiaomiFastboot" : XiaomiFastbootPage { width: 100%; height: 100%; }
             }
         }
 

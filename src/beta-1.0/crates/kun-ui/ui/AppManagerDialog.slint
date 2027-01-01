@@ -1,0 +1,52 @@
+// APK 管理独立小窗（2027-01-01 用户要求：辅助功能里的工具不再做成主窗整页，一个功能一个一键 ROOT 同款独立窗口）。
+// 内容直接复用 AppManagerPage：包列表 / 安装 / 冻结 / 卸载等仍全部走真实 adb（经本窗自己的 ActionBridge）。
+import { Theme } from "theme/theme.slint";
+import { GhostButton } from "widgets/buttons.slint";
+import { AppManagerPage } from "pages/AppManagerPage.slint";
+
+export component AppManagerDialog inherits Window {
+    title: "KunClient · APK 管理";
+    icon: @image-url("assets/logo.png");
+    preferred-width: 1160px;
+    preferred-height: 690px;
+    min-width: 960px;
+    min-height: 600px;
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    callback close-dialog();
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "APK 管理";
+                font-size: 16px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Text {
+                text: "真实 ADB 应用管理 · 独立窗口";
+                font-size: 10px;
+                color: Theme.text-faint;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            GhostButton { text: "关闭"; clicked => { root.close-dialog(); } }
+        }
+        Rectangle { height: 1px; background: Theme.card-border; }
+
+        Rectangle {
+            vertical-stretch: 1;
+            AppManagerPage {
+                width: 100%;
+                height: 100%;
+            }
+        }
+    }
+}

@@ -1077,21 +1077,6 @@ fn page_name(key: &str) -> &'static str {
     match key {
         "Logs" => "操作日志",
         "Feedback" => "问题反馈",
-        "DeviceHome" => "设备首页",
-        "ScreenMirror" => "屏幕镜像",
-        "CommandConsole" => "命令终端",
-        "FileTransfer" => "文件传输",
-        "AppManager" => "应用管理",
-        "EdlFlash" => "EDL 刷机",
-        "FastbootFlash" => "Fastboot 刷机",
-        "RecoveryFlash" => "Recovery 刷机",
-        "VisualFlash" => "可视化刷机",
-        "BatchFlash" => "批量刷机",
-        "RootSu" => "Root 权限",
-        "CloudDriver" => "云端驱动",
-        "Payload" => "Payload 提取",
-        "OnePlusFlash" => "一加刷机",
-        "XiaomiFastboot" => "小米线刷",
         _ => "对应页面",
     }
 }

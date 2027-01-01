@@ -96,9 +96,9 @@ fn orphaned_cards_are_restored_to_top_menus() {
         assert!(aux.contains(&format!("\"{item}\"")), "辅助功能原有菜单项丢失：{item}");
     }
 
-    // ② page-key 把原卡片里仍保留 top-menu 入口的工具指向旧子页，且主窗 main.slint 仍挂载这些页面。
-    // （2027-01-01 去重：「日志诊断」已从菜单删掉，它等价于「刷机记录」同一个 Logs 页。）
-    for (item, page) in [
+    // ② 2027-01-01 晚些时候用户再次要求「辅助功能里的这些功能不想要主窗页面，一个功能一个窗口」：
+    //    page-key 不再把这 5 项映射到主窗整页；改为 run-menu 里的独立小窗 / 直连命令。
+    for (item, old_page) in [
         ("命令行", "CommandConsole"),
         ("APK 管理", "AppManager"),
         ("文件传输", "FileTransfer"),
@@ -106,13 +106,22 @@ fn orphaned_cards_are_restored_to_top_menus() {
         ("云端驱动", "CloudDriver"),
     ] {
         assert!(
-            wb.contains(&format!("if (item == \"{item}\") {{ return \"{page}\"; }}")),
-            "page-key 缺少：{item} → {page}"
+            !wb.contains(&format!("if (item == \"{item}\") {{ return \"{old_page}\"; }}")),
+            "page-key 不应再把「{item}」映射到主窗整页 {old_page}"
         );
         assert!(
-            main.contains(&format!("if root.current-page == \"{page}\" :")),
-            "main.slint 没有挂载页面 {page}"
+            !main.contains(&format!("if root.current-page == \"{old_page}\" :")),
+            "main.slint 不应再挂载旧页面 {old_page}"
         );
+    }
+    for needle in [
+        "if (item == \"命令行\") { ActionBridge.open-console(\"cmd.exe\", root.dir); return; }",
+        "if (item == \"APK 管理\") { ActionBridge.show-app-manager(); return; }",
+        "if (item == \"文件传输\") { ActionBridge.show-file-transfer(); return; }",
+        "if (item == \"GPT 分区\") { ActionBridge.show-gpt-partition(); return; }",
+        "if (item == \"云端驱动\") { ActionBridge.install-cloud-driver(); return; }",
+    ] {
+        assert!(wb.contains(needle), "run-menu 缺少辅助功能新入口：{needle}");
     }
 
     // ③ 固件校验：菜单命令 → Rust 分支 → 刷机记录可读名。
@@ -151,11 +160,16 @@ fn tools_stay_reachable_from_workbench_menus_as_independent_windows() {
         "if (item == \"欧加 ROM 直链\") { ActionBridge.show-image-tools(\"oplus-rom\"); return; }",
         "if (item == \"scatter 转 XML\") { ActionBridge.show-image-tools(\"scatter-xml\"); return; }",
         "if (item == \"ROM 工具箱\") { return \"RomTools\"; }",
+        "if (item == \"命令行\") { ActionBridge.open-console(\"cmd.exe\", root.dir); return; }",
+        "if (item == \"APK 管理\") { ActionBridge.show-app-manager(); return; }",
+        "if (item == \"文件传输\") { ActionBridge.show-file-transfer(); return; }",
+        "if (item == \"GPT 分区\") { ActionBridge.show-gpt-partition(); return; }",
+        "if (item == \"云端驱动\") { ActionBridge.install-cloud-driver(); return; }",
     ] {
         assert!(wb.contains(needle), "工作台菜单入口不应随卡片页删除而丢失：{needle}");
     }
 
-    // 六个独立小窗仍以「一键 ROOT 同款 Window」形式存在（不是卡片）。
+    // 独立小窗仍以「一键 ROOT 同款 Window」形式存在（不是卡片 / 不是主窗页面）。
     for (file, comp) in [
         ("ui/RootDialog.slint", "export component RootDialog inherits Window"),
         ("ui/MirrorDialog.slint", "export component MirrorDialog inherits Window"),
@@ -163,6 +177,9 @@ fn tools_stay_reachable_from_workbench_menus_as_independent_windows() {
         ("ui/SuperMergeDialog.slint", "export component SuperMergeDialog inherits Window"),
         ("ui/RomToolsDialog.slint", "export component RomToolsDialog inherits Window"),
         ("ui/ImageToolsDialog.slint", "export component ImageToolsDialog inherits Window"),
+        ("ui/AppManagerDialog.slint", "export component AppManagerDialog inherits Window"),
+        ("ui/FileTransferDialog.slint", "export component FileTransferDialog inherits Window"),
+        ("ui/GptPartitionDialog.slint", "export component GptPartitionDialog inherits Window"),
     ] {
         let text = read(file);
         assert!(text.contains(comp), "{file} 应保持独立顶层窗口（{comp}）");

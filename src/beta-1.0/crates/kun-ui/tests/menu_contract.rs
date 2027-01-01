@@ -85,6 +85,13 @@ fn special_handled_items(slint: &str) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for item in [
         "命令行（新窗口）",
+        // 2027-01-01：辅助功能「安卓常用」不再占主窗整页 —— 命令行直开 cmd、云端驱动直装、
+        // APK 管理 / 文件传输 / GPT 分区 各开独立顶层窗口（run-menu 直接处理，page-key 返回 ""）。
+        "命令行",
+        "APK 管理",
+        "文件传输",
+        "GPT 分区",
+        "云端驱动",
         "快捷投屏",
         "屏幕镜像",
         "设备管理器",
