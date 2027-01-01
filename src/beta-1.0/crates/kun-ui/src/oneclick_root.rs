@@ -1,7 +1,7 @@
 //! 一键 ROOT 流程编排。
 //!
 //! 用户要求的完整链路：
-//! 选择面具（Magisk / KernelSU / APatch）+ 选择原厂 boot.img / init_boot.img（或含 payload.bin 的 OTA 包）
+//! 选择面具（Magisk / KernelSU / APatch / FolkPatch）+ 选择原厂 boot.img / init_boot.img（或含 payload.bin 的 OTA 包）
 //! + 选择刷入方式（fb = Fastboot，fbd = FastbootD）
 //! → 脱机修补镜像 → 按所选方式重启并刷入 → 开机后下载并安装对应面具 → 打开面具。
 //!
@@ -17,7 +17,7 @@ use crate::root_engine::{self, DeviceMode, RootManager, RootTools, TargetPartiti
 
 #[derive(Clone, Debug, Default)]
 pub struct RootRequest {
-    /// 面具 id："magisk" | "kernelsu" | "apatch"
+    /// 面具 id："magisk" | "magisk_alpha" | "kernelsu" | "kernelsu_next" | "sukisu" | "apatch" | "folkpatch"
     pub manager: String,
     /// 用户选择的原厂镜像 / OTA 包路径
     pub image_path: String,
@@ -25,6 +25,8 @@ pub struct RootRequest {
     pub flash_mode: String,
     /// 修补后的 boot / init_boot 镜像存放目录（空串 = 默认 KunClientState/root-patch）
     pub output_dir: String,
+    /// APatch / FolkPatch 的超级密钥（用户自己设置，8~63 位字母+数字；空串 = 自动生成）
+    pub superkey: String,
 }
 
 pub struct RootReport {
@@ -99,6 +101,24 @@ fn run_inner(
         return Err("一键 ROOT 失败：所选镜像文件不存在，请重新选择".to_string());
     }
 
+    // APatch / FolkPatch 都要超级密钥：用户在小窗「密钥」里自己设（8~63 位字母+数字）；留空则自动生成一个随机密钥。
+    let chosen_superkey = if manager.needs_superkey() {
+        let raw = req.superkey.trim();
+        if raw.is_empty() {
+            None
+        } else {
+            match root_engine::validate_superkey(raw) {
+                Ok(()) => Some(raw.to_string()),
+                Err(e) => {
+                    emit!(3, "✗ 超级密钥不合要求：{e}");
+                    return Err(format!("一键 ROOT 失败：超级密钥不合要求：{e}"));
+                }
+            }
+        }
+    } else {
+        None
+    };
+
     let tools_paths = tools::ToolsPaths::detect();
     let rootkit = match RootTools::locate() {
         Ok(r) => r,
@@ -172,9 +192,11 @@ fn run_inner(
     // ── ② 目标分区 ─────────────────────────────────────────────
     let target = root_engine::choose_target(manager, &dev);
     let target_reason = match (manager, target) {
-        (RootManager::APatch, _) => "APatch 修补内核，内核在 boot 分区",
-        (_, TargetPartition::InitBoot) => "设备有 init_boot 分区（Android 13+ GKI），修补 ramdisk 刷 init_boot",
-        _ => "设备没有 init_boot 分区，修补 ramdisk 刷 boot",
+        (m, _) if m.patches_kernel() => format!("{} 修补内核，内核在 boot 分区", manager.label()),
+        (_, TargetPartition::InitBoot) => {
+            "设备有 init_boot 分区（Android 13+ GKI），修补 ramdisk 刷 init_boot".to_string()
+        }
+        _ => "设备没有 init_boot 分区，修补 ramdisk 刷 boot".to_string(),
     };
     emit!(2, "目标分区：{}（{}）", target.name(), target_reason);
 
@@ -274,16 +296,29 @@ fn run_inner(
                 &mut |t, l| push_line(output, log, t, l),
             )
         }
-        RootManager::APatch => {
-            let key = root_engine::generate_superkey();
-            let r = root_engine::patch_apatch(
-                &rootkit,
-                &stock.path,
-                &out_path,
-                &key,
-                &patch_work,
-                &mut |t, l| push_line(output, log, t, l),
-            );
+        RootManager::APatch | RootManager::FolkPatch => {
+            let key = chosen_superkey
+                .clone()
+                .unwrap_or_else(root_engine::generate_superkey);
+            let r = if manager == RootManager::FolkPatch {
+                root_engine::patch_folkpatch(
+                    &rootkit,
+                    &stock.path,
+                    &out_path,
+                    &key,
+                    &patch_work,
+                    &mut |t, l| push_line(output, log, t, l),
+                )
+            } else {
+                root_engine::patch_apatch(
+                    &rootkit,
+                    &stock.path,
+                    &out_path,
+                    &key,
+                    &patch_work,
+                    &mut |t, l| push_line(output, log, t, l),
+                )
+            };
             if r.is_ok() {
                 superkey = Some(key);
             }
@@ -319,12 +354,19 @@ fn run_inner(
         if fs::write(&key_file, format!("{key}\n")).is_ok() {
             emit!(
                 2,
-                "APatch 超级密钥：{key}（打开 APatch 时输入；已另存为 {}）",
+                "{} 超级密钥：{key}（打开 {} 时输入；已另存为 {}）",
+                manager.label(),
+                manager.label(),
                 key_file.display()
             );
             superkey_file = Some(key_file);
         } else {
-            emit!(2, "APatch 超级密钥：{key}（打开 APatch 时输入，请记下来）");
+            emit!(
+                2,
+                "{} 超级密钥：{key}（打开 {} 时输入，请记下来）",
+                manager.label(),
+                manager.label()
+            );
         }
     }
 
@@ -465,10 +507,11 @@ fn run_inner(
         RootManager::SukiSu => {
             output.push_str("提示：在手机上打开 SukiSU 管理器确认内核与模块状态；如提示修复环境请按提示操作。\n");
         }
-        RootManager::APatch => {
+        RootManager::APatch | RootManager::FolkPatch => {
             if let Some(key) = &superkey {
                 output.push_str(&format!(
-                    "提示：在手机上打开 APatch，输入超级密钥 {key} 解锁{}。\n",
+                    "提示：在手机上打开 {}，输入超级密钥 {key} 解锁{}。\n",
+                    manager.label(),
                     superkey_file
                         .as_ref()
                         .map(|p| format!("（密钥文件：{}）", p.display()))

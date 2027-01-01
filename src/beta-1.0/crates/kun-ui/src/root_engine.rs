@@ -9,6 +9,8 @@
 //!   · KernelSU Next / SukiSU → 同一 `ksud.exe --module <官方 KMI 模块> --init <官方 ksuinit> --arch aarch64`，
 //!     模块与 ksuinit 来自各自官方发布（rootkit/kernelsu-next、rootkit/sukisu，仅 arm64-v8a）；
 //!   · APatch  → 官方 KernelPatch `kptools.exe` + APatch `kpimg`（需要 boot.img 内核，检查 CONFIG_KALLSYMS）；
+//!   · FolkPatch → 同一条 KernelPatch 流程（`kptools.exe`）+ FolkPatch 自带的 `folkpatch/kpimg`（0.14.0，需 CONFIG_KALLSYMS）；
+//!     APatch 与 FolkPatch 都要超级密钥：用户在小窗「密钥」里自己设（8~63 位字母+数字），留空则自动生成；
 //! - 刷入：ADB 重启进 Bootloader Fastboot（必要时自动切 FastbootD 重试）→ `fastboot flash <boot|init_boot>`；
 //! - 开机：等待系统启动完成 → 下载并校验官方面具 APK（站点 assets/root/，失败走 GitHub 镜像）→ `adb install` → 打开面具。
 //!
@@ -38,14 +40,16 @@ pub enum RootManager {
     KernelSuNext,
     SukiSu,
     APatch,
+    FolkPatch,
 }
 
 impl RootManager {
     /// 全部支持的面具（UI 与测试按此顺序展示）。
-    pub const ALL: [RootManager; 6] = [
+    pub const ALL: [RootManager; 7] = [
         Self::Magisk,
         Self::MagiskAlpha,
         Self::APatch,
+        Self::FolkPatch,
         Self::KernelSu,
         Self::KernelSuNext,
         Self::SukiSu,
@@ -62,6 +66,7 @@ impl RootManager {
                 Self::SukiSu
             }
             "apatch" => Self::APatch,
+            "folkpatch" | "folk_patch" | "folk-patch" | "folk" | "fp" => Self::FolkPatch,
             _ => Self::Magisk,
         }
     }
@@ -74,6 +79,7 @@ impl RootManager {
             Self::KernelSuNext => "kernelsu_next",
             Self::SukiSu => "sukisu",
             Self::APatch => "apatch",
+            Self::FolkPatch => "folkpatch",
         }
     }
 
@@ -85,6 +91,7 @@ impl RootManager {
             Self::KernelSuNext => "KernelSU Next",
             Self::SukiSu => "SukiSU",
             Self::APatch => "APatch",
+            Self::FolkPatch => "FolkPatch",
         }
     }
 
@@ -96,6 +103,7 @@ impl RootManager {
             Self::KernelSuNext => "v3.4.2 LKM",
             Self::SukiSu => "Nova v3.0.1",
             Self::APatch => "11307",
+            Self::FolkPatch => "115478",
         }
     }
 
@@ -108,6 +116,7 @@ impl RootManager {
             Self::KernelSuNext => "KernelSU_Next_v3.4.2_33355-release.apk",
             Self::SukiSu => "SukiSU_Nova_v3.0.1_35203-release.apk",
             Self::APatch => "APatch_11307_6ccd02f_HEAD-release-signed.apk",
+            Self::FolkPatch => "FolkPatch_115478_93ffffc9_on_main-release.apk",
         }
     }
 
@@ -123,6 +132,9 @@ impl RootManager {
                 "https://kunawa.cn/assets/root/SukiSU_Nova_v3.0.1_35203-release.apk"
             }
             Self::APatch => "https://kunawa.cn/assets/root/APatch_11307_6ccd02f_HEAD-release-signed.apk",
+            Self::FolkPatch => {
+                "https://kunawa.cn/assets/root/FolkPatch_115478_93ffffc9_on_main-release.apk"
+            }
         }
     }
 
@@ -146,6 +158,9 @@ impl RootManager {
             Self::APatch => {
                 "https://gh-proxy.com/https://github.com/bmax121/APatch/releases/download/11307/APatch_11307_6ccd02f_HEAD-release-signed.apk"
             }
+            Self::FolkPatch => {
+                "https://gh-proxy.com/https://github.com/LyraVoid/FolkPatch/releases/download/115478/FolkPatch_115478_93ffffc9_on_main-release.apk"
+            }
         }
     }
 
@@ -157,6 +172,7 @@ impl RootManager {
             Self::KernelSuNext => "774a5511f7034a4930e881114e202319cbdc34c5aaaa5c7c6b6d2902364e4c58",
             Self::SukiSu => "e2ef30dff7be55b8e08dcf6c4be02dd6d1596450522d2b2fca357101d0ac1a7f",
             Self::APatch => "ebe74d0c404d438bae4a3195708463ec70e9e4e54450b51a991cc9e735e57be5",
+            Self::FolkPatch => "133b5abf92bf894f1cb51e3158e7472a5041080ba8397fa13b3547fc3c4d995d",
         }
     }
 
@@ -168,12 +184,26 @@ impl RootManager {
             Self::KernelSuNext => "com.rifsxd.ksunext",
             Self::SukiSu => "com.sukisu.nova",
             Self::APatch => "me.bmax.apatch",
+            Self::FolkPatch => "me.yuki.folk",
         }
     }
 
-    /// APatch 改内核永远刷 boot；其余面具都是修补 ramdisk（有 init_boot 刷 init_boot，否则 boot）。
+    /// APatch / FolkPatch 改内核永远刷 boot；其余面具都是修补 ramdisk（有 init_boot 刷 init_boot，否则 boot）。
     pub fn patches_kernel(self) -> bool {
-        matches!(self, Self::APatch)
+        matches!(self, Self::APatch | Self::FolkPatch)
+    }
+
+    /// 是否需要用户设置超级密钥（APatch / FolkPatch 都要）。
+    pub fn needs_superkey(self) -> bool {
+        self.patches_kernel()
+    }
+
+    /// 内核修补类面具使用的 kpimg（相对 rootkit 目录）：APatch 用根目录 `kpimg`，FolkPatch 用自带 0.14.0 `folkpatch/kpimg`。
+    pub fn kpimg_rel(self) -> &'static str {
+        match self {
+            Self::FolkPatch => "folkpatch/kpimg",
+            _ => "kpimg",
+        }
     }
 
     /// 是否属于 KernelSU 系（需要内核 KMI、用 ksud 注入 ksuinit + kernelsu.ko）。
@@ -238,6 +268,7 @@ impl RootTools {
                 && dir.join("ksud.exe").is_file()
                 && dir.join("kptools.exe").is_file()
                 && dir.join("kpimg").is_file()
+                && dir.join("folkpatch").join("kpimg").is_file()
                 && dir.join("magisk").join("arm64-v8a").join("magiskinit").is_file()
                 && dir.join("magisk-alpha").join("arm64-v8a").join("magiskinit").is_file()
                 && dir.join("kernelsu-next").join("arm64-v8a").join("ksuinit").is_file()
@@ -1313,14 +1344,54 @@ pub fn generate_superkey() -> String {
         .unwrap_or(0x5eed);
     let pid = std::process::id() as u64;
     let mut state = (nanos ^ (pid << 32) ^ 0x9E37_79B9_7F4A_7C15) | 1;
-    let mut out = String::with_capacity(10);
-    for _ in 0..10 {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        out.push(CHARS[(state as usize) % CHARS.len()] as char);
+    // 生成的密钥必须同时含字母和数字（满足 validate_superkey / APatch 的强密码要求），否则重抽。
+    loop {
+        let mut out = String::with_capacity(10);
+        let mut s = state;
+        for _ in 0..10 {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            out.push(CHARS[(s as usize) % CHARS.len()] as char);
+        }
+        state = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407) | 1;
+        if out.bytes().any(|b| b.is_ascii_alphabetic()) && out.bytes().any(|b| b.is_ascii_digit()) {
+            return out;
+        }
     }
-    out
+}
+
+/// 校验用户设置的超级密钥（APatch / FolkPatch 共用）：8~63 位，只能包含英文字母和数字，且必须同时有字母和数字。
+pub fn validate_superkey(key: &str) -> Result<(), String> {
+    let k = key.trim();
+    let n = k.chars().count();
+    if !(8..=63).contains(&n) {
+        return Err(format!("超级密钥长度需为 8~63 位（当前 {n} 位）"));
+    }
+    if !k.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("超级密钥只能包含英文字母和数字（不能有空格或特殊符号）".to_string());
+    }
+    if !k.chars().any(|c| c.is_ascii_alphabetic()) || !k.chars().any(|c| c.is_ascii_digit()) {
+        return Err("超级密钥需同时包含字母和数字".to_string());
+    }
+    const WEAK: &[&str] = &[
+        "12345678",
+        "123456789",
+        "1234567890",
+        "87654321",
+        "password",
+        "password1",
+        "qwerty123",
+        "abc12345",
+        "a1234567",
+        "admin123",
+        "apatch123",
+        "test1234",
+    ];
+    if WEAK.contains(&k.to_ascii_lowercase().as_str()) {
+        return Err("超级密钥太弱（如 12345678 / password 这类很容易被猜到），请换一个".to_string());
+    }
+    Ok(())
 }
 
 pub fn patch_apatch(
@@ -1331,10 +1402,54 @@ pub fn patch_apatch(
     workdir: &Path,
     log: &mut dyn FnMut(&str, i32),
 ) -> Result<(), String> {
+    patch_kernelpatch(
+        "APatch",
+        RootManager::APatch.kpimg_rel(),
+        tools_root,
+        stock,
+        out,
+        superkey,
+        workdir,
+        log,
+    )
+}
+
+/// FolkPatch（基于 KernelPatch 的 APatch 分支）脱机修补：流程与 APatch 相同，使用 FolkPatch 自带的 kpimg。
+pub fn patch_folkpatch(
+    tools_root: &RootTools,
+    stock: &Path,
+    out: &Path,
+    superkey: &str,
+    workdir: &Path,
+    log: &mut dyn FnMut(&str, i32),
+) -> Result<(), String> {
+    patch_kernelpatch(
+        "FolkPatch",
+        RootManager::FolkPatch.kpimg_rel(),
+        tools_root,
+        stock,
+        out,
+        superkey,
+        workdir,
+        log,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn patch_kernelpatch(
+    label: &str,
+    kpimg_rel: &str,
+    tools_root: &RootTools,
+    stock: &Path,
+    out: &Path,
+    superkey: &str,
+    workdir: &Path,
+    log: &mut dyn FnMut(&str, i32),
+) -> Result<(), String> {
     let kp = tools_root.file("kptools.exe");
-    let kpimg = tools_root.file("kpimg");
+    let kpimg = tools_root.file(kpimg_rel);
     if !kpimg.is_file() {
-        return Err("随包缺少 APatch 的 kpimg".to_string());
+        return Err(format!("随包缺少 {label} 的 kpimg"));
     }
     fs::create_dir_all(workdir).map_err(|e| format!("创建修补工作目录失败：{e}"))?;
     let boot = workdir.join("boot.img");
@@ -1368,12 +1483,13 @@ pub fn patch_apatch(
     let cfg_out = cfg.combined();
     if !cfg_out.contains("CONFIG_KALLSYMS=y") {
         if cfg_out.contains("Cannot find kernel config blob") {
-            return Err(
-                "内核没有提供配置信息（CONFIG_IKCONFIG 未开启），无法确认 CONFIG_KALLSYMS=y，APatch 无法安全修补；请改用 Magisk 或 KernelSU"
-                    .to_string(),
-            );
+            return Err(format!(
+                "内核没有提供配置信息（CONFIG_IKCONFIG 未开启），无法确认 CONFIG_KALLSYMS=y，{label} 无法安全修补；请改用 Magisk 或 KernelSU"
+            ));
         }
-        return Err("该内核未启用 CONFIG_KALLSYMS=y，APatch 无法修补；请改用 Magisk 或 KernelSU".to_string());
+        return Err(format!(
+            "该内核未启用 CONFIG_KALLSYMS=y，{label} 无法修补；请改用 Magisk 或 KernelSU"
+        ));
     }
     let kallsyms_all = cfg_out.contains("CONFIG_KALLSYMS_ALL=y");
 
@@ -1405,7 +1521,7 @@ pub fn patch_apatch(
         ));
     }
     if !kallsyms_all {
-        log("提示：内核未开启 CONFIG_KALLSYMS_ALL，部分机型可能无法开机（APatch 官方同样提示）", 2);
+        log(&format!("提示：内核未开启 CONFIG_KALLSYMS_ALL，部分机型可能无法开机（{label} 官方同样提示）"), 2);
     }
 
     log("kptools：重新打包 boot.img…", 2);
@@ -2213,6 +2329,7 @@ mod tests {
             assert_eq!(choose_target(m, &dev), TargetPartition::InitBoot, "{m:?}");
         }
         assert_eq!(choose_target(RootManager::APatch, &dev), TargetPartition::Boot);
+        assert_eq!(choose_target(RootManager::FolkPatch, &dev), TargetPartition::Boot);
         dev.has_init_boot = false;
         for m in [
             RootManager::Magisk,
@@ -2224,11 +2341,12 @@ mod tests {
             assert_eq!(choose_target(m, &dev), TargetPartition::Boot, "{m:?}");
         }
         assert_eq!(choose_target(RootManager::APatch, &dev), TargetPartition::Boot);
+        assert_eq!(choose_target(RootManager::FolkPatch, &dev), TargetPartition::Boot);
     }
 
     #[test]
     fn all_root_managers_metadata_complete() {
-        assert_eq!(RootManager::ALL.len(), 6);
+        assert_eq!(RootManager::ALL.len(), 7);
         for m in RootManager::ALL {
             assert_eq!(RootManager::from_id(m.id()), m, "{m:?}");
             assert!(!m.label().is_empty());
@@ -2244,6 +2362,22 @@ mod tests {
         assert_eq!(RootManager::from_id("ksunext"), RootManager::KernelSuNext);
         assert_eq!(RootManager::from_id("sukisu_ultra"), RootManager::SukiSu);
         assert_eq!(RootManager::from_id("sukisu-nova"), RootManager::SukiSu);
+        // FolkPatch：基于 KernelPatch 的 APatch 分支，同样改内核并需要超级密钥。
+        assert_eq!(RootManager::from_id("folkpatch"), RootManager::FolkPatch);
+        assert_eq!(RootManager::from_id("folk_patch"), RootManager::FolkPatch);
+        assert_eq!(RootManager::FolkPatch.label(), "FolkPatch");
+        assert_eq!(RootManager::FolkPatch.package(), "me.yuki.folk");
+        assert_eq!(RootManager::FolkPatch.kpimg_rel(), "folkpatch/kpimg");
+        assert_eq!(RootManager::APatch.kpimg_rel(), "kpimg");
+        assert_eq!(RootManager::FolkPatch.version(), "115478");
+        assert!(RootManager::FolkPatch.apk_file().starts_with("FolkPatch_115478_"));
+        assert!(RootManager::FolkPatch.patches_kernel() && RootManager::FolkPatch.needs_superkey());
+        assert!(RootManager::FolkPatch.needs_superkey() && !RootManager::FolkPatch.needs_kmi());
+        assert!(!RootManager::FolkPatch.is_magisk_family() && !RootManager::FolkPatch.is_ksu_family());
+        assert!(RootManager::APatch.needs_superkey());
+        for m in RootManager::ALL {
+            assert_eq!(m.needs_superkey(), m.patches_kernel(), "{m:?}");
+        }
         // 家族归类
         assert!(RootManager::Magisk.is_magisk_family() && RootManager::MagiskAlpha.is_magisk_family());
         assert!(!RootManager::Magisk.is_ksu_family() && !RootManager::MagiskAlpha.is_ksu_family());
@@ -2262,11 +2396,11 @@ mod tests {
         let mut ids: Vec<&str> = RootManager::ALL.iter().map(|m| m.id()).collect();
         ids.sort_unstable();
         ids.dedup();
-        assert_eq!(ids.len(), 6);
+        assert_eq!(ids.len(), 7);
         let mut pkgs: Vec<&str> = RootManager::ALL.iter().map(|m| m.package()).collect();
         pkgs.sort_unstable();
         pkgs.dedup();
-        assert_eq!(pkgs.len(), 6);
+        assert_eq!(pkgs.len(), 7);
     }
 
     #[test]
@@ -2274,7 +2408,25 @@ mod tests {
         let k = generate_superkey();
         assert_eq!(k.len(), 10);
         assert!(k.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+        assert!(validate_superkey(&k).is_ok(), "自动生成的密钥必须通过校验：{k}");
         assert_ne!(k, generate_superkey());
+    }
+
+    #[test]
+    fn superkey_validation_rules() {
+        // APatch / FolkPatch 共用：8~63 位字母数字，且同时有字母和数字，拒绝弱口令。
+        assert!(validate_superkey("Kun2027root").is_ok());
+        assert!(validate_superkey("Root2027ok").is_ok());
+        assert!(validate_superkey("1234567").is_err(), "太短");
+        assert!(validate_superkey(&"a1".repeat(32)).is_err(), "超过 63 位");
+        assert!(validate_superkey(&format!("a1{}", "x".repeat(61))).is_ok(), "正好 63 位");
+        assert!(validate_superkey("abcdefgh").is_err(), "没有数字");
+        assert!(validate_superkey("12345678").is_err(), "没有字母");
+        assert!(validate_superkey("Kun2027 root").is_err(), "不能有空格");
+        assert!(validate_superkey("Kun2027@root").is_err(), "不能有特殊符号");
+        assert!(validate_superkey("password1").is_err(), "弱口令");
+        assert!(validate_superkey("Password1").is_err(), "弱口令不区分大小写");
+        assert!(validate_superkey("").is_err(), "空密钥需由调用方决定自动生成");
     }
 
     #[test]
@@ -2457,5 +2609,14 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.contains("CONFIG_KALLSYMS"), "err={err}");
+        // FolkPatch 走同一条 KernelPatch 流程（换成 folkpatch/kpimg），错误提示要带 FolkPatch 的名字。
+        let out_fp = dir.path().join("patched_fp.img");
+        let work_fp = dir.path().join("work_fp");
+        let err = patch_folkpatch(&tools_root, &stock, &out_fp, "testkey123", &work_fp, &mut log)
+            .err()
+            .unwrap();
+        assert!(err.contains("CONFIG_KALLSYMS"), "err={err}");
+        assert!(err.contains("FolkPatch"), "FolkPatch 的报错应带面具名：{err}");
+        assert!(!out_fp.exists(), "修补失败时不应留下修补产物");
     }
 }

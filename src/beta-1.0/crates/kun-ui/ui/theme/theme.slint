@@ -247,6 +247,10 @@ export global Theme {
     out property <color> log-warning: dark ? #F2B44C : #B54708;
     // 语义色固定：错误红不能随主题色变化（必须一眼可辨）
     out property <color> log-error: dark ? #FF7B72 : #B42318;
+    // 2027-01-01：字库牌子结论行专用（操作日志 level 4，大号加粗 + 竖色条）——
+    // 固定琥珀金，不随主题色变化，浅色/深色底都一眼能看到。
+    out property <color> log-brand: dark ? #FFD166 : #9A3412;
+    out property <color> log-brand-bg: dark ? #3A2B10 : #FFF1CC;
 
     // ── 阴影 / 遮罩 ──────────────────────────────────────────────────────
     out property <color> shadow: dark ? #00000000 : #1422301F;

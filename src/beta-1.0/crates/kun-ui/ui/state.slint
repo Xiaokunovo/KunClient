@@ -2,7 +2,7 @@
 export struct WorkLogLine {
     time: string,
     text: string,
-    level: int, // 0=普通(黑) 1=成功(绿) 2=信息(蓝) 3=错误(红)
+    level: int, // 0=普通(黑) 1=成功(绿) 2=信息(蓝) 3=错误(红) 4=醒目结论(金字大号，字库牌子等)
     // 结果标记："" = 无标记；"OKAY" = 绿色；"ERROR" = 红色。
     // 和 level 分开是因为标记要**行尾右对齐**显示，混进 text 后长消息
     // 换行会把标记挤到中间，扫一眼看不到结论。

@@ -246,6 +246,16 @@ pub fn handle_event(sink: &UiSink, event: &Value, device_sink: bool) -> bool {
             } else {
                 sink.log("  ✓ 完成", 1);
             }
+            // 2027-01-01：字库牌子（EDL chip-info 的 brandTitle，如「三星 Samsung」）
+            // 最后结果用 level 4 醒目结论行收尾 —— 与 ADB 诊断日志路径同规格。
+            let brand_title = data.get("brandTitle").and_then(Value::as_str).unwrap_or("").trim();
+            if !brand_title.is_empty() {
+                let storage_type = data.get("type").and_then(Value::as_str).unwrap_or("");
+                let banner = crate::plain_text::brand_highlight_line(brand_title, storage_type);
+                if !banner.is_empty() {
+                    sink.log(&banner, 4);
+                }
+            }
             false
         }
         _ => false,

@@ -1,0 +1,7 @@
+KunClient 1.0.21 更新说明
+
+本次更新：
+· 工作台「检测」新增「ADB 读取字库牌子（诊断日志）」：读取 dmesg / logcat / UFS debugfs / sysfs 诊断日志，识别 UFS / eMMC 厂商与型号。
+· 所有读到字库牌子的路径（EDL 字库检测、chip-info、ADB 诊断日志）都会在操作日志里用醒目金色大字显示「★ 字库牌子：三星 Samsung（UFS）」。
+· 一键 ROOT 新增 FolkPatch 面具（KernelPatch 0.14.0 内核修补）；APatch / FolkPatch 可在小窗自定义超级密钥（8~63 位字母+数字，留空自动生成，支持「随机」）。
+· 工作台系统内（ADB）模式信息区新增「字库」读数。

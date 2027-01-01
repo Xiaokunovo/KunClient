@@ -55,7 +55,7 @@ export global ActionBridge {
     callback find-partition(string);
     /// 「查找分区」按回车：把匹配到的分区勾选出来，并跳到下一个匹配
     callback find-partition-next();
-    /// 一键 ROOT 小窗：当前选中的面具（"magisk" | "kernelsu" | "apatch"）
+    /// 一键 ROOT 小窗：当前选中的面具（"magisk" | "magisk_alpha" | "apatch" | "folkpatch" | "kernelsu" | "kernelsu_next" | "sukisu"）
     in-out property <string> root-manager: "magisk";
     /// 已选择的原厂镜像 / OTA 包路径（空 = 未选）
     in-out property <string> root-image: "";
@@ -71,6 +71,10 @@ export global ActionBridge {
     callback pick-root-image();
     /// 「选择位置…」按钮：打开目录选择器，选修补后镜像的存放位置
     callback pick-root-output-dir();
+    /// APatch / FolkPatch 的超级密钥（用户自己设置，8~63 位字母+数字；空 = 自动生成随机密钥）
+    in-out property <string> root-superkey: "";
+    /// 「随机」按钮：生成一个随机超级密钥填进「密钥」输入框
+    callback generate-root-superkey();
     /// 镜像与 ROM 工具窗：当前选中的工具（"avb-info" | "avb-sign" | "image-ls" | "xiaomi-ota" | "oplus-rom" | "scatter-xml"）
     in-out property <string> image-tool: "avb-info";
     /// 镜像与 ROM 工具窗：正在执行（后台线程跑 CLI，执行期间禁用主按钮）

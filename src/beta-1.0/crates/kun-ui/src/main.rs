@@ -72,6 +72,7 @@ use kun_app::net::{ApiClient, ApiResult};
 use serde_json::{json, Value};
 
 mod device_scan;
+mod adb_storage_brand;
 mod edl_bridge;
 mod edl_job;
 mod embedded_bundle;
@@ -4449,6 +4450,12 @@ fn handle_menu_action(action: &str) -> (String, String) {
         "read-version" => submit_edl("读取版本信息", "read-version", Vec::new()),
         "storage-info" => submit_edl("读取存储信息", "storage-info", Vec::new()),
         "chip-info" => submit_edl("读取存储芯片信息", "chip-info", Vec::new()),
+        // 2027-01-01：ADB 读取字库牌子（诊断日志口径）。工作台菜单走 on_run 的后台线程分支，
+        // 这里保留同步入口供控制台 / 其它派发路径复用。
+        "adb-storage-brand" => match ui_sink() {
+            Some(sink) => adb_storage_brand::run_probe_to_sink(&sink),
+            None => ("界面未就绪".to_string(), String::new()),
+        },
         "edl-info" => submit_edl("读取设备信息", "info", Vec::new()),
         "edl-reboot" => submit_edl("重启设备", "reboot", Vec::new()),
         "edl-reboot-system" => submit_edl(
@@ -8942,6 +8949,7 @@ fn append_session_log(level: i32, text: &str) {
         1 => "OK",
         2 => "WARN",
         3 => "ERROR",
+        4 => "BRAND",
         _ => "INFO",
     };
     let stamp = now.format("%Y-%m-%d %H:%M:%S");
@@ -9381,7 +9389,7 @@ fn show_root_dialog_window(app: &AppWindow, d: &RootDialog) {
             d.set_started(false);
         }
     }
-    center_window_before_show(d, Some(app.window()), (468.0, 640.0), WindowFrame::Fixed);
+    center_window_before_show(d, Some(app.window()), (468.0, 700.0), WindowFrame::Fixed);
     let _ = d.show();
 }
 
@@ -9871,6 +9879,15 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
 
+        // 小窗「随机」按钮：生成一个 10 位字母+数字的超级密钥填进「密钥」输入框。
+        let weak_root_key = root_dialog.as_weak();
+        root_dialog.global::<ActionBridge>().on_generate_root_superkey(move || {
+            let key = root_engine::generate_superkey();
+            if let Some(d) = weak_root_key.upgrade() {
+                d.global::<ActionBridge>().set_root_superkey(key.into());
+            }
+        });
+
         // 小窗「一键 ROOT」主按钮 + 「安装面具」按钮：
         //   · m:one-click-root       读小窗自己的面具 / 镜像 / 存放位置 / 刷入方式（fb / fbd），
         //                            后台执行（脱机修补 + 刷入 + 开机 + 装面具要几分钟）；
@@ -9900,6 +9917,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     image_path: g.get_root_image().to_string(),
                     flash_mode: g.get_root_flash_mode().to_string(),
                     output_dir: g.get_root_output_dir().to_string(),
+                    superkey: g.get_root_superkey().to_string(),
                 }
             };
             let task_id = TASK_GEN.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -9912,11 +9930,12 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(store) = &w_store {
                 let detail = if one_click {
                     format!(
-                        "{}，刷入方式 {}，镜像：{}，存放：{}",
+                        "{}，刷入方式 {}，镜像：{}，存放：{}，密钥：{}",
                         req.manager,
                         req.flash_mode,
                         if req.image_path.is_empty() { "未选择" } else { req.image_path.as_str() },
-                        if req.output_dir.is_empty() { "默认" } else { req.output_dir.as_str() }
+                        if req.output_dir.is_empty() { "默认" } else { req.output_dir.as_str() },
+                        if req.superkey.trim().is_empty() { "自动生成" } else { "自定义" }
                     )
                 } else {
                     format!("{}（只下载并安装对应面具 APK，不刷机）", req.manager)
@@ -10804,6 +10823,36 @@ fn main() -> Result<(), slint::PlatformError> {
                         }
                     });
                 });
+                return;
+            }
+            // 2027-01-01：ADB 读取字库牌子（诊断日志）：dmesg/logcat/su 可能较慢，放到后台线程跑，
+            // 进度与最终牌子（level 4 醒目行）直接写进操作日志。
+            if cmd == "m:adb-storage-brand" {
+                let w_ui = weak.clone();
+                let w_log = weak_log.clone();
+                let w_store = store.clone();
+                match ui_sink() {
+                    Some(sink) => {
+                        std::thread::spawn(move || {
+                            let (status, output) = adb_storage_brand::run_probe_to_sink(&sink);
+                            let ok = !command_status_failed(&status);
+                            record_non_edl_operation("用 ADB 读取字库牌子", ok, &status, "");
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if TASK_GEN.load(std::sync::atomic::Ordering::SeqCst) == task_id {
+                                    if let Some(a) = w_ui.upgrade() {
+                                        let g = a.global::<ActionBridge>();
+                                        g.set_status(status.into());
+                                        g.set_output(output.into());
+                                        g.set_progress(1.0);
+                                    }
+                                }
+                            });
+                        });
+                    }
+                    None => {
+                        push_log(&w_log, &w_store, "ADB 读取字库牌子：界面尚未就绪，请稍后重试", 3);
+                    }
+                }
                 return;
             }
             // 云端资源下载含大包下载 + 解压，必须后台执行，避免 UI 线程卡死。
@@ -14187,7 +14236,7 @@ mod window_center_tests {
             ("mirror", "(320.0, 224.0)"),
             ("auth", "(780.0, 560.0)"),
             ("fdl", "(620.0, 360.0)"),
-            ("root", "(468.0, 640.0)"),
+            ("root", "(468.0, 700.0)"),
             ("rom_tools", "(620.0, 456.0)"),
             ("image_tools", "(560.0, 600.0)"),
             ("payload", "(640.0, 670.0)"),

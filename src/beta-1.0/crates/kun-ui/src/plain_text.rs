@@ -88,6 +88,7 @@ const GLOSSARY: &[(&str, &str)] = &[
     ("m:write-gpt", "写入分区表"),
     ("m:storage-info", "读取存储信息"),
     ("m:chip-info", "读取存储芯片信息"),
+    ("m:adb-storage-brand", "用 ADB 读取字库牌子"),
     ("m:edl-info", "读取设备信息"),
     ("m:reboot-system", "重启到系统"),
     ("m:reboot-edl", "重启到刷机模式"),
@@ -261,6 +262,7 @@ const ACTIONS: &[(&str, &str)] = &[
     ("m:write-gpt", "写入分区表"),
     ("m:storage-info", "读取存储信息"),
     ("m:chip-info", "读取存储芯片信息"),
+    ("m:adb-storage-brand", "用 ADB 读取字库牌子"),
     ("m:mtk-flash", "MTK 刷写"),
     ("m:mtk-scan", "检测 MTK 设备"),
     ("m:mtk-read-table", "读取 MTK 分区表"),
@@ -949,6 +951,7 @@ const FRIENDLY_COMMANDS: &[(&str, &str)] = &[
     ("m:write-gpt", "写入分区表"),
     ("m:storage-info", "读取存储信息"),
     ("m:chip-info", "读取存储芯片信息"),
+    ("m:adb-storage-brand", "用 ADB 读取字库牌子"),
     ("m:edl-info", "读取设备信息"),
     ("m:open-settings", "打开设置"),
     ("m:call-owner", "呼叫机主"),
@@ -1042,6 +1045,7 @@ const FRIENDLY_COMMANDS: &[(&str, &str)] = &[
     ("edl sample", "抽样校验分区"),
     ("edl", "EDL 刷机操作"),
     ("adb devices", "查看已连接设备"),
+    ("adb storage-brand", "用 ADB 读取字库牌子"),
     ("adb info-all", "读取设备信息"),
     ("adb", "ADB 操作"),
     ("fastboot devices", "查看 Fastboot 设备"),
@@ -1252,6 +1256,32 @@ pub fn is_internal_noise(raw: &str) -> bool {
         || s.contains("reset-selection")
         || s.contains("confirm-pending")
         || s.starts_with("打开页面：")
+}
+
+/// 「字库牌子」最终结论行（2027-01-01）：所有读到字库牌子的路径（EDL / ADB 诊断日志）
+/// 都用这一行收尾，配合操作日志的 level 4 高亮样式（大号加粗 + 主题金 + 竖色条）做到
+/// 「非常显眼」。标题与 MiUfsProbe / EDL 同口径，如「三星 Samsung」。
+///
+/// 注意：这一行不能被 `friendly_line` 的术语表改坏（`字库：` 才会被替换成「存储芯片：」，
+/// 中间的「牌」保证「字库牌子：」原样保留），`brand_highlight_line_survives_friendly_line`
+/// 单测锁死这一点。
+pub fn brand_highlight_line(title: &str, storage_type: &str) -> String {
+    let title = title.trim();
+    if title.is_empty() {
+        return String::new();
+    }
+    let lower_type = storage_type.trim().to_ascii_lowercase();
+    let ty = match lower_type.as_str() {
+        "ufs" => "UFS",
+        "emmc" => "eMMC",
+        "" => "",
+        other => other,
+    };
+    if ty.is_empty() {
+        format!("★ 字库牌子：{title}")
+    } else {
+        format!("★ 字库牌子：{title}（{ty}）")
+    }
 }
 
 /// 把一条即将显示在界面上的操作日志翻成普通人能看懂的话。
@@ -1776,6 +1806,29 @@ mod tests {
         assert_eq!(
             friendly_line("[Workbench] edl-reboot-recovery：Firehose 重启到 Recovery：缺少引导"),
             "让设备重启进入 Recovery：缺少引导"
+        );
+    }
+
+    #[test]
+    fn brand_highlight_line_survives_friendly_line() {
+        // 「字库牌子：」不能被术语表的「字库：→存储芯片：」改掉，★ 与最终牌子要原样进操作日志。
+        let line = brand_highlight_line("三星 Samsung", "ufs");
+        assert_eq!(line, "★ 字库牌子：三星 Samsung（UFS）");
+        assert_eq!(friendly_line(&line), line);
+        let emmc = brand_highlight_line("闪迪 SanDisk", "emmc");
+        assert_eq!(emmc, "★ 字库牌子：闪迪 SanDisk（eMMC）");
+        assert_eq!(friendly_line(&emmc), emmc);
+        // 旧 EDL 原始日志行（「字库：」）仍按原术语表翻译成「存储芯片：」，但「字库牌子：」不受影响。
+        assert_eq!(humanize("字库：SAMSUNG ufs"), "存储芯片：SAMSUNG ufs");
+        assert_eq!(brand_highlight_line("", "ufs"), "");
+    }
+
+    #[test]
+    fn adb_storage_brand_command_is_humanized() {
+        assert_eq!(humanize("m:adb-storage-brand"), "用 ADB 读取字库牌子");
+        assert_eq!(
+            friendly_line("m:adb-storage-brand：正在读取诊断日志…"),
+            "用 ADB 读取字库牌子：正在读取诊断日志…"
         );
     }
 }

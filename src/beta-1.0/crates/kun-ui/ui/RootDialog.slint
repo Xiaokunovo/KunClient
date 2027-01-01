@@ -1,22 +1,23 @@
 // 一键 ROOT 独立小窗：一个窗口完成「选面具 + 选镜像 + 选存放位置 + 选刷入方式（fb / fbd）→ 脱机修补 → 按所选方式刷入 → 开机装面具」。
 // 另带「安装面具」按钮：不刷机，只按当前选中的面具自动下载并安装对应 APK（装到已开机连上 ADB 的手机）。
-// 简单、明了、小巧：只保留 面具 / 镜像 / 存放 / 刷入方式 / 一键按钮 / 结果区 / 安装面具 / 关闭，不切页、不堆参数。
+// 选 APatch / FolkPatch 时多一行「密钥」：超级密钥由用户自己设置（8~63 位字母+数字，留空自动生成，也可点「随机」）。
+// 简单、明了、小巧：只保留 面具 / 密钥 / 镜像 / 存放 / 刷入方式 / 一键按钮 / 结果区 / 安装面具 / 关闭，不切页、不堆参数。
 // 2026-12-31 用户要求：改成和投屏小窗（MirrorDialog）一样的独立顶层窗口，不再嵌在工作台里当覆盖层。
 // 成功只认真实结果（修补校验通过 + 刷入成功 + 开机完成 + 面具安装成功），失败在结果区逐条写明原因与镜像路径。
 import { Theme } from "theme/theme.slint";
 import { ActionBridge } from "action.slint";
-import { AccentButton, GhostButton, SelectChip } from "widgets/buttons.slint";
+import { AccentButton, GhostButton, SelectChip, TextField } from "widgets/buttons.slint";
 
 export component RootDialog inherits Window {
     title: "KunClient · 一键 ROOT";
     // 原生标题栏左上角的窗口图标（与主窗 / 登录窗 / 投屏小窗一致）
     icon: @image-url("assets/logo.png");
     preferred-width: 468px;
-    preferred-height: 640px;
+    preferred-height: 700px;
     min-width: 468px;
-    min-height: 640px;
+    min-height: 700px;
     max-width: 468px;
-    max-height: 640px;
+    max-height: 700px;
     background: Theme.bg;
     default-font-family: Theme.font-family;
     default-font-size: 12px;
@@ -93,6 +94,13 @@ export component RootDialog inherits Window {
                                 if !ActionBridge.root-busy { ActionBridge.root-manager = "apatch"; }
                             }
                         }
+                        SelectChip {
+                            label: "FolkPatch";
+                            active: ActionBridge.root-manager == "folkpatch";
+                            clicked => {
+                                if !ActionBridge.root-busy { ActionBridge.root-manager = "folkpatch"; }
+                            }
+                        }
                     }
                     HorizontalLayout {
                         spacing: 6px;
@@ -132,11 +140,41 @@ export component RootDialog inherits Window {
                             : ActionBridge.root-manager == "magisk_alpha"
                                 ? "Magisk Alpha 31100：Magisk 分支，修补 ramdisk，流程与 Magisk 相同。"
                                 : ActionBridge.root-manager == "apatch"
-                                    ? "APatch 11307：直接修补 boot 内核（需 CONFIG_KALLSYMS），执行后会生成并提示超级密钥。"
-                                    : "Magisk v31.1：修补 ramdisk，兼容最广；有 init_boot 的机型刷 init_boot，旧机型刷 boot。";
+                                    ? "APatch 11307：直接修补 boot 内核（需 CONFIG_KALLSYMS），用下方「密钥」解锁。"
+                                    : ActionBridge.root-manager == "folkpatch"
+                                        ? "FolkPatch 115478：基于 KernelPatch（APatch 分支），直接修补 boot 内核（需 CONFIG_KALLSYMS），用下方「密钥」解锁。"
+                                        : "Magisk v31.1：修补 ramdisk，兼容最广；有 init_boot 的机型刷 init_boot，旧机型刷 boot。";
                 font-size: 10px;
                 color: Theme.text-faint;
                 wrap: word-wrap;
+            }
+
+            // ── 超级密钥（只有 APatch / FolkPatch 需要；8~63 位字母+数字，留空则自动生成）──
+            if ActionBridge.root-manager == "apatch" || ActionBridge.root-manager == "folkpatch" : HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Text {
+                    width: 30px;
+                    text: "密钥";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                TextField {
+                    horizontal-stretch: 1;
+                    box-height: 30px;
+                    text <=> ActionBridge.root-superkey;
+                    placeholder: "超级密钥：8~63 位字母+数字（留空自动生成）";
+                    enabled: !ActionBridge.root-busy;
+                }
+                GhostButton {
+                    width: 56px;
+                    height: 28px;
+                    text: "随机";
+                    enabled: !ActionBridge.root-busy;
+                    clicked => { ActionBridge.generate-root-superkey(); }
+                }
             }
 
             // ── 镜像选择 ──

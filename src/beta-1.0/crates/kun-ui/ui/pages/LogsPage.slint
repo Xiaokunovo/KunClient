@@ -70,12 +70,14 @@ export component LogsPage {
         if (l == 1) { return Theme.log-success; }
         if (l == 2) { return Theme.log-info; }
         if (l == 3) { return Theme.log-error; }
+        if (l == 4) { return Theme.log-brand; }
         return Theme.text;
     }
     pure function level-name(l: int) -> string {
         if (l == 1) { return "成功"; }
         if (l == 2) { return "提示"; }
         if (l == 3) { return "错误"; }
+        if (l == 4) { return "字库牌子"; }
         return "信息";
     }
 
@@ -150,21 +152,31 @@ export component LogsPage {
                                         color: Theme.text-faint;
                                         vertical-alignment: top;
                                     }
-                                    // 级别条：2px 竖线，不单靠颜色区分。
+                                    // 级别条：2px 竖线，不单靠颜色区分（level 4 字库牌子加粗到 4px）。
                                     Rectangle {
-                                        width: 2px;
+                                        width: line.level == 4 ? 4px : 2px;
                                         horizontal-stretch: 0;
-                                        border-radius: 1px;
+                                        border-radius: line.level == 4 ? 2px : 1px;
                                         background: root.level-color(line.level);
                                     }
                                     // 正文用界面字体（中文在等宽字体下发虚，只有时间戳需要等宽）。
                                     // 2026-12-17 用户要求 OKAY / ERROR 放到行尾：直接拼在正文后面，
                                     // 随正文自然折行，保证结论永远在最后。
-                                    Text {
+                                    // 普通行保持 12px；level 4（字库牌子等醒目结论）走下面 15px 加粗金字分支。
+                                    if line.level != 4 : Text {
                                         text: line.text + (line.mark != "" ? "  " + line.mark : "");
                                         horizontal-stretch: 1;
                                         font-size: 12px;
                                         color: root.level-color(line.level);
+                                        wrap: word-wrap;
+                                        vertical-alignment: top;
+                                    }
+                                    if line.level == 4 : Text {
+                                        text: line.text;
+                                        horizontal-stretch: 1;
+                                        font-size: 15px;
+                                        font-weight: 700;
+                                        color: Theme.log-brand;
                                         wrap: word-wrap;
                                         vertical-alignment: top;
                                     }

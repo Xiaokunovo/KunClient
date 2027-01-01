@@ -693,6 +693,28 @@ fn run_ui_command_impl<F: FnMut(&serde_json::Value)>(
             }
             "result" | "edlReset" | "edlPing" => {
                 crate::edl_job::apply_device_event(e);
+                // 2027-01-01：控制台直跑 `edl chip-info` 也把最终字库牌子用 level 4 醒目写进操作日志
+                // （工作台 m:chip-info 走 edl_job::handle_event，两边互不重复）。
+                if kind == "result" {
+                    let data = e.get("data");
+                    let brand = data
+                        .and_then(|d| d.get("brandTitle"))
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if !brand.is_empty() {
+                        let storage_type = data
+                            .and_then(|d| d.get("type"))
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("");
+                        let banner = crate::plain_text::brand_highlight_line(brand, storage_type);
+                        if !banner.is_empty() {
+                            if let Some(sink) = crate::ui_sink() {
+                                sink.log(&banner, 4);
+                            }
+                        }
+                    }
+                }
                 let compact = e.get("data").map(|d| d.to_string()).unwrap_or_default();
                 output.push_str(&format!("{}\n", compact));
                 if let Some(msg) = event_string(e, "note") { final_status = Some(msg); }

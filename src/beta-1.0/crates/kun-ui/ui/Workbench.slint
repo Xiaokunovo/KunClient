@@ -680,6 +680,7 @@ export component Workbench inherits Rectangle {
         "采样校验分区",
         "── 检测 ──",
         "字库牌子（UFS / eMMC）",
+        "ADB 读取字库牌子（诊断日志）",
         "读取设备信息（EDL）",
         "Firehose 重启",
         // 2027-01-01 去重：删掉「Firehose 重启到系统 / Recovery / FastbootD」——
@@ -723,6 +724,7 @@ export component Workbench inherits Rectangle {
         if (l == 1) { return Theme.success; }
         if (l == 2) { return Theme.btn-text; }
         if (l == 3) { return Theme.danger; }
+        if (l == 4) { return Theme.log-brand; }
         return Theme.text;
     }
     // 哪些模式显示分区表。
@@ -876,6 +878,7 @@ export component Workbench inherits Rectangle {
         if (item == "写入 GPT 文件") { return "m:write-gpt"; }
         if (item == "采样校验分区") { return "m:sample-verify"; }
         if (item == "字库牌子（UFS / eMMC）") { return "m:chip-info"; }
+        if (item == "ADB 读取字库牌子（诊断日志）") { return "m:adb-storage-brand"; }
         if (item == "读取设备信息（EDL）") { return "m:edl-info"; }
         if (item == "Firehose 重启") { return "m:edl-reboot"; }
         if (item == "导出分区表（CSV）") { return "m:export-gpt-csv"; }
@@ -1811,6 +1814,14 @@ export component Workbench inherits Rectangle {
                                 width: log-list.width;
                                 x: 0;
                                 spacing: 6px;
+                                // 2027-01-01：level 4 = 字库牌子等「一眼要看到」的结论行：
+                                // 左侧金色竖条 + 大号加粗金字，配合正文里的 ★ 前缀，在操作日志里非常显眼。
+                                if line.level == 4 : Rectangle {
+                                    width: 4px;
+                                    horizontal-stretch: 0;
+                                    border-radius: 2px;
+                                    background: Theme.log-brand;
+                                }
                                 // 时间：等宽、弱化。Rust 侧已写成 HH:MM:SS。
                                 // 🔴 2026-12-14 用户反馈「日志的开头还是改成 12 号」——
                                 //    「开头」指每行日志的行首（时间戳 + 结论标记）。
@@ -1821,20 +1832,31 @@ export component Workbench inherits Rectangle {
                                     width: 66px;
                                     font-family: Theme.mono-font-family;
                                     font-size: 12px;
-                                    color: Theme.text-faint;
+                                    font-weight: line.level == 4 ? 700 : 400;
+                                    color: line.level == 4 ? Theme.log-brand : Theme.text-faint;
                                     vertical-alignment: top;
                                 }
                                 // 正文用界面字体（中文在等宽字体下会发虚）。
                                 // 字号 12px：11px 在 1080p 上偏小，用户反馈要「大一号」。
                                 // 2026-12-17 用户要求 OKAY / ERROR 放到行尾：
                                 // 直接拼在正文后面，随正文自然折行，保证永远在最后。
-                                Text {
+                                // 普通行保持 12px；level 4（字库牌子等醒目结论）单独走下面 15px 加粗金字分支。
+                                if line.level != 4 : Text {
                                     text: line.text + (line.mark != "" ? "  " + line.mark : "");
                                     horizontal-stretch: 1;
                                     font-size: 12px;
                                     color: line.level == 1 ? Theme.log-success
                                         : line.level == 2 ? Theme.log-info
                                         : line.level == 3 ? Theme.log-error : Theme.text;
+                                    wrap: word-wrap;
+                                    vertical-alignment: top;
+                                }
+                                if line.level == 4 : Text {
+                                    text: line.text;
+                                    horizontal-stretch: 1;
+                                    font-size: 15px;
+                                    font-weight: 700;
+                                    color: Theme.log-brand;
                                     wrap: word-wrap;
                                     vertical-alignment: top;
                                 }
@@ -1917,6 +1939,9 @@ export component Workbench inherits Rectangle {
                             // 由 edl_job::parse_device_readout 写进 DeviceBridge.storage-model。
                             // 放第二行：EDL 第一行已是 4 格，再挤第 5 格会把品牌/容量都截成省略号。
                             if root.mode == "EDL" : InfoCell { key: "字库"; value: DeviceBridge.storage-model; horizontal-stretch: 1; }
+                            // 2027-01-01：ADB 诊断日志读取字库牌子后同样写进 DeviceBridge.storage-model，
+                            // 系统内 ADB 模式也显示「字库」格，方便直接查看结果。
+                            if root.mode == "OS" : InfoCell { key: "字库"; value: DeviceBridge.storage-model; horizontal-stretch: 1; }
                             Rectangle { horizontal-stretch: 1; }
                         }
                     }

@@ -317,6 +317,17 @@ pub fn adb_shell(paths: &ToolsPaths, serial: &str, script: &str) -> Result<ToolO
     run(&paths.adb, &["-s", serial, "shell", script])
 }
 
+/// 带超时的 `adb shell`：给诊断日志这类可能被设备端 `su`/`dmesg` 卡住的读取用，
+/// 避免界面线程或后台任务无限等待（`run_timeout` 会并发排空大输出，dmesg/logcat 可用）。
+pub fn adb_shell_timeout(
+    paths: &ToolsPaths,
+    serial: &str,
+    script: &str,
+    timeout: Duration,
+) -> Result<ToolOutput, String> {
+    run_timeout(&paths.adb, &["-s", serial, "shell", script], timeout)
+}
+
 pub fn adb_is_root(paths: &ToolsPaths, serial: &str) -> bool {
     adb_shell(paths, serial, "id").map(|o| o.stdout.contains("uid=0(")).unwrap_or(false)
 }

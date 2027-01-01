@@ -9,7 +9,9 @@
 //! 4. 只认真实结果：Rust 侧后台执行 `oneclick_root::run` 并逐步回写阶段状态、结论与 root-busy；
 //! 5. 不在小窗里堆分步诊断按钮，也不保留整页 Root / SU 入口；
 //! 6. 追加：底栏「安装面具」只按当前选中的面具自动下载并安装对应 APK（不刷机）；
-//!    「存放」行可选修补后 boot / init_boot 镜像的存放位置（默认 KunClientState/root-patch）。
+//!    「存放」行可选修补后 boot / init_boot 镜像的存放位置（默认 KunClientState/root-patch）；
+//! 7. 2027-01-01 追加：新增 FolkPatch 面具（基于 KernelPatch 的 APatch 分支）；
+//!    APatch 与 FolkPatch 都要超级密钥 —— 小窗多一行「密钥」输入框（8~63 位字母+数字，留空自动生成，「随机」一键填）。
 
 use std::path::Path;
 
@@ -45,7 +47,7 @@ fn menu_entry_opens_independent_root_window() {
     assert!(src.contains("show_root_dialog_window(&a, &d)"), "show-root 必须打开独立小窗");
     assert!(src.contains("root_dialog.on_close_dialog("), "缺少小窗关闭回调");
     assert!(
-        src.contains("center_window_before_show(d, Some(app.window()), (468.0, 640.0), WindowFrame::Fixed)"),
+        src.contains("center_window_before_show(d, Some(app.window()), (468.0, 700.0), WindowFrame::Fixed)"),
         "独立小窗必须像投屏一样居中后再 show，尺寸要和 .slint 首选尺寸一致"
     );
     for needle in ["dst.set_dark(src.get_dark());", "dst.set_accent_choice(src.get_accent_choice());"] {
@@ -67,11 +69,13 @@ fn root_dialog_is_compact_window_with_fb_fbd_choice() {
         "小窗主按钮必须发 m:one-click-root"
     );
     assert!(dlg.contains("ActionBridge.status") && dlg.contains("ActionBridge.output"), "小窗必须显示状态与结论");
-    // 多面具：六种面具的切换 chip，绑定到 ActionBridge.root-manager。
+    // 多面具：七种面具的切换 chip，绑定到 ActionBridge.root-manager。
+    assert!(dlg.contains("preferred-height: 700px;"), "加了「密钥」行后小窗高度应为 700");
     for (label, id) in [
         ("Magisk", "magisk"),
         ("Magisk Alpha", "magisk_alpha"),
         ("APatch", "apatch"),
+        ("FolkPatch", "folkpatch"),
         ("KernelSU", "kernelsu"),
         ("KernelSU Next", "kernelsu_next"),
         ("SukiSU", "sukisu"),
@@ -93,7 +97,24 @@ fn root_dialog_is_compact_window_with_fb_fbd_choice() {
             && dlg.contains("ActionBridge.root-flash-mode != \"fbd\""),
         "fb / fbd 未绑定选中态"
     );
-    assert_eq!(dlg.matches("SelectChip {").count(), 8, "小窗应有 6 个面具 + 2 个刷入方式选项");
+    assert_eq!(dlg.matches("SelectChip {").count(), 9, "小窗应有 7 个面具 + 2 个刷入方式选项");
+    // 超级密钥：只有 APatch / FolkPatch 显示「密钥」输入框 + 「随机」按钮，双向绑定 root-superkey。
+    assert!(
+        dlg.contains("ActionBridge.root-manager == \"apatch\" || ActionBridge.root-manager == \"folkpatch\""),
+        "「密钥」行必须只在 APatch / FolkPatch 时出现"
+    );
+    assert!(dlg.contains("text: \"密钥\""), "小窗缺少「密钥」行标签");
+    assert!(
+        dlg.contains("text <=> ActionBridge.root-superkey;"),
+        "「密钥」输入框必须双向绑定 ActionBridge.root-superkey"
+    );
+    assert!(
+        dlg.contains("ActionBridge.generate-root-superkey()"),
+        "小窗缺少「随机」密钥按钮绑定"
+    );
+    assert!(dlg.contains("text: \"随机\""), "小窗缺少「随机」按钮");
+    assert!(dlg.contains("8~63"), "「密钥」输入框占位提示应写明 8~63 位字母+数字规则");
+    assert!(dlg.contains("pick-root-image"));
     assert!(dlg.contains("ActionBridge.pick-root-image()"), "小窗缺少「选择镜像…」入口");
     assert!(dlg.contains("ActionBridge.root-image-info"), "小窗必须显示已选镜像摘要");
     // 存放位置：默认由 Rust 填 root-patch，点「选择位置…」走 pick-root-output-dir。
@@ -106,16 +127,17 @@ fn root_dialog_is_compact_window_with_fb_fbd_choice() {
     );
     assert!(dlg.contains("text: \"安装面具\""), "小窗底栏缺少「安装面具」按钮");
     assert!(dlg.contains("ActionBridge.root-busy"), "小窗必须用 root-busy 禁用执行中的操作");
-    // 简单小巧：只保留一个主按钮 + 「选择镜像… / 选择位置… / 安装面具 / 关闭」四个辅助按钮，不堆分步诊断按钮。
+    // 简单小巧：只保留一个主按钮 + 「选择镜像… / 选择位置… / 随机 / 安装面具 / 关闭」五个辅助按钮，不堆分步诊断按钮。
     assert_eq!(dlg.matches("AccentButton {").count(), 1, "小窗只应有一个主按钮（AccentButton）");
     assert_eq!(
         dlg.matches("GhostButton {").count(),
-        4,
-        "小窗应有「选择镜像…」「选择位置…」「安装面具」「关闭」四个 GhostButton"
+        5,
+        "小窗应有「选择镜像…」「选择位置…」「随机」「安装面具」「关闭」五个 GhostButton"
     );
     assert!(
         dlg.contains("text: \"选择镜像…\"")
             && dlg.contains("text: \"选择位置…\"")
+            && dlg.contains("text: \"随机\"")
             && dlg.contains("text: \"安装面具\"")
             && dlg.contains("text: \"关闭\""),
         "辅助按钮文案不符"
@@ -199,6 +221,61 @@ fn rust_side_runs_one_click_root_in_background() {
     assert!(block.contains("flash_mode: g.get_root_flash_mode().to_string()") || block.contains("flash_mode:"), "RootRequest 未带 flash_mode");
     assert!(block.contains("g.get_root_output_dir()"), "后台分支未读取修补后镜像的存放位置");
     assert!(block.contains("output_dir: g.get_root_output_dir().to_string()"), "RootRequest 未带 output_dir");
+    assert!(block.contains("g.get_root_superkey()"), "后台分支未读取「密钥」输入框");
+    assert!(block.contains("superkey: g.get_root_superkey().to_string()"), "RootRequest 未带 superkey");
+    // 「随机」按钮：Rust 侧生成随机密钥回填小窗自己的 root-superkey。
+    assert!(
+        src.contains("root_dialog.global::<ActionBridge>().on_generate_root_superkey("),
+        "缺少小窗自己的「随机」密钥回调注册"
+    );
+    assert!(
+        src.contains("set_root_superkey(") && src.contains("root_engine::generate_superkey()"),
+        "「随机」按钮应生成随机超级密钥并回写 root-superkey"
+    );
+
+    // FolkPatch：基于 KernelPatch 的 APatch 分支（同走 kptools + kpimg，改内核，使用自带的 0.14.0 kpimg）。
+    assert!(engine.contains("FolkPatch,"), "RootManager 枚举缺少 FolkPatch");
+    assert!(engine.contains("\"folkpatch\" | \"folk_patch\" | \"folk-patch\" | \"folk\" | \"fp\" => Self::FolkPatch") || engine.contains("Self::FolkPatch"), "from_id 未识别 folkpatch");
+    assert!(engine.contains("Self::FolkPatch => \"folkpatch\""), "FolkPatch 的 id 应为 folkpatch");
+    assert!(engine.contains("Self::FolkPatch => \"FolkPatch\""), "FolkPatch 的标签应为 FolkPatch");
+    assert!(engine.contains("Self::FolkPatch => \"115478\""), "FolkPatch 版本应为 115478");
+    assert!(
+        engine.contains("Self::FolkPatch => \"FolkPatch_115478_93ffffc9_on_main-release.apk\""),
+        "FolkPatch 安装包名不符"
+    );
+    assert!(
+        engine.contains("https://kunawa.cn/assets/root/FolkPatch_115478_93ffffc9_on_main-release.apk"),
+        "FolkPatch 安装包应走站点托管地址"
+    );
+    assert!(
+        engine.contains("LyraVoid/FolkPatch/releases/download/115478/FolkPatch_115478_93ffffc9_on_main-release.apk"),
+        "FolkPatch 安装包需带 GitHub 兜底地址"
+    );
+    assert!(
+        engine.contains("133b5abf92bf894f1cb51e3158e7472a5041080ba8397fa13b3547fc3c4d995d"),
+        "FolkPatch APK 的 SHA-256 校验值不符（115478 官方资产）"
+    );
+    assert!(engine.contains("Self::FolkPatch => \"me.yuki.folk\""), "FolkPatch 包名应为 me.yuki.folk");
+    assert!(engine.contains("Self::FolkPatch => \"folkpatch/kpimg\""), "FolkPatch 应使用自带的 folkpatch/kpimg");
+    assert!(engine.contains("dir.join(\"folkpatch\").join(\"kpimg\").is_file()"), "RootTools::locate 应校验 folkpatch/kpimg 随包文件");
+    assert!(engine.contains("pub fn patch_folkpatch("), "root_engine 缺少 patch_folkpatch");
+    assert!(engine.contains("pub fn patch_kernelpatch(") || engine.contains("fn patch_kernelpatch("), "APatch / FolkPatch 应共用 KernelPatch 修补流程");
+    assert!(engine.contains("patches_kernel(self) -> bool {\n        matches!(self, Self::APatch | Self::FolkPatch)"), "FolkPatch 应和 APatch 一样按内核修补处理（刷 boot）");
+    assert!(engine.contains("pub fn needs_superkey(self) -> bool"), "缺少 needs_superkey（APatch / FolkPatch 要密钥）");
+    assert!(engine.contains("pub fn validate_superkey("), "缺少超级密钥校验 validate_superkey");
+    assert!(engine.contains("\"12345678\""), "超级密钥校验应拒绝弱口令");
+    assert!(flow.contains("root_engine::patch_folkpatch("), "oneclick_root 未调用 patch_folkpatch");
+    assert!(flow.contains("pub superkey: String"), "RootRequest 缺少 superkey 字段");
+    assert!(flow.contains("root_engine::validate_superkey(raw)"), "oneclick_root 应校验用户设置的超级密钥");
+    assert!(
+        flow.contains("manager.needs_superkey()") && flow.contains("unwrap_or_else(root_engine::generate_superkey)"),
+        "APatch / FolkPatch 未设置密钥时应自动生成；设置了就用用户的密钥"
+    );
+    assert!(flow.contains("root_engine::patch_folkpatch(") && flow.contains("root_engine::patch_apatch("), "APatch / FolkPatch 应各走各的 kpimg");
+    assert!(
+        flow.contains("\"{} 超级密钥：{key}（打开 {} 时输入"),
+        "超级密钥提示需按当前面具（APatch / FolkPatch）显示"
+    );
 
     // 刷入方式：fb = Bootloader Fastboot，fbd = FastbootD 用户态；用户选哪种就按哪种刷。
     assert!(engine.contains("pub enum FlashMode"), "root_engine 缺少 FlashMode 枚举");
@@ -216,6 +293,7 @@ fn rust_side_runs_one_click_root_in_background() {
         "patch_magisk",
         "patch_kernelsu",
         "patch_apatch",
+        "patch_folkpatch",
         "verify_patched",
         "flash_patched",
         "fastboot_reboot",
