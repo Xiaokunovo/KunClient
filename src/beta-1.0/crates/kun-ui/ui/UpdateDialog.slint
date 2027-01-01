@@ -4,7 +4,13 @@
 //   · 发现新版本（非强制）：「立即更新」+「以后再说」，右上角 × 可关；
 //   · 发现强制更新：横幅提示程序必须退出，只有「更新并退出」一个按钮，× 隐藏；
 //   · 已是最新 / 检查失败（latest）：标题「检查更新」，只显示「知道了」；
-//   · 更新中（busy）：隐藏按钮与 ×，显示进度条 + 阶段文字，下载校验通过后自动安装并重启。
+//   · 更新中（busy）：隐藏按钮与 ×，更新说明区保持原高度，下方出现独立的进度卡片
+//     （阶段文字 + 大号百分比 + 进度条 + 安装提示），底部显示「正在更新，请勿关闭程序」。
+//
+// 2027-01-01 重做 busy 布局：之前进度块是直接嵌在外层 VerticalLayout 里的嵌套布局，
+// 会和更新说明区抢竖直拉伸空间 —— 一下载说明区就缩成一小截、中间空出一大片空白，
+// 标题还停在「发现新版本」，整窗又空又怪。现在进度块是固定高度的独立卡片，说明区
+// 仍是外层唯一可伸缩元素；标题/副标题也切成「正在更新」文案。
 import { Theme } from "theme/theme.slint";
 import { AccentButton, GhostButton } from "widgets/buttons.slint";
 import { ThinScrollBar } from "widgets/widgets.slint";
@@ -45,7 +51,9 @@ export component UpdateDialog inherits Rectangle {
         // ── 标题行：标题 + 可选的关闭按钮 ────────────────────────────
         HorizontalLayout {
             Text {
-                text: root.forced ? "发现强制更新" : root.latest ? "检查更新" : "发现新版本";
+                text: root.busy
+                    ? "正在更新"
+                    : (root.forced ? "发现强制更新" : root.latest ? "检查更新" : "发现新版本");
                 font-size: 15px;
                 font-weight: 700;
                 color: Theme.text;
@@ -74,12 +82,15 @@ export component UpdateDialog inherits Rectangle {
 
         // ── 版本号 + 更新说明 ────────────────────────────────────────
         Text {
-            text: root.latest
-                ? "当前已是最新版本" + (root.current-version == "" ? "" : " v" + root.current-version)
-                : "新版本 v" + root.version + " 已发布";
+            text: root.busy
+                ? (root.version == "" ? "正在准备更新…" : "正在更新到 v" + root.version)
+                : root.latest
+                    ? "当前已是最新版本" + (root.current-version == "" ? "" : " v" + root.current-version)
+                    : "新版本 v" + root.version + " 已发布";
             font-size: 13px;
             font-weight: 600;
             color: Theme.cta-fg;
+            overflow: elide;
         }
 
         if root.forced : Rectangle {
@@ -167,39 +178,65 @@ export component UpdateDialog inherits Rectangle {
             }
         }
 
-        // ── 更新进度（应用内下载更新包）──────────────────────────────
-        if root.busy : VerticalLayout {
-            spacing: 5px;
-            HorizontalLayout {
-                spacing: 8px;
-                Text {
-                    horizontal-stretch: 1;
-                    text: root.progress-text == "" ? "正在准备更新…" : root.progress-text;
-                    font-size: 11px;
-                    color: Theme.accent-2;
-                    vertical-alignment: center;
-                    overflow: elide;
+        // ── 更新进度卡（应用内下载更新包）────────────────────────────
+        // 固定高度的独立卡片（普通 Rectangle 不参与竖直拉伸分配）：下载/校验时说明区
+        // 只让出卡片高度，不再被挤成一小截 + 中间留大片空白。
+        if root.busy : Rectangle {
+            height: 84px;
+            border-radius: Theme.r-sm;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            background: Theme.surface-alt;
+            clip: true;
+
+            VerticalLayout {
+                width: 100%;
+                height: 100%;
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 10px;
+                padding-bottom: 10px;
+                spacing: 7px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.progress-text == "" ? "正在准备更新…" : root.progress-text;
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: Math.round(clamp(root.progress, 0.0, 1.0) * 100) + "%";
+                        font-size: 18px;
+                        font-weight: 700;
+                        color: Theme.accent-2;
+                        vertical-alignment: center;
+                    }
                 }
-                Text {
-                    text: Math.round(clamp(root.progress, 0.0, 1.0) * 100) + "%";
-                    font-size: 11px;
-                    font-weight: 700;
-                    color: Theme.accent-2;
-                    vertical-alignment: center;
-                }
-            }
-            Rectangle {
-                height: 6px;
-                border-radius: 3px;
-                background: Theme.surface-alt;
                 Rectangle {
+                    height: 8px;
+                    border-radius: 4px;
+                    background: Theme.track;
                     // 固定 x: 0：Slint 里没写 x 的子元素会在轨道里水平居中，
                     // 宽度增长时填充就从中间往两边扩散。进度条必须从左边缘向右生长。
-                    x: 0;
-                    width: parent.width * clamp(root.progress, 0.0, 1.0);
-                    height: 100%;
-                    border-radius: 3px;
-                    background: Theme.accent;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * clamp(root.progress, 0.0, 1.0);
+                        height: 100%;
+                        border-radius: 4px;
+                        background: Theme.accent;
+                        animate width { duration: 160ms; easing: ease-out; }
+                    }
+                }
+                Text {
+                    text: "下载完成后自动校验 SHA-256 与数字签名并安装重启";
+                    font-size: 10px;
+                    color: Theme.text-faint;
+                    overflow: elide;
                 }
             }
         }
@@ -211,13 +248,16 @@ export component UpdateDialog inherits Rectangle {
             wrap: word-wrap;
         }
 
-        // ── 按钮行 ──────────────────────────────────────────────────
+        // ── 底部：下载中显示状态提示；其余显示操作按钮 ──────────────
         HorizontalLayout {
             alignment: end;
             spacing: 8px;
-            if root.busy : AccentButton {
-                text: "正在更新…";
-                enabled: false;
+            if root.busy : Text {
+                text: root.forced ? "强制更新中，请勿关闭程序" : "正在更新，请勿关闭程序";
+                height: 30px;
+                font-size: 11px;
+                color: Theme.text-muted;
+                vertical-alignment: center;
             }
             if !root.busy && root.latest : AccentButton {
                 text: "知道了";

@@ -5,6 +5,18 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 
 ---
 
+## 1.0.20：更新弹窗下载中界面重做（2027-01-01）
+
+> 发版说明见 [`docs/releases/1.0.20.md`](docs/releases/1.0.20.md)，更新弹窗文案 [`docs/releases/1.0.20.update.txt`](docs/releases/1.0.20.update.txt)。
+
+- 修复更新弹窗开始下载后「很空白很奇怪」：旧 `UpdateDialog.slint` 把 busy 进度块做成嵌在外层 `VerticalLayout` 里的嵌套 `VerticalLayout`，抢走竖直拉伸空间 → 更新说明区从 ~210px 缩到 ~90px、中间空出一大片，标题还停在「发现新版本」，底部是孤零零的禁用「正在更新…」按钮。
+- 现在：标题/副标题切成「正在更新 / 正在更新到 vX」；进度块改为固定高度 84px 的独立 `Rectangle` 卡片（阶段文字 + 18px 大号百分比 + 8px 圆角进度条 + 安装提示），外层只有说明区一个 `vertical-stretch: 1`；轨道换 `Theme.track`（浅色/深色均可见）、填充 `Theme.accent` 带 160ms 过渡动画；底部改为「正在更新，请勿关闭程序」状态提示（强制更新时为「强制更新中，请勿关闭程序」）。
+- `SettingsDialog.slint` 的设置窗更新进度条同步统一配色与字号（轨道 `Theme.track`、8px 圆角、12px 阶段文字、14px 百分比）。
+- debug 预览钩子 `KUN_UI_UPDATE_PROGRESS` 保留 `KUN_UI_UPDATE_FORCE=1` 组合（便于截图验收强制更新 + 下载中）；新增契约测试 `busy_download_state_uses_fixed_progress_card`（`tests/update_dialog_scroll_contract.rs`）。
+- 版本号 1.0.19 → 1.0.20。
+
+---
+
 ## 1.0.19：工具小窗化（Payload 提取 / Super 合并 / 镜像与 ROM 工具 / ROM 工具箱）+ 字库牌子 + 顶部菜单整理 + 合规加固（2027-01-01）
 
 > 1.0.x 正常版本线（Rust 客户端 `src/beta-1.0`）。发版说明见 [`docs/releases/1.0.19.md`](docs/releases/1.0.19.md)，更新弹窗文案 [`docs/releases/1.0.19.update.txt`](docs/releases/1.0.19.update.txt)。

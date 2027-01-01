@@ -414,38 +414,42 @@ export component SettingsDialog inherits Rectangle {
                     }
                 }
                 // 应用内云端更新进度条（下载更新包 → 验签 → 安装）
+                // 2027-01-01 与更新弹窗的进度卡统一视觉：轨道用 track（浅色下 surface-alt 和底色几乎一样看不见）、
+                // 进度条 8px 圆角、百分比放大。
                 if BackendBridge.update-progress >= 0.0 : VerticalLayout {
-                    spacing: 5px;
+                    spacing: 6px;
                     HorizontalLayout {
                         spacing: 8px;
                         Text {
                             horizontal-stretch: 1;
                             text: BackendBridge.update-progress-text == "" ? "正在准备更新…" : BackendBridge.update-progress-text;
-                            font-size: 11px;
-                            color: Theme.accent-2;
+                            font-size: 12px;
+                            font-weight: 600;
+                            color: Theme.text;
                             vertical-alignment: center;
                             overflow: elide;
                         }
                         Text {
                             text: Math.round(clamp(BackendBridge.update-progress, 0.0, 1.0) * 100) + "%";
-                            font-size: 11px;
+                            font-size: 14px;
                             font-weight: 700;
                             color: Theme.accent-2;
                             vertical-alignment: center;
                         }
                     }
                     Rectangle {
-                        height: 6px;
-                        border-radius: 3px;
-                        background: Theme.surface-alt;
+                        height: 8px;
+                        border-radius: 4px;
+                        background: Theme.track;
                         Rectangle {
                             // 固定 x: 0：Slint 里没写 x 的子元素会在轨道里水平居中，
                             // 宽度增长时填充就从中间往两边扩散。进度条必须从左边缘向右生长。
                             x: 0;
                             width: parent.width * clamp(BackendBridge.update-progress, 0.0, 1.0);
                             height: 100%;
-                            border-radius: 3px;
+                            border-radius: 4px;
                             background: Theme.accent;
+                            animate width { duration: 160ms; easing: ease-out; }
                         }
                     }
                 }

@@ -56,3 +56,57 @@ fn preview_hook_provides_long_update_note() {
         "缺少 debug 预览钩子 KUN_UI_UPDATE_LONG（超长更新说明截图验收用）"
     );
 }
+
+#[test]
+fn busy_download_state_uses_fixed_progress_card() {
+    // 2027-01-01 用户反馈「更新界面下载的时候弹窗很空白很奇怪」：
+    // 旧实现把 busy 进度块直接做成外层 VerticalLayout 里的嵌套布局，下载时它跟更新说明区
+    // 抢竖直拉伸空间 → 说明区缩成一小截、中间空出一大片；标题还停在「发现新版本」。
+    // 现在：进度块 = 固定高度的独立 Rectangle 卡片（84px），外层只有说明区一个可伸缩元素，
+    // 标题/副标题切换为「正在更新」文案，底部显示「正在更新，请勿关闭程序」。
+    let dlg = read("ui/UpdateDialog.slint");
+    assert!(
+        !dlg.contains("if root.busy : VerticalLayout"),
+        "busy 进度块不能是直接嵌在外层 VerticalLayout 里的嵌套布局（会抢竖直拉伸空间、留下大片空白）"
+    );
+    assert!(
+        dlg.contains("if root.busy : Rectangle {"),
+        "busy 进度块应是固定高度的独立 Rectangle 卡片"
+    );
+    assert!(
+        dlg.contains("height: 84px;"),
+        "进度卡片应有固定高度（84px），不参与外层竖直拉伸分配"
+    );
+    assert_eq!(
+        dlg.matches("vertical-stretch: 1").count(),
+        1,
+        "UpdateDialog 外层只允许更新说明区一个 vertical-stretch: 1 元素（避免又出现抢空间）"
+    );
+    // 标题 / 副标题：下载中不再是「发现新版本」。
+    assert!(
+        dlg.contains("? \"正在更新\"") && dlg.contains("\"正在更新到 v\" + root.version"),
+        "busy 时标题应为「正在更新」、副标题显示「正在更新到 vX」"
+    );
+    // 进度卡内容：阶段文字 + 大号百分比 + 可见轨道 + 安装提示。
+    assert!(
+        dlg.contains("background: Theme.track;"),
+        "进度条轨道应使用 Theme.track（浅色下 surface-alt 与弹窗底色几乎同色，看不见）"
+    );
+    assert!(
+        dlg.contains("animate width { duration: 160ms; easing: ease-out; }"),
+        "进度条填充应有平滑过渡动画"
+    );
+    assert!(
+        dlg.contains("下载完成后自动校验 SHA-256 与数字签名并安装重启"),
+        "进度卡缺少安装提示文案"
+    );
+    // 旧的灰色「正在更新…」禁用按钮不再出现，改为底部状态提示。
+    assert!(
+        !dlg.contains("text: \"正在更新…\";"),
+        "busy 时不应再渲染一个看起来像可点的禁用「正在更新…」按钮"
+    );
+    assert!(
+        dlg.contains("\"正在更新，请勿关闭程序\""),
+        "busy 底部应有「正在更新，请勿关闭程序」状态提示"
+    );
+}

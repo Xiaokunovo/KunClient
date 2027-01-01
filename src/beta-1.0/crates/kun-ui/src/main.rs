@@ -12675,7 +12675,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 let b = app.global::<BackendBridge>();
                 b.set_update_version("1.0.0-beta-20261219.19".into());
                 b.set_update_note("· 云端更新带实时进度条（下载 → 校验 → 安装）\n· 下载完成后自动安装并重启\n（预览样例，仅本地调试显示）".into());
-                b.set_update_force(false);
+                // 保留 KUN_UI_UPDATE_FORCE=1 的组合（强制更新 + 下载中 截图验收），不再无条件置 false。
+                b.set_update_force(std::env::var("KUN_UI_UPDATE_FORCE").map(|v| v == "1").unwrap_or(false));
                 b.set_update_progress(frac);
                 b.set_update_progress_text(format!("正在下载更新包 {:.1} / 19.7 MB", 19.7 * frac).into());
                 b.set_update_message("".into());
