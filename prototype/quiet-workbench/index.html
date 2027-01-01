@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-accent="pine">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KunClient · Quiet Workbench 紧凑版</title>
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<div class="app" id="app">
+
+  <!-- ══ 标题栏（34px，中性 chrome 色）══════════════════════════════════ -->
+  <header class="titlebar">
+    <div class="brand">
+      <span class="brand-mark">K</span>
+      <span>KunClient</span>
+    </div>
+    <span class="title-meta mono">1.0.0-beta-20261220.11</span>
+    <nav class="top-nav" aria-label="主导航">
+      <button class="top-nav-item" data-act="nav" data-view="workbench">工作台</button>
+      <button class="top-nav-item" data-act="nav" data-view="device">设备</button>
+      <button class="top-nav-item" data-act="nav" data-view="tools">工具箱</button>
+      <button class="top-nav-item" data-act="nav" data-view="logs" data-logtab="local">刷机记录</button>
+    </nav>
+    <div class="titlebar-spacer"></div>
+    <div class="titlebar-status" id="title-status">
+      <i class="dot ok"></i><span id="title-status-text">OnePlus 13 · EDL 9008</span>
+    </div>
+    <button class="title-btn" data-act="settings-open" title="设置">设置</button>
+    <button class="title-btn" id="palette-btn" data-act="palette-open" title="命令面板（Ctrl+K）">
+      <span>命令</span><kbd>Ctrl K</kbd>
+    </button>
+    <button class="title-btn" id="theme-toggle" data-act="theme-toggle" title="切换浅色 / 深色">深色</button>
+    <div class="win-controls">
+      <button class="win-btn" data-act="win" data-win="min" title="最小化" aria-label="最小化">
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5h8" stroke="currentColor" stroke-width="1"/></svg>
+      </button>
+      <button class="win-btn" data-act="win" data-win="max" title="最大化" aria-label="最大化">
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+      </button>
+      <button class="win-btn close" data-act="win" data-win="close" title="关闭" aria-label="关闭">
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.1"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="body">
+    <main class="main">
+
+      <!-- ── 工作台 ─────────────────────────────────────────────────── -->
+      <section class="view" id="view-workbench" aria-label="工作台">
+        <div class="page-head">
+          <div class="tabs" id="mode-tabs" role="tablist" aria-label="刷机模式"></div>
+          <div class="menu-bar" id="menu-bar"></div>
+          <div class="page-head-right">
+            <span class="conn-text"><i class="dot ok"></i><span id="head-conn">已连接 · COM3</span></span>
+            <button class="btn" id="btn-detect" data-act="detect">检测设备</button>
+          </div>
+        </div>
+
+        <div class="wb-body">
+          <div class="wb-left">
+            <div class="fields" id="mode-fields"></div>
+            <div class="options-row" id="mode-options"></div>
+
+            <div class="table-head">
+              <div class="section-title"><span id="table-label">分区</span><span class="count" id="partition-count"></span></div>
+              <div class="table-actions" id="table-actions"></div>
+            </div>
+
+            <div class="ptable" id="ptable">
+              <div class="ptable-head">
+                <span class="cell-check"><button class="box" id="check-all" data-act="check-all" aria-label="全选分区"></button></span>
+                <span>分区名</span>
+                <span>镜像文件</span>
+                <span class="num">大小</span>
+                <span>状态</span>
+              </div>
+              <div class="ptable-body" id="ptable-body"></div>
+            </div>
+
+            <div class="mtk-panel" id="mtk-panel" hidden></div>
+            <div class="table-summary" id="table-summary"></div>
+            <div class="op-row" id="op-row"></div>
+          </div>
+
+          <aside class="wb-rail">
+            <div class="rail-section">
+              <div class="section-title">刷机任务</div>
+              <div class="task-title" id="task-title">已选择 3 个分区</div>
+              <div class="task-sub" id="task-sub"></div>
+              <div class="progress-box">
+                <div class="progress-meta"><span id="progress-label">当前分区</span><span class="pct" id="progress-pct">0%</span></div>
+                <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+              </div>
+              <div class="task-secondary">
+                <button class="btn" id="btn-stop" data-act="stop" disabled>停止</button>
+                <button class="btn" id="btn-backup" data-act="backup">备份所选</button>
+              </div>
+              <p class="task-hint" id="task-hint">点下方「写分区 / 刷入分区」开始刷写；写入会覆盖原有数据，请先备份分区表与重要数据。</p>
+            </div>
+
+            <div class="rail-section">
+              <div class="section-title">设备信息</div>
+              <dl class="kv" id="device-kv"></dl>
+            </div>
+
+            <div class="log-section">
+              <div class="log-head">
+                <span class="section-title">操作日志</span>
+                <button class="link" data-act="goto-log" data-logtab="run">全部</button>
+              </div>
+              <div class="log-list" id="log-list"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ── 设备 ───────────────────────────────────────────────────── -->
+      <section class="view" id="view-device" aria-label="设备">
+        <div class="page-head">
+          <h1 class="page-title">设备</h1>
+          <div class="page-head-right">
+            <span class="conn-text"><i class="dot ok"></i><span id="device-conn">已连接 · ADB</span></span>
+            <button class="btn" data-act="device-recheck">重新检测</button>
+          </div>
+        </div>
+        <div class="page-pad" id="device-pad"></div>
+      </section>
+
+      <!-- ── 工具箱 ─────────────────────────────────────────────────── -->
+      <section class="view" id="view-tools" aria-label="工具箱">
+        <div class="page-head">
+          <h1 class="page-title">工具箱</h1>
+          <div class="page-head-right"><span class="muted-note">随包工具已就绪 · adb / fastboot</span></div>
+        </div>
+        <div class="tools-wrap" id="tools-wrap"></div>
+      </section>
+
+      <!-- ── 刷机记录 ───────────────────────────────────────────────── -->
+      <section class="view" id="view-logs" aria-label="刷机记录">
+        <div class="page-head">
+          <div class="tabs" id="logs-tabs" role="tablist" aria-label="记录视图"></div>
+          <div class="page-head-right" id="logs-actions"></div>
+        </div>
+        <div class="logs-wrap" id="logs-wrap"></div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- ══ 状态栏（26px）══════════════════════════════════════════════════ -->
+  <footer class="statusbar">
+    <div class="status-left">
+      <i class="dot ok" id="status-dot"></i>
+      <span id="status-text">就绪</span>
+      <span class="status-sep">|</span>
+      <span id="status-conn">COM3 · 921600 · UFS</span>
+      <span class="status-flash" id="status-flash" hidden>
+        <span class="mini-track"><span class="mini-fill" id="status-mini-fill"></span></span>
+        <span id="status-flash-pct" class="mono">0%</span>
+      </span>
+    </div>
+    <div class="status-right">
+      <span id="status-summary">已选 3 个分区</span>
+      <span class="status-sep">|</span>
+      <span class="status-sub" id="status-sub">已订阅</span>
+      <span class="status-sep">|</span>
+      <span class="mono">v1.0.0-beta.11</span>
+    </div>
+  </footer>
+</div>
+
+<!-- ══ 设置覆盖层（单列：外观 / 刷机 / 维护）══════════════════════════ -->
+<div class="overlay" id="overlay" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="设置">
+    <header class="sheet-head">
+      <h2>设置</h2>
+      <span class="sheet-note">小坤ovo · 开发者 · 授权至 2027-01-19</span>
+      <button class="sheet-close" data-act="settings-close" aria-label="关闭设置">
+        <svg width="11" height="11" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.1"/></svg>
+      </button>
+    </header>
+    <div class="sheet-body" id="sheet-body"></div>
+    <footer class="sheet-foot">
+      <span class="sheet-status" id="sheet-status"></span>
+      <button class="btn primary" data-act="settings-close">完成</button>
+    </footer>
+  </div>
+</div>
+
+<!-- ══ 命令面板（Ctrl+K）══════════════════════════════════════════════ -->
+<div class="palette-overlay" id="palette-overlay" hidden>
+  <div class="palette" role="dialog" aria-modal="true" aria-label="命令面板">
+    <div class="palette-head">
+      <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true">
+        <circle cx="5.5" cy="5.5" r="3.8" fill="none" stroke="currentColor" stroke-width="1.2"/>
+        <path d="M8.3 8.3L11.5 11.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+      </svg>
+      <input id="palette-input" type="text" placeholder="搜索命令、模式或页面…" autocomplete="off" spellcheck="false">
+      <kbd>Esc</kbd>
+    </div>
+    <div class="palette-list" id="palette-list"></div>
+    <div class="palette-foot">
+      <span id="palette-hint">↑↓ 选择 · Enter 执行</span>
+      <span id="palette-count"></span>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

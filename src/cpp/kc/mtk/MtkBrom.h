@@ -27,6 +27,8 @@
 #include <cstdint>
 #include <functional>
 
+class QIODevice;
+
 namespace kc::mtk {
 
 class ITransport;
@@ -80,6 +82,37 @@ public:
     /// @param targetConfig 大端 4 字节配置位（可为 nullptr）
     /// @param status       大端 2 字节状态（可为 nullptr）
     bool getTargetConfig(uint32_t* targetConfig, uint16_t* status, QString* error);
+
+    /// GET_BL_VER（0xFE）：读回 1 字节；回显恰为 0xFE 表示设备处于 BROM 模式。
+    bool getBlVer(uint8_t* version, bool* isBrom, QString* error);
+
+    /// GET_PL_CAP（0xFB）：2 个大端 u32（XFLASH / MEID / SOCID 能力位）。
+    bool getPlCap(uint32_t* caps, QString* error);
+
+    /// GET_ME_ID / GET_SOC_ID：echo 命令 → 大端 4 字节长度 → 数据 → 小端 2 字节状态。
+    /// 长度上限 2 MiB（防设备乱报导致巨量分配）。
+    bool getVariableId(BromCmd command, QByteArray* data, QString* error);
+
+    /// READ16_A2（0xA2）：IoT 模式下读 16 位寄存器。
+    bool read16A2(uint32_t addr, int words, QVector<uint16_t>* out, QString* error);
+
+    /// BROM 寄存器访问（0xDA）：mode 0/2 读、mode 1 写。status 为小端 u16；
+    /// 0x1A1D 专指 Kamakiri2 的 cache 失败。
+    bool bromRegisterAccess(uint32_t address, int length,
+                            const QByteArray* writeData, QByteArray* readData,
+                            QString* error);
+
+    /// 关闭看门狗（BROM 写 32 位寄存器）。value 默认 0x22000064。
+    bool disableWatchdog(uint32_t watchdogAddr, uint32_t value, QString* error);
+
+    /// ResetToBrom：写 misc lock / rstCon / usbdlFlag，让设备下次复位回到 BROM。
+    /// miscLock 地址由芯片配置给出（默认 0x10007000）。
+    bool resetToBrom(uint32_t miscLock, bool enable, int timeoutMs, QString* error);
+
+    /// 连续转储 BROM/Preloader RAM（DumpBrom / DumpPreloader）。
+    /// 按 chunkDwords 分片走 READ32，避免长链路一次读爆；落盘为大端 dword。
+    bool dumpMemory(uint32_t startAddress, int dwords, QIODevice* output, QString* error,
+                    int chunkDwords = 0x100);
 
     /// READ32：读 dwords 个 32 位字（**内存**地址，不是存储偏移）。
     bool read32(uint32_t addr, int dwords, QVector<uint32_t>* out, QString* error);

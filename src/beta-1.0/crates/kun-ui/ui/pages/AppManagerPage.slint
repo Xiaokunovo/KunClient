@@ -1,0 +1,178 @@
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { Card, Pill } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, TextField, SectionLabel, SelectChip } from "../widgets/buttons.slint";
+import { LogPanel, ConfirmDialog } from "../widgets/panels.slint";
+
+// 应用管理：列表来自 adb shell pm list packages -3 真实输出，所有操作经 ActionBridge 派发
+export component AppManagerPage {
+    in-out property <string> search;
+    in-out property <bool> show-system: false;
+    // 🔴 2026-12-12：清掉写死的假包名与假 APK 路径。
+    //    原来默认选中 "com.tencent.mm"、APK 路径写死 D:\apk\selected.apk ——
+    //    设备上根本没装这个包、那个文件也不存在，点下去必然失败。
+    //    现在留空：包名由「刷新」读真实列表后选，APK 由用户选文件。
+    in-out property <string> selected: "";
+    in-out property <string> install-apk: "";
+    in-out property <bool> frozen: false;
+    in-out property <bool> confirm-clear: false;
+    in-out property <bool> confirm-uninstall: false;
+    in-out property <string> status-text: "空闲";
+    in-out property <string> packages-output: "（尚未读取 · 点「刷新」执行 adb shell pm list packages -3）";
+    in-out property <string> log: "[应用] 点「刷新」读取真实包列表（adb shell pm list packages -3）\n";
+
+    function run-pkg(label: string, cmd: string) {
+        root.log += "[应用] $ " + cmd + "\n";
+        ActionBridge.run(cmd, "AppManager");
+        root.status-text = ActionBridge.status;
+        root.log += "[" + label + "] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+    }
+
+    function refresh() {
+        let cmd = root.show-system ? "adb shell pm list packages" : "adb shell pm list packages -3";
+        root.log += "[应用] $ " + cmd + "\n";
+        ActionBridge.run(cmd, "AppManager");
+        root.packages-output = ActionBridge.output == "" ? "（pm list 无输出）" : ActionBridge.output;
+        root.status-text = ActionBridge.status;
+        root.log += "[应用] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+    }
+
+    function search-pkg() {
+        if (root.search == "") { root.refresh(); return; }
+        let cmd = "adb shell pm list packages " + root.search;
+        root.log += "[应用] $ " + cmd + "\n";
+        ActionBridge.run(cmd, "AppManager");
+        root.packages-output = ActionBridge.output == "" ? "（pm list 无输出）" : ActionBridge.output;
+        root.status-text = ActionBridge.status;
+        root.log += "[应用] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+    }
+
+    function act(kind: string) {
+        if (kind == "冻结") {
+            root.run-pkg("冻结", "adb shell pm disable-user --user 0 " + root.selected);
+            root.frozen = true;
+        } else if (kind == "解冻") {
+            root.run-pkg("解冻", "adb shell pm enable " + root.selected);
+            root.frozen = false;
+        } else if (kind == "提取") {
+            // pm path 返回 APK 的真实路径，可据此在文件传输页 pull。
+            root.run-pkg("提取", "adb shell pm path " + root.selected);
+        } else if (kind == "备份") {
+            root.run-pkg("备份", "adb shell pm path " + root.selected);
+        } else if (kind == "安装") {
+            root.run-pkg("安装", "adb install -r " + root.install-apk);
+        } else if (kind == "详情") {
+            root.run-pkg("详情", "adb shell dumpsys package " + root.selected);
+        }
+    }
+
+    Rectangle {
+        background: transparent;
+
+        VerticalLayout {
+            padding: 14px;
+            spacing: 12px;
+
+            // 顶部工具行
+            HorizontalLayout {
+                spacing: 8px;
+                TextField {
+                    text <=> root.search;
+                    placeholder: "搜索包名（发给 pm list packages）…";
+                    horizontal-stretch: 1;
+                    accepted => root.search-pkg();
+                }
+                GhostButton { text: "搜索"; clicked => root.search-pkg(); }
+                SelectChip {
+                    label: "显示系统应用";
+                    active: root.show-system;
+                    clicked => { root.show-system = !root.show-system; root.refresh(); }
+                }
+                GhostButton { text: "刷新"; tone: "muted"; clicked => root.refresh(); }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                vertical-stretch: 1;
+
+                // 左：真实包列表输出
+                Card {
+                    horizontal-stretch: 1;
+                    title: "包列表（pm list packages 真实输出）";
+                    trailing: root.status-text;
+                    vertical-stretch: 1;
+                    LogPanel {
+                        panel-height: 420px;
+                        title: "设备上的包";
+                        text <=> root.packages-output;
+                    }
+                    Text {
+                        text: "包名可从上方真实输出中复制，粘贴到右侧「当前包名」后执行操作。";
+                        font-size: 10px;
+                        color: Theme.text-faint;
+                    }
+                }
+
+                // 右：详情 + 动作
+                VerticalLayout {
+                    width: 360px;
+                    spacing: 12px;
+
+                    Card {
+                        title: "包详情 / 操作目标";
+                        SectionLabel { text: "当前包名（可粘贴真实列表中的包名）"; }
+                        TextField { text <=> root.selected; placeholder: "com.xxx.yyy"; }
+                        HorizontalLayout {
+                            spacing: 16px;
+                            VerticalLayout { spacing: 4px; SectionLabel { text: "状态"; }
+                                Pill { label: root.frozen ? "已冻结" : "可用"; tone: root.frozen ? "warn" : "ok"; }
+                            }
+                            VerticalLayout { spacing: 4px; SectionLabel { text: "版本 / 安装器"; }
+                                Text { text: "以 dumpsys 输出为准"; font-size: 11px; color: Theme.text-muted; }
+                            }
+                        }
+                        GhostButton { text: "读取详情（dumpsys）"; tone: "muted"; clicked => root.act("详情"); }
+                        SectionLabel { text: "待安装 APK 路径"; }
+                        TextField { text <=> root.install-apk; placeholder: "点「浏览」选择 APK 文件"; }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: root.frozen ? "解冻" : "冻结"; horizontal-stretch: 1; clicked => root.act(root.frozen ? "解冻" : "冻结"); }
+                            GhostButton { text: "提取 APK"; horizontal-stretch: 1; clicked => root.act("提取"); }
+                            GhostButton { text: "备份 APK"; tone: "muted"; horizontal-stretch: 1; clicked => root.act("备份"); }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: "清除数据"; tone: "danger"; horizontal-stretch: 1; clicked => { root.confirm-clear = true; } }
+                            GhostButton { text: "卸载"; tone: "danger"; horizontal-stretch: 1; clicked => { root.confirm-uninstall = true; } }
+                        }
+                        AccentButton { text: "安装 APK（adb install -r）"; clicked => root.act("安装"); }
+                    }
+
+                    LogPanel {
+                        panel-height: 150px;
+                        title: "操作日志";
+                        text <=> root.log;
+                    }
+                }
+            }
+        }
+
+        ConfirmDialog {
+            open: root.confirm-clear;
+            title: "清除应用数据";
+            message: "将执行 adb shell pm clear " + root.selected + "，应用的登录态与本地数据将被删除。确定继续？";
+            confirm-label: "清除";
+            confirmed => { root.confirm-clear = false; root.run-pkg("清除数据", "adb shell pm clear " + root.selected); }
+            cancelled => { root.confirm-clear = false; }
+        }
+        ConfirmDialog {
+            open: root.confirm-uninstall;
+            title: "卸载应用";
+            message: "将执行 adb uninstall " + root.selected + "。卸载后需从 Play 商店重新安装。确定继续？";
+            confirm-label: "卸载";
+            confirmed => { root.confirm-uninstall = false; root.run-pkg("卸载", "adb uninstall " + root.selected); }
+            cancelled => { root.confirm-uninstall = false; }
+        }
+    }
+}

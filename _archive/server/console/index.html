@@ -5,35 +5,19 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="color-scheme" content="light">
 <title>KunClient 控制台</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" type="image/x-icon">
 <link rel="apple-touch-icon" href="/assets/logo.png">
 <link rel="stylesheet" href="./console.css">
-<script>
-/* 首帧只需要一件事：把侧栏收起态先定下来，否则宽→窄会闪一下。
-   全站恒为浅色 —— 这里没有主题读写，也不再跟随 prefers-color-scheme。 */
-(function () {
-  try {
-    if (localStorage.getItem('kun_rail') === 'min') document.documentElement.setAttribute('data-rail', 'min');
-    else document.documentElement.setAttribute('data-rail', 'wide');
-  } catch (e) {
-    document.documentElement.setAttribute('data-rail', 'wide');
-  }
-})();
-</script>
 </head>
 <body>
-
-<!-- 整页磨砂玻璃的「底」：环境光层。
-     backdrop-filter 模糊的是元素背后已画好的东西 —— 背后若是纯色，模糊结果与原色
-     相同，玻璃就等于没做。这层带颜色的环境光铺在页面内容之下，各表面才能真的
-     折射出光。不参与滚动（fixed），内容滚过去时底色稳定。 -->
-<div class="console-ambient" aria-hidden="true"></div>
 
 <!-- ═══════════ 登录 ═══════════ -->
 <div class="login" id="loginView" hidden>
   <div class="login-shell">
     <aside class="login-side">
-      <div class="brand"><b>Kun</b><i>Client</i></div>
+      <div class="brand"><span class="brand-seal" aria-hidden="true">坤</span><b>Kun</b><i>Client</i></div>
+      <p class="login-fest">2027 新岁 · 新岁启封 · 万事顺遂</p>
       <h1 class="tagline">一个窗口<br>管住整条刷机链路</h1>
       <p class="lede">
         账户、密钥与反馈都在这里。与桌面端同一套身份 ——
@@ -69,6 +53,7 @@
           <label for="lPass">密码</label>
           <input class="input" id="lPass" type="password" placeholder="密码" autocomplete="current-password">
         </div>
+        <div class="captcha-slot" data-captcha-slot="pwd"></div>
         <button class="btn solid wide" id="lBtn" data-act="auth.login">登录</button>
         <div style="text-align:right;margin-top:10px">
           <button class="link-btn" data-act="auth.mode" data-mode="forgot">忘记密码？</button>
@@ -88,6 +73,7 @@
             <button class="btn" id="eSend" data-act="auth.sendCode" data-kind="login" style="width:112px;flex:0 0 auto">发送验证码</button>
           </div>
         </div>
+        <div class="captcha-slot" data-captcha-slot="email"></div>
         <button class="btn solid wide" id="eBtn" data-act="auth.emailLogin">邮箱登录</button>
       </div>
 
@@ -132,6 +118,7 @@
             此同意独立于上述条款，可随时撤回。</span>
         </label>
         <p class="hint">两个勾选项都不勾无法创建账户。注册即表示您已阅读、理解并接受上述全部条款。</p>
+        <div class="captcha-slot" data-captcha-slot="reg"></div>
         <button class="btn solid wide" id="rBtn" data-act="auth.register" style="margin-top:12px">创建账户</button>
       </div>
 
@@ -156,6 +143,7 @@
           <label for="fPass2">确认新密码</label>
           <input class="input" id="fPass2" type="password" placeholder="再次输入新密码" autocomplete="new-password">
         </div>
+        <div class="captcha-slot" data-captcha-slot="forgot"></div>
         <button class="btn solid wide" id="fBtn" data-act="auth.reset">重置密码</button>
         <div class="back"><button class="link-btn" data-act="auth.mode" data-mode="pwd">返回登录</button></div>
       </div>
@@ -187,24 +175,23 @@
 
 <!-- ═══════════ 应用 ═══════════ -->
 <div class="app" id="appView" hidden>
-  <aside class="rail">
-    <div class="rail-h">
-      <span class="brand"><b>Kun</b><i>Client</i></span>
-      <span class="tt">CONSOLE</span>
+  <!-- 顶部菜单：工作台页直达，账号 / 管理收进下拉菜单（替代原左侧 232px 侧栏） -->
+  <header class="topnav">
+    <div class="tn-inner">
+      <a class="tn-brand" href="#/overview" aria-label="KunClient 控制台首页">
+        <span class="tn-seal" aria-hidden="true">坤</span>
+        <span class="brand"><b>Kun</b><i>Client</i></span>
+        <span class="tt">CONSOLE</span>
+        <span class="tn-fest">新岁</span>
+      </a>
+      <nav class="tn-menu" id="railNav" aria-label="主导航"></nav>
+      <span class="tn-sp"></span>
+      <span class="tn-ver" id="appVer"></span>
+      <button class="tn-ib" data-act="shell.logout" title="退出登录" aria-label="退出登录">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v8M6.3 6.5a8 8 0 1 0 11.4 0"/></svg>
+      </button>
     </div>
-    <div class="rail-scroll" id="railNav"></div>
-    <div class="rail-foot">
-      <div class="rail-btns">
-        <button class="ib" data-act="shell.rail" title="收起侧栏" aria-label="收起侧栏">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
-        </button>
-        <button class="ib" data-act="shell.logout" title="退出登录" aria-label="退出登录">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v8M6.3 6.5a8 8 0 1 0 11.4 0"/></svg>
-        </button>
-      </div>
-      <div class="rail-ver" id="appVer"></div>
-    </div>
-  </aside>
+  </header>
 
   <div class="cmain">
     <header class="ctop">

@@ -96,7 +96,7 @@ void VisualFlashPage::buildUi()
     //   · 写入与 GPT 工具合成第二张 Card；
     //   · 日志粘底（长内容时只滚「表格 + 工具」这一段）。
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setContentsMargins(12, 8, 12, 8);
     layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);

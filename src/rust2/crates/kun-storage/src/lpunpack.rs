@@ -470,11 +470,7 @@ fn parse_metadata_slot(bytes: &[u8]) -> Result<ParsedMetadata> {
 }
 
 fn fixed_string(bytes: &[u8], offset: usize, length: usize) -> String {
-    let Some(slice) = bytes.get(offset..offset + length) else {
-        return String::new();
-    };
-    let end = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
-    String::from_utf8_lossy(&slice[..end]).trim().to_string()
+    crate::util::fixed_string(bytes, offset, length)
 }
 
 /// 读 super.img 的完整逻辑布局。
@@ -596,7 +592,7 @@ fn write_partition<W: Write>(
     }
 
     let mut written = 0u64;
-    let mut buffer = vec![0u8; 1 << 20];
+    let buffer = vec![0u8; 1 << 20];
     let zeros = vec![0u8; 1 << 20];
 
     for extent in layout.extents_of(partition)? {

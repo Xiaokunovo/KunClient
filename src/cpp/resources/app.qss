@@ -21,7 +21,7 @@
 
 * {
     font-family: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
-    font-size: 13px;
+    font-size: 12px;
     color: %TEXT%;
 }
 
@@ -111,7 +111,7 @@ QFrame#statusProgressRow, QFrame#statusInfoRow { background: transparent; border
 QFrame#statusProgressRow QLabel { color: %TEXT3%; font-size: 11px; }
 QLabel#statusDevice, QLabel#statusMode, QLabel#statusTask, QLabel#statusPartition,
 QLabel#statusSpeed, QLabel#statusTotal, QLabel#statusPercent,
-QLabel#statusProtocol, QLabel#statusLink { color: %TEXT2%; font-size: 12px; }
+QLabel#statusProtocol, QLabel#statusLink { color: %TEXT2%; font-size: 11px; }
 QLabel#statusSpeed, QLabel#statusTotal, QLabel#statusPercent {
     color: %TEXT%; font-weight: 600;
 }
@@ -122,7 +122,7 @@ QLabel#statusLink[linkState="failed"], QLabel#statusValue[linkState="failed"] {
     color: %DANGER%; font-weight: 600;
 }
 QFrame#statusSep { background: %LINE%; border: none; max-width: 1px; }
-QLabel#pageTitle { color: %TEXT%; font-size: 16px; font-weight: 700; }
+QLabel#pageTitle { color: %TEXT%; font-size: 14px; font-weight: 700; }
 QLabel#statusLabel { color: %TEXT3%; font-size: 12px; }
 QLabel#statusValue { color: %TEXT%; font-weight: 600; }
 
@@ -137,20 +137,20 @@ QFrame#infoCard, QFrame#toolCard {
 }
 QFrame#cardTabs, QFrame#sectionHeader { background: transparent; border-bottom: 1px solid %LINE_SOFT%; }
 QFrame#pageHeader, QFrame#toolbar, QFrame#headerBar { background: transparent; border: none; }
-QLabel#cardTitle { color: %TEXT%; font-size: 13.5px; font-weight: 600; }
-QLabel#sectionTitle { color: %TEXT%; font-size: 15px; font-weight: 700; }
-QLabel#pageHeaderTitle { color: %TEXT%; font-size: 15px; font-weight: 600; }
-QLabel#sectionHeader { color: %TEXT%; font-size: 13px; font-weight: 600; }
-QLabel#groupHeader { color: %TEXT%; font-size: 13px; font-weight: 600; }
-QLabel#title { color: %TEXT%; font-size: 18px; font-weight: 700; }
-QLabel#subtitle, QLabel#subTitle, QLabel#desc, QLabel#description { color: %TEXT2%; font-size: 12.5px; }
-QLabel#mutedLabel, QLabel#hint, QLabel#settingsHint { color: %TEXT3%; font-size: 12px; }
+QLabel#cardTitle { color: %TEXT%; font-size: 12.5px; font-weight: 600; }
+QLabel#sectionTitle { color: %TEXT%; font-size: 14px; font-weight: 700; }
+QLabel#pageHeaderTitle { color: %TEXT%; font-size: 14px; font-weight: 600; }
+QLabel#sectionHeader { color: %TEXT%; font-size: 12.5px; font-weight: 600; }
+QLabel#groupHeader { color: %TEXT%; font-size: 12.5px; font-weight: 600; }
+QLabel#title { color: %TEXT%; font-size: 16px; font-weight: 700; }
+QLabel#subtitle, QLabel#subTitle, QLabel#desc, QLabel#description { color: %TEXT2%; font-size: 11.5px; }
+QLabel#mutedLabel, QLabel#hint, QLabel#settingsHint { color: %TEXT3%; font-size: 11px; }
 QLabel#strongLabel { color: %TEXT%; font-weight: 600; }
-QLabel#updateVersionTo { color: %ACCENT_DEEP%; font-size: 18px; font-weight: 700; }
+QLabel#updateVersionTo { color: %ACCENT_DEEP%; font-size: 15px; font-weight: 700; }
 QLabel#emptyState { color: %TEXT2%; }
 QLabel#infoKey { color: %TEXT3%; font-size: 10px; }
 QLabel#infoValue { color: %TEXT%; font-size: 11px; font-weight: 600; }
-QLabel#heroModeLabel { color: %TEXT%; font-size: 22px; font-weight: 700; }
+QLabel#heroModeLabel { color: %TEXT%; font-size: 18px; font-weight: 700; }
 /* 设备主页左面板：身份区容器 + 大圆形手机字形（底色跟模式语义色走） */
 QFrame#deviceHeroPanel {
     background: %SURFACE2%;
@@ -161,11 +161,11 @@ QLabel#deviceGlyph { background: %SURFACE3%; border-radius: 28px; }
 QLabel#deviceGlyph[tone="ok"] { background: %OK_BG%; }
 QLabel#deviceGlyph[tone="warn"] { background: %WARN_BG%; }
 QLabel#deviceGlyph[tone="danger"] { background: %DANGER_BG%; }
-QLabel#deviceModeLabel { color: %TEXT%; font-size: 16px; font-weight: 700; }
+QLabel#deviceModeLabel { color: %TEXT%; font-size: 14px; font-weight: 700; }
 QLabel#deviceHintLabel { color: %TEXT2%; }
-QLabel#brandVendor { color: %TEXT%; font-size: 26px; font-weight: 700; }
-QLabel#brandName { color: %TEXT2%; font-size: 13px; font-weight: 600; }
-QLabel#aboutBrandName { color: %TEXT%; font-size: 22px; font-weight: 700; }
+QLabel#brandVendor { color: %TEXT%; font-size: 20px; font-weight: 700; }
+QLabel#brandName { color: %TEXT2%; font-size: 12px; font-weight: 600; }
+QLabel#aboutBrandName { color: %TEXT%; font-size: 18px; font-weight: 700; }
 QLabel#placeholderTitle { color: %TEXT%; }
 QLabel#placeholderMessage { color: %TEXT2%; }
 QLabel#pathLabel, QLabel#fileLabel { color: %TEXT2%; }
@@ -222,10 +222,10 @@ QLineEdit, QComboBox, QSpinBox {
     background: %SURFACE%;
     border: 1px solid %LINE2%;
     border-radius: %R_CTRL%;
-    padding: 6px 10px;
+    padding: 4px 8px;
     selection-background-color: %ACCENT%;
     selection-color: %SURFACE%;
-    min-height: 18px;
+    min-height: 16px;
     placeholder-text-color: %TEXT3%;
 }
 QLineEdit:hover, QComboBox:hover, QSpinBox:hover { border-color: %LINE3%; }
@@ -263,7 +263,7 @@ QPlainTextEdit, QTextEdit {
     background: %SURFACE%;
     border: 1px solid %LINE%;
     border-radius: %R_CTRL%;
-    padding: 8px 10px;
+    padding: 6px 8px;
     selection-background-color: %ACCENT%;
     selection-color: %SURFACE%;
 }
@@ -318,9 +318,9 @@ QPushButton {
     background: %SURFACE%;
     border: 1px solid %LINE2%;
     border-radius: %R_CTRL%;
-    padding: 6px 14px;
+    padding: 4px 11px;
     color: %TEXT%;
-    min-height: 18px;
+    min-height: 16px;
 }
 QPushButton:hover { background: %SURFACE2%; border-color: %LINE3%; }
 QPushButton:pressed { background: %SURFACE3%; }
@@ -433,7 +433,7 @@ QMenu {
     background: %SURFACE%; color: %TEXT%; border: 1px solid %LINE%;
     border-radius: %R_CTRL%; padding: 6px;
 }
-QMenu::item { padding: 7px 28px 7px 12px; border-radius: 6px; }
+QMenu::item { padding: 5px 24px 5px 10px; border-radius: 5px; font-size: 12px; }
 QMenu::item:selected { background: %ACCENT_SUBTLE%; color: %ACCENT_DEEP%; }
 QMenu::item:disabled { color: %TEXT_DISABLED%; }
 QMenu::separator { height: 1px; background: %LINE_SOFT%; margin: 5px 8px; }
@@ -446,10 +446,10 @@ QMenu#rebootMenu::item { padding: 9px 30px 9px 14px; }
 /* 勾选框：未选中 = 空心细框；选中 = accent 实心 + 内嵌白色对勾（:/icons/check.png，
    Qt 不支持在 QSS 里自绘字形，图片资源由构建内置的 PNG 解码器渲染，不依赖插件）。
    半选 = 同形减号（:/icons/minus.png）；hover 边框提亮；禁用灰填充 + 白勾。 */
-QCheckBox { spacing: 8px; color: %TEXT%; }
+QCheckBox { spacing: 6px; color: %TEXT%; }
 QCheckBox::indicator {
-    width: 16px; height: 16px;
-    border: 1px solid %LINE3%; border-radius: 5px;
+    width: 14px; height: 14px;
+    border: 1px solid %LINE3%; border-radius: 4px;
     background: %CONTROL%;
 }
 QCheckBox::indicator:hover { border-color: %ACCENT%; }
@@ -469,13 +469,13 @@ QCheckBox::indicator:checked:disabled {
 }
 QCheckBox:hover { color: %TEXT%; }
 QCheckBox:disabled { color: %TEXT_DISABLED%; }
-QRadioButton { color: %TEXT%; spacing: 8px; }
+QRadioButton { color: %TEXT%; spacing: 6px; }
 QRadioButton::indicator {
-    width: 16px; height: 16px; border-radius: 8px;
+    width: 14px; height: 14px; border-radius: 7px;
     border: 1px solid %LINE3%; background: %CONTROL%;
 }
 QRadioButton::indicator:hover { border-color: %ACCENT%; }
-QRadioButton::indicator:checked { border: 5px solid %ACCENT%; background: %SURFACE%; }
+QRadioButton::indicator:checked { border: 4px solid %ACCENT%; background: %SURFACE%; }
 QRadioButton:hover { color: %TEXT%; }
 QRadioButton:disabled { color: %TEXT_DISABLED%; }
 
@@ -486,14 +486,14 @@ QTableWidget, QTableView {
     border: 1px solid %LINE%; border-radius: %R_CTRL%; gridline-color: %GRID%;
     selection-background-color: %ACCENT_SUBTLE%; selection-color: %TEXT%; outline: 0;
 }
-QTableWidget::item, QTableView::item { padding: 3px 6px; }
+QTableWidget::item, QTableView::item { padding: 2px 5px; }
 QTableWidget::item:selected, QTableView::item:selected {
     background: %ACCENT_SUBTLE%; color: %TEXT%;
 }
 QHeaderView::section {
     background: %SURFACE2%;
     color: %TEXT2%; border: 0; border-right: 1px solid %GRID_SOFT%;
-    border-bottom: 1px solid %LINE%; padding: 7px 8px; font-weight: 600;
+    border-bottom: 1px solid %LINE%; padding: 5px 6px; font-weight: 600; font-size: 11.5px;
 }
 QHeaderView::section:hover { background: %SURFACE3%; }
 QHeaderView::section:first { border-top-left-radius: 7px; }
@@ -811,9 +811,9 @@ QFrame#infoCard, QFrame#toolCard, QFrame#sectionCard, QFrame#statCard {
     border-radius: %R_CARD%;
 }
 QFrame#card[hint="true"] { border-color: %LINE2%; }
-QLabel#cardTitle { color: %TEXT%; font-size: 14px; font-weight: 650; }
-QLabel#cardSubtitle { color: %TEXT2%; font-size: 12px; }
-QLabel#cardHint { color: %TEXT3%; font-size: 11.5px; }
+QLabel#cardTitle { color: %TEXT%; font-size: 12.5px; font-weight: 650; }
+QLabel#cardSubtitle { color: %TEXT2%; font-size: 11px; }
+QLabel#cardHint { color: %TEXT3%; font-size: 10.5px; }
 QLabel#sectionEyebrow {
     color: %TEXT3%; font-size: 11px; font-weight: 600; letter-spacing: 0.6px;
 }
@@ -828,17 +828,17 @@ QLabel#cardFooterText { color: %TEXT3%; font-size: 11.5px; }
    左标签固定宽 + 右控件。旧实现每页各写一遍 makeRow(label, ctrl, 150)，
    标签宽度 96/120/150 混用，同一屏里对不齐。 */
 QWidget#fieldRow { background: transparent; }
-QLabel#fieldLabel { color: %TEXT2%; font-size: 12.5px; }
-QLabel#fieldValue { color: %TEXT%; font-size: 12.5px; font-weight: 600; }
-QLabel#fieldHint { color: %TEXT3%; font-size: 11.5px; }
-QLabel#fieldUnit { color: %TEXT3%; font-size: 11.5px; }
+QLabel#fieldLabel { color: %TEXT2%; font-size: 11.5px; }
+QLabel#fieldValue { color: %TEXT%; font-size: 11.5px; font-weight: 600; }
+QLabel#fieldHint { color: %TEXT3%; font-size: 10.5px; }
+QLabel#fieldUnit { color: %TEXT3%; font-size: 10.5px; }
 
 /* ═══════════ 按钮角色 ═══════════
    primary = 强调色实心；secondary = 白底描边；ghost = 无底；danger = 红描边红字。
    🔴 禁止再拿输入框样式当按钮用（旧设置页把整条 QLineEdit 外观套在 QPushButton 上）。 */
 QPushButton#btnPrimary {
     background: %ACCENT%; border: 1px solid %ACCENT%; color: %ON_ACCENT%;
-    border-radius: %R_CTRL%; padding: 6px 14px; font-weight: 600; min-height: 18px;
+    border-radius: %R_CTRL%; padding: 4px 11px; font-weight: 600; min-height: 16px;
 }
 QPushButton#btnPrimary:hover { background: %ACCENT2%; border-color: %ACCENT2%; }
 QPushButton#btnPrimary:pressed { background: %ACCENT_PRESSED%; border-color: %ACCENT_PRESSED%; }
@@ -847,7 +847,7 @@ QPushButton#btnPrimary:disabled {
 }
 QPushButton#btnSecondary {
     background: %SURFACE%; border: 1px solid %LINE2%; color: %TEXT%;
-    border-radius: %R_CTRL%; padding: 6px 14px; font-weight: 550; min-height: 18px;
+    border-radius: %R_CTRL%; padding: 4px 11px; font-weight: 550; min-height: 16px;
 }
 QPushButton#btnSecondary:hover { background: %SURFACE2%; border-color: %LINE3%; }
 QPushButton#btnSecondary:pressed { background: %SURFACE3%; }
@@ -856,21 +856,21 @@ QPushButton#btnSecondary:disabled {
 }
 QPushButton#btnGhost {
     background: transparent; border: 1px solid transparent; color: %TEXT2%;
-    border-radius: %R_CTRL%; padding: 6px 12px; font-weight: 500; min-height: 18px;
+    border-radius: %R_CTRL%; padding: 4px 10px; font-weight: 500; min-height: 16px;
 }
 QPushButton#btnGhost:hover { background: %SURFACE2%; color: %TEXT%; }
 QPushButton#btnGhost:pressed { background: %SURFACE3%; }
 QPushButton#btnGhost:disabled { color: %TEXT_DISABLED%; }
 QPushButton#btnDanger {
     background: transparent; border: 1px solid %DANGER_BORDER%; color: %DANGER%;
-    border-radius: %R_CTRL%; padding: 6px 14px; font-weight: 600; min-height: 18px;
+    border-radius: %R_CTRL%; padding: 4px 11px; font-weight: 600; min-height: 16px;
 }
 QPushButton#btnDanger:hover { background: %DANGER_BG%; border-color: %DANGER%; }
 QPushButton#btnDanger:pressed { background: %DANGER_BG%; border-color: %DANGER_PRESSED%; }
 QPushButton#btnDanger:disabled { color: %DANGER_DISABLED%; border-color: %LINE%; }
 QPushButton#btnDangerSolid {
     background: %DANGER_SOLID%; border: 1px solid %DANGER_SOLID%; color: %ON_ACCENT%;
-    border-radius: %R_CTRL%; padding: 6px 14px; font-weight: 600; min-height: 18px;
+    border-radius: %R_CTRL%; padding: 4px 11px; font-weight: 600; min-height: 16px;
 }
 QPushButton#btnDangerSolid:hover { background: %DANGER_HOVER%; border-color: %DANGER_HOVER%; }
 QPushButton#btnDangerSolid:pressed { background: %DANGER_PRESSED%; border-color: %DANGER_PRESSED%; }
@@ -878,12 +878,12 @@ QPushButton#btnDangerSolid:disabled {
     background: %DANGER_DISABLED%; border-color: %DANGER_DISABLED%; color: %ON_ACCENT_85%;
 }
 /* 小号：表格行内、卡片头右侧 */
-QPushButton[btnSize="sm"] { padding: 3px 9px; font-size: 12px; min-height: 15px; }
+QPushButton[btnSize="sm"] { padding: 2px 8px; font-size: 11px; min-height: 14px; }
 
 /* ═══════════ 状态药丸（StatusPill）═══════════ */
 QLabel#statusPill {
-    border-radius: 11px; padding: 3px 10px;
-    font-size: 11.5px; font-weight: 600;
+    border-radius: 9px; padding: 2px 7px;
+    font-size: 10.5px; font-weight: 600;
     background: %SURFACE3%; color: %TEXT2%; border: 1px solid %LINE%;
 }
 QLabel#statusPill[tone="ok"] { background: %OK_BG%; color: %OK%; border-color: %OK_BG%; }
@@ -930,8 +930,60 @@ QFrame#deviceChip:hover { border-color: %LINE3%; background: %SURFACE2%; }
 QLabel#deviceChipMode {
     color: %TEXT3%; font-size: 10.5px; font-weight: 600; letter-spacing: 0.6px;
 }
-QLabel#deviceChipId { color: %TEXT2%; font-size: 11.5px; }
+QLabel#deviceChipId { color: %TEXT2%; font-size: 11px; }
 QFrame#deviceChipSep { background: %LINE%; border: 0; max-width: 1px; }
+
+/* ── 顶栏紧凑品牌 / 顶部菜单（替代原左侧栏）──────────────────────────── */
+QLabel#shellBrandName { color: %TEXT%; font-size: 14px; font-weight: 700; padding: 0 2px; }
+QLabel#shellBrandVersion {
+    color: %TEXT3%; font-size: 10px; padding: 1px 5px;
+    background: %SURFACE2%; border: 1px solid %LINE%; border-radius: 5px;
+}
+QLabel#shellBrandSignature { color: %TEXT3%; font-size: 10.5px; padding: 0 2px; }
+QFrame#topBarSep { background: %LINE%; border: 0; }
+QWidget#topMenuBar { background: transparent; }
+QToolButton#topMenuButton {
+    background: transparent;
+    border: 0;
+    border-radius: 6px;
+    padding: 3px 8px;
+    min-height: 0;
+    color: %TEXT2%;
+    font-size: 12px;
+    font-weight: 500;
+}
+QToolButton#topMenuButton:hover { background: %SURFACE3%; color: %TEXT%; border: 0; }
+QToolButton#topMenuButton[active="true"],
+QToolButton#topMenuButton[active="true"]:hover {
+    background: %ACCENT_SUBTLE%;
+    color: %ACCENT_DEEP%;
+    font-weight: 600;
+    border: 0;
+}
+QToolButton#topMenuButton::menu-indicator { image: none; width: 0; }
+QPushButton#topBarAction {
+    background: transparent;
+    border: 1px solid %LINE%;
+    border-radius: 6px;
+    padding: 0 6px;
+    min-height: 0;
+    color: %TEXT2%;
+    font-size: 11px;
+}
+QPushButton#topBarAction:hover { background: %SURFACE3%; border-color: %LINE3%; color: %TEXT%; }
+QPushButton#topBarAction:pressed { background: %SURFACE2%; }
+
+/* 顶部菜单下拉：比通用 QMenu 更紧凑，带页面图标与当前项高亮 */
+QMenu#topNavMenu {
+    background: %SURFACE%; color: %TEXT%; border: 1px solid %LINE%;
+    border-radius: 8px; padding: 4px;
+}
+QMenu#topNavMenu::item {
+    padding: 5px 24px 5px 8px; border-radius: 5px; font-size: 12px;
+}
+QMenu#topNavMenu::item:selected { background: %ACCENT_SUBTLE%; color: %ACCENT_DEEP%; }
+QMenu#topNavMenu::item:disabled { color: %TEXT_DISABLED%; }
+QMenu#topNavMenu::separator { height: 1px; background: %LINE_SOFT%; margin: 4px 6px; }
 
 QFrame#navPane, QFrame#navRail {
     background: %SURFACE2%; border: 0; border-right: 1px solid %LINE%;
@@ -1001,7 +1053,7 @@ QFrame#subChip {
     background: transparent; border: 1px solid transparent; border-radius: 6px;
 }
 QFrame#subChip:hover { background: %SURFACE2%; border-color: %LINE%; }
-QLabel#subChipText { color: %TEXT%; font-size: 12px; font-weight: 600; }
+QLabel#subChipText { color: %TEXT%; font-size: 11px; font-weight: 600; }
 
 /* 状态卡：Card 的 objectName 被换成 subStatusCard，这里必须补全卡片外观 */
 QFrame#subStatusCard {

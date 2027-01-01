@@ -1,0 +1,509 @@
+// 设置弹窗（主窗口内的覆盖层）
+//
+// ## 2026-12 重要修复：为什么不再是独立 Window
+//
+// Slint 的 global（Theme / ActionBridge / BackendBridge）是**按组件实例**隔离的。
+// 以前 SettingsDialog 是 `inherits Window`，Rust 里 `SettingsDialog::new()` 又建了
+// 一棵组件树，于是设置窗里的 Theme/ActionBridge 全是另一份实例：
+//   - 点「暖橙」只有设置窗自己变色，主界面和日志仍然是默认蓝；
+//   - 点「深色」主界面不跟着变；
+//   - `ActionBridge.run("settings set …")` 没有接到主窗的回调，设置根本没落盘；
+//   - 账号身份/版本号也是默认值。
+// 现在改成 AppWindow 里的覆盖层，和主界面共享同一份 global，改完立即生效。
+//
+// ## 布局
+//
+// 2026-12-17 用户要求：设置改简单，不要左侧导航栏。
+// 现在整页只有一列，从上到下依次是：外观 → 刷机 → 维护，滚动查看。
+
+import { Theme } from "theme/theme.slint";
+import { ActionBridge } from "action.slint";
+import { BackendBridge } from "state.slint";
+import { AccentButton, GhostButton, SectionLabel, SelectChip } from "widgets/buttons.slint";
+import { NewYearPlum } from "widgets/newyear.slint";
+
+// ── 主题色圆点 ──────────────────────────────────────────────────────────────
+component ColorSwatch {
+    in property <color> swatch;
+    in property <bool> active: false;
+    callback clicked();
+
+    width: 26px;
+    height: 26px;
+
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: root.swatch;
+        border-width: root.active ? 2px : 1px;
+        border-color: root.active ? Theme.text : Theme.line-strong-liquid;
+    }
+    if root.active : Rectangle {
+        x: 10px;
+        y: 10px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: #FFFFFF;
+    }
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SettingsDialog inherits Rectangle {
+    in-out property <string> status-text: "";
+    in-out property <string> output-text: "";
+    in-out property <string> baud: "921600";
+    in-out property <bool> compat-mode: false;
+    in-out property <bool> post-verify: true;
+    in-out property <bool> env-check: false;
+
+    callback close-dialog();
+    callback export-diag();
+    callback open-vip();
+    /// 打开 Windows 取色器挑自定义主题色
+    callback pick-custom-accent();
+    /// 2027 新岁：重看「新岁启封」问候覆盖层
+    callback open-greeting();
+
+    background: Theme.surface;
+    border-radius: Theme.r-lg;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    clip: true;
+
+    // 拦掉落在空白处的点击，避免穿透到主窗口
+    TouchArea {
+        width: 100%;
+        height: 100%;
+    }
+
+    // 读取 Theme 属性，不能标 pure（否则切换配色后绑定不刷新）
+    function accent-name() -> string {
+        Theme.accent-is-custom ? "自定义 " + Theme.accent-custom-hex
+        : Theme.accent-choice == "festive" ? "新岁红"
+        : Theme.accent-choice == "pink" ? "樱花粉"
+        : Theme.accent-choice == "blue" ? "蓝色"
+        : Theme.accent-choice == "sky" ? "晴空蓝"
+        : Theme.accent-choice == "cyan" ? "湖青"
+        : Theme.accent-choice == "green" ? "森林绿"
+        : Theme.accent-choice == "lime" ? "青柠"
+        : Theme.accent-choice == "teal" ? "青碧"
+        : Theme.accent-choice == "indigo" ? "靛蓝"
+        : Theme.accent-choice == "purple" ? "云紫"
+        : Theme.accent-choice == "amber" ? "琥珀"
+        : Theme.accent-choice == "rose" ? "玫瑰"
+        : Theme.accent-choice == "orange" ? "暖橙"
+        : Theme.accent-choice == "graphite" ? "石墨灰"
+        : "蓝色"
+    }
+
+    function font-name() -> string {
+        Theme.font-choice == "simhei" ? "SimHei 黑体"
+        : Theme.font-choice == "yahei" ? "微软雅黑"
+        : Theme.font-choice == "deng" ? "等线"
+        : Theme.font-choice == "mono" ? "Cascadia Mono"
+        : "现代无衬线"
+    }
+
+    function pick-font(choice: string, label: string) {
+        Theme.font-choice = choice;
+        root.status-text = "界面字体 → " + label + "（已保存）";
+        ActionBridge.run("settings set font " + choice, "Settings");
+    }
+
+    function pick-theme(dark: bool) {
+        Theme.dark = dark;
+        root.status-text = dark ? "主题 → 深色（已保存）" : "主题 → 浅色（已保存）";
+        ActionBridge.run("settings set theme " + (dark ? "dark" : "light"), "Settings");
+    }
+
+    function pick-accent(choice: string, label: string) {
+        Theme.accent-is-custom = false;
+        Theme.accent-choice = choice;
+        root.status-text = "主题色 → " + label + "（已保存）";
+        ActionBridge.run("settings set accent " + choice, "Settings");
+    }
+
+    function pick-cat-ears(on: bool) {
+        Theme.cat-ears = on;
+        root.status-text = on ? "猫耳朵 → 开（已保存）" : "猫耳朵 → 关（已保存）";
+        ActionBridge.run("settings set cat-ears " + (on ? "1" : "0"), "Settings");
+    }
+
+    function pick-newyear(on: bool) {
+        Theme.newyear = on;
+        // 新岁特别版：开启新年元素时若仍是旧默认蓝，自动切到「新岁红」；
+        // 关闭时若还停在新岁红，回落旧默认蓝（用户自选的其他色不动）。
+        if (on && !Theme.accent-is-custom && (Theme.accent-choice == "blue" || Theme.accent-choice == "")) {
+            Theme.accent-choice = "festive";
+            ActionBridge.run("settings set accent festive", "Settings");
+        } else if (!on && !Theme.accent-is-custom && Theme.accent-choice == "festive") {
+            Theme.accent-choice = "blue";
+            ActionBridge.run("settings set accent blue", "Settings");
+        }
+        root.status-text = on ? "新年元素 → 开（已保存）" : "新年元素 → 关（已保存）";
+        ActionBridge.run("settings set newyear " + (on ? "1" : "0"), "Settings");
+    }
+
+    function save-engine(key: string, value: string) {
+        ActionBridge.run("settings set " + key + " " + value, "Settings");
+    }
+
+    function run-action(cmd: string) {
+        ActionBridge.run(cmd, "Settings");
+        root.status-text = ActionBridge.status;
+        root.output-text = ActionBridge.output;
+    }
+
+    // 检查更新：与启动自动检测走同一个更新弹窗（Rust 侧后台查询后打开弹窗），
+    // 不再把版本接口的原始 JSON 倒进下面的输出框。
+    function check-update() {
+        root.output-text = "";
+        root.status-text = "正在检查更新…";
+        ActionBridge.run("update check", "Settings");
+    }
+
+    function apply-update() {
+        root.run-action("update apply");
+    }
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 10px;
+
+        // ── 标题 ──
+        HorizontalLayout {
+            spacing: 10px;
+            cross-axis-alignment: CrossAxisAlignment.center;
+            if Theme.newyear : NewYearPlum { size: 14px; horizontal-stretch: 0; }
+            Text {
+                text: "设置";
+                font-size: 17px;
+                font-weight: 700;
+                color: Theme.newyear ? Theme.fest-red-text : Theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: "改完即生效，自动保存";
+                font-size: 10px;
+                color: Theme.text-faint;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle { height: 1px; background: Theme.newyear ? Theme.fest-gold : Theme.card-border; }
+
+        // ── 单列内容：没有侧边栏，从上往下直接看 ──
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: body.preferred-height;
+            interactive: body.preferred-height > self.height;
+
+            body := VerticalLayout {
+                width: parent.content-width;
+                spacing: 8px;
+
+                // ══════ 外观 ══════
+                Text { text: "外观"; font-size: 13px; font-weight: 700; color: Theme.text; }
+
+                SectionLabel { text: "深浅色"; alignment: left; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    SelectChip { label: "浅色"; active: !Theme.dark; clicked => { root.pick-theme(false); } }
+                    SelectChip { label: "深色"; active: Theme.dark; clicked => { root.pick-theme(true); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+
+                SectionLabel { text: "主题色"; alignment: left; }
+                HorizontalLayout {
+                    spacing: 4px;
+                    ColorSwatch { swatch: #B93327; active: !Theme.accent-is-custom && Theme.accent-choice == "festive"; clicked => { root.pick-accent("festive", "新岁红"); } }
+                    ColorSwatch { swatch: #BE4B82; active: !Theme.accent-is-custom && Theme.accent-choice == "pink"; clicked => { root.pick-accent("pink", "樱花粉"); } }
+                    ColorSwatch { swatch: #1F6FEB; active: !Theme.accent-is-custom && Theme.accent-choice == "blue"; clicked => { root.pick-accent("blue", "蓝色"); } }
+                    ColorSwatch { swatch: #0369A1; active: !Theme.accent-is-custom && Theme.accent-choice == "sky"; clicked => { root.pick-accent("sky", "晴空蓝"); } }
+                    ColorSwatch { swatch: #0E7490; active: !Theme.accent-is-custom && Theme.accent-choice == "cyan"; clicked => { root.pick-accent("cyan", "湖青"); } }
+                    ColorSwatch { swatch: #0F766E; active: !Theme.accent-is-custom && Theme.accent-choice == "teal"; clicked => { root.pick-accent("teal", "青碧"); } }
+                    ColorSwatch { swatch: #0F7B3D; active: !Theme.accent-is-custom && Theme.accent-choice == "green"; clicked => { root.pick-accent("green", "森林绿"); } }
+                    ColorSwatch { swatch: #4D7C0F; active: !Theme.accent-is-custom && Theme.accent-choice == "lime"; clicked => { root.pick-accent("lime", "青柠"); } }
+                    ColorSwatch { swatch: #4F46E5; active: !Theme.accent-is-custom && Theme.accent-choice == "indigo"; clicked => { root.pick-accent("indigo", "靛蓝"); } }
+                    ColorSwatch { swatch: #6B4FC4; active: !Theme.accent-is-custom && Theme.accent-choice == "purple"; clicked => { root.pick-accent("purple", "云紫"); } }
+                    ColorSwatch { swatch: #C13060; active: !Theme.accent-is-custom && Theme.accent-choice == "rose"; clicked => { root.pick-accent("rose", "玫瑰"); } }
+                    ColorSwatch { swatch: #C05621; active: !Theme.accent-is-custom && Theme.accent-choice == "orange"; clicked => { root.pick-accent("orange", "暖橙"); } }
+                    ColorSwatch { swatch: #9A6700; active: !Theme.accent-is-custom && Theme.accent-choice == "amber"; clicked => { root.pick-accent("amber", "琥珀"); } }
+                    ColorSwatch { swatch: #3F4654; active: !Theme.accent-is-custom && Theme.accent-choice == "graphite"; clicked => { root.pick-accent("graphite", "石墨灰"); } }
+                    Rectangle { width: 4px; }
+                    GhostButton {
+                        text: "自定义…";
+                        tone: Theme.accent-is-custom ? "accent" : "muted";
+                        clicked => { root.pick-custom-accent(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Text {
+                    text: "当前：" + root.accent-name() + " · 按钮、选中态、进度条和日志高亮会一起变色";
+                    font-size: 10px;
+                    color: Theme.text-faint;
+                    wrap: word-wrap;
+                }
+
+                SectionLabel { text: "节日装饰"; alignment: left; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    SelectChip {
+                        label: Theme.newyear ? "新年元素：开" : "新年元素：关";
+                        active: Theme.newyear;
+                        clicked => { root.pick-newyear(!Theme.newyear); }
+                    }
+                    GhostButton {
+                        text: "查看新年问候";
+                        tone: Theme.newyear ? "accent" : "muted";
+                        clicked => { root.open-greeting(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Text {
+                    text: "2027 新岁特别版：默认「新岁红」主题色，保留 14 套强调色可选；叠加暖纸底、灯笼、梅花枝、回纹、窗花团花、祥云与飘落花瓣；点上方「查看新年问候」可重看新岁启封";
+                    font-size: 10px;
+                    color: Theme.text-faint;
+                    wrap: word-wrap;
+                }
+
+                SectionLabel { text: "界面字体"; alignment: left; }
+                HorizontalLayout {
+                    spacing: 5px;
+                    SelectChip { label: "现代"; width: 100px; active: Theme.font-choice == "modern"; clicked => { root.pick-font("modern", "现代无衬线"); } }
+                    SelectChip { label: "雅黑"; width: 100px; active: Theme.font-choice == "yahei"; clicked => { root.pick-font("yahei", "微软雅黑"); } }
+                    SelectChip { label: "等线"; width: 100px; active: Theme.font-choice == "deng"; clicked => { root.pick-font("deng", "等线"); } }
+                    SelectChip { label: "黑体"; width: 100px; active: Theme.font-choice == "simhei"; clicked => { root.pick-font("simhei", "SimHei 黑体"); } }
+                    SelectChip { label: "等宽"; width: 100px; active: Theme.font-choice == "mono"; clicked => { root.pick-font("mono", "Cascadia Mono"); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Text {
+                    text: "当前：" + root.font-name() + " · 日志固定等宽";
+                    font-size: 10px;
+                    color: Theme.text-faint;
+                }
+
+                // 主题预览：让用户直接看到按钮、日志、OKAY 标记的颜色
+                Rectangle {
+                    height: 66px;
+                    border-radius: Theme.r-md;
+                    border-width: 1px;
+                    border-color: Theme.card-border;
+                    background: Theme.bg;
+
+                    HorizontalLayout {
+                        padding: 9px;
+                        spacing: 12px;
+                        AccentButton {
+                            width: 76px;
+                            height: 28px;
+                            text: "主操作";
+                            y: (parent.height - self.height) / 2;
+                        }
+                        VerticalLayout {
+                            spacing: 2px;
+                            Text { text: "日志预览（12px）"; font-size: 10px; color: Theme.text-faint; }
+                            Text { text: "2026-12-15  正在写入 system…"; font-size: 12px; color: Theme.log-info; font-family: Theme.mono-font-family; }
+                            Text { text: "OKAY  分区校验通过"; font-size: 12px; color: Theme.log-mark-ok; font-family: Theme.mono-font-family; }
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.card-border; }
+
+                // ══════ 刷机 ══════
+                Text { text: "刷机"; font-size: 13px; font-weight: 700; color: Theme.text; }
+
+                SectionLabel { text: "MTK 串口波特率"; alignment: left; }
+                HorizontalLayout {
+                    spacing: 5px;
+                    GhostButton { text: "115200"; width: 120px; tone: root.baud == "115200" ? "accent" : "muted"; clicked => { root.baud = "115200"; root.save-engine("baud", "115200"); } }
+                    GhostButton { text: "460800"; width: 120px; tone: root.baud == "460800" ? "accent" : "muted"; clicked => { root.baud = "460800"; root.save-engine("baud", "460800"); } }
+                    GhostButton { text: "921600（推荐）"; width: 140px; tone: root.baud == "921600" ? "accent" : "muted"; clicked => { root.baud = "921600"; root.save-engine("baud", "921600"); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+
+                SectionLabel { text: "刷写行为"; alignment: left; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    SelectChip {
+                        label: "兼容模式（牺牲速度换稳定）";
+                        width: 210px;
+                        active: root.compat-mode;
+                        clicked => {
+                            root.compat-mode = !root.compat-mode;
+                            root.save-engine("compat", root.compat-mode ? "1" : "0");
+                        }
+                    }
+                    SelectChip {
+                        label: "刷后回读校验";
+                        width: 130px;
+                        active: root.post-verify;
+                        clicked => {
+                            root.post-verify = !root.post-verify;
+                            root.save-engine("verify", root.post-verify ? "sample" : "off");
+                        }
+                    }
+                }
+                Text {
+                    text: root.post-verify
+                        ? "抽样校验：首块 + 分片边界 + 32 个随机点"
+                        : "已关闭：最快，但不验证写入内容";
+                    font-size: 10px;
+                    color: Theme.text-faint;
+                }
+
+                SectionLabel { text: "设备授权（VIP 签名）"; alignment: left; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    GhostButton {
+                        width: 120px;
+                        text: BackendBridge.vip-detected ? "已设置 · 修改" : "打开授权…";
+                        tone: BackendBridge.vip-detected ? "accent" : "muted";
+                        clicked => { root.open-vip(); }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                        font-size: 10px;
+                        color: Theme.text-faint;
+                        text: BackendBridge.vip-detected
+                            ? "认证材料已就绪，刷写时自动带上"
+                            : "小米 888 及更早可选内置签名；OPPO 需 digest + sign";
+                        wrap: word-wrap;
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.card-border; }
+
+                // ══════ 维护（更新 + 诊断）══════
+                Text { text: "维护"; font-size: 13px; font-weight: 700; color: Theme.text; }
+                Text { text: "KunClient " + BackendBridge.version-text; font-size: 14px; font-weight: 700; color: Theme.text; }
+                Text {
+                    text: "EDL 引擎 v1.9.4 · GPL-3.0 · 设置与日志均保存在本地";
+                    font-size: 10px;
+                    color: Theme.text-faint;
+                    font-family: Theme.mono-font-family;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    AccentButton {
+                        text: BackendBridge.update-checking ? "检查中…" : "检查更新";
+                        enabled: !BackendBridge.update-checking && BackendBridge.update-progress < 0.0;
+                        horizontal-stretch: 1;
+                        clicked => { root.check-update(); }
+                    }
+                    GhostButton {
+                        text: BackendBridge.update-progress >= 0.0 ? "正在更新…" : "一键更新并安装";
+                        enabled: BackendBridge.update-progress < 0.0;
+                        tone: "accent";
+                        horizontal-stretch: 1;
+                        clicked => { root.apply-update(); }
+                    }
+                }
+                // 应用内云端更新进度条（下载更新包 → 验签 → 安装）
+                if BackendBridge.update-progress >= 0.0 : VerticalLayout {
+                    spacing: 5px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: BackendBridge.update-progress-text == "" ? "正在准备更新…" : BackendBridge.update-progress-text;
+                            font-size: 11px;
+                            color: Theme.accent-2;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: Math.round(clamp(BackendBridge.update-progress, 0.0, 1.0) * 100) + "%";
+                            font-size: 11px;
+                            font-weight: 700;
+                            color: Theme.accent-2;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Rectangle {
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.surface-alt;
+                        Rectangle {
+                            // 固定 x: 0：Slint 里没写 x 的子元素会在轨道里水平居中，
+                            // 宽度增长时填充就从中间往两边扩散。进度条必须从左边缘向右生长。
+                            x: 0;
+                            width: parent.width * clamp(BackendBridge.update-progress, 0.0, 1.0);
+                            height: 100%;
+                            border-radius: 3px;
+                            background: Theme.accent;
+                        }
+                    }
+                }
+                Text {
+                    text: "正式版也会收到 Beta 更新；更新包须通过 SHA-256 + ECDSA P-256 双层校验才会安装，未配置验签公钥时一律拒绝。";
+                    font-size: 10px;
+                    color: Theme.text-faint;
+                    wrap: word-wrap;
+                }
+
+                Rectangle { height: 1px; background: Theme.card-border; }
+
+                SectionLabel { text: "日志与诊断"; alignment: left; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    GhostButton { text: "打开日志目录"; tone: "muted"; horizontal-stretch: 1; clicked => { root.run-action("sys open-dir \"%LOCALAPPDATA%\\KunClientState\""); } }
+                    GhostButton { text: "导出诊断"; tone: "muted"; horizontal-stretch: 1; clicked => { root.export-diag(); } }
+                    GhostButton { text: "上传日志"; tone: "muted"; horizontal-stretch: 1; clicked => { root.run-action("logs upload"); } }
+                }
+
+                if root.output-text != "" : Rectangle {
+                    min-height: 54px;
+                    border-radius: Theme.r-sm;
+                    background: Theme.surface-alt;
+                    Text {
+                        x: 8px;
+                        y: 8px;
+                        width: parent.width - 16px;
+                        height: parent.height - 16px;
+                        text: root.output-text;
+                        font-size: 10px;
+                        font-family: Theme.mono-font-family;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        vertical-alignment: top;
+                    }
+                }
+
+                Rectangle { height: 4px; background: transparent; }
+            }
+        }
+
+        // ── 底栏 ──
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                text: root.status-text;
+                font-size: 11px;
+                color: Theme.accent-2;
+                overflow: elide;
+            }
+            AccentButton {
+                width: 84px;
+                text: "完成";
+                clicked => { root.close-dialog(); }
+            }
+        }
+    }
+}

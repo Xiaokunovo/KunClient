@@ -31,7 +31,7 @@ export component FeedbackPage {
     }
 
     Rectangle {
-        background: Theme.bg;
+        background: transparent;
 
         Flickable {
             width: 100%;
@@ -41,11 +41,11 @@ export component FeedbackPage {
 
             col := VerticalLayout {
                 width: parent.width;
-                padding: 16px;
-                spacing: 12px;
+                padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px;
+                spacing: 10px;
 
-                Text { text: "问题反馈"; font-size: 20px; font-weight: 700; color: Theme.text; }
-                Text { text: "提交真实反馈到官网（需登录 token）。未登录请先在「账号」页登录；也可前往 https://kunawa.cn/console/ 查看处理进度。"; font-size: 11px; color: Theme.text-faint; wrap: word-wrap; }
+                // 标题已移到外壳统一页头；这里只保留「需要登录」这句关键提示
+                Text { text: "提交真实反馈到官网（需登录 token）。未登录请重新登录账号；也可前往 https://kunawa.cn/console/ 查看处理进度。"; font-size: 11px; color: Theme.text-faint; wrap: word-wrap; }
 
                 Card {
                     title: "反馈表单";

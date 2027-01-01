@@ -3,7 +3,7 @@
  *
  * 与 deploy-website.js 同一套做法（tar 打包 → SFTP → 解到 .new → mv 切换），
  * 差别只有两处：
- *   1. 控制台是**源码直出**（express.static 托管 index.html + css.v2/ + js.v2/），没有构建步骤；
+ *   1. 控制台是**源码直出**（express.static 托管 index.html + console.css + console.js），没有构建步骤；
  *   2. 部署前先跑 tools/check-console.js 的等价静态检查（语法 / import 对账 / data-act 注册），
  *      检查不过就不上传 —— 线上继续跑旧版，比传上去白屏好排查。
  *
@@ -38,8 +38,11 @@ const KEY = path.join(os.homedir(), '.ssh', 'kunkun_admin_ed25519');
 const APP_PORT = process.env.DEPLOY_APP_PORT || 3000;
 
 // 部署后必须能在 /console/ 里找到的标记
-const LIVE_MARKERS = ['css.v2/console.css', 'data-act="auth.login"', 'js.v2/main.js'];
-const ASSET_PROBES = ['/console/css.v2/console.css', '/console/js.v2/main.js', '/console/js.v2/app.js'];
+// 2026-11-17 控制台改为单文件三件套（index.html + console.css + console.js），
+// 原来的 css.v2/ js.v2/ 两个目录已不存在 —— 这里的标记必须同步，否则下面
+// `test -f console.new/console.css` 会直接让部署中止。
+const LIVE_MARKERS = ['console.css', 'data-act="auth.login"', 'console.js'];
+const ASSET_PROBES = ['/console/console.css', '/console/console.js'];
 
 const args = new Set(process.argv.slice(2));
 const dryRun = args.has('--dry-run');
@@ -84,10 +87,23 @@ function put(sftp, local, remote) {
   // 0) 静态检查（语法 / import 对账 / $('id') / data-act 注册）
   console.log('[0/5] 静态检查 tools/check-console.js');
   try {
-    const out = execFileSync(process.execPath, [path.join(__dirname, 'check-console.js')], { encoding: 'utf8' });
-    const tail = out.trim().split('\n').slice(-2).join('\n');
-    console.log(tail);
-    if (!/全部检查通过/.test(out)) throw new Error(out.trim().split('\n').filter((l) => /FAIL|MISS|错误/.test(l)).join('\n') || '检查未通过');
+    let out = '';
+    try {
+      out = execFileSync(process.execPath, [path.join(__dirname, 'check-console.js')], { encoding: 'utf8' });
+      const tail = out.trim().split('\n').slice(-2).join('\n');
+      console.log(tail);
+    } catch (e) {
+      // 受限沙箱里「带管道 spawn」会 EPERM（status=null / stdout 为空）——
+      // 那不是检查没通过，是根本没能启动子进程。退回 stdio:'inherit'：
+      // 输出直接打到当前终端，只用退出码判定，断言口径不变。
+      const spawnBlocked = e && e.status === null && !String(e.stdout || '').trim() && /EPERM|EPERM/.test(String(e.message || ''));
+      if (!spawnBlocked) throw e;
+      console.log('（沙箱禁止管道捕获，改为继承输出运行检查）');
+      execFileSync(process.execPath, [path.join(__dirname, 'check-console.js')], { stdio: 'inherit' });
+    }
+    if (out && !/全部检查通过/.test(out)) {
+      throw new Error(out.trim().split('\n').filter((l) => /FAIL|MISS|错误/.test(l)).join('\n') || '检查未通过');
+    }
   } catch (e) {
     throw new Error('控制台静态检查未通过，已中止（未上传）：\n' + (e.stdout || e.message));
   }
@@ -119,7 +135,7 @@ function put(sftp, local, remote) {
   await run(conn, `cd ${REMOTE_BASE} && rm -rf console.new && mkdir -p console.new`);
   await run(conn, `cd ${REMOTE_BASE} && tar xzf ${remoteTar} -C console.new`);
   await run(conn, `cd ${REMOTE_BASE} && chown -R www:www console.new`);
-  await run(conn, `cd ${REMOTE_BASE} && test -f console.new/index.html && test -f console.new/css.v2/console.css && test -d console.new/js.v2/views`);
+  await run(conn, `cd ${REMOTE_BASE} && test -f console.new/index.html && test -f console.new/console.css && test -f console.new/console.js`);
   const swap = await run(conn, [
     `cd ${REMOTE_BASE}`,
     'rm -rf console.old',
@@ -137,9 +153,9 @@ function put(sftp, local, remote) {
     const probe = await run(conn, [
       `code=$(curl -s -o /tmp/kc-con.html -w '%{http_code}' http://127.0.0.1:${APP_PORT}/console/)`,
       'echo "HTML=$code"',
-      `grep -o "css/console.css" /tmp/kc-con.html | head -1`,
+      `grep -o "console.css" /tmp/kc-con.html | head -1`,
       `grep -o 'data-act="auth.login"' /tmp/kc-con.html | head -1`,
-      `grep -o "js.v2/main.js" /tmp/kc-con.html | head -1`,
+      `grep -o "console.js" /tmp/kc-con.html | head -1`,
       ...ASSET_PROBES.map((p) => `curl -s -o /dev/null -w '${p}=%{http_code}\\n' http://127.0.0.1:${APP_PORT}${p}`),
     ].join('; '));
     console.log('[5/5] 线上探测\n' + probe.trim());

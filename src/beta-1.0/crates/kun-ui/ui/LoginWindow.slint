@@ -1,0 +1,255 @@
+// 登录窗口（2026-12-26 紧凑版）—— 小巧单栏卡片，打开即用；
+// 默认不勾选任何选项（记住登录凭证 / Key 认证 / 记住密钥 全部默认 false），
+// 启动时也不自动回填上次账号或密钥。
+// 注意：窗口使用系统原生标题栏，不再自绘第二层标题栏（避免双标题栏）。
+import { Theme } from "theme/theme.slint";
+import { TextField } from "widgets/buttons.slint";
+import { CheckGlyph } from "widgets/widgets.slint";
+import { BackendBridge } from "state.slint";
+
+// 自绘复选框：方框 + 勾 + 文案，整行可点
+component OptCheck inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <string> text;
+    callback toggled();
+    height: 22px;
+    width: opt-text.preferred-width + 23px;
+    background: transparent;
+    HorizontalLayout {
+        spacing: 6px;
+        cross-axis-alignment: center;
+        Rectangle {
+            width: 14px;
+            height: 14px;
+            border-radius: 4px;
+            border-width: 1.5px;
+            border-color: root.checked ? Theme.accent : Theme.text-disabled;
+            background: root.checked ? Theme.accent : transparent;
+            animate background { duration: 100ms; }
+            if root.checked : CheckGlyph {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                glyph-size: 9px;
+            }
+        }
+        opt-text := Text {
+            text: root.text;
+            font-size: 11px;
+            color: root.checked ? Theme.text : Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled();
+        }
+    }
+}
+
+export component LoginWindow inherits Window {
+    title: "KunClient · 登录";
+    icon: @image-url("assets/logo.png");
+    // 小巧单栏：内容按需排布，不占大屏
+    width: 372px;
+    height: 372px;
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    in-out property <string> username;
+    in-out property <string> password;
+    // Key 登录使用的卡密/密钥，与账号密码分开保存
+    in-out property <string> key;
+    // 默认不勾选任何选项
+    in-out property <bool> remember: false;
+    in-out property <bool> remember-key: false;
+    in-out property <bool> key-auth: false;
+    in-out property <string> message: "";
+    in-out property <bool> message-error: false;
+    in-out property <bool> busy: false;
+
+    callback login(string, string, string, bool, bool, bool);
+
+    function submit() {
+        if (root.busy) { return; }
+        root.message = "";
+        root.busy = true;
+        root.login(root.username, root.password, root.key, root.remember, root.key-auth, root.remember-key);
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+
+        // ── 主卡片 ────────────────────────────────────────────────────────
+        Rectangle {
+            background: Theme.card-bg;
+            border-color: Theme.card-border;
+            border-width: 1px;
+            border-radius: Theme.r-lg;
+
+            VerticalLayout {
+                padding: 16px;
+                spacing: 8px;
+
+                // 品牌行：小 logo + 名称/副标题（紧凑不抢空间）
+                HorizontalLayout {
+                    spacing: 9px;
+                    cross-axis-alignment: center;
+                    Rectangle {
+                        width: 34px;
+                        height: 34px;
+                        border-radius: Theme.r-md;
+                        background: Theme.accent-subtle;
+                        Image {
+                            source: @image-url("assets/logo.png");
+                            width: 24px;
+                            height: 24px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 1px;
+                        horizontal-stretch: 1;
+                        Text {
+                            text: "KunClient";
+                            font-size: 16px;
+                            font-weight: 700;
+                            color: Theme.text;
+                        }
+                        Text {
+                            text: "登录后使用刷机与设备功能";
+                            font-size: 10px;
+                            color: Theme.text-faint;
+                        }
+                    }
+                    Rectangle {
+                        height: 20px;
+                        width: ver-text.preferred-width + 16px;
+                        border-radius: 10px;
+                        background: Theme.hover;
+                        ver-text := Text {
+                            text: "v" + BackendBridge.version-text;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            font-size: 10px;
+                            color: Theme.text-faint;
+                        }
+                    }
+                }
+
+                // 账号密码模式：用户名 + 掩码密码（密码不可见、不可复制）
+                if !root.key-auth : TextField {
+                    text <=> root.username;
+                    placeholder: "用户名";
+                    icon-kind: 1;
+                    box-height: 36px;
+                    box-radius: Theme.r-sm;
+                    horizontal-stretch: 1;
+                    accepted => { root.submit(); }
+                }
+                if !root.key-auth : TextField {
+                    text <=> root.password;
+                    placeholder: "密码";
+                    icon-kind: 2;
+                    masked: true;
+                    box-height: 36px;
+                    box-radius: Theme.r-sm;
+                    horizontal-stretch: 1;
+                    accepted => { root.submit(); }
+                }
+
+                // Key 登录模式：单独的卡密/密钥输入框
+                if root.key-auth : TextField {
+                    text <=> root.key;
+                    placeholder: "卡密 / 密钥";
+                    icon-kind: 2;
+                    box-height: 36px;
+                    box-radius: Theme.r-sm;
+                    horizontal-stretch: 1;
+                    accepted => { root.submit(); }
+                }
+
+                // 选项行：记住登录凭证 / Key 认证登录（默认都不勾选）
+                HorizontalLayout {
+                    height: 22px;
+                    spacing: 16px;
+                    if !root.key-auth : OptCheck {
+                        text: "记住登录凭证";
+                        checked <=> root.remember;
+                    }
+                    OptCheck {
+                        text: "Key 认证登录";
+                        checked <=> root.key-auth;
+                        toggled => {
+                            if !root.key-auth {
+                                root.remember-key = false;
+                                root.key = "";
+                            }
+                        }
+                    }
+                    if root.key-auth : OptCheck {
+                        text: "记住密钥";
+                        checked <=> root.remember-key;
+                    }
+                }
+
+                // 消息区固定高度，避免报错出现时表单跳动
+                Rectangle {
+                    height: 18px;
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: root.message;
+                        font-size: 11px;
+                        color: root.message-error ? Theme.danger : Theme.success;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                        overflow: elide;
+                    }
+                }
+
+                // 主操作按钮
+                Rectangle {
+                    height: 38px;
+                    border-radius: Theme.r-md;
+                    background: root.busy ? Theme.accent-hover : Theme.accent;
+                    animate background { duration: 140ms; }
+                    Text {
+                        text: root.busy ? "登录中…" : "登 录";
+                        width: 100%;
+                        height: 100%;
+                        font-size: 13px;
+                        font-weight: 700;
+                        color: Theme.accent-text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        enabled: !root.busy;
+                        mouse-cursor: pointer;
+                        clicked => { root.submit(); }
+                    }
+                }
+            }
+        }
+
+        // ── 底部一行版本提示 ──────────────────────────────────────────────
+        Text {
+            text: "登录即表示同意《用户协议》《隐私政策》《免责声明》 · 遇到问题请反馈";
+            font-size: 10px;
+            color: Theme.text-faint;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+
+        Rectangle { vertical-stretch: 1; min-height: 0px; }
+    }
+}

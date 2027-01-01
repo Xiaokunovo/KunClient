@@ -190,3 +190,12 @@ tools/*/.store/
 /records/
 /super.img
 /dist-new/
+
+# ── ⑩ 合规整改（2027-01-01）──────────────────────────────────────────────
+# 发布物 / 备份 / 录屏 / 截图 / 第三方参考仓库 / 宣传大视频：不属于源码，不入库
+/deliverables/
+/backups/
+/videos/
+/.screenshots/
+/opensource/
+/docs/promo/

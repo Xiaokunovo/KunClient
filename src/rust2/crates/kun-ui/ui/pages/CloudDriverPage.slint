@@ -82,7 +82,7 @@ export component CloudDriverPage {
     }
 
     Rectangle {
-        background: Theme.bg;
+        background: transparent;
 
         Flickable {
             width: 100%;
@@ -92,17 +92,14 @@ export component CloudDriverPage {
 
             col := VerticalLayout {
                 width: parent.width;
-                padding: 14px;
-                spacing: 12px;
+                padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px;
+                spacing: 10px;
 
-                VerticalLayout {
-                    spacing: 4px;
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Text { text: "云端驱动"; font-size: 20px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
-                        Pill { label: "真实 API / 无假进度"; tone: "ok"; }
-                    }
-                    Text { text: "GET /api/v2/packages/drivers（匿名可拉清单）· 下载请前往官网下载页（客户端无下载进度回调）"; font-size: 11px; color: Theme.text-faint; }
+                // 标题已由外壳页头承担；保留数据源口径说明（这条是给用户核对接口的）
+                HorizontalLayout {
+                    spacing: 8px;
+                    Pill { label: "真实 API / 无假进度"; tone: "ok"; }
+                    Text { text: "GET /api/v2/packages/drivers（匿名可拉清单）· 下载请前往官网下载页（客户端无下载进度回调）"; font-size: 11px; color: Theme.text-faint; vertical-alignment: center; }
                 }
 
                 Card {

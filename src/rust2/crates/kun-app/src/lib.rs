@@ -17,19 +17,33 @@ pub mod config;
 pub mod crypto;
 pub mod diag;
 pub mod dpapi;
+pub(crate) mod json_util;
 pub mod migrate;
 pub mod diag_extra;
 pub mod edl_session;
 pub mod env_report;
 pub mod sahara_programmer;
 pub mod external_tools;
+pub mod adb_gpt;
+pub mod achievement_wall;
+pub mod fastboot_fallback;
+pub mod flash_session;
+pub mod host_os;
+pub mod shortcut_exec;
 pub mod net;
+pub mod permissions;
 pub mod resource_download;
 pub mod update;
 pub mod update_service;
 pub mod tools;
 pub mod tools_extra;
+pub mod payload_manifest;
+pub mod oplus_rom;
+pub mod xiaomi_ota;
+pub(crate) mod time_util;
 
 pub use edl_session::{
-    ConfigureOutcome, HandshakeOutcome, configure_storage, upload_programmer, upload_sahara_images,
+    ConfigureOutcome, FirehoseAdoption, HandshakeOutcome, LinkState, adopt_firehose,
+    configure_storage, finish_pending_sahara_transfer, probe_link_state, upload_programmer,
+    upload_sahara_images,
 };

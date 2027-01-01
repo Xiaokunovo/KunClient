@@ -13,7 +13,7 @@
 | 云端驱动清单 | `CloudDriverPage` → `api drivers` | `/api/v2/packages/drivers` | ✅ 已接通 |
 | 云端固件目录 | `api firmware` / 云端驱动页按钮 | `/api/v2/firmware/catalog` | ✅ 已接通（失败回落内置官方入口） |
 | 会话日志上传 | `logs upload` / 设置页按钮 | `/api/v2/client/logs` | ✅ 已接通（登录后，限流 5 份/小时） |
-| 最小环境上报 | `env report` | `/api/v2/client/env/challenge`、`/report` | ✅ 已接通（默认关闭，见下） |
+| 环境检测 / 匿名上报 | `env check` / `env report` / 启动驱动 | `/api/v2/client/env/challenge-anon`、`/anonymous` | ✅ 已接通（C++ `EnvReportService` 全量移植；默认关闭，需设置页显式同意，见下） |
 | 云端自更新 | `update apply` / 关于页、设置页按钮 | `/api/v2/app/version`、`/api/v2/app/update-manifest`、`/api/v2/app/download/:file` | ✅ 全链路接通（需配置验签公钥） |
 
 ## 自更新安全模型
@@ -95,13 +95,16 @@ GitHub Actions 的 `rust-workspace` job 在配置了仓库 Secret `UPDATE_PRIVAT
 
 ## 隐私口径
 
-环境上报默认**不检测、不上报**。只有显式设置 `KUN_ENV_REPORT=1` 才会发起一次挑战应答，且只上报：
+环境检测默认**不检测、不上报**。产品开关只有设置页「诊断与日志 › 检测运行环境并匿名上报（启动时生效）」= `AppSettings.env_check_enabled`（默认 `false`，v4 迁移强制关闭）；`KUN_ENV_REPORT=1` 仅作开发/测试覆盖。未显式同意时：不读进程、注册表、证书库，不发任何请求。
 
-```
-os=... arch=... app=...
-```
+开启后行为与 C++ 版 `EnvReportService` / `EnvCheckDriver` 一致：
 
-不采集路径、用户名、IP、进程列表、硬件指纹、CA 证书或代理设置。设置页的「环境检测（tools check）」是本地工具自检，与上报是两件事。
+- 启动 3 秒后首检 → 此后每 10 分钟复检；设置里关掉后，下一轮起线程自行退出。
+- 采集项只有三类（全部只读）：进程名（整名匹配，30 个抓包工具 + 17 个逆向工具）、系统代理注册表（`ProxyEnable`/`ProxyServer`，**只有抓包工具进程同时在跑**才判 `proxy_intercept` —— Clash/v2rayN 等 VPN 指向 127.0.0.1 不误报）、Root 证书存储的 Subject/Issuer 特征词（`root_ca_injected`）。
+- 只上报 mid/high 级信号的命中项（`intercept_tool` / `proxy_intercept` / `root_ca_injected` / `known_tool`）；**环境干净或只有弱信号时不发任何请求**（匿名通道 10 次/10 分钟/IP）。
+- 匿名通道：先握手拿签名会话 → `POST /api/v2/client/env/challenge-anon` 取 nonce + puzzle → `sig = hex(HMAC-SHA256(key, nonce + "|" + payload))` → `POST /api/v2/client/env/anonymous`，payload 原文 `{"build":"...","signals":[{"signal":"...","detail":"..."}]}`（手工拼串，键序固定）。失败静默：不重试、不弹窗、不影响刷机。
+- 不采集路径、用户名、IP、硬件指纹、文件内容；客户端只采集、只上报，**不做任何处置**。
+- 设置页「环境检测」按钮（`env check`）只做本机检测并展示结果（不联网、不上报）；「立即上报」按钮（`env report`）检测 + 匿名上报，需先打开开关。
 
 ## 仍需在真实环境确认的事项
 

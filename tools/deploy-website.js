@@ -31,8 +31,11 @@ const REMOTE_BASE = '/www/wwwroot/KunClient-server';
 const KEY = path.join(os.homedir(), '.ssh', 'kunkun_admin_ed25519');
 const APP_PORT = process.env.DEPLOY_APP_PORT || 3000;
 
-// 部署后必须能在首页找到的标记（证明线上换的是新版本，而不是「传了但没切换」）
-const LIVE_MARKERS = ['十七个页面，收进一个窗口', '四步走完一次刷机', '由爱好者维护的工具'];
+// 部署后必须能在首页找到的标记（证明线上换的是新版本，而不是「传了但没切换」）。
+// 🔴 2026-11-17 重设计（方向 A 仪器稿）后，原来的三句 slogan 已不在首屏，
+//    标记改成「结构不变量」：只要页面还在讲这三件事，就说明新构建真的接上了。
+//    改文案时**必须同步这里**，否则部署会在最后一步假报警（切换其实已经成功）。
+const LIVE_MARKERS = ['把设备', 'EDL 9008', 'MTK BROM'];
 
 const args = new Set(process.argv.slice(2));
 const dryRun = args.has('--dry-run');
@@ -128,9 +131,9 @@ function put(sftp, local, remote) {
     const probe = await run(conn, [
       `code=$(curl -s -o /tmp/kc-live.html -w '%{http_code}' http://127.0.0.1:${APP_PORT}/)`,
       'echo "HTTP=$code"',
-      `grep -o "十七个页面，收进一个窗口" /tmp/kc-live.html | head -1 || true`,
-      `grep -o "四步走完一次刷机" /tmp/kc-live.html | head -1 || true`,
-      `grep -o "由爱好者维护的工具" /tmp/kc-live.html | head -1 || true`,
+      `grep -o "把设备" /tmp/kc-live.html | head -1 || true`,
+      `grep -o "EDL 9008" /tmp/kc-live.html | head -1 || true`,
+      `grep -o "MTK BROM" /tmp/kc-live.html | head -1 || true`,
       `curl -s -o /dev/null -w 'console=%{http_code}\\n' http://127.0.0.1:${APP_PORT}/console/`,
       `curl -s -o /dev/null -w 'privacy=%{http_code}\\n' http://127.0.0.1:${APP_PORT}/privacy/`,
       `curl -s -o /dev/null -w 'api=%{http_code}\\n' http://127.0.0.1:${APP_PORT}/api/app/version`,

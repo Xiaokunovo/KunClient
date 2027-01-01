@@ -165,6 +165,8 @@ const all = html + '\n' + css + '\n' + js;
   const marks = [
     'banned-ips',                 // IP 封禁
     'client-logs',                // 客户端日志
+    'sec.logDelSelected',         // 客户端日志多选批量删除
+    'batch-delete',               // 批量删除接口路径
     'LEGAL_VERSION',              // 注册法务版本
     'crossBorderConsent',         // PIPL 个人信息出境单独同意
     '2FA_REQUIRED',               // 登录二次验证

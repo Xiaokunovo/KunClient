@@ -2,7 +2,7 @@ import { Theme } from "../theme/theme.slint";
 import { ActionBridge } from "../action.slint";
 import { Card, Pill, ToolProgressBar } from "../widgets/widgets.slint";
 import { AccentButton, GhostButton, TextField, SectionLabel } from "../widgets/buttons.slint";
-import { LogPanel, FilePickerDialog } from "../widgets/panels.slint";
+import { LogPanel } from "../widgets/panels.slint";
 
 // 小米线刷：所有动作经 ActionBridge 派发真实 fastboot / cli 命令；写/解锁/回锁需二次确认
 export component XiaomiFastbootPage {
@@ -13,7 +13,6 @@ export component XiaomiFastbootPage {
     in-out property <string> status: "空闲";
     in-out property <string> pending: "";
     in-out property <float> progress: 0.0;
-    in-out property <bool> pick-folder: false;
 
     in-out property <string> log:
         "[小米] 就绪：所有操作经 ActionBridge 派发真实 fastboot / cli 命令\n" +
@@ -50,6 +49,24 @@ export component XiaomiFastbootPage {
         root.do-run("fastboot getvar all", "读取分区表");
     }
 
+    // 真实系统对话框（`sys pick-dir` / `sys pick-file` 由 Rust 侧弹 Windows 原生对话框）。
+    // 以前这里是写死的假路径列表。
+    function browse-folder() {
+        ActionBridge.run("sys pick-dir 选择小米 ROM 目录", "XiaomiFastboot");
+        if (ActionBridge.output != "" && ActionBridge.status != "已取消") {
+            root.rom-path = ActionBridge.output;
+            root.log += "[小米] 已选择目录：" + ActionBridge.output + "\n";
+        }
+    }
+
+    function browse-image() {
+        ActionBridge.run("sys pick-file 选择分区镜像 镜像 (*.img;*.bin)|*.img;*.bin", "XiaomiFastboot");
+        if (ActionBridge.output != "" && ActionBridge.status != "已取消") {
+            root.image = ActionBridge.output;
+            root.log += "[小米] 镜像 → " + ActionBridge.output + "\n";
+        }
+    }
+
     function flash-selected() {
         if (root.image == "") {
             root.pending = "";
@@ -60,7 +77,7 @@ export component XiaomiFastbootPage {
     }
 
     Rectangle {
-        background: Theme.bg;
+        background: transparent;
 
         Flickable {
             width: 100%;
@@ -70,7 +87,7 @@ export component XiaomiFastbootPage {
 
             col := HorizontalLayout {
                 width: parent.width;
-                padding: 14px;
+                padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px;
                 spacing: 12px;
 
                 Card {
@@ -91,7 +108,7 @@ export component XiaomiFastbootPage {
                     HorizontalLayout {
                         spacing: 8px;
                         TextField { text <=> root.rom-path; placeholder: "选择 ROM 目录或 .tgz…"; horizontal-stretch: 1; }
-                        GhostButton { text: "目录…"; tone: "muted"; clicked => { root.pick-folder = true; } }
+                        GhostButton { text: "目录…"; tone: "muted"; clicked => { root.browse-folder(); } }
                         GhostButton { text: "打开目录"; tone: "muted"; clicked => { root.do-run("sys open-dir \"" + (root.rom-path == "" ? "." : root.rom-path) + "\"", "打开目录"); } }
                     }
                     GhostButton {
@@ -122,6 +139,7 @@ export component XiaomiFastbootPage {
                         spacing: 8px;
                         TextField { text <=> root.partition; placeholder: "分区名（boot/system…）"; horizontal-stretch: 1; }
                         TextField { text <=> root.image; placeholder: "镜像路径（真实 .img）"; horizontal-stretch: 2; }
+                        GhostButton { text: "选镜像…"; tone: "muted"; clicked => { root.browse-image(); } }
                     }
 
                     Rectangle { vertical-stretch: 1; }
@@ -169,18 +187,6 @@ export component XiaomiFastbootPage {
                     }
                 }
             }
-        }
-
-        FilePickerDialog {
-            open: root.pick-folder;
-            title: "选择 ROM 目录";
-            options: [
-                "D:\\roms\\miui_AURORA_OS3.0.9.0.UNCCNXM_20261001",
-                "E:\\fastboot_rom\\aurora_13.0",
-                "D:\\downloads\\miui_aurora_release",
-            ];
-            picked(p) => { root.rom-path = p; root.pick-folder = false; root.log += "[小米] 已选择目录：" + p + "\n"; }
-            cancelled => { root.pick-folder = false; }
         }
     }
 }

@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 
 namespace swt::edl {
 namespace {
@@ -55,6 +56,27 @@ void appendU32(QByteArray& data, quint32 value)
 QString hexBytes(QByteArrayView data)
 {
     return QString::fromLatin1(QByteArray(data.data(), data.size()).toHex());
+}
+
+/// 部分 BootROM 的 OEM PK Hash 查询会回 3 个相同槽位（3×32 字节，某些平台是
+/// 3×48 字节）。若直接取头 32 字节，48 字节口径的 hash 会被截断，导致同一台
+/// 设备在不同 loader 下显示不同指纹。移植参考实现 sahara.c 的去重策略：
+/// 只有「整段由相同块重复构成」才收缩为首个唯一块，否则原样返回。
+QByteArray deduplicatePkHash(QByteArrayView raw)
+{
+    constexpr qsizetype kMaxPkHashBytes = 144;
+    QByteArray data(raw.data(), qMin(raw.size(), kMaxPkHashBytes));
+    const auto allSlotsIdentical = [&data](qsizetype block) {
+        if (block <= 0 || data.size() < block * 2 || data.size() % block != 0) return false;
+        for (qsizetype offset = block; offset < data.size(); offset += block) {
+            if (std::memcmp(data.constData(), data.constData() + offset,
+                            static_cast<size_t>(block)) != 0) return false;
+        }
+        return true;
+    };
+    if (data.size() >= 64 && allSlotsIdentical(32)) return data.first(32);
+    if (data.size() >= 96 && allSlotsIdentical(48)) return data.first(48);
+    return data;
 }
 
 QString cpuName(const QString& msmId)
@@ -398,8 +420,8 @@ bool SaharaClient::readDeviceInfo(const QByteArray& hello, DeviceInfo* deviceInf
     if (!deviceInfo->msmId.isEmpty()) deviceInfo->model = cpuName(deviceInfo->msmId);
     if (oemId != 0) deviceInfo->brand = vendorName(oemId);
 
-    const QByteArray pkHash = query(OemPkHashRead);
-    if (pkHash.size() >= 32) deviceInfo->pkHash = hexBytes(QByteArrayView(pkHash).first(32));
+    const QByteArray pkHash = deduplicatePkHash(query(OemPkHashRead));
+    if (pkHash.size() >= 32) deviceInfo->pkHash = hexBytes(pkHash);
     const QByteArray sblVersion = query(SblSoftwareVersionRead);
     if (sblVersion.size() >= 4) {
         deviceInfo->sblVersion = QStringLiteral("%1")
@@ -723,6 +745,241 @@ bool SaharaClient::finishPendingTransfer(QString* error)
     }
     if (m_log) m_log(QStringLiteral("检测到已完成的 Programmer 传输，Sahara DONE 已确认"));
     return true;
+}
+
+bool SaharaClient::sendFileRange(QFile& file, quint64 offset, quint64 length,
+                                 quint64* sessionTransferred, quint64 sessionTotal,
+                                 QString* error)
+{
+    if (offset > static_cast<quint64>(file.size()) ||
+        length > static_cast<quint64>(file.size()) - offset) {
+        if (error) {
+            *error = QStringLiteral("设备请求的 Sahara 镜像范围越界：offset=%1, length=%2")
+                         .arg(offset).arg(length);
+        }
+        return false;
+    }
+    if (!file.seek(static_cast<qint64>(offset))) {
+        if (error) *error = QStringLiteral("定位 Sahara 镜像失败：%1").arg(file.errorString());
+        return false;
+    }
+    static constexpr quint64 kChunkBytes = 2ull * 1024ull * 1024ull;
+    quint64 remaining = length;
+    while (remaining > 0) {
+        if (m_cancelled.load(std::memory_order_relaxed)) {
+            if (error) *error = QStringLiteral("操作已停止");
+            return false;
+        }
+        const qint64 request = static_cast<qint64>(qMin<quint64>(remaining, kChunkBytes));
+        const QByteArray block = file.read(request);
+        if (block.size() != request) {
+            if (error) *error = QStringLiteral("读取 Sahara 镜像失败：%1").arg(file.errorString());
+            return false;
+        }
+        if (!m_transport.writeAll(block, 10000, error)) return false;
+        remaining -= static_cast<quint64>(block.size());
+        if (sessionTransferred) *sessionTransferred += static_cast<quint64>(block.size());
+        if (m_progress && sessionTotal > 0) {
+            m_progress(qMin(*sessionTransferred, sessionTotal), sessionTotal);
+        }
+    }
+    return true;
+}
+
+bool SaharaClient::uploadFirmwareImages(const QVector<QPair<quint32, QString>>& images,
+                                        DeviceInfo* deviceInfo, bool querySaharaIdentity,
+                                        QString* error, quint32 programmerImageId)
+{
+    if (images.isEmpty()) {
+        if (error) *error = QStringLiteral("Sahara 多镜像映射为空");
+        return false;
+    }
+
+    // 打开/校验所有镜像（文件名与长度先核对一遍，避免传一半才发现缺文件）。
+    QHash<quint32, QFile*> files;
+    QHash<quint32, quint64> sizes;
+    quint64 total = 0;
+    auto closeAll = [&files]() {
+        for (QFile* f : files) {
+            if (f) { f->close(); delete f; }
+        }
+        files.clear();
+    };
+    for (const auto& mapping : images) {
+        const quint32 imageId = mapping.first;
+        if (files.contains(imageId)) {
+            closeAll();
+            if (error) *error = QStringLiteral("Sahara 镜像 ID 重复：%1").arg(imageId);
+            return false;
+        }
+        auto* file = new QFile(mapping.second);
+        if (!file->open(QIODevice::ReadOnly)) {
+            closeAll();
+            delete file;
+            if (error) {
+                *error = QStringLiteral("打开 Sahara 镜像失败（ID %1）：%2")
+                             .arg(imageId).arg(mapping.second);
+            }
+            return false;
+        }
+        if (file->size() <= 0) {
+            closeAll();
+            file->close();
+            delete file;
+            if (error) *error = QStringLiteral("Sahara 镜像为空（ID %1）：%2")
+                                    .arg(imageId).arg(mapping.second);
+            return false;
+        }
+        files.insert(imageId, file);
+        sizes.insert(imageId, static_cast<quint64>(file->size()));
+        total += static_cast<quint64>(file->size());
+    }
+    struct Closer {
+        std::function<void()> fn;
+        ~Closer() { if (fn) fn(); }
+    } closer{closeAll};
+
+    if (m_log) {
+        m_log(QStringLiteral("等待 Sahara Hello 数据包（多镜像模式，共 %1 个镜像 / %2 字节）…")
+                  .arg(images.size()).arg(total));
+    }
+    QByteArray packet;
+    if (!waitForHello(&packet, error)) return false;
+
+    QByteArray imageHello = packet;
+    if (querySaharaIdentity) {
+        QString infoError;
+        if (!readDeviceInfo(packet, deviceInfo, &imageHello, &infoError)) {
+            if (m_log) {
+                m_log(QStringLiteral("Sahara 设备信息读取未完整完成，恢复映像传输模式：%1")
+                          .arg(infoError));
+            }
+            if (!waitForHello(&imageHello, error)) return false;
+        }
+    } else {
+        const quint32 version = readU32(packet, 8);
+        if (deviceInfo) deviceInfo->saharaVersion = QString::number(version);
+        if (m_log) {
+            m_log(QStringLiteral("Sahara 版本 %1，直接进入多镜像传输").arg(version));
+        }
+    }
+    packet = imageHello;
+    if (!sendHelloResponse(0, error)) return false;
+
+    QElapsedTimer fwTotalTimer;
+    fwTotalTimer.start();
+    const int kFwTotalTimeoutMs = SaharaTransferGuard::totalTimeoutMs(total);
+    quint64 served = 0;
+    bool programmerServed = false;
+    quint32 lastRequestedImage = 0;
+    // 每个镜像的 offset 都从 0 重新计，切到新 image_id 时重置请求流保护。
+    SaharaTransferGuard imageGuard;
+    for (;;) {
+        if (fwTotalTimer.elapsed() > kFwTotalTimeoutMs) {
+            if (error) *error = QStringLiteral("Sahara 多镜像传输总超时（>%1 s，已传 %2 字节）")
+                                    .arg(kFwTotalTimeoutMs / 1000).arg(served);
+            return false;
+        }
+        if (m_cancelled.load(std::memory_order_relaxed)) {
+            if (error) *error = QStringLiteral("操作已停止");
+            return false;
+        }
+        quint32 command = 0;
+        // 引导镜像（DeviceProgrammer）发完后设备常常直接跳进 Firehose、不再发
+        // END_TRANSFER，所以把等待窗口缩短；其它镜像给足 10s。
+        const int packetTimeout = programmerServed ? 3000 : 10000;
+        if (!readPacket(&packet, &command, packetTimeout, error)) {
+            if (programmerServed) {
+                if (error) error->clear();
+                if (m_log) {
+                    m_log(QStringLiteral("Programmer（镜像 %1）已发送，设备未再回复，"
+                                         "按已进入 Firehose 处理").arg(lastRequestedImage));
+                }
+                if (m_progress && total > 0) m_progress(total, total);
+                return true;
+            }
+            return false;
+        }
+
+        quint32 imageId = 0;
+        quint64 offset = 0;
+        quint64 length = 0;
+        if (command == SaharaReadData) {
+            if (packet.size() < 20) {
+                if (error) *error = QStringLiteral("Sahara READ_DATA 包过短");
+                return false;
+            }
+            imageId = readU32(packet, 8);
+            offset = readU32(packet, 12);
+            length = readU32(packet, 16);
+        } else if (command == SaharaReadData64) {
+            if (packet.size() < 32) {
+                if (error) *error = QStringLiteral("Sahara READ_DATA_64 包过短");
+                return false;
+            }
+            imageId = readU32(packet, 8);
+            offset = readU64(packet, 16);
+            length = readU64(packet, 24);
+        } else if (command == SaharaEndTransfer) {
+            if (packet.size() < 16) {
+                if (error) *error = QStringLiteral("Sahara END_TRANSFER 包过短");
+                return false;
+            }
+            const quint32 status = readU32(packet, 12);
+            if (status != 0) {
+                if (error) {
+                    *error = QStringLiteral("Sahara 多镜像传输失败，状态：%1 / 0x%2 %3")
+                                 .arg(status).arg(status, 2, 16, QLatin1Char('0'))
+                                 .arg(saharaStatusText(status));
+                }
+                return false;
+            }
+            QByteArray done;
+            appendU32(done, SaharaDone);
+            appendU32(done, 8);
+            if (!m_transport.writeAll(done, 3000, error)) return false;
+            if (!readPacket(&packet, &command, 5000, error)) return false;
+            if (command != SaharaDoneResponse) {
+                if (error) *error = QStringLiteral("预期 Sahara DONE_RESPONSE，收到 0x%1")
+                                        .arg(command, 0, 16);
+                return false;
+            }
+            if (m_progress && total > 0) m_progress(total, total);
+            if (m_log) m_log(QStringLiteral("Sahara 多镜像传输完成"));
+            return true;
+        } else {
+            if (error) *error = QStringLiteral("未处理的 Sahara 命令：0x%1").arg(command, 0, 16);
+            return false;
+        }
+
+        QFile* file = files.value(imageId, nullptr);
+        if (!file) {
+            if (error) {
+                *error = QStringLiteral("设备请求了未提供的 Sahara 镜像 ID %1（已提供：%2）")
+                             .arg(imageId)
+                             .arg([&images]() {
+                                 QStringList ids;
+                                 for (const auto& m : images) ids << QString::number(m.first);
+                                 return ids.join(QStringLiteral(", "));
+                             }());
+            }
+            return false;
+        }
+        if (m_log) {
+            m_log(QStringLiteral("Sahara 请求镜像 %1：offset=%2, length=%3")
+                      .arg(imageId).arg(offset).arg(length));
+        }
+        if (imageId != lastRequestedImage) imageGuard = SaharaTransferGuard{};
+        if (!imageGuard.accept(offset, length)) {
+            if (error) *error = QStringLiteral(
+                "Sahara 镜像 %1 的 READ_DATA 请求异常（重复/倒退 offset=%2），已中止")
+                .arg(imageId).arg(offset);
+            return false;
+        }
+        lastRequestedImage = imageId;
+        if (!sendFileRange(*file, offset, length, &served, total, error)) return false;
+        if (imageId == programmerImageId) programmerServed = true;
+    }
 }
 
 } // namespace swt::edl

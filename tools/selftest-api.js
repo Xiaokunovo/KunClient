@@ -13,7 +13,7 @@ const { spawn } = require('child_process');
 
 const PORT = 3123;
 const BASE = `http://127.0.0.1:${PORT}`;
-const SERVER_DIR = path.join(__dirname, '..', 'server');
+const SERVER_DIR = require('./paths').serverDir();
 const TMP_COPY = path.join(SERVER_DIR, '_selftest_server.js');
 const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'kunapi-'));
 const TMP_DB = path.join(TMP_DIR, 'test.sqlite');

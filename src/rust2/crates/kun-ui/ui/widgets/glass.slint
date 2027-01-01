@@ -1,55 +1,50 @@
-// liquid-refine 材质原语
+// 扁平材质原语（原 liquid-refine 玻璃原语已去除玻璃质感）
 //
-// GlassPlate 只做「chrome 层」：半透明底 + 1px 描边 + 顶高光。
-// 正文 / 表格 / 表单容器不要用 GlassPlate，用 Theme.plane / Theme.card-solid，
-// 否则壁纸会透到文字后面（liquid-refine DESIGN.md §2.1 的红线）。
+// 组件名保留以兼容现有调用，但现在是：实色底 + 1px 描边 + 小圆角，无投影、无高光。
+// 这样顶栏 / 面板 / 按钮在浅色和深色主题下都读作普通桌面控件，不再像悬浮玻璃卡片。
 import { Theme } from "../theme/theme.slint";
 
 export component GlassPlate inherits Rectangle {
     in property <length> radius: Theme.r-md;
     in property <bool> solid: false;
-    in property <bool> highlight: true;
+    // 兼容旧调用；扁平化后不再绘制顶部高光
+    in property <bool> highlight: false;
 
-    background: root.solid ? Theme.card-solid : Theme.chrome-bg;
+    background: root.solid ? Theme.card-solid : Theme.surface;
     border-radius: root.radius;
     border-width: 1px;
-    border-color: root.solid ? Theme.line-strong-liquid : Theme.chrome-line;
-
-    if root.highlight : Rectangle {
-        x: 1px;
-        y: 1px;
-        width: parent.width - 2px;
-        height: 1px;
-        border-radius: 1px;
-        background: Theme.chrome-hi;
-    }
+    border-color: Theme.card-border;
+    clip: true;
 
     @children
 }
 
-// 玻璃胶囊按钮：用于顶栏返回 / 状态切换等弱操作，不抢主操作。
+// 次级按钮（原玻璃胶囊）：返回 / 状态切换用，不抢主操作。
 export component GlassPill inherits Rectangle {
     in property <string> text;
     in property <bool> active: false;
     callback clicked();
 
-    height: 28px;
-    min-width: 72px;
-    border-radius: Theme.r-pill;
-    background: root.active ? Theme.accent-subtle : Theme.quiet-fill;
+    height: 26px;
+    min-width: 66px;
+    border-radius: Theme.r-sm;
+    background: root.active ? Theme.accent-subtle : (touch.has-hover ? Theme.quiet-hover : Theme.surface);
     border-width: 1px;
-    border-color: root.active ? Theme.accent : Theme.chrome-line;
+    border-color: root.active ? Theme.accent : Theme.line-strong-liquid;
+    animate background { duration: 120ms; }
 
     Text {
         text: root.text;
+        width: 100%;
+        height: 100%;
         font-size: 12px;
-        font-weight: root.active ? 700 : 500;
-        color: root.active ? Theme.accent : Theme.text-muted;
+        font-weight: root.active ? 600 : 500;
+        color: root.active ? Theme.btn-text : Theme.text;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
 
-    TouchArea {
+    touch := TouchArea {
         mouse-cursor: pointer;
         clicked => root.clicked();
     }

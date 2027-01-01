@@ -1,0 +1,85 @@
+import { Theme } from "../theme/theme.slint";
+
+// ── 侧栏导航项：图标字形 + 标签，激活态左侧强调色条 ────────────────────────
+export component NavItem {
+    in property <string> glyph;
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> collapsed: false;
+    callback clicked();
+
+    height: 36px;
+
+    Rectangle {
+        border-radius: 8px;
+        background: root.active ? Theme.accent-subtle
+            : touch.has-hover ? Theme.hover : transparent;
+        animate background { duration: 100ms; }
+
+        // 左侧激活指示条
+        if root.active : Rectangle {
+            x: 0;
+            y: (parent.height - 18px) / 2;
+            width: 3px;
+            height: 18px;
+            border-radius: 1.5px;
+            background: Theme.accent;
+        }
+
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 8px;
+            spacing: 12px;
+            alignment: root.collapsed ? LayoutAlignment.center : LayoutAlignment.start;
+
+            Text {
+                text: root.glyph;
+                font-size: 15px;
+                width: 22px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                color: root.active ? Theme.accent-2 : Theme.text-faint;
+            }
+            if !root.collapsed : Text {
+                text: root.label;
+                font-size: 12px;
+                font-weight: root.active ? 700 : 500;
+                color: root.active ? Theme.accent-2 : Theme.text-muted;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => root.clicked();
+        }
+    }
+}
+
+// ── 侧栏分组标签（折叠时只留一条分隔线）────────────────────────────────────
+export component NavSection {
+    in property <string> label;
+    in property <bool> collapsed: false;
+
+    height: root.collapsed ? 10px : 26px;
+
+    if root.collapsed : Rectangle {
+        y: 4px;
+        x: 10px;
+        width: parent.width - 20px;
+        height: 1px;
+        background: Theme.border-subtle;
+    }
+    if !root.collapsed : Text {
+        text: root.label;
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0px;
+        color: Theme.text-faint;
+        x: 14px;
+        width: parent.width - 14px;
+        height: 100%;
+        vertical-alignment: center;
+    }
+}

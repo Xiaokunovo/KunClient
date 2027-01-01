@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>用户协议 - KunClient</title>
+    <meta
+      name="description"
+      content="使用 KunClient 桌面刷机工具及配套账号服务的权利义务约定、使用禁区与法律责任。"
+    />
+    <meta name="theme-color" content="#f7f1e6" />
+    <script>
+      /* 默认浅色「晨光暖纸」；localStorage 记住手动选择，?theme=light|dark 可直接预览并记住 */
+      (function () {
+        var q = null;
+        var s = null;
+        try {
+          q = new URLSearchParams(location.search).get('theme');
+          s = localStorage.getItem('kun_theme');
+        } catch (e) {}
+        var t = q === 'dark' || q === 'light' ? q : s === 'dark' ? 'dark' : 'light';
+        document.documentElement.dataset.theme = t;
+        try {
+          if (q) localStorage.setItem('kun_theme', q);
+        } catch (e) {}
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', t === 'dark' ? '#07090c' : '#f7f1e6');
+      })();
+    </script>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="alternate icon" href="/favicon.ico" />
+  </head>
+  <body data-legal="terms">
+    <div id="app"></div>
+    <script type="module" src="/src/legal.ts"></script>
+  </body>
+</html>

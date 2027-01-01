@@ -1,0 +1,260 @@
+// 使用条款与免责声明弹窗（主窗口内覆盖层）
+//
+// 首次启动 / 条款版本更新后自动弹出：用户须勾选「我已阅读并同意」后「同意并继续」才可点击；
+// 同意后由 Rust 侧把 legalAcceptedVersion 写入 settings.json，下次启动不再弹出；
+// 不同意则退出程序。三份规定均可在浏览器中打开官网全文。
+import { Theme } from "theme/theme.slint";
+import { AccentButton, GhostButton } from "widgets/buttons.slint";
+import { CheckGlyph } from "widgets/widgets.slint";
+
+// 规定链接按钮：点击在系统浏览器打开对应页面
+component LegalDocButton inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+
+    height: 36px;
+    horizontal-stretch: 1;
+    border-radius: Theme.r-sm;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.accent : Theme.line-strong-liquid;
+    background: touch.has-hover ? Theme.accent-subtle : Theme.quiet-fill;
+    animate background { duration: 120ms; }
+    animate border-color { duration: 120ms; }
+
+    Text {
+        text: root.label;
+        width: 100%;
+        height: 100%;
+        font-size: 12px;
+        font-weight: 600;
+        color: Theme.btn-text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 摘要条目：圆点 + 自动换行文字
+component LegalBullet {
+    in property <string> text;
+
+    HorizontalLayout {
+        spacing: 8px;
+        cross-axis-alignment: start;
+
+        Rectangle {
+            width: 5px;
+            height: 16px;
+            background: transparent;
+            Rectangle {
+                width: 5px;
+                height: 5px;
+                y: 5px;
+                border-radius: 3px;
+                background: Theme.accent;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: 11px;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+}
+
+export component LegalDialog inherits Rectangle {
+    in property <string> version-text: "v9";
+    in property <string> updated-text: "2026-12-26";
+    in-out property <bool> checked: false;
+
+    callback agree();
+    callback decline();
+    /// which = "terms" | "privacy" | "disclaimer"
+    callback open-legal(string);
+
+    background: Theme.surface;
+    border-radius: Theme.r-lg;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    clip: true;
+
+    // 拦掉落在弹窗空白处的点击，避免穿透到主窗口
+    TouchArea {
+        width: 100%;
+        height: 100%;
+    }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 10px;
+
+        // ── 标题行 ────────────────────────────────────────────────────
+        HorizontalLayout {
+            spacing: 10px;
+            cross-axis-alignment: center;
+            Rectangle {
+                width: 34px;
+                height: 34px;
+                border-radius: 9px;
+                background: Theme.accent-subtle;
+                Text {
+                    text: "§";
+                    width: 100%;
+                    height: 100%;
+                    font-size: 18px;
+                    font-weight: 700;
+                    color: Theme.accent-2;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "使用条款与免责声明";
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.text;
+                }
+                Text {
+                    text: "使用本工具前，请阅读并同意以下各项规定";
+                    font-size: 11px;
+                    color: Theme.text-faint;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Rectangle {
+                height: 22px;
+                width: ver-text.preferred-width + 16px;
+                border-radius: 11px;
+                background: Theme.accent-subtle;
+                ver-text := Text {
+                    text: "条款版本 " + root.version-text;
+                    width: 100%;
+                    height: 100%;
+                    font-size: 10px;
+                    font-weight: 600;
+                    color: Theme.accent-2;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // ── 摘要（先给重点，再让人去看全文）──────────────────────────
+        Rectangle {
+            background: Theme.surface-alt;
+            border-radius: Theme.r-md;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+
+                LegalBullet { text: "本工具仅供学习交流与个人设备维护使用，仅限操作本人合法所有或已获得明确授权的设备。"; }
+                LegalBullet { text: "文件资源全部来自网络，仅供学习与参考；我们不对其真实性、完整性或安全性作出保证。"; }
+                LegalBullet { text: "刷机有风险，可能导致数据丢失、设备无法开机或失去保修，操作前请务必备份重要数据。"; }
+                LegalBullet { text: "我们仅收集账号运行所必需的最少信息，环境检测默认关闭，详见《隐私政策》。"; }
+            }
+        }
+
+        // ── 三份规定全文入口 ──────────────────────────────────────────
+        HorizontalLayout {
+            spacing: 6px;
+            Text {
+                text: "各项规定";
+                font-size: 11px;
+                font-weight: 600;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: "点击在浏览器中查看全文";
+                font-size: 10px;
+                color: Theme.text-faint;
+                vertical-alignment: center;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            LegalDocButton { label: "《用户协议》"; clicked => { root.open-legal("terms"); } }
+            LegalDocButton { label: "《隐私政策》"; clicked => { root.open-legal("privacy"); } }
+            LegalDocButton { label: "《免责声明》"; clicked => { root.open-legal("disclaimer"); } }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        // ── 勾选同意 ──────────────────────────────────────────────────
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: start;
+
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 4px;
+                border-width: 1.5px;
+                border-color: root.checked ? Theme.accent : Theme.input-border;
+                background: root.checked ? Theme.accent : transparent;
+                animate background { duration: 100ms; }
+                if root.checked : CheckGlyph {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    glyph-size: 11px;
+                    glyph-color: Theme.accent-text;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.checked = !root.checked; }
+                }
+            }
+            Text {
+                text: "我已阅读并同意《用户协议》《隐私政策》《免责声明》及上述各项规定，且仅将本工具用于本人合法所有或已获得授权的设备";
+                font-size: 12px;
+                color: Theme.text;
+                wrap: word-wrap;
+                horizontal-stretch: 1;
+            }
+        }
+
+        // ── 按钮行 ────────────────────────────────────────────────────
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            Text {
+                text: root.checked ? "已勾选，可点击「同意并继续」" : "勾选上方选项后「同意并继续」才会亮起；不同意将退出程序";
+                font-size: 10px;
+                color: Theme.text-faint;
+                horizontal-stretch: 1;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+            GhostButton {
+                text: "不同意并退出";
+                tone: "danger";
+                clicked => { root.decline(); }
+            }
+            AccentButton {
+                text: "同意并继续";
+                enabled: root.checked;
+                clicked => { root.agree(); }
+            }
+        }
+
+        // ── 页脚版本说明 ──────────────────────────────────────────────
+        Text {
+            text: "条款版本 " + root.version-text + " · 更新日期 " + root.updated-text
+                + " · 完整条款以官网 kunawa.cn 公布为准";
+            font-size: 10px;
+            color: Theme.text-faint;
+            horizontal-alignment: center;
+        }
+    }
+}

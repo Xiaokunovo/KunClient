@@ -1,0 +1,15 @@
+KunClient 测试版 v1.0.0-beta-20261220.2 更新说明
+
+修复「手机投屏」连不上 / 点开始投屏没反应
+1. 投屏弹窗的按钮之前没接到执行端：独立窗口的 ActionBridge 是另一份实例，
+   只给主窗注册了处理器 → 点「开始投屏 / 停止投屏 / 截图」不会启动任何进程。
+   现已在弹窗自己的 ActionBridge 上注册并回写状态与日志。
+2. 码率单位修复：投屏弹窗实际发的是 --video-bit-rate 8K（8 kbps，比 8M 小 1000 倍），
+   现改为按档位传 8M / 4M / 2M；「屏幕镜像」页用的 --bit-rate 已被 scrcpy 4.1 移除，
+   一并改成 --video-bit-rate。
+3. scrcpy 找不到 adb 的问题：scrcpy 只认 ADB 环境变量 / 同目录 / PATH，不会去
+   cache\platform-tools 找 adb → 干净机器直接报「Could not find any ADB device」退出。
+   现在启动 scrcpy 时显式传入随包 adb 的路径（ADB 环境变量 + PATH 前置）。
+4. scrcpy 的 stdout/stderr 改写到 logs\scrcpy.log：启动后约 1.2 秒内退出会把真实原因
+   带进投屏日志（不再误报「投屏已启动」）；没设备 / 未授权（手机没点「允许 USB 调试」）
+   会直接给中文提示；打开弹窗时自动刷新一次设备列表。

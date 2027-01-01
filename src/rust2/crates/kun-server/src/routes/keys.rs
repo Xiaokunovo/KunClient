@@ -6,10 +6,10 @@ use axum::extract::{FromRequestParts, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
+use axum::Router;
 use serde_json::{json, Value};
 
-use crate::auth::{self, RequireAuth, RequireStaff};
+use crate::auth::{RequireAuth, RequireStaff};
 use crate::db::Param;
 use crate::respond;
 use crate::routes::*;

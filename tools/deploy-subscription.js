@@ -206,7 +206,7 @@ function sha256File(file) {
     `echo`,
     `echo -n 'console='; curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${APP_PORT}/console/`,
     `echo`,
-    `echo -n 'console-js='; curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${APP_PORT}/console/js.v2/views/subscription.js`,
+    `echo -n 'console-js='; curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:${APP_PORT}/console/console.js`,
     `echo`,
   ].join('; '));
   console.log('[探测]\n' + probe.trim());

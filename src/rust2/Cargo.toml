@@ -17,10 +17,12 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.0-beta"     # 测试版本（TEST BUILD）：界面占位、未接真机/adb/fastboot
+version = "4.0.0"     # 正式版：Slint 外壳 + KunGrid 设计底座 + 订阅制
 edition = "2024"
-license = "MIT"
-repository = "https://kunawa.cn"
+# 🔴 必须与仓库根 LICENSE 一致：那里是 GPL-3.0-only。
+# 旧值 "MIT" 是官网把许可证写错成 MIT 的源头（2026-12-05 修正）。
+license = "GPL-3.0-only"
+repository = "https://github.com/Xiaokunovo/KunClient"
 
 [profile.release]
 lto = "thin"

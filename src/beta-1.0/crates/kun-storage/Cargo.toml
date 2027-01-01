@@ -1,0 +1,20 @@
+[package]
+name = "kun-storage"
+description = "KunClient Rust 重写：存储解析（GPT 分区表 / LunCapacity / sparse / payload / rawprogram / dynamic super / OCDT / 版本读取 / 采样 / 续传）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kun-core = { path = "../kun-core" }
+bzip2 = "0.5"
+lzma-rust2 = "0.11"
+zstd = "0.13"
+sha2 = { version = "0.10", features = ["oid"] }
+# AVB 签名（RSA PKCS#1 v1.5）：rsa 0.9 已在工作区锁内（kun-server 依赖）
+rsa = "0.9"
+serde_json = "1"
+# OFP / OPS 解包：它们是 ZIP 容器（见 src/oppackage.rs 的格式说明）
+zip = { version = "2", default-features = false, features = ["deflate"] }
+# OFP 解密：AES-128-CFB（见 src/ofp.rs）
+aes = "0.8"

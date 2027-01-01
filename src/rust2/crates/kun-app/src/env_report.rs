@@ -1,13 +1,31 @@
-//! 环境检测上报 —— 契约层移植自 `kc/security/EnvReportService.cpp` 的**对外数据口径**。
+//! 环境检测（采集 + 匿名上报）—— 移植自 `kc/security/EnvReportService.cpp`（2026-11-02 版）。
 //!
-//! 🔴 PIPL 口径（与 C++ 红线一致）：默认**不检测、不上报**。本模块不会自行读取
-//!    系统信息、进程列表、硬件指纹或 IP；只提供「调用方显式传入数据 → 组包 → 发送」
-//!    的通道。总开关只认精确值 `KUN_ENV_REPORT=1`；未开启时所有上报入口都是 no-op。
-//!    即使显式开启，[`report_basic`] 也只采集 OS / 架构 / 版本号三类非敏感字段。
+//! 本模块有两层：
+//!   ① **契约层**（`EnvReport` / `EnvReportService` / `report_basic*`）：登录态
+//!      `/api/v2/client/env/report` 的对外数据口径，只发 OS / 架构 / 版本号；
+//!   ② **环境检测系统**（`collect_environment` / `report_anonymous`）：与 C++ 版
+//!      逐条对齐的采集 + 匿名上报（`/env/challenge-anon` → `/env/anonymous`），
+//!      采集项只有「进程名 / 系统代理注册表 / 根证书 Subject·Issuer」三类。
+//!
+//! 🔴 PIPL 口径（与 C++ 红线一致）：默认**不检测、不上报**。唯一的产品开关是
+//!    设置页「诊断与日志 › 环境检测上报（需显式同意）」= `AppSettings.env_check_enabled`
+//!    （默认 false，v4 迁移强制关闭）；`KUN_ENV_REPORT=1` 仅作开发/测试覆盖。
+//!    未显式同意时：不读进程 / 注册表 / 证书库，不发任何请求。
+//!    即使显式开启，也**不采集**路径、用户名、IP、文件内容、硬件指纹。
+//!
+//! 误封红线（2026-10-24 线上实测，与 C++ 注释同源）：
+//!   · 「系统代理指向 127.0.0.1」**不等于**抓包 —— Clash / v2rayN / SS 都这么干。
+//!     所以 `proxy_intercept` 必须**同时**命中抓包工具进程才报（VPN 用户不误伤）。
+//!   · 进程名单**整名比较**，不做子串匹配（`ida` 会命中 AIDA64）。
+//!   · 客户端只采集、只上报，**不处置**：不封号、不踢人、不改登录态、不影响刷机。
+//!   · 环境干净（无信号）或只有弱信号时**不发请求**（匿名通道 10 次/10 分钟/IP）。
 //!
 //! 签名 / 盐值与服务端 `util.rs` 逐字一致：
 //!   key = SHA256(order(seed_store))；sig = hex(HMAC_SHA256(key, nonce + "|" + payload))；
 //!   answer = puzzle 运算结果拼 puzzle_salt()。
+//!
+//! 匿名 payload **手工拼串**（键序固定：build → signals → {signal, detail}），
+//! 与服务端验签原文逐字节一致 —— 不要改用 `serde_json::json!` 重排键序。
 
 use serde_json::{json, Value};
 
@@ -58,6 +76,650 @@ pub fn solve_puzzle(puzzle: &str) -> Option<String> {
         _ => return None,
     };
     Some(format!("{}{}", result, puzzle_salt()))
+}
+
+// ═══════════════════ 环境检测系统：名单 / 采集 / 协议 ═══════════════════
+//
+// 与 kc/security/EnvReportService.cpp 逐段对齐（常量、判据、文案、边界）。
+// 名单纪律（每一条都关系到会不会误封用户）：
+//   1. 只放**具体进程名**，一律小写、整名比较（不做子串匹配）；
+//   2. 抓包类绝不与逆向类重叠；
+//   3. 宁缺毋滥：不确定的一律不加。
+
+/// 抓包 / 中间人工具进程名（→ intercept_tool）。
+///
+/// 也是 proxy_intercept 的**前置条件**：只有命中这里的进程在跑，才允许报
+/// 「系统代理指向本机」。
+pub const INTERCEPT_TOOLS: [&str; 30] = [
+    // HTTPS 抓包三巨头
+    "fiddler.exe", "fiddlereverywhere.exe", "charles.exe", "charlesproxy.exe",
+    "wireshark.exe", "tshark.exe", "dumpcap.exe",
+    // 命令行 / 自建代理
+    "mitmproxy.exe", "mitmdump.exe", "mitmweb.exe",
+    "proxifier.exe", "proxyman.exe", "reqable.exe", "whistle.exe", "anyproxy.exe",
+    // 安全测试
+    "burpsuite.exe", "burp.exe", "tcpdump.exe", "ettercap.exe", "bettercap.exe",
+    // Windows 抓包 / 嗅探
+    "netmon.exe", "microsoftnetworkmonitor.exe", "httpdebugger.exe",
+    "smartsniff.exe", "networkminer.exe", "packetmon.exe", "netsniffer.exe",
+    "sniffpass.exe", "justniffer.exe", "intercepter-ng.exe",
+];
+
+/// 逆向 / 内存 / PE 分析工具进程名（→ known_tool，服务端单条只记录不计数）。
+pub const KNOWN_TOOLS: [&str; 17] = [
+    "x64dbg.exe", "x32dbg.exe", "x96dbg.exe",
+    "ida.exe", "ida64.exe", "idaq.exe", "idaq64.exe", "idag.exe", "idag64.exe",
+    "frida.exe", "frida-server.exe", "frida-helper.exe",
+    "cheatengine.exe", "cheatengine-x86_64.exe", "cheatengine-i386.exe",
+    "processhacker.exe", "systeminformer.exe",
+];
+
+/// 中间人根证书的特征词（小写，匹配证书 Subject / Issuer）。
+pub const MITM_CA_MARKERS: [&str; 15] = [
+    "mitmproxy", "charles", "fiddler", "do_not_trust", "do not trust",
+    "portswigger", "burp", "httptoolkit", "http toolkit", "anyproxy",
+    "whistle", "reqable", "proxyman", "opensslproxy", "caido",
+];
+
+/// 中间人工具常用端口。**只用于 detail 文案，不单独作为命中条件** ——
+/// 8080 / 3128 同时也是公司代理的默认端口，单看端口必然误伤。
+pub const MITM_PORTS: [i32; 11] = [8888, 8889, 8080, 8081, 9090, 3128, 8000, 1080, 9000, 888, 7777];
+
+/// 信号名（与服务端 `envguard::signal_level` 的键逐字一致）。
+pub const SIGNAL_INTERCEPT_TOOL: &str = "intercept_tool";
+pub const SIGNAL_PROXY_INTERCEPT: &str = "proxy_intercept";
+pub const SIGNAL_ROOT_CA_INJECTED: &str = "root_ca_injected";
+pub const SIGNAL_KNOWN_TOOL: &str = "known_tool";
+
+/// 一条环境信号。`signal` 必须与服务端 ENV_SIGNAL_LEVEL 的键逐字一致，
+/// 否则服务端会当未知信号降级成 low（只记录）—— 这条检测就白做了。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvSignal {
+    pub signal: String,
+    pub detail: String,
+}
+
+impl EnvSignal {
+    pub fn new(signal: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self { signal: signal.into(), detail: detail.into() }
+    }
+}
+
+/// 一次上报的结果。**只用于展示 / 写日志**，任何分支都不影响刷机流程。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EnvReportResult {
+    /// 上报动作本身是否完成（拿到服务端 200）。false 不代表有安全问题，
+    /// 只代表「这次没报上去」—— 网络不通 / 环境干净 / 限流都是正常情况。
+    pub reported: bool,
+    /// 本次采集到的信号条数（0 = 环境干净，不会发请求）。
+    pub signal_count: usize,
+    /// 服务端明确拒收的原因（accepted=false 时的 reason，如 nonce_invalid）。
+    pub reason: String,
+    /// 没上报成功时的中文原因（给设置页 / 操作日志看，不弹窗、不打扰用户）。
+    pub skip_reason: String,
+}
+
+impl EnvReportResult {
+    pub fn ok(&self) -> bool {
+        self.reported
+    }
+}
+
+/// 显式同意总开关：设置项 `envCheckEnabled`（默认关，v4 迁移强制关）或
+/// 开发/测试覆盖 `KUN_ENV_REPORT=1`。未同意时**不检测、不上报**。
+pub fn consent(settings_flag: bool) -> bool {
+    settings_flag || enabled()
+}
+
+/// 读持久化设置判定是否允许环境检测（启动驱动 / 手动上报入口用）。
+pub fn detection_enabled() -> bool {
+    consent(crate::config::settings::AppSettings::load().env_check_enabled)
+}
+
+/// 客户端认可的信号名白名单（与服务端 ENV_SIGNAL_LEVEL 的键同步）。
+pub fn known_signals() -> [&'static str; 16] {
+    [
+        // 本模块会产生
+        SIGNAL_INTERCEPT_TOOL,
+        SIGNAL_PROXY_INTERCEPT,
+        SIGNAL_ROOT_CA_INJECTED,
+        SIGNAL_KNOWN_TOOL,
+        // 服务端定义、本模块**刻意不产生**
+        "integrity_fail",
+        "inline_hook",
+        "injected_module",
+        "debug_bypassed",
+        "debugger",
+        "vm",
+        "suspicious_module",
+        "remote_session",
+        "multi_instance",
+        "challenge_fail",
+        "nonce_invalid",
+        "bad_hmac",
+    ]
+}
+
+/// 是否值得上报：只数服务端分级为 mid/high 的那几条。
+/// 环境干净 / 只有弱信号时**不发请求**（匿名通道 10 次/10 分钟/IP）。
+pub fn has_reportable_signal(signals: &[EnvSignal]) -> bool {
+    const REPORTABLE: [&str; 8] = [
+        SIGNAL_INTERCEPT_TOOL,
+        SIGNAL_PROXY_INTERCEPT,
+        SIGNAL_ROOT_CA_INJECTED,
+        SIGNAL_KNOWN_TOOL,
+        "integrity_fail",
+        "inline_hook",
+        "injected_module",
+        "debug_bypassed",
+    ];
+    signals.iter().any(|s| REPORTABLE.contains(&s.signal.as_str()))
+}
+
+// ───────────────────── 采集：进程名 ─────────────────────
+
+/// 进程名快照（小写，仅 basename）。失败返回空表 —— 按「没查到」处理。
+///
+/// 只拿**名字**，不拿路径、不拿命令行：判据只需要「这个进程在不在」，
+/// 拿路径属于扩大采集面（路径里可能带用户名）。
+#[cfg(windows)]
+pub fn running_process_names() -> Vec<String> {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+    };
+
+    let mut names = Vec::new();
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return names;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_lowercase();
+                if !name.is_empty() {
+                    names.push(name);
+                }
+                if Process32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snap);
+    }
+    names
+}
+
+/// 非 Windows 暂不采集进程名（返回空表，按「没查到」处理）。
+#[cfg(not(windows))]
+pub fn running_process_names() -> Vec<String> {
+    Vec::new()
+}
+
+/// 名单里有没有进程在跑。返回命中的那个进程名（用于 detail），没有返回 None。
+/// **整名比较**（不是 contains）：见名单纪律。
+pub fn match_process(running: &[String], list: &[&str]) -> Option<String> {
+    for needle in list {
+        if running.iter().any(|name| name == needle) {
+            return Some((*needle).to_string());
+        }
+    }
+    None
+}
+
+// ───────────────────── 采集：系统代理 ─────────────────────
+
+/// 解析后的代理端点。`raw` 保留原片段（trim 后），用于 detail 文案。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProxyEndpoint {
+    pub raw: String,
+    pub host: String,
+    pub port: i32,
+}
+
+/// 从代理串里取 (host, port)。支持 "127.0.0.1:8888" 与
+/// "http=127.0.0.1:8888;https=127.0.0.1:8888" 两种形态（按 `;` 分好的单段）。
+pub fn parse_proxy_endpoint(raw: &str) -> Option<ProxyEndpoint> {
+    let original = raw.trim();
+    if original.is_empty() {
+        return None;
+    }
+    let mut seg = original;
+    if let Some(eq) = seg.find('=') {
+        seg = seg[eq + 1..].trim(); // 丢掉 "http=" 这类协议前缀
+    }
+    if seg.is_empty() {
+        return None;
+    }
+    if let Some(pos) = seg.find("//") {
+        seg = &seg[pos + 2..]; // 去 "http://"
+    }
+    // 用 rfind：IPv6 字面量（[::1]:8888）里也带冒号。
+    let colon = seg.rfind(':');
+    let (host_raw, port) = match colon {
+        Some(idx) if idx > 0 => {
+            let port = seg[idx + 1..].trim().parse::<i32>().unwrap_or(0);
+            (&seg[..idx], port)
+        }
+        _ => (seg, 0),
+    };
+    let host = host_raw
+        .trim()
+        .chars()
+        .filter(|c| *c != '[' && *c != ']')
+        .collect::<String>()
+        .to_lowercase();
+    if host.is_empty() {
+        return None;
+    }
+    Some(ProxyEndpoint { raw: original.to_string(), host, port })
+}
+
+/// 是否「指向本机」。
+pub fn is_loopback_host(host: &str) -> bool {
+    matches!(host, "127.0.0.1" | "localhost" | "::1" | "0.0.0.0")
+}
+
+/// 系统代理指向本机 → `proxy_intercept` 信号。
+///
+/// 🔴🔴 这是整个模块最重要的一条判据（红线）：
+///    「系统代理指向 127.0.0.1」**不等于**抓包。Clash(7897) / v2rayN(10808) / SS
+///    这类正常 VPN 客户端**全都这么干** —— 2026-10-24 线上实测 7 天里 4 个用户
+///    被记 mid、1 个被自动封 3 天，全部是 VPN 用户。
+///    所以：`intercept_hit`（抓包工具进程名）为 None 时**一律不报**。
+///    端口落在 MITM_PORTS 只写进 detail 供人工复核，不参与命中判定。
+pub fn proxy_intercept_signal(proxy_server: &str, intercept_hit: Option<&str>) -> Option<EnvSignal> {
+    let hit = intercept_hit?;
+    for part in proxy_server.split(';') {
+        let Some(endpoint) = parse_proxy_endpoint(part) else {
+            continue;
+        };
+        if !is_loopback_host(&endpoint.host) {
+            continue;
+        }
+        let mut detail = format!(
+            "系统代理指向本机（{}），且抓包工具 {} 正在运行",
+            endpoint.raw, hit
+        );
+        if endpoint.port > 0 && MITM_PORTS.contains(&endpoint.port) {
+            detail.push_str("（端口也是中间人常用端口）");
+        }
+        return Some(EnvSignal::new(SIGNAL_PROXY_INTERCEPT, detail));
+    }
+    None
+}
+
+/// 读注册表里的系统代理设置（WinINET）。返回 `None` = 没开代理 / 读不到。
+/// 输出 `(ProxyEnable, ProxyServer 原串)`。
+#[cfg(windows)]
+fn read_proxy_setting() -> Option<(bool, String)> {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE,
+        REG_DWORD, REG_EXPAND_SZ, REG_SZ, REG_VALUE_TYPE,
+    };
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    let subkey = wide(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings");
+    let mut key: HKEY = std::ptr::null_mut();
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_QUERY_VALUE, &mut key) != 0 {
+            return None;
+        }
+        let mut enabled: u32 = 0;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        let mut value_type: REG_VALUE_TYPE = 0;
+        let name_enable = wide("ProxyEnable");
+        let read_enable = RegQueryValueExW(
+            key,
+            name_enable.as_ptr(),
+            std::ptr::null(),
+            &mut value_type,
+            (&mut enabled as *mut u32).cast::<u8>(),
+            &mut size,
+        ) == 0
+            && value_type == REG_DWORD;
+
+        if !read_enable {
+            RegCloseKey(key);
+            return None;
+        }
+
+        let mut server = String::new();
+        let mut buf = [0u16; 2048];
+        let mut bytes = ((buf.len() - 1) * std::mem::size_of::<u16>()) as u32;
+        let mut s_type: REG_VALUE_TYPE = 0;
+        let name_server = wide("ProxyServer");
+        let read_server = RegQueryValueExW(
+            key,
+            name_server.as_ptr(),
+            std::ptr::null(),
+            &mut s_type,
+            buf.as_mut_ptr().cast::<u8>(),
+            &mut bytes,
+        ) == 0
+            && (s_type == REG_SZ || s_type == REG_EXPAND_SZ);
+        if read_server {
+            let units = ((bytes as usize) / std::mem::size_of::<u16>()).min(buf.len());
+            let end = buf[..units].iter().position(|&c| c == 0).unwrap_or(units);
+            server = String::from_utf16_lossy(&buf[..end]).trim().to_string();
+        }
+        RegCloseKey(key);
+        Some((enabled != 0, server))
+    }
+}
+
+// ───────────────────── 采集：信任库里的中间人根证书 ─────────────────────
+
+/// 证书 Subject / Issuer 命中中间人 CA 特征词 → detail 文案；没命中返回 None。
+///
+/// 🔴 这是整套中间人判据里**最硬**的一条：要解 HTTPS，必须把工具的 CA 装进
+///    系统信任库。只读 Subject / Issuer 做子串匹配，**不读私钥、不做任何写入**。
+pub fn ca_marker_detail(subject: &str, issuer: &str) -> Option<String> {
+    let text = format!("{} {}", subject, issuer).to_lowercase();
+    for marker in MITM_CA_MARKERS {
+        if !text.contains(marker) {
+            continue;
+        }
+        // 截断：服务端 detail 会截到 200，这里先收到 80 左右，
+        // 免得把一长串 RDN 塞进 payload（payload 总量还有 4000 上限）。
+        let mut shown = subject.trim().to_string();
+        if shown.is_empty() {
+            shown = issuer.trim().to_string();
+        }
+        if shown.chars().count() > 80 {
+            shown = shown.chars().take(80).collect();
+        }
+        return Some(format!("信任库存在中间人根证书（{}）: {}", marker, shown));
+    }
+    None
+}
+
+/// 枚举 Root 证书存储（CurrentUser + LocalMachine），匹配中间人 CA 特征词。
+/// 权限不足 / 存储不存在一律当「没查到」，绝不抛错。
+#[cfg(windows)]
+fn mitm_root_ca_hit() -> Option<String> {
+    use windows_sys::Win32::Security::Cryptography::{
+        CertCloseStore, CertEnumCertificatesInStore, CertFreeCertificateContext, CertGetNameStringW,
+        CertOpenStore, CERT_CONTEXT, CERT_NAME_ISSUER_FLAG, CERT_NAME_SIMPLE_DISPLAY_TYPE,
+        CERT_STORE_OPEN_EXISTING_FLAG, CERT_STORE_PROV_SYSTEM_W, CERT_STORE_READONLY_FLAG,
+        CERT_SYSTEM_STORE_CURRENT_USER, CERT_SYSTEM_STORE_LOCAL_MACHINE, HCERTSTORE,
+    };
+
+    fn cert_name(ctx: *const CERT_CONTEXT, name_type: u32, flags: u32) -> String {
+        unsafe {
+            let needed = CertGetNameStringW(ctx, name_type, flags, std::ptr::null(), std::ptr::null_mut(), 0);
+            if needed <= 1 {
+                return String::new();
+            }
+            let mut buf = vec![0u16; needed as usize];
+            let written = CertGetNameStringW(ctx, name_type, flags, std::ptr::null(), buf.as_mut_ptr(), needed);
+            if written <= 1 {
+                return String::new();
+            }
+            let units = (written as usize).min(buf.len());
+            let end = buf[..units].iter().position(|&c| c == 0).unwrap_or(units);
+            String::from_utf16_lossy(&buf[..end])
+        }
+    }
+
+    let store_name: Vec<u16> = "ROOT".encode_utf16().chain(std::iter::once(0)).collect();
+    let locations = [CERT_SYSTEM_STORE_CURRENT_USER, CERT_SYSTEM_STORE_LOCAL_MACHINE];
+    for location in locations {
+        let store: HCERTSTORE = unsafe {
+            CertOpenStore(
+                CERT_STORE_PROV_SYSTEM_W,
+                0,
+                0,
+                location | CERT_STORE_READONLY_FLAG | CERT_STORE_OPEN_EXISTING_FLAG,
+                store_name.as_ptr().cast(),
+            )
+        };
+        if store.is_null() {
+            continue; // 权限不足 / 存储不存在 —— 跳过，不是错误
+        }
+        let mut ctx: *const CERT_CONTEXT = std::ptr::null();
+        loop {
+            ctx = unsafe { CertEnumCertificatesInStore(store, ctx) };
+            if ctx.is_null() {
+                break;
+            }
+            let subject = cert_name(ctx, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0);
+            let issuer = cert_name(ctx, CERT_NAME_SIMPLE_DISPLAY_TYPE, CERT_NAME_ISSUER_FLAG);
+            if let Some(detail) = ca_marker_detail(&subject, &issuer) {
+                unsafe {
+                    CertFreeCertificateContext(ctx);
+                    CertCloseStore(store, 0);
+                }
+                return Some(detail);
+            }
+        }
+        unsafe { CertCloseStore(store, 0) };
+    }
+    None
+}
+
+// ───────────────────── 采集入口 ─────────────────────
+
+/// 采集当前环境信号（纯本地，不联网，不抛错；每步失败都降级为「没查到」）。
+///
+/// 只读进程名 / 注册表代理项 / 证书 Subject·Issuer，**不读文件内容、不读密码、
+/// 不读浏览记录、不传用户名**。返回的 signal 全部在 [`known_signals`] 白名单里。
+pub fn collect_environment() -> Vec<EnvSignal> {
+    let mut list = Vec::new();
+
+    // 进程快照只取一次，两个名单共用。
+    let running = running_process_names();
+
+    // ── MID：抓包 / 中间人工具进程 ──
+    let intercept_hit = match_process(&running, &INTERCEPT_TOOLS);
+    if let Some(hit) = &intercept_hit {
+        list.push(EnvSignal::new(
+            SIGNAL_INTERCEPT_TOOL,
+            format!("抓包/中间人工具进程: {}", hit),
+        ));
+    }
+
+    // ── MID：系统代理被指向本机（前置条件：抓包工具进程在跑） ──
+    #[cfg(windows)]
+    if let Some((enabled, server)) = read_proxy_setting() {
+        if enabled && !server.is_empty() {
+            if let Some(sig) = proxy_intercept_signal(&server, intercept_hit.as_deref()) {
+                list.push(sig);
+            }
+        }
+    }
+
+    // ── MID：信任库里的中间人根证书（不依赖其它信号） ──
+    #[cfg(windows)]
+    if let Some(detail) = mitm_root_ca_hit() {
+        list.push(EnvSignal::new(SIGNAL_ROOT_CA_INJECTED, detail));
+    }
+
+    // ── MID：逆向 / 内存分析工具进程（服务端单条只记录） ──
+    if let Some(hit) = match_process(&running, &KNOWN_TOOLS) {
+        list.push(EnvSignal::new(SIGNAL_KNOWN_TOOL, format!("进程: {}", hit)));
+    }
+
+    list
+}
+
+/// 把信号列表转成给人看的多行文本（设置页「环境检测」输出）。
+pub fn describe_signals(signals: &[EnvSignal]) -> String {
+    if signals.is_empty() {
+        return "未发现风险信号（环境正常）".to_string();
+    }
+    signals
+        .iter()
+        .map(|s| format!("· {}：{}", s.signal, s.detail))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 与 C++ `EnvCheckDriver::resultSummary` 同口径的一行摘要（写操作日志用）。
+pub fn summary_line(why: &str, signal_count: usize, result: &EnvReportResult) -> String {
+    if result.reported {
+        return format!("环境检测（{}）：信号 {} 条，已上报", why, signal_count);
+    }
+    if result.skip_reason.contains("环境正常") {
+        return format!("环境检测（{}）：未发现风险信号，未上报", why);
+    }
+    let detail = if result.reason.is_empty() { &result.skip_reason } else { &result.reason };
+    format!("环境检测（{}）：上报未完成（{}）", why, detail)
+}
+
+// ───────────────────── 协议层：匿名 payload / 签名 ─────────────────────
+
+/// JSON 字符串转义（与 C++ `EnvReportService::buildPayload` 的 escape 逐条一致）。
+fn escape_payload_field(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\r' => {}
+            '\n' | '\t' => out.push(' '),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// 拼匿名 payload **原文**（键序固定：build → signals；项内固定 signal → detail）。
+///
+/// 🔴 服务端拿这串**原文**验签（不是重新 stringify 再验），所以不能改用
+///    `serde_json` 序列化（哈希表键序不保证）。
+pub fn build_payload(build: &str, signals: &[EnvSignal]) -> String {
+    let mut json = format!("{{\"build\":\"{}\",\"signals\":[", escape_payload_field(build));
+    for (i, sig) in signals.iter().enumerate() {
+        if i > 0 {
+            json.push(',');
+        }
+        json.push_str("{\"signal\":\"");
+        json.push_str(&escape_payload_field(&sig.signal));
+        json.push_str("\",\"detail\":\"");
+        json.push_str(&escape_payload_field(&sig.detail));
+        json.push_str("\"}");
+    }
+    json.push_str("]}");
+    json
+}
+
+/// sig = hex(HMAC-SHA256(key, nonce + "|" + payload))。返回空串表示失败
+/// （调用方据此**放弃上报**，绝不发半成品 sig —— 服务端会判 bad_hmac）。
+pub fn sign_payload(nonce: &str, payload: &str) -> String {
+    let sig = env_sign(nonce, payload);
+    if sig.len() == 64 { sig } else { String::new() }
+}
+
+// ───────────────────── 匿名上报 ─────────────────────
+
+/// 匿名上报一次（免登录，先握手拿签名会话）。只报 mid/high 级信号：
+/// 环境干净或只有弱信号时**不发请求**；失败一律静默（只写 skip_reason），
+/// 不重试、不弹窗；处置权完全在服务端，本函数不做任何本地处置。
+///
+/// 调用方必须先确认显式同意（[`detection_enabled`] / [`consent`]）。
+pub fn report_anonymous(signals: &[EnvSignal]) -> EnvReportResult {
+    report_anonymous_with(
+        signals,
+        env!("CARGO_PKG_VERSION"),
+        &crate::config::client_config::server_url(),
+    )
+}
+
+/// 可注入 build / base_url 的版本（单测用）。
+pub fn report_anonymous_with(signals: &[EnvSignal], build: &str, base_url: &str) -> EnvReportResult {
+    let mut result = EnvReportResult { signal_count: signals.len(), ..Default::default() };
+
+    if signals.is_empty() {
+        result.skip_reason = "环境正常，无需上报".to_string();
+        return result;
+    }
+    if !has_reportable_signal(signals) {
+        result.skip_reason = "只有弱信号，按约定不上报".to_string();
+        return result;
+    }
+
+    // ⓪ 匿名端点也在 SIG_REQUIRED_PATHS 里（「匿名」= 不需要登录，不是不需要签名），
+    //    必须先握手拿 sid/secret。
+    let mut api = ApiClient::new(base_url);
+    if !api.signed_in() && api.handshake().is_err() {
+        result.skip_reason = "握手失败，本次跳过".to_string();
+        return result;
+    }
+
+    // ① 取一次性 nonce + 防伪题（按 IP 绑定）
+    let challenge = api.post_json("/api/v2/client/env/challenge-anon", b"{}");
+    if !challenge.ok {
+        result.skip_reason = if challenge.status == 429 {
+            "服务端限流，本次跳过".to_string()
+        } else {
+            "取校验题失败，本次跳过".to_string()
+        };
+        return result;
+    }
+    let doc = challenge.body_json().unwrap_or(Value::Null);
+    let data = doc.get("data").cloned().unwrap_or(Value::Null);
+    let nonce = data.get("nonce").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let puzzle = data.get("puzzle").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if nonce.is_empty() {
+        result.skip_reason = "服务端未下发 nonce".to_string();
+        return result;
+    }
+
+    // ② 解防伪题：算不出来就不带 answer 字段（服务端对空 answer 不判 challenge_fail；
+    //    匿名路径下答错是 high → 封 IP，宁可不答也绝不乱答）。
+    let answer = solve_puzzle(&puzzle);
+
+    // ③ 拼 payload + 签名
+    let payload = build_payload(build, signals);
+    if payload.len() > 4000 {
+        result.skip_reason = "上报内容过长，本次跳过".to_string();
+        return result;
+    }
+    let sig = sign_payload(&nonce, &payload);
+    if sig.is_empty() {
+        result.skip_reason = "本地签名失败，本次跳过".to_string();
+        return result;
+    }
+
+    // ④ 发送
+    let mut body = json!({ "nonce": nonce, "payload": payload, "sig": sig });
+    if let Some(answer) = answer {
+        if answer.is_empty() {
+            // 与「老客户端不发 answer」同一口径
+        } else if let Some(obj) = body.as_object_mut() {
+            obj.insert("answer".to_string(), Value::String(answer));
+        }
+    }
+    let body_bytes = serde_json::to_vec(&body).unwrap_or_default();
+    let res = api.post_json("/api/v2/client/env/anonymous", &body_bytes);
+    if !res.ok {
+        result.skip_reason = if res.status == 429 {
+            "服务端限流，本次跳过".to_string()
+        } else {
+            "上报未成功，本次跳过".to_string()
+        };
+        return result;
+    }
+    let doc = res.body_json().unwrap_or(Value::Null);
+    let data = doc.get("data").cloned().unwrap_or(Value::Null);
+    result.reported = true;
+    // accepted=false 时 reason 只有 nonce_invalid 一种（重放/过期）。只记录原因，不做处置。
+    if !data.get("accepted").and_then(Value::as_bool).unwrap_or(false) {
+        result.reason = data.get("reason").and_then(Value::as_str).unwrap_or("").to_string();
+    }
+    result
 }
 
 // ───────────────────── 上报数据结构 ─────────────────────
@@ -449,5 +1111,232 @@ mod tests {
         let mut svc = EnvReportService::new(Fake { ok: true, ..Default::default() });
         assert!(!svc.report(&report()));
         assert!(svc.transport.calls.is_empty());
+    }
+
+    // ───────────────────── 环境检测系统（采集 / 协议）测试 ─────────────────────
+
+    fn sig(signal: &str, detail: &str) -> EnvSignal {
+        EnvSignal::new(signal, detail)
+    }
+
+    #[test]
+    fn consent_requires_settings_flag_or_env_override() {
+        let _lock = env_lock();
+        let _guard = EnvGuard::new();
+        // 默认：设置关 + 无环境变量 → 不检测、不上报
+        assert!(!consent(false));
+        // 设置页显式同意 → 允许
+        assert!(consent(true));
+        // 开发覆盖 KUN_ENV_REPORT=1 也允许
+        unsafe { std::env::set_var(ENV_REPORT_FLAG, "1") }
+        assert!(consent(false));
+    }
+
+    #[test]
+    fn known_signals_cover_every_signal_we_emit() {
+        let whitelist = known_signals();
+        for name in [
+            SIGNAL_INTERCEPT_TOOL,
+            SIGNAL_PROXY_INTERCEPT,
+            SIGNAL_ROOT_CA_INJECTED,
+            SIGNAL_KNOWN_TOOL,
+        ] {
+            assert!(whitelist.contains(&name), "{name} 必须在白名单里");
+        }
+        // 与 C++ 版同口径：白名单 = 服务端 ENV_SIGNAL_LEVEL 全集
+        assert_eq!(whitelist.len(), 16);
+        assert!(whitelist.contains(&"bad_hmac") && whitelist.contains(&"multi_instance"));
+    }
+
+    #[test]
+    fn reportable_only_counts_mid_high_signals() {
+        assert!(!has_reportable_signal(&[]));
+        assert!(!has_reportable_signal(&[sig("vm", "虚拟机")]));
+        assert!(!has_reportable_signal(&[sig("debugger", "调试器")]));
+        for name in [
+            SIGNAL_INTERCEPT_TOOL,
+            SIGNAL_PROXY_INTERCEPT,
+            SIGNAL_ROOT_CA_INJECTED,
+            SIGNAL_KNOWN_TOOL,
+        ] {
+            assert!(has_reportable_signal(&[sig(name, "x")]), "{name} 应视为可上报");
+        }
+    }
+
+    #[test]
+    fn process_match_is_exact_full_name_only() {
+        // 回归：C# 版曾用子串匹配，`ida` 命中 AIDA64（刷机用户常装的硬件检测工具）。
+        let running = vec!["aida64.exe".to_string(), "explorer.exe".to_string()];
+        assert_eq!(match_process(&running, &KNOWN_TOOLS), None);
+        assert_eq!(match_process(&running, &INTERCEPT_TOOLS), None);
+
+        let running = vec!["explorer.exe".to_string(), "x64dbg.exe".to_string()];
+        assert_eq!(match_process(&running, &KNOWN_TOOLS).as_deref(), Some("x64dbg.exe"));
+
+        let running = vec!["Fiddler.exe".to_string()]; // 快照里已统一小写
+        assert_eq!(match_process(&running, &INTERCEPT_TOOLS), None);
+        let running = vec!["fiddler.exe".to_string()];
+        assert_eq!(match_process(&running, &INTERCEPT_TOOLS).as_deref(), Some("fiddler.exe"));
+    }
+
+    #[test]
+    fn intercept_and_known_tool_lists_do_not_overlap() {
+        // 两表重叠会让同一次采集丢一类证据（服务端按 COUNT(DISTINCT signal) 判组合）。
+        for name in INTERCEPT_TOOLS {
+            assert!(!KNOWN_TOOLS.contains(&name), "{name} 同时出现在两个名单里");
+        }
+        for name in INTERCEPT_TOOLS.iter().chain(KNOWN_TOOLS.iter()) {
+            assert_eq!(*name, name.to_lowercase(), "名单必须小写：{name}");
+        }
+    }
+
+    #[test]
+    fn parse_proxy_endpoint_supports_host_port_and_proto_forms() {
+        let ep = parse_proxy_endpoint("127.0.0.1:8888").unwrap();
+        assert_eq!((ep.host.as_str(), ep.port), ("127.0.0.1", 8888));
+        assert_eq!(ep.raw, "127.0.0.1:8888");
+
+        let ep = parse_proxy_endpoint(" http=http://127.0.0.1:7897 ").unwrap();
+        assert_eq!((ep.host.as_str(), ep.port), ("127.0.0.1", 7897));
+
+        let ep = parse_proxy_endpoint("https=localhost:8080").unwrap();
+        assert_eq!((ep.host.as_str(), ep.port), ("localhost", 8080));
+
+        let ep = parse_proxy_endpoint("[::1]:8888").unwrap();
+        assert_eq!((ep.host.as_str(), ep.port), ("::1", 8888));
+
+        let ep = parse_proxy_endpoint("proxy.example.com").unwrap();
+        assert_eq!((ep.host.as_str(), ep.port), ("proxy.example.com", 0));
+
+        assert!(parse_proxy_endpoint("   ").is_none());
+        assert!(parse_proxy_endpoint("http=").is_none());
+    }
+
+    #[test]
+    fn proxy_intercept_requires_intercept_tool_process() {
+        // 红线：VPN 客户端（Clash / v2rayN / SS）会把系统代理指向 127.0.0.1。
+        // 没有抓包工具进程在跑时，绝不能报 proxy_intercept。
+        assert_eq!(proxy_intercept_signal("127.0.0.1:7897", None), None);
+        assert_eq!(proxy_intercept_signal("127.0.0.1:7897;https=127.0.0.1:7897", None), None);
+
+        let hit = proxy_intercept_signal("127.0.0.1:7897", Some("mitmproxy.exe")).unwrap();
+        assert_eq!(hit.signal, SIGNAL_PROXY_INTERCEPT);
+        assert!(hit.detail.contains("系统代理指向本机（127.0.0.1:7897）"));
+        assert!(hit.detail.contains("mitmproxy.exe"));
+        assert!(!hit.detail.contains("端口也是中间人常用端口"), "7897 不是中间人常用端口");
+
+        let hit = proxy_intercept_signal("http=127.0.0.1:8888", Some("charles.exe")).unwrap();
+        assert!(hit.detail.contains("端口也是中间人常用端口"));
+
+        // 非本机代理（公司 / 学校网关）不命中
+        assert_eq!(proxy_intercept_signal("10.0.0.8:8080", Some("fiddler.exe")), None);
+
+        // 多段代理：跳过非本机段，命中本机段（一条就够）
+        let hit = proxy_intercept_signal("http=10.0.0.8:3128;https=127.0.0.1:8889", Some("fiddler.exe")).unwrap();
+        assert!(hit.detail.contains("127.0.0.1:8889"));
+    }
+
+    #[test]
+    fn ca_marker_matches_subject_or_issuer_and_truncates() {
+        assert!(ca_marker_detail("Some Root CA", "mitmproxy").is_some());
+        let detail = ca_marker_detail("do_not_trust mitmproxy CA", "mitmproxy").unwrap();
+        assert!(detail.contains("信任库存在中间人根证书（mitmproxy）"));
+        assert!(detail.contains("do_not_trust mitmproxy CA"));
+        // 普通根证书不命中
+        assert!(ca_marker_detail("DigiCert Global Root CA", "DigiCert Inc").is_none());
+        assert!(ca_marker_detail("Microsoft Root Certificate Authority", "Microsoft").is_none());
+
+        let long_subject = "X".repeat(200);
+        let detail = ca_marker_detail(&long_subject, "Charles Proxy CA").unwrap();
+        assert!(detail.contains("charles"));
+        // 长 RDN 收在 80 字符以内（payload 总量有 4000 上限）
+        assert!(!detail.contains(&"X".repeat(81)));
+    }
+
+    #[test]
+    fn payload_key_order_is_fixed_and_escaped() {
+        let payload = build_payload(
+            "4.0.0",
+            &[
+                sig(SIGNAL_KNOWN_TOOL, "进程: x64dbg.exe"),
+                sig(SIGNAL_INTERCEPT_TOOL, "含\"引号\"\\反斜杠\n换行"),
+            ],
+        );
+        assert_eq!(
+            payload,
+            r#"{"build":"4.0.0","signals":[{"signal":"known_tool","detail":"进程: x64dbg.exe"},{"signal":"intercept_tool","detail":"含\"引号\"\\反斜杠 换行"}]}"#
+        );
+        // 手工拼串必须是合法 JSON
+        let parsed: Value = serde_json::from_str(&payload).unwrap();
+        assert_eq!(parsed["build"], "4.0.0");
+        assert_eq!(parsed["signals"].as_array().unwrap().len(), 2);
+        assert_eq!(parsed["signals"][0]["signal"], "known_tool");
+        assert_eq!(parsed["signals"][1]["detail"], "含\"引号\"\\反斜杠 换行");
+        // 空信号列表也要是合法 JSON
+        let empty: Value = serde_json::from_str(&build_payload("4.0.0", &[])).unwrap();
+        assert_eq!(empty["signals"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn sign_payload_is_64_hex_and_matches_env_sign() {
+        let payload = build_payload("4.0.0", &[sig(SIGNAL_KNOWN_TOOL, "进程: ida64.exe")]);
+        let signature = sign_payload("nonce-abc", &payload);
+        assert_eq!(signature.len(), 64);
+        assert!(signature.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(signature, env_sign("nonce-abc", &payload));
+    }
+
+    #[test]
+    fn anonymous_report_skips_without_network_when_clean_or_weak() {
+        // 用不可达地址：如果错误地发了请求，会返回「握手失败」而不是「环境正常」。
+        let clean = report_anonymous_with(&[], "4.0.0", "http://127.0.0.1:1");
+        assert!(!clean.reported);
+        assert_eq!(clean.signal_count, 0);
+        assert!(clean.skip_reason.contains("环境正常"));
+
+        let weak = report_anonymous_with(&[sig("vm", "虚拟机")], "4.0.0", "http://127.0.0.1:1");
+        assert!(!weak.reported);
+        assert_eq!(weak.signal_count, 1);
+        assert!(weak.skip_reason.contains("弱信号"));
+    }
+
+    #[test]
+    fn anonymous_report_fails_soft_when_server_unreachable() {
+        let result = report_anonymous_with(
+            &[sig(SIGNAL_INTERCEPT_TOOL, "抓包/中间人工具进程: fiddler.exe")],
+            "4.0.0",
+            "http://127.0.0.1:1",
+        );
+        assert!(!result.reported);
+        assert_eq!(result.signal_count, 1);
+        assert!(result.skip_reason.contains("握手失败"));
+        assert!(result.reason.is_empty());
+    }
+
+    #[test]
+    fn summary_line_matches_driver_wording() {
+        let clean = EnvReportResult { signal_count: 0, skip_reason: "环境正常，无需上报".into(), ..Default::default() };
+        assert_eq!(summary_line("启动", 0, &clean), "环境检测（启动）：未发现风险信号，未上报");
+
+        let reported = EnvReportResult { reported: true, signal_count: 1, ..Default::default() };
+        assert_eq!(summary_line("复检", 1, &reported), "环境检测（复检）：信号 1 条，已上报");
+
+        let failed = EnvReportResult { signal_count: 1, skip_reason: "握手失败，本次跳过".into(), ..Default::default() };
+        assert_eq!(summary_line("复检", 1, &failed), "环境检测（复检）：上报未完成（握手失败，本次跳过）");
+    }
+
+    #[test]
+    fn collect_environment_only_emits_whitelisted_signals() {
+        // 真机采集（只读进程名 / 注册表 / 证书库）：任何环境下都必须只产出白名单信号。
+        let signals = collect_environment();
+        let whitelist = known_signals();
+        for s in &signals {
+            assert!(whitelist.contains(&s.signal.as_str()), "未知信号：{}", s.signal);
+            assert!(!s.detail.is_empty());
+            assert!(!s.detail.contains("\\\\"), "detail 不应包含路径转义");
+        }
+        // 干净的桌面环境通常为 0 条；即使有信号，describe 也必须可读。
+        assert!(!describe_signals(&signals).is_empty());
+        assert_eq!(describe_signals(&[]), "未发现风险信号（环境正常）");
     }
 }

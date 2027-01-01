@@ -93,6 +93,9 @@ public:
     bool setChecksumLevel(uint32_t level, QString* error);
     bool setResetKey(uint32_t key, QString* error);
     bool slaEnabledStatus(bool* enabled, QString* error);
+    /// 上传 DA SLA 签名（SET_REMOTE_SEC_POLICY 0x02000B）。签名字节由调用方提供，
+    /// 本实现不生成也不内置任何厂商签名。
+    bool uploadDaSlaSignature(const QByteArray& signature, QString* error);
     bool getChipId(uint16_t* hwCode, uint16_t* hwSubCode, uint16_t* hwVersion, QString* error);
 
     /// 探测设备的存储类型：先问 UFS，再问 eMMC。只发查询命令，不做任何读写，

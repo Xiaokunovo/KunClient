@@ -2,19 +2,17 @@ import { Theme } from "../theme/theme.slint";
 import { ActionBridge } from "../action.slint";
 import { Card, ToolProgressBar, CheckRow } from "../widgets/widgets.slint";
 import { AccentButton, GhostButton, TextField, SectionLabel } from "../widgets/buttons.slint";
-import { LogPanel, FilePickerDialog } from "../widgets/panels.slint";
+import { LogPanel } from "../widgets/panels.slint";
 
 // Payload：解析/检查类操作经 ActionBridge 派发真实 cli storage 命令；提取为真实写盘操作
 export component PayloadPage {
-    in-out property <string> payload: "D:\\roms\\aurora_3.0.9_ota\\payload.bin";
-    in-out property <string> save-dir: "D:\\extracted\\aurora_3.0.9";
+    in-out property <string> payload: "";
+    in-out property <string> save-dir: "";
     in-out property <string> sparse-file: "";
     in-out property <string> gpt-file: "";
     in-out property <string> fw-dir: "";
     in-out property <string> status: "空闲";
     in-out property <float> progress: 0.0;
-    in-out property <bool> pick-payload: false;
-    in-out property <bool> pick-dir: false;
 
     in-out property <bool> sel-boot: true;
     in-out property <bool> sel-vendor-boot: true;
@@ -50,11 +48,55 @@ export component PayloadPage {
     }
 
     function extract-payload() {
-        root.do-run("cli storage payload-extract --file \"" + root.payload + "\" --out \"" + root.save-dir + "\" --yes", "提取 payload");
+        // 「提取选中」必须真的只提取勾选的分区：以前两个按钮都调同一个不带
+        // --partitions 的命令，左侧 6 个勾选框完全无效（点了全提取）。
+        let names = root.selected-names();
+        if (names == "") {
+            root.status = "请至少勾选一个分区";
+            root.log += "[payload] ✗ 没有勾选任何分区，未执行提取\n";
+            return;
+        }
+        root.do-run(
+            "cli storage payload-extract --file \"" + root.payload + "\" --out \"" + root.save-dir +
+            "\" --partitions \"" + names + "\" --yes",
+            "提取选中（" + names + "）"
+        );
+    }
+
+    function extract-all() {
+        root.do-run("cli storage payload-extract --file \"" + root.payload + "\" --out \"" + root.save-dir + "\" --yes", "全部提取");
+    }
+
+    /// 勾选的分区名，逗号分隔（与 CLI 的 --partitions 口径一致）。
+    pure function selected-names() -> string {
+        return (root.sel-boot ? "boot," : "")
+            + (root.sel-vendor-boot ? "vendor_boot," : "")
+            + (root.sel-dtbo ? "dtbo," : "")
+            + (root.sel-recovery ? "recovery," : "")
+            + (root.sel-system ? "system," : "")
+            + (root.sel-vendor ? "vendor," : "");
+    }
+
+    // 真实系统文件对话框（`sys pick-file` / `sys pick-dir` 由 Rust 侧弹 Windows 原生对话框）。
+    // 以前这里是写死的假路径列表，选不出真文件。
+    function browse-payload() {
+        ActionBridge.run("sys pick-file 选择 payload.bin payload.bin (*.bin)|*.bin", "Payload");
+        if (ActionBridge.output != "" && ActionBridge.status != "已取消") {
+            root.payload = ActionBridge.output;
+            root.log += "[payload] payload → " + ActionBridge.output + "\n";
+        }
+    }
+
+    function browse-dir() {
+        ActionBridge.run("sys pick-dir 选择提取输出目录", "Payload");
+        if (ActionBridge.output != "" && ActionBridge.status != "已取消") {
+            root.save-dir = ActionBridge.output;
+            root.log += "[payload] 输出目录 → " + ActionBridge.output + "\n";
+        }
     }
 
     Rectangle {
-        background: Theme.bg;
+        background: transparent;
 
         Flickable {
             width: 100%;
@@ -64,7 +106,7 @@ export component PayloadPage {
 
             col := HorizontalLayout {
                 width: parent.width;
-                padding: 14px;
+                padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px;
                 spacing: 12px;
 
                 Card {
@@ -77,7 +119,7 @@ export component PayloadPage {
                     HorizontalLayout {
                         spacing: 8px;
                         TextField { text <=> root.payload; placeholder: "选择 payload.bin …"; horizontal-stretch: 1; }
-                        GhostButton { text: "浏览…"; tone: "muted"; clicked => { root.pick-payload = true; } }
+                        GhostButton { text: "浏览…"; tone: "muted"; clicked => { root.browse-payload(); } }
                     }
                     GhostButton { text: "解析 payload（真实 manifest）"; horizontal-stretch: 1; clicked => root.parse-payload(); }
 
@@ -85,7 +127,7 @@ export component PayloadPage {
                     HorizontalLayout {
                         spacing: 8px;
                         TextField { text <=> root.save-dir; placeholder: "提取输出目录…"; horizontal-stretch: 1; }
-                        GhostButton { text: "更改…"; tone: "muted"; clicked => { root.pick-dir = true; } }
+                        GhostButton { text: "更改…"; tone: "muted"; clicked => { root.browse-dir(); } }
                         GhostButton { text: "打开目录"; tone: "muted"; clicked => root.open-dir(root.save-dir); }
                     }
 
@@ -122,14 +164,14 @@ export component PayloadPage {
                     Rectangle { vertical-stretch: 1; }
 
                     AccentButton {
-                        text: "提取选中（" + root.selected-count + "）— 解析 / 提取均支持";
+                        text: "提取选中（" + root.selected-count + "）";
                         clicked => root.extract-payload();
                     }
                     GhostButton {
-                        text: "全部提取 — 解析 / 提取均支持";
+                        text: "全部提取";
                         tone: "muted";
                         horizontal-stretch: 1;
-                        clicked => root.extract-payload();
+                        clicked => root.extract-all();
                     }
                 }
 
@@ -167,28 +209,6 @@ export component PayloadPage {
                 }
             }
         }
-
-        FilePickerDialog {
-            open: root.pick-payload;
-            title: "选择 payload.bin";
-            options: [
-                "D:\\roms\\aurora_3.0.9_ota\\payload.bin",
-                "D:\\roms\\aurora_3.0.8_ota\\payload.bin",
-                "D:\\downloads\\CP1A-aurora-202609-full.bin",
-            ];
-            picked(p) => { root.payload = p; root.pick-payload = false; root.log += "[payload] payload → " + p + "\n"; }
-            cancelled => { root.pick-payload = false; }
-        }
-        FilePickerDialog {
-            open: root.pick-dir;
-            title: "选择输出目录";
-            options: [
-                "D:\\extracted\\aurora_3.0.9",
-                "D:\\extracted\\aurora_3.0.9\\images",
-                "E:\\fastboot_rom\\images",
-            ];
-            picked(p) => { root.save-dir = p; root.pick-dir = false; root.log += "[payload] 输出目录 → " + p + "\n"; }
-            cancelled => { root.pick-dir = false; }
-        }
     }
 }
+

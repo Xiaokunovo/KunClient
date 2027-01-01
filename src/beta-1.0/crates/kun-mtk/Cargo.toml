@@ -1,0 +1,21 @@
+[package]
+name = "kun-mtk"
+description = "KunClient Rust 重写：MediaTek BROM/DA 协议（MTK 刷写栈）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kun-core = { path = "../kun-core" }
+# 真机串口后端（Windows 下 MTK 口经 usbser 呈现为 COM 口）：
+#   cargo build --features serial
+serialport = { version = "4", optional = true }
+# LibUsb 直连：比串口稳（不经过 usbser 驱动，不受 COM 号变化影响）。
+# `libusb1-sys` 自带 libusb 源码并用 cc 静态编译，**不需要**系统装 libusb DLL。
+rusb = { version = "0.9", optional = true }
+
+[features]
+default = []
+serial = ["dep:serialport"]
+# `usb` 打开 LibUsb 直连；不开时 usb.rs 回退为「明确不可用」的桩实现。
+usb = ["dep:rusb"]

@@ -1,0 +1,361 @@
+﻿// 授权弹窗（小米 / OPPO 通用）
+//
+// ## 为什么是左右对称双栏
+//
+// 上一版把「Digest 展示区」做成一大块、「Sign 选择」做成一条细栏杆 ——
+// 两个区域承担的职责相同（一边是设备/固件的既有材料，一边是要用户补的授权），
+// 视觉权重却差三倍，看起来就是「上面是个列表、下面是根进度条」，很别扭。
+//
+// 现在改成**等宽等高**两栏：
+//   左：设备 / 固件材料（只读，给用户核对）
+//   右：授权材料（用户提供）
+// 两栏高度相同、各自可滚动，职责和视觉权重都对齐。
+//
+// ## 三种授权方式（按厂商+芯片自适应）
+//
+//   xiaomi-builtin : 小米 888 及更早 —— 内置兼容签名，**用户什么都不用做**。
+//                    这是最常见的情况，让它一键过。
+//   xiaomi-custom  : 小米 8 Gen 1 及之后 —— 校验绑定 challenge，
+//                    内置签名无效，必须用户提供 256 字节签名。
+//   oplus          : OPPO / 一加 —— Digest（含分区标签表） + Sign 两个文件。
+//
+// ## 为什么小米要分两种
+//
+// edl9008 / Shawu Tool 的内置免授权签名（sig1..sig5）只覆盖 888 及更早：
+// 那代 Firehose 只校验「是不是已知的合法签名」，不绑定具体设备。
+// 新一代改了校验方式，同一组签名对它们无效 —— 只能让用户提供。
+
+import { Theme } from "theme/theme.slint";
+import { AccentButton, GhostButton, SelectChip } from "widgets/buttons.slint";
+
+export component AuthDialog inherits Window {
+    title: "KunClient · 设备授权";
+    preferred-width: 780px;
+    preferred-height: 560px;
+    min-width: 700px;
+    min-height: 500px;
+    background: Theme.wallpaper-bottom;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    // ── 授权方式：xiaomi-builtin / xiaomi-custom / oplus ──
+    in-out property <string> mode: "xiaomi-builtin";
+    // 芯片名（SM8250 等），用于提示与自动选模式
+    in property <string> chip: "";
+    in property <bool> supported: true;
+
+    // ── 左栏：设备 / 固件材料（只读）──
+    in property <string> left-title: "设备信息";
+    in-out property <string> left-text: "";
+    // 左栏若选了文件，显示路径
+    in-out property <string> digest-path: "";
+
+    // ── 右栏：授权材料（用户提供）──
+    in property <string> right-title: "授权材料";
+    in-out property <string> sign-path: "";
+    // 小米自定义签名（可直接粘贴十六进制/Base64，或选文件）
+    in-out property <string> signature-text: "";
+
+    // ── 状态 ──
+    in-out property <string> status: "";
+    in property <bool> can-auto-find: false;
+    in property <string> search-dir: "";
+
+    callback close-dialog();
+    callback pick-digest();
+    callback pick-sign();
+    callback auto-find();
+    callback confirm();
+
+    // 小米内置：无需任何用户输入即可应用
+    // 小米自定义：必须提供签名
+    // OPPO：digest 与 sign 两个都要
+    property <bool> ready:
+        root.mode == "xiaomi-builtin" ? root.supported
+        : root.mode == "xiaomi-custom" ? root.signature-text != ""
+        : (root.digest-path != "" && root.sign-path != "");
+    property <bool> half-filled:
+        root.mode == "oplus" && ((root.digest-path != "") != (root.sign-path != ""));
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+
+        // 标题 + 芯片
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: "设备授权";
+                font-size: 18px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.chip != "" : Text {
+                text: root.chip;
+                font-family: Theme.mono-font-family;
+                font-size: 11px;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+        }
+
+        // 三种方式切换。内置签名对 888+ 无效，所以要让用户能手动切。
+        HorizontalLayout {
+            spacing: 8px;
+            SelectChip {
+                label: "小米 · 内置签名";
+                active: root.mode == "xiaomi-builtin";
+                clicked => { root.mode = "xiaomi-builtin"; }
+            }
+            SelectChip {
+                label: "小米 · 自定义签名";
+                active: root.mode == "xiaomi-custom";
+                clicked => { root.mode = "xiaomi-custom"; }
+            }
+            SelectChip {
+                label: "OPPO VIP";
+                active: root.mode == "oplus";
+                clicked => { root.mode = "oplus"; }
+            }
+        }
+
+        // ────── 左右对称双栏 ──────
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+
+            // ===== 左：设备 / 固件材料（只读）=====
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: Theme.r-sm;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: Theme.line-strong-liquid;
+                clip: true;
+
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: root.left-title;
+                            font-size: 12px;
+                            font-weight: 700;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        // OPPO 才需要选 digest；小米的左栏是自动生成的信息
+                        if root.mode == "oplus" : GhostButton {
+                            width: 60px;
+                            text: root.digest-path == "" ? "选择" : "更换";
+                            clicked => { root.pick-digest(); }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.line-liquid; }
+
+                    // 内容区：等宽等高的两栏里各占剩余空间
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: transparent;
+
+                        VerticalLayout {
+                            spacing: 6px;
+                            if root.left-text == "" : Text {
+                                text: "（暂无内容）";
+                                font-size: 11px;
+                                color: Theme.text-faint;
+                            }
+                            if root.left-text != "" : Text {
+                                text: root.left-text;
+                                font-family: Theme.mono-font-family;
+                                font-size: 10px;
+                                color: Theme.text;
+                                wrap: word-wrap;
+                                vertical-alignment: top;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ===== 右：授权材料（用户提供）=====
+            Rectangle {
+                horizontal-stretch: 1;
+                border-radius: Theme.r-sm;
+                background: Theme.card-bg;
+                border-width: 1px;
+                border-color: root.ready ? Theme.success : Theme.line-strong-liquid;
+                clip: true;
+
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: root.right-title;
+                            font-size: 12px;
+                            font-weight: 700;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        if root.mode == "oplus" : GhostButton {
+                            width: 60px;
+                            text: root.sign-path == "" ? "选择" : "更换";
+                            clicked => { root.pick-sign(); }
+                        }
+                    }
+
+                    Rectangle { height: 1px; background: Theme.line-liquid; }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: transparent;
+
+                        VerticalLayout {
+                            spacing: 8px;
+
+                            // 小米内置：什么都不用做
+                            if root.mode == "xiaomi-builtin" && root.supported : Text {
+                                text: "该芯片（888 及更早）适用内置兼容签名。\n不需要提供任何文件，点「开始授权」即可。";
+                                font-size: 11px;
+                                color: Theme.success;
+                                wrap: word-wrap;
+                            }
+                            if root.mode == "xiaomi-builtin" && !root.supported : Text {
+                                text: "该芯片比 888 新，内置签名对它无效。\n请切到「小米 · 自定义签名」并粘贴 256 字节签名。";
+                                font-size: 11px;
+                                color: Theme.warning;
+                                wrap: word-wrap;
+                            }
+                            if root.mode == "xiaomi-builtin" : Text {
+                                text: "仅限本人合法所有或已获授权的设备使用；内置签名来自第三方公开资料，仅在授权时于本机使用，不上传。";
+                                font-size: 10px;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
+                            }
+
+                            // 小米自定义：粘贴签名
+                            if root.mode == "xiaomi-custom" : Rectangle {
+                                vertical-stretch: 1;
+                                border-radius: Theme.r-sm;
+                                background: Theme.surface;
+                                border-width: 1px;
+                                border-color: Theme.line-liquid;
+
+                                VerticalLayout {
+                                    padding: 8px;
+                                    spacing: 6px;
+                                    Text {
+                                        text: "签名（十六进制或 Base64，256 字节）";
+                                        font-size: 10px;
+                                        color: Theme.text-muted;
+                                    }
+                                    Text {
+                                        text: root.signature-text == ""
+                                            ? "在此粘贴…"
+                                            : root.signature-text;
+                                        font-family: Theme.mono-font-family;
+                                        font-size: 10px;
+                                        color: root.signature-text == "" ? Theme.text-faint : Theme.text;
+                                        wrap: word-wrap;
+                                        vertical-alignment: top;
+                                        vertical-stretch: 1;
+                                    }
+                                }
+                            }
+
+                            // OPPO：显示已选 sign 文件
+                            if root.mode == "oplus" : Rectangle {
+                                vertical-stretch: 1;
+                                border-radius: Theme.r-sm;
+                                background: Theme.surface;
+                                border-width: 1px;
+                                border-color: root.sign-path != "" ? Theme.line-liquid : Theme.warning;
+
+                                Text {
+                                    x: 8px;
+                                    y: 8px;
+                                    width: parent.width - 16px;
+                                    height: parent.height - 16px;
+                                    text: root.sign-path != "" ? root.sign-path : "（未选择 Sign 文件）";
+                                    font-family: Theme.mono-font-family;
+                                    font-size: 10px;
+                                    color: root.sign-path != "" ? Theme.text : Theme.text-faint;
+                                    wrap: word-wrap;
+                                    vertical-alignment: top;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 状态条 ──
+        Rectangle {
+            height: 30px;
+            border-radius: Theme.r-sm;
+            background: root.ready ? Theme.success-bg
+                : root.half-filled ? Theme.warning-bg
+                : Theme.card-bg;
+            Text {
+                x: 10px;
+                width: parent.width - 20px;
+                height: 100%;
+                vertical-alignment: center;
+                font-size: 11px;
+                color: root.ready ? Theme.success
+                    : root.half-filled ? Theme.warning
+                    : Theme.text-muted;
+                text: root.status != "" ? root.status
+                    : root.ready ? "可以开始授权"
+                    : root.half-filled ? "缺一个文件：Digest 与 Sign 必须成对，只选一个不会生效"
+                    : root.mode == "xiaomi-custom" ? "需要粘贴签名"
+                    : "等待授权";
+                overflow: elide;
+            }
+        }
+
+        // ── 自动查找（仅 OPPO）──
+        if root.mode == "oplus" : HorizontalLayout {
+            spacing: 8px;
+            GhostButton {
+                width: 84px;
+                text: "自动查找";
+                enabled: root.can-auto-find;
+                clicked => { root.auto-find(); }
+            }
+            Text {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                font-size: 10px;
+                color: Theme.text-faint;
+                text: root.search-dir != ""
+                    ? "在资料目录中按文件名匹配：" + root.search-dir
+                    : "先选择资料目录才能自动查找";
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+            Rectangle { horizontal-stretch: 1; }
+            GhostButton { width: 84px; text: "取消"; clicked => { root.close-dialog(); } }
+            AccentButton {
+                width: 110px;
+                text: "开始授权";
+                enabled: root.ready;
+                clicked => { root.confirm(); }
+            }
+        }
+    }
+}

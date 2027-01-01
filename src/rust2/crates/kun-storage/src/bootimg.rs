@@ -71,12 +71,6 @@ fn read_u32(data: &[u8], at: usize) -> Option<u32> {
     })
 }
 
-fn read_u64(data: &[u8], at: usize) -> Option<u64> {
-    data.get(at..at + 8).map(|s| {
-        u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]])
-    })
-}
-
 /// 判断这段字节像不像 boot 镜像（只查魔数）。
 pub fn looks_like_boot(data: &[u8]) -> bool {
     data.len() >= 8 && &data[..8] == BOOT_MAGIC

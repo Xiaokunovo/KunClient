@@ -11,16 +11,21 @@ kun-app = { path = "../kun-app" }
 kun-storage = { path = "../kun-storage" }
 # MTK 刷写：scatter 解析与作业清单生成
 kun-mtk = { path = "../kun-mtk" }
+# VIP digest 解析：签名弹窗要把「标签 → 文件名」摊给用户看，
+# 解析逻辑已在 kun-edl::vip 里（与真正发送给设备的完全同一份），不能在 UI 里重写一遍。
+kun-edl = { path = "../kun-edl" }
 # 内嵌 CLI：让这一个 exe 既能开界面、也能当命令行用（单文件发布）。
 kun-cli = { path = "../kun-cli" }
 ureq = "3"
 serde_json = "1"
 chrono = "0.4"
 slint = { version = "1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "compat-1-18"] }
+# 单文件分发：运行时要解压 exe 末尾内嵌的资源 ZIP（见 src/embedded_bundle.rs）。
+# 以前只在 dev-dependencies 里（测试造 OFP 包用），单文件方案把它提到了正式依赖。
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [build-dependencies]
 slint-build = "1"
 
 [dev-dependencies]
-# 端到端测试要造真实的 OFP（ZIP）包
-zip = { version = "2", default-features = false, features = ["deflate"] }
+tempfile = "3"

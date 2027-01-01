@@ -7,8 +7,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::extract::{FromRequestParts, Request};
 use axum::http::request::Parts;
 use axum::response::Response;
-use axum::Json;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -20,6 +18,8 @@ use crate::util::{friendly_ban_reason, is_time_active, normalize_role, role_rank
 pub const TOKEN_TTL_SECS: i64 = 86400;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
+// JWT claim 里的 keyId 是既有契约字段名，不能改。
+#[allow(non_snake_case)]
 pub struct Claims {
     #[serde(rename = "userId")]
     pub user_id: i64,
@@ -296,14 +296,6 @@ impl RequireAuth {
     pub fn rank(&self) -> i64 {
         role_rank(&self.role())
     }
-}
-
-fn extract_bearer(parts: &Parts) -> Option<String> {
-    parts
-        .headers
-        .get(axum::http::header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer ").map(|s| s.to_string()))
 }
 
 impl FromRequestParts<Arc<AppState>> for RequireAuth {

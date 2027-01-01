@@ -4,7 +4,7 @@
 //  SubscriptionUpsellDialog —— 功能被订阅闸门拦下时的引导窗
 //
 //  触发链：页面动作 → MembershipService → SubscriptionGate::ensure() 记录一条
-//  notice → MainShell 每 250ms 轮询 takeBlockedNotice() → 2 秒防抖后弹本窗。
+//  notice → MainShell 每 50ms 轮询 takeBlockedNotice() → 立即弹本窗（保证点击有反馈）。
 //
 //  文案来源：notice 里的 reason（SubscriptionGate 从 entitlement.reason 抄过来的
 //  中文原因，可直接展示）。module/action 用于补充「你刚才在哪一步被拦」。

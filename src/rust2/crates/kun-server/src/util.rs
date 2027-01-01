@@ -16,6 +16,28 @@ pub const FOREVER_DAYS: i64 = 36500;
 
 // ─────────────────────────── 时间 ───────────────────────────
 
+/// 当前 Unix 毫秒。取不到系统时间（几乎不可能）时返回 0，不 panic。
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// 常量时间字符串比较（签名/票据校验用，避免按字节提前返回泄漏长度以外的时间差）。
+pub fn timing_safe_eq(a: &str, b: &str) -> bool {
+    let ba = a.as_bytes();
+    let bb = b.as_bytes();
+    if ba.len() != bb.len() {
+        return false;
+    }
+    let mut acc = 0u8;
+    for i in 0..ba.len() {
+        acc |= ba[i] ^ bb[i];
+    }
+    acc == 0
+}
+
 pub fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
@@ -367,7 +389,7 @@ pub fn random_hex(bytes: usize) -> String {
 pub const USERNAME_RULE_MSG: &str = "用户名需 2-24 位，支持中文、字母、数字、下划线、中划线、点和 @";
 pub const USERNAME_ALL_DIGITS_MSG: &str =
     "用户名不能是纯数字，请混入字母、中文或下划线（例如 kun123）";
-pub const LEGAL_VERSION: i64 = 6;
+pub const LEGAL_VERSION: i64 = 8; // 免费版条款，2026-12-04
 pub const LEGAL_DOCS: &str = "《用户协议》《隐私政策》《免责声明》";
 
 fn username_re() -> &'static Regex {

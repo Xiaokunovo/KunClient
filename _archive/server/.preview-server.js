@@ -2447,27 +2447,10 @@ function entitlementOf(user) {
   const paidMode = isPaidMode();
   const vipRequired = isVipRequired();
 
-  let licensed = true;
-  let reason = '';
-  if (vipRequired && user?.id) {
-    const row = rowToObj(db.exec(
-      // ⚠️ 必须写成 datetime(expires_at)：expires_at 存的是 ISO（带 'T'），
-      // 直接和 datetime('now') 做字符串比较时，第 11 个字符 'T'(0x54) > ' '(0x20)
-      // 会让「当天已过期」的卡密恒判定为未过期。datetime() 会把两种格式都归一化。
-      "SELECT * FROM license_keys WHERE user_id = ? AND status = 'active' " +
-      "AND (expires_at IS NULL OR datetime(expires_at) > datetime('now')) LIMIT 1", [user.id]));
-    const hasKey = !!row;
-    licensed = isVip || hasKey;
-    if (!licensed) reason = '需要开通会员或使用卡密激活后才能使用工具';
-  }
+  // 免费版（2026-12）：登录即可使用全部功能，不再看会员/卡密/工具到期时间。
+  const licensed = true;
+  const reason = '';
   const toolExpire = getSetting('tool_expire', '');
-  // 2026-10-02：tool_expire 是「北京时间 yyyy-mm-dd」——原来拼 'T23:59:59' 后用 new Date()
-  // 解析，落到**服务器本地时区**（UTC 服务器上相当于北京早上 7:59 就到期了，用户少用 8 小时）。
-  // 显式带 +08:00 偏移，任何时区的服务器上都在北京时间当天最后一刻到期。
-  if (toolExpire && new Date(toolExpire + 'T23:59:59+08:00') < new Date()) {
-    licensed = false;
-    reason = '工具授权已到期，请联系管理员续期';
-  }
   const vipLevel = effectiveVipLevel(user);
   return {
     paidMode, vipRequired, licensed, reason, toolExpire,

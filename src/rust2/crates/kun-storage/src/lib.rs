@@ -13,12 +13,16 @@ pub mod sampler;
 pub mod backup_resume;
 pub mod maintenance;
 pub mod bootimg;
+pub mod avb;
+pub mod imagefs;
+pub mod device_codes;
 pub mod oppackage;
 pub mod senspart;
 pub mod lpunpack;
 pub mod ofp;
 pub mod gptbuild;
 pub mod patch;
+pub(crate) mod util;
 
 pub use gpt::parse_gpt;
 pub use lun_capacity::{parse_lun_sizes, resolve_sector_expression};

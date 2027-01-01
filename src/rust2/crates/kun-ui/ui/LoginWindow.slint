@@ -7,11 +7,13 @@ import { CheckGlyph } from "widgets/widgets.slint";
 import { BackendBridge } from "state.slint";
 
 export component LoginWindow inherits Window {
-    title: "KunClient 测试版 · 登录";
+    title: "KunClient · 登录";
     icon: @image-url("assets/logo.png");
-    width: 320px;
-    height: 400px;
-    background: Theme.wallpaper-bottom;
+    width: 360px;
+    // 高度按内容收：卡片按内容排 + 34 页脚 + 两圈 10px 内外边距，
+    // 多出来的高度全落在最底部（之前 440 时卡片下方空了近百像素）。
+    height: 356px;
+    background: Theme.canvas;
     default-font-family: Theme.font-family;
     default-font-size: 12px;
 
@@ -25,127 +27,64 @@ export component LoginWindow inherits Window {
     in-out property <string> message: "";
     in-out property <bool> message-error: false;
     in-out property <bool> busy: false;
-    in-out property <int> tab: 1; // 0=关于 1=登录
+    // 2026-12-16 用户要求删除「关于」：登录窗的「关于」标签页已移除，只保留登录。
 
     callback login(string, string, string, bool, bool, bool);
 
     VerticalLayout {
-        spacing: 0;
+        spacing: 10px;
+        padding: 10px;
 
-        // ── 标签：玻璃 chrome + 强调色下划线 ──────────────────────────────
+        // ── 表单区 ────────────────────────────────────────────────────────
+        // 卡片按内容高度排（不再 vertical-stretch），多出来的高度留给底部空白 ——
+        // 拉伸版会把「登录」按钮顶到窗口最底下，中间一大片空档（2026-12-18 实测）。
         Rectangle {
-            height: 36px;
-            background: Theme.chrome-bg;
-            HorizontalLayout {
-                padding-left: 16px;
-                spacing: 4px;
-                Rectangle {
-                    width: 44px;
-                    height: 100%;
-                    Text {
-                        text: "关于";
-                        width: 100%;
-                        font-size: 12px;
-                        color: root.tab == 0 ? Theme.accent : Theme.text-muted;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    Rectangle {
-                        y: parent.height - 2px;
-                        width: 100%;
-                        height: 2px;
-                        background: Theme.accent;
-                        visible: root.tab == 0;
-                    }
-                    TouchArea { clicked => { root.tab = 0; } }
-                }
-                Rectangle {
-                    width: 44px;
-                    height: 100%;
-                    Text {
-                        text: "登录";
-                        width: 100%;
-                        font-size: 12px;
-                        font-weight: root.tab == 1 ? 700 : 400;
-                        color: root.tab == 1 ? Theme.accent : Theme.text-muted;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    Rectangle {
-                        y: parent.height - 2px;
-                        width: 100%;
-                        height: 2px;
-                        background: Theme.accent;
-                        visible: root.tab == 1;
-                    }
-                    TouchArea { clicked => { root.tab = 1; } }
-                }
-            }
-            Rectangle { y: parent.height - 1px; width: 100%; height: 1px; background: Theme.line-strong-liquid; }
-        }
-
-        // ── 内容卡片 ──────────────────────────────────────────────────────
-        Rectangle {
-            vertical-stretch: 1;
-            background: Theme.card-solid;
-            border-color: Theme.line-strong-liquid;
+            background: Theme.sheet;
+            border-color: Theme.hairline;
             border-width: 1px;
-            border-radius: Theme.r-lg;
+            border-radius: Theme.r-xl;
 
             VerticalLayout {
                 padding: 12px;
                 spacing: 6px;
 
-                if root.tab == 0 : VerticalLayout {
-                    alignment: center;
-                    spacing: 7px;
-                    Image {
-                        source: @image-url("assets/logo.png");
-                        width: 60px;
-                        height: 60px;
-                        horizontal-alignment: center;
-                    }
-                    Text {
-                        text: "KunClient";
-                        font-size: 18px;
-                        font-weight: 700;
-                        color: Theme.text;
-                        horizontal-alignment: center;
-                    }
-                    Text {
-                        text: "1.0.0 beta · 测试版本";
-                        font-family: Theme.mono-font-family;
-                        font-size: 11px;
-                        color: Theme.text-faint;
-                        horizontal-alignment: center;
-                    }
-                    Text {
-                        text: "高通 / 联发科刷机工具 · 一个窗口管住整条刷机链路";
-                        font-size: 12px;
-                        color: Theme.text-muted;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
-                    }
-                    Text {
-                        text: "本版本未接真机刷写，仅供功能预览";
-                        font-size: 11px;
-                        color: Theme.warning;
-                        horizontal-alignment: center;
-                    }
-                }
-
-                if root.tab == 1 : VerticalLayout {
+                VerticalLayout {
                     spacing: 6px;
 
-                    // 大 logo（视觉中心）
-                    Rectangle {
-                        height: 54px;
-                        Image {
-                            source: @image-url("assets/logo.png");
-                            width: 54px;
-                            height: 54px;
+                    // 品牌块：圆角图标 + 名字/副标题（KunGrid 的入口第一屏）
+                    // 高度交给布局按内容算：写死 92px 时 16px 标题 + 10px 副标题
+                    // 的实际行高会超出去，副标题被下面的输入框压住（2026-12-18 实测）。
+                    VerticalLayout {
+                        height: 96px;
+                        spacing: 4px;
+                        padding-top: 4px;
+                        padding-bottom: 2px;
+                        Rectangle {
+                            width: 44px;
+                            height: 44px;
+                            border-radius: Theme.r-lg;
+                            background: Theme.accent-subtle;
+                            x: (parent.width - self.width) / 2;
+                            Image {
+                                source: @image-url("assets/logo.png");
+                                width: 32px;
+                                height: 32px;
+                                x: (parent.width - self.width) / 2;
+                                y: (parent.height - self.height) / 2;
+                            }
+                        }
+                        Text {
+                            text: "KunClient";
+                            font-size: 16px;
+                            font-weight: 700;
+                            color: Theme.text;
                             horizontal-alignment: center;
-                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: "登录后使用刷机与设备功能";
+                            font-size: 10px;
+                            color: Theme.text-faint;
+                            horizontal-alignment: center;
                         }
                     }
 
@@ -286,21 +225,27 @@ export component LoginWindow inherits Window {
                         }
                     }
 
-                    // 主操作：唯一的实心强调色按钮
+                    // 主操作：唯一的实心强调色按钮（紧跟表单，不再用弹性空隙顶到底部）
+                    Rectangle { height: 6px; }
                     Rectangle {
                         height: 34px;
                         border-radius: Theme.r-md;
                         background: root.busy ? Theme.accent-hover : Theme.accent;
+                        animate background { duration: 140ms; }
                         Text {
                             text: root.busy ? "登录中…" : "登录";
                             width: 100%;
-                            font-size: 13px;
+                            height: 100%;
+                            font-size: 12px;
                             font-weight: 700;
                             color: Theme.accent-text;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
                         TouchArea {
+                            // 不显式给尺寸时点击区可能退化成 0×0（按钮看着在、点了没反应）
+                            width: 100%;
+                            height: 100%;
                             enabled: !root.busy;
                             clicked => {
                                 root.message = "";
@@ -313,29 +258,25 @@ export component LoginWindow inherits Window {
             }
         }
 
-        // ── 底部信息栏 ────────────────────────────────────────────────────
+        // ── 底部信息栏：只留一行版本/提示，去掉多余的「信息」小标题 ────────
         Rectangle {
-            height: 46px;
-            background: Theme.chrome-bg;
-            Rectangle { y: 0; width: 100%; height: 1px; background: Theme.line-strong-liquid; }
+            height: 34px;
+            background: transparent;
             VerticalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                padding-top: 6px;
-                spacing: 4px;
+                padding-left: 12px;
+                padding-right: 12px;
+                alignment: center;
                 Text {
-                    text: "信息";
-                    font-size: 11px;
-                    color: Theme.text-muted;
-                    font-weight: 600;
-                }
-                Text {
-                    text: root.message == "" ? "测试版本 1.0.0 beta · 未接真机刷写，仅供功能预览" : root.message;
-                    font-size: 12px;
+                    text: root.message == "" ? "v" + BackendBridge.version-text + " · 更新走 SHA-256 + ECDSA 双验签" : root.message;
+                    font-size: 10px;
+                    font-family: Theme.mono-font-family;
                     color: root.message == "" ? Theme.text-faint : (root.message-error ? Theme.danger : Theme.success);
                     wrap: word-wrap;
                 }
             }
         }
+
+        // 底部空白：卡片与版本行贴顶，多余高度留白（不挤压、不拉伸）
+        Rectangle { vertical-stretch: 1; min-height: 4px; }
     }
 }

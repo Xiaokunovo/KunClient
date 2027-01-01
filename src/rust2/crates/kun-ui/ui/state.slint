@@ -3,11 +3,20 @@ export struct WorkLogLine {
     time: string,
     text: string,
     level: int, // 0=普通(黑) 1=成功(绿) 2=信息(蓝) 3=错误(红)
+    // 结果标记："" = 无标记；"OKAY" = 绿色；"ERROR" = 红色。
+    // 和 level 分开是因为标记要**行尾右对齐**显示，混进 text 后长消息
+    // 换行会把标记挤到中间，扫一眼看不到结论。
+    mark: string,
 }
 
 // 分区表一行 —— 列与 C++ `m_partitionTable` 一致：
 //   [勾选] 分区名 | 文件名 | 大小 | 状态
 // status-tone：0=正常(绿) 1=警告(琥珀，如「双击选择镜像」「保护已开启」) 2=弱化
+//
+// 刷写态（对齐 Alderbridge / Sakura 分区表的 RowStatus：NONE/RUNNING/OK/FAIL）：
+//   flash-state  0=无 1=等待中(已排队) 2=刷写中 3=完成 4=失败
+//   flash-text   刷写中行的行内进度（如 "62%"），由 progress 事件节流更新
+// 空闲时状态列仍显示 status + status-tone（C++ 同款文案）。
 export struct PartitionRow {
     name: string,
     file: string,
@@ -15,6 +24,16 @@ export struct PartitionRow {
     status: string,
     status-tone: int,
     checked: bool,
+    /// 树形分组用：所属 LUN / 是否是分组头 / 分组是否展开
+    lun: int,
+    is-group: bool,
+    expanded: bool,
+    /// 对应 PARTITIONS 里的真实下标（分组行是 -1），避免插入分组后索引错位
+    entry-index: int,
+    /// 刷写态：0=无 1=等待中 2=刷写中 3=完成 4=失败
+    flash-state: int,
+    /// 刷写中行的行内进度文字（如 "62%"）；空 = 还没收到进度
+    flash-text: string,
 }
 
 // 跨页共享的运行态
@@ -26,9 +45,12 @@ export global FlashBus {
 
 // 真实后端读数（登录态/订阅权益）
 export global BackendBridge {
-    in-out property <string> version-text: "1.0.0 beta · by 小坤ovo";
+    // 兜底值，运行期由 main.rs 写入 CARGO_PKG_VERSION；每个窗口都要单独写（global 每窗口一份实例）
+    in-out property <string> version-text: "4.0.0";
     in-out property <string> subscription-text: "未登录";
-    in-out property <string> device-text: "● 设备：未连接（本地预览）";
+    // 🔴 2026-12-12：原来带「（本地预览）」措辞 —— 那是早期做布局预览时的
+    //    临时状态文案，发布版不该出现。现在由 Rust 侧写真实连接状态。
+    in-out property <string> device-text: "● 设备：未连接";
     in-out property <string> programmer-path: "";
     in-out property <string> vip-digest: "";
     in-out property <string> vip-sign: "";
@@ -37,13 +59,39 @@ export global BackendBridge {
     in-out property <string> online-text: "服务器通信状态：检测中…";
     in-out property <string> signature-text: "";
     in-out property <string> username-text: "未登录";
+    // 当前账号角色（用户 / 管理员 / 开发者），由服务器下发后写入。
+    // 界面据此显示身份，并说明哪些功能需要更高权限。
+    in-out property <string> role-text: "未登录";
     in-out property <string> vip-text: "";
     in-out property <string> expiry-text: "从服务器获取";
+    /// OCDT 生成窗口里选中的 OSIG 备份镜像路径（可选）
+    in-out property <string> ocdt-osig-path: "";
+
+    // ── 订阅窗口（2026-12-18 订阅制）──────────────────────────────────
+    // 全部由 Rust 侧写入真实值；默认文案保持「未登录」不撒谎。
+    in-out property <bool> sub-open: false;
+    in-out property <string> sub-status: "未登录";
+    in-out property <string> sub-detail: "";
+    in-out property <string> sub-days: "";
+    in-out property <string> sub-expiry: "";
+    /// 操作结果提示（成功/失败都写这里，红色由 sub-msg-error 控制）
+    in-out property <string> sub-msg: "";
+    in-out property <bool> sub-msg-error: false;
+    in-out property <bool> sub-busy: false;
+    in-out property <bool> sub-logged-in: false;
+    /// 爱发电产品页（服务端下发，失败时用内置兜底）
+    in-out property <string> sub-afdian-url: "https://afdian.com/p/9c65d9cc617011ed81c352540025c377";
+    /// 套餐展示文案（价格由服务端套餐决定，这里只做展示兜底）
+    in-out property <string> sub-monthly-text: "￥28 · 30 天";
+    in-out property <string> sub-yearly-text: "￥128 · 365 天";
+    /// 已绑定的爱发电昵称（空 = 未绑定）。绑定后在爱发电付款留言写这个昵称会自动到账。
+    in-out property <string> sub-afdian-nick: "";
+
 }
 
 // 设备读数 —— 参考图「信息」区的两行四列：
 //   品牌 / 芯片 / CPUID / 储存空间
-//   用户名 / 会员等级 / 视窗 / （空）
+//   用户名 / 角色 / 视窗 / （空）
 export global DeviceBridge {
     in-out property <string> brand: "未连接";
     in-out property <string> chip: "未连接";
@@ -53,10 +101,18 @@ export global DeviceBridge {
     in-out property <string> storage-model: "未连接";
     in-out property <string> product-name: "未连接";
     in-out property <string> android: "未连接";
+    // 🔴 2026-12-12：下面几个属性目前**没有任何页面引用**（死属性），
+    //    但默认值不能说谎 —— 尤其 protocol-status 原来恒为「正常」，
+    //    即使通信根本没建立过也这么显示。统一改成诚实的「未连接 / 未就绪」，
+    //    真要显示它们时由 Rust 侧注入真实值。
     in-out property <string> system-version: "未连接";
     in-out property <string> security-patch: "未连接";
     /// 参考图里的「视窗」一格（Windows 版本）
-    in-out property <string> view-text: "Windows 11";
+    ///
+    /// 🔴 2026-12-12：默认值从 "Windows 11" 改成 "检测中"。
+    ///    原来无论用户在 Win10 还是 Win7，这格永远显示 "Windows 11" —— 是假读数。
+    ///    现在由 Rust 侧读宿主机的真实版本注入（见 kun-app::host_os）。
+    in-out property <string> view-text: "检测中";
 
     /// 日志上方那条状态横幅（C++ `m_stateBanner`）
     in-out property <string> banner: "连接设备后即可开始操作";
@@ -72,7 +128,8 @@ export global DeviceBridge {
     in-out property <string> speed-text: "速率  0.00 MB/s";
 
     /// 页脚（C++ footer：协议通信状态 + ● 连接状态）
-    in-out property <string> protocol-status: "协议通信状态：正常";
+    /// 🔴 2026-12-12：原来恒为「正常」—— 通信没建立也这么显示。改成「未连接」。
+    in-out property <string> protocol-status: "协议通信状态：未连接";
     in-out property <bool> protocol-failed: false;
     in-out property <string> footer-status: "●  等待连接";
     in-out property <bool> connected: false;
@@ -81,21 +138,88 @@ export global DeviceBridge {
     in-out property <[string]> ports: ["串口"];
 }
 
+// MTK 分区行。
+//
+// ⚠ struct 必须在**使用它的 global 之前**定义 —— Slint 编译器是顺序解析的，
+//    放后面会报 `Unknown type 'MtkPartitionRow'`。
+export struct MtkPartitionRow {
+    name: string,
+    address: string,
+    size: string,
+    kind: string,
+}
+
+// MTK 设备信息（存储模型 / A/B 槽位 / 安全配置）
+//
+// 这些字段来自 kun-mtk 的 storage / boot_control 模块，经 CLI 解析后回填。
+// 单独一个 global 而不是塞进 DeviceBridge，是因为 MTK 特有的：
+// DeviceBridge 是跨厂商的通用读数，MTK 这些只在 MTK 页用。
+export global MtkBridge {
+    /// 「检测 MTK 端口」枚举出的 MTK 设备串口（COMx）
+    in-out property <[string]> ports: [];
+    /// 端口扫描/连接状态，显示在连接行右侧："未检测" / "COM3 · BROM" / "已连接 · XFlash"
+    in-out property <string> device-stage: "未检测";
+    /// 已选择的 DA / Preloader / Auth 文件路径（由 Rust 在选文件/自动识别后回填）
+    in-out property <string> da-path: "";
+    in-out property <string> preloader-path: "";
+    in-out property <string> auth-path: "";
+    /// 设备读数（`mtk info`：BROM 握手 + DA 引导后回填）
+    in-out property <string> soc: "—";
+    in-out property <string> hw-code: "—";
+    in-out property <string> da-version: "—";
+    in-out property <string> protocol: "—";
+    /// 存储类型："EMMC" / "UFS" / "—"（未读）
+    in-out property <string> storage-kind: "—";
+    /// 分区表（MTK 存储层解析出的分区）
+    in-out property <[MtkPartitionRow]> partitions: [];
+    /// 分区表解析状态
+    in-out property <string> partition-status: "尚未读取分区表";
+    /// A/B 槽位数量（0 = 非 A/B 机型或未读取）
+    in-out property <int> slot-count: 0;
+    /// 当前活跃槽位："A" / "B" / "—"
+    in-out property <string> active-slot: "—";
+    /// A 槽优先级
+    in-out property <int> slot-a-priority: 0;
+    /// B 槽优先级
+    in-out property <int> slot-b-priority: 0;
+    /// A 槽剩余启动次数
+    in-out property <int> slot-a-tries: 0;
+    /// B 槽剩余启动次数
+    in-out property <int> slot-b-tries: 0;
+    /// 安全配置版本（0 = 未读）
+    in-out property <int> seccfg-version: 0;
+    /// 安全配置算法："HW" / "HWv3" / "SW" / "—"
+    in-out property <string> seccfg-algo: "—";
+    /// 锁状态："locked" / "unlocked" / "—"
+    in-out property <string> seccfg-lock: "—";
+    /// 关键锁状态
+    in-out property <string> seccfg-critical-lock: "—";
+    /// RPMB 状态（"正常" / 失败原因 / "—"）
+    in-out property <string> rpmb-status: "—";
+}
+
 // 分区表（C++ `m_partitionTable` + `m_checkedCountLabel`）
 export global PartitionBridge {
     in-out property <[PartitionRow]> rows: [];
     /// 表格下方那行统计（C++ `m_checkedCountLabel`）
     in-out property <string> summary: "尚未载入分区 · 先选 rawprogram XML 或连接设备读取分区表";
-    /// 空表时表格中央的提示（C++ `m_emptyState`）
-    in-out property <string> empty-hint:
-        "还没有分区表\n\n连上设备后点「连接并读分区」，\n未读表也可以直接点「选择资料」载入 XML 刷机";
+    /// 空表时的提示（一句操作指引，不做居中营销式空状态）
+    in-out property <string> empty-hint: "尚未载入分区表 · 选择 rawprogram XML 或连接设备读取";
+
+    // 自动滚动请求（对齐参考实现的 `scroll_to_row`）：
+    // Rust 每次把「正在刷写」的行号写进 scroll-row 并让 scroll-seq 自增；
+    // Workbench 里 part-list 的 changed 监听 → ensure-row-visible(row, smooth)。
+    // 用 seq 自增而不是只听 scroll-row，是为了同一行连续触发时也能重放。
+    in-out property <int> scroll-row: -1;
+    in-out property <int> scroll-seq: 0;
 }
+
 
 // 操作日志
 export global LogBus {
+    /// 简洁模式：隐藏 level 0 的协议层原始输出，只留关键日志
+    in-out property <bool> compact: false;
     in-out property <[WorkLogLine]> lines: [];
-    /// 供只读 TextInput 选中复制的纯文本；与 lines 同步更新。
-    in-out property <string> plain-text: "";
-    /// 每次写入自增，UI 据此滚到底部（不覆盖用户滚轮位置，除非有新日志）。
+    /// 模型更新后自增，UI 据此滚到底部。
     in-out property <int> revision: 0;
 }

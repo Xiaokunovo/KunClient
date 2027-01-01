@@ -45,8 +45,15 @@
 | 3.1.6 | [3.1.6.md](3.1.6.md) | [3.1.6.update.txt](3.1.6.update.txt) |
 | 3.1.7 | [3.1.7.md](3.1.7.md) | [3.1.7.update.txt](3.1.7.update.txt) |
 | 3.1.8 | [3.1.8.md](3.1.8.md) | [3.1.8.update.txt](3.1.8.update.txt) |
+| 1.0.0（Rust 正式版） | [1.0.0.md](1.0.0.md) | [1.0.0.update.txt](1.0.0.update.txt) |
+| 1.0.11（Rust 正式版 · ROM 工具箱） | [1.0.11.md](1.0.11.md) | [1.0.11.update.txt](1.0.11.update.txt) |
+| 1.0.14（Rust 正式版 · 改回系统标题栏 + MI 踢 EDL 修复） | [1.0.14.md](1.0.14.md) | — |
+| 1.0.15（Rust 正式版 · 小米线刷勾选项：保数据 / 清除检测代码 / 回锁） | [1.0.15.md](1.0.15.md) | — |
+| 1.0.9（Rust 正式版 · Beta 通道转正） | [1.0.9.md](1.0.9.md) | [1.0.9.update.txt](1.0.9.update.txt) |
+| 1.0.0-beta-20261212（Rust 测试版） | [1.0.0-beta-20261212.md](1.0.0-beta-20261212.md) | [1.0.0-beta-20261212.update.txt](1.0.0-beta-20261212.update.txt) |
 | 1.0.0-beta-20261128-r2（Rust 测试版，未上线） | [1.0.0-beta-20261128-r2.md](1.0.0-beta-20261128-r2.md) | [1.0.0-beta-20261128-r2.update.txt](1.0.0-beta-20261128-r2.update.txt) |
 | 1.0.0-beta-20261129（Rust 测试版，未上线） | [1.0.0-beta-20261129.md](1.0.0-beta-20261129.md) | [1.0.0-beta-20261129.update.txt](1.0.0-beta-20261129.update.txt) |
+| 1.0.0-beta-20261129-r2（Rust 测试版，未上线） | [1.0.0-beta-20261129-r2.md](1.0.0-beta-20261129-r2.md) | [1.0.0-beta-20261129-r2.update.txt](1.0.0-beta-20261129-r2.update.txt) |
 
 ## 命名约定
 

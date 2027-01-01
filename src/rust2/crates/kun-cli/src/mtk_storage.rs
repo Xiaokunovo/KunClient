@@ -4,9 +4,193 @@ use std::path::Path;
 
 use serde_json::json;
 
-use crate::{emit, emit_log, error_exit, has_flag, opt, opt_string};
+use crate::{emit, emit_log, error_exit, has_flag, is_licensed_mtk_subcommand, opt, opt_string, LICENSE_EXIT_CODE};
+
+/// MTK 串口波特率：`--baud` 优先，否则读 `settings.json` 里的「串口波特率（MTK 引导）」。
+///
+/// 对应 C++「设置 › 刷机引擎 › 串口波特率（MTK 引导）」：老平台在 921600 下
+/// 握手会丢字节，需要降速。UI 的下拉框现在真的会写进 settings.json 并被这里读到。
+fn mtk_baud(args: &[String]) -> Option<u32> {
+    if let Some(baud) = opt::<u32>(args, "baud").filter(|b| *b >= 9600 && *b <= 4_000_000) {
+        return Some(baud);
+    }
+    let configured = kun_app::config::settings::AppSettings::load().engine_mtk_baud;
+    if configured >= 9600 && configured <= 4_000_000 {
+        Some(configured as u32)
+    } else {
+        None
+    }
+}
+
+/// 兼容模式的包间隔：`--compat` 优先，否则读 settings.json 的 `engineCompatMode`。
+fn mtk_packet_delay(args: &[String]) -> u64 {
+    if has_flag(args, "compat") {
+        return 3;
+    }
+    if kun_app::config::settings::AppSettings::load().engine_compat_mode {
+        3
+    } else {
+        0
+    }
+}
+
+/// 解析 64 位无符号参数：支持十进制与 `0x` 十六进制。
+fn opt_u64(args: &[String], name: &str) -> Option<u64> {
+    let flag = format!("--{name}");
+    let raw = args
+        .iter()
+        .position(|a| a == &flag)
+        .and_then(|i| args.get(i + 1))?;
+    let t = raw.trim();
+    if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        t.parse::<u64>().ok()
+    }
+}
+
+/// 收集 `--partition` 参数：可重复，也可用逗号分隔多个分区名。
+fn opt_partition_list(args: &[String]) -> Vec<String> {
+    let flag = "--partition";
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == flag {
+            if let Some(v) = args.get(i + 1) {
+                for part in v.split(',') {
+                    let p = part.trim();
+                    if !p.is_empty() {
+                        out.push(p.to_string());
+                    }
+                }
+                i += 1;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// `DaStorage` → UI/JSON 用的短存储名（emmc / ufs / nand / nor）。
+fn storage_kind_name(storage: kun_mtk::types::DaStorage) -> &'static str {
+    use kun_mtk::types::DaStorage;
+    match storage {
+        DaStorage::Emmc | DaStorage::Sdmmc => "emmc",
+        DaStorage::Ufs => "ufs",
+        DaStorage::Nor | DaStorage::NorSerial | DaStorage::NorParallel => "nor",
+        _ => "nand",
+    }
+}
+
+/// 构造带公共设置的 MTK worker（波特率 / 包间隔 / 日志 / 认证文件 / 详细日志开关）。
+fn mtk_worker(args: &[String]) -> kun_mtk::worker::MtkWorker {
+    let mut worker = kun_mtk::worker::MtkWorker::new();
+    worker.set_baud_rate(mtk_baud(args));
+    worker.set_packet_delay_ms(mtk_packet_delay(args));
+    worker.set_log_fn(Box::new(|level, msg| emit_log(&format!("[mtk/{}] {}", level, msg))));
+    if has_flag(args, "verbose") {
+        worker.set_verbose(true);
+    }
+    if has_flag(args, "usb-log") {
+        worker.set_usb_log(true);
+    }
+    if has_flag(args, "xml") {
+        worker.set_experimental_xml_da(true);
+    }
+    if let Some(auth) = opt_string(args, "auth") {
+        if !auth.trim().is_empty() {
+            worker.set_auth_file(auth.trim());
+        }
+    }
+    worker
+}
+
+fn require_port(args: &[String]) -> Result<String, i32> {
+    match opt_string(args, "port").filter(|p| !p.trim().is_empty()) {
+        Some(p) => Ok(p),
+        None => Err(error_exit("usage", "--port <COMx> 必填")),
+    }
+}
+
+fn require_da(args: &[String]) -> Result<String, i32> {
+    match opt_string(args, "da").filter(|p| !p.trim().is_empty()) {
+        Some(d) => Ok(d),
+        None => Err(error_exit("usage", "--da <MTK DA 文件> 必填")),
+    }
+}
+
+/// 擦除命令的保护名单：这些分区擦掉后设备基本救不回来，禁止按名擦除。
+fn is_protected_partition(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "preloader" | "preloader_backup" | "pgpt" | "sgpt"
+    )
+}
+
+/// 把 MTK 设备读数拼成 `mtkInfo` 事件的 JSON。
+fn mtk_info_json(
+    port: &str,
+    hw_code: u16,
+    info: Option<&kun_mtk::devinfo::DaInfo>,
+    protocol: Option<&str>,
+) -> serde_json::Value {
+    let mut data = json!({
+        "port": port,
+        "hwCode": format!("0x{:04X}", hw_code),
+        "channel": "COM (usbser)",
+    });
+    let Some(obj) = data.as_object_mut() else {
+        return data;
+    };
+    if let Some(info) = info {
+        obj.insert("hwSubCode".into(), json!(format!("0x{:04X}", info.hw_sub_code)));
+        obj.insert("hwVersion".into(), json!(format!("0x{:04X}", info.hw_version)));
+        obj.insert("swVersion".into(), json!(format!("0x{:04X}", info.sw_version)));
+        obj.insert("socId".into(), json!(info.soc_id_hex()));
+        obj.insert("daVersion".into(), json!(info.da_version));
+        obj.insert("connectionAgent".into(), json!(info.connection_agent));
+        obj.insert(
+            "storage".into(),
+            json!(info
+                .storage
+                .as_ref()
+                .map(|s| s.kind_name().to_string())
+                .unwrap_or_else(|| "Unknown".to_string())),
+        );
+        obj.insert("protocol".into(), json!(info.protocol));
+        if let Some(storage) = &info.storage {
+            obj.insert(
+                "storageDetail".into(),
+                json!({
+                    "kind": storage.kind_name(),
+                    "blockSize": storage.block_size(),
+                    "userSize": storage.user_size(),
+                    "totalSize": storage.total_size(),
+                    "cid": storage.cid_hex(),
+                }),
+            );
+        }
+    }
+    if let Some(p) = protocol {
+        obj.insert("protocol".into(), json!(p));
+    }
+    data
+}
 
 pub fn run_mtk(args: &[String]) -> i32 {
+    // 订阅闸门：MTK 刷写会真实改写设备分区（scan/da/info 是只读，放行）。
+    // 与 `run_edl` 同口径：**缺 --yes 时先让处理器报「确认」**，别用「需要订阅」盖掉它。
+    // MTK 的破坏性子命令（flash/erase/write/format）本来就都要求 --yes，
+    // 所以这里只在带了 --yes 时才查权益。
+    if let Some(sub) = args.first().map(String::as_str) {
+        if is_licensed_mtk_subcommand(sub)
+            && !has_flag(args, "dry-run")
+            && has_flag(args, "yes")
+            && !crate::ensure_licensed(&format!("mtk.{sub}"))
+        {
+            return LICENSE_EXIT_CODE;
+        }
+    }
     match args.first().map(String::as_str) {
         Some("scan") => {
             let devices = kun_mtk::device::scan_mtk_devices();
@@ -51,24 +235,220 @@ pub fn run_mtk(args: &[String]) -> i32 {
             }
         }
         Some("info") | Some("connect") => {
-            let Some(port) = opt_string(args, "port") else {
-                return error_exit("usage", "--port <COMx> 必填");
+            let port = match require_port(args) {
+                Ok(p) => p,
+                Err(code) => return code,
             };
-            let mut worker = kun_mtk::worker::MtkWorker::new();
-            worker.set_log_fn(Box::new(|level, msg| emit_log(&format!("[mtk/{}] {}", level, msg))));
-            match worker.open_and_boot(&port, "", "") {
+            let da = opt_string(args, "da").unwrap_or_default();
+            let preloader = opt_string(args, "preloader").unwrap_or_default();
+            let mut worker = mtk_worker(args);
+            match worker.open_and_boot(&port, &da, &preloader) {
                 Ok(hw) => {
-                    emit(
-                        "mtkInfo",
-                        json!({
-                            "port": port,
-                            "hwCode": format!("0x{:04X}", hw),
-                            "channel": "COM (usbser)",
-                        }),
-                    );
+                    let info = worker.info().cloned();
+                    let protocol = worker.protocol_name();
+                    let data = mtk_info_json(&port, hw, info.as_ref(), protocol);
+                    emit("mtkInfo", data);
                     0
                 }
                 Err(e) => error_exit("transport", e),
+            }
+        }
+        Some("partitions") => {
+            let port = match require_port(args) {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
+            let da = match require_da(args) {
+                Ok(d) => d,
+                Err(code) => return code,
+            };
+            let preloader = opt_string(args, "preloader").unwrap_or_default();
+            let mut worker = mtk_worker(args);
+            if let Err(e) = worker.open_and_boot(&port, &da, &preloader) {
+                return error_exit("transport", e);
+            }
+            match worker.list_partitions() {
+                Ok(parts) => {
+                    let list: Vec<_> = parts
+                        .iter()
+                        .map(|p| {
+                            json!({
+                                "name": p.name,
+                                "size": p.size,
+                                "address": p.address,
+                                "kind": storage_kind_name(p.target.storage),
+                                "label": p.target.label,
+                                "partType": p.target.part_type,
+                                "source": p.source,
+                            })
+                        })
+                        .collect();
+                    let _ = worker.shutdown_device();
+                    emit("mtkPartitions", json!({ "port": port, "partitions": list }));
+                    0
+                }
+                Err(e) => error_exit("read", e),
+            }
+        }
+        // 读回分区（按名）或任意区域（按地址）
+        Some("read") => {
+            let port = match require_port(args) {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
+            let da = match require_da(args) {
+                Ok(d) => d,
+                Err(code) => return code,
+            };
+            let Some(out) = opt_string(args, "out").filter(|s| !s.trim().is_empty()) else {
+                return error_exit("usage", "--out <输出文件> 必填");
+            };
+            let preloader = opt_string(args, "preloader").unwrap_or_default();
+            let mut worker = mtk_worker(args);
+            worker.set_progress_fn(Box::new(|done, total| crate::emit_progress(done, total)));
+            if let Err(e) = worker.open_and_boot(&port, &da, &preloader) {
+                return error_exit("transport", e);
+            }
+            let by_name = opt_string(args, "partition").filter(|s| !s.trim().is_empty());
+            if let Some(part) = by_name {
+                match worker.read_partition_to_file(&part, &out) {
+                    Ok(bytes) => {
+                        let _ = worker.shutdown_device();
+                        emit(
+                            "mtkRead",
+                            json!({
+                                "port": port,
+                                "partition": part,
+                                "out": out,
+                                "bytes": bytes,
+                            }),
+                        );
+                        0
+                    }
+                    Err(e) => error_exit("read", e),
+                }
+            } else {
+                let Some(addr) = opt_u64(args, "addr") else {
+                    return error_exit(
+                        "usage",
+                        "需要 --partition <名>，或 --addr <地址> --size <长度> --out <文件>",
+                    );
+                };
+                let Some(size) = opt_u64(args, "size") else {
+                    return error_exit("usage", "--size <长度> 必填（按地址读回时）");
+                };
+                let region = opt_string(args, "region").unwrap_or_default();
+                let storage_raw = opt_string(args, "storage").unwrap_or_default();
+                let storage_hint = if storage_raw.trim().is_empty() {
+                    kun_mtk::types::StorageType::None
+                } else {
+                    let st = kun_mtk::types::StorageType::from_name(&storage_raw);
+                    if st == kun_mtk::types::StorageType::None {
+                        return error_exit(
+                            "usage",
+                            format!("未知 --storage {}（可选 emmc / ufs / nand / nor）", storage_raw),
+                        );
+                    }
+                    st
+                };
+                match worker.read_region_to_file(addr, size, &region, storage_hint, &out) {
+                    Ok(bytes) => {
+                        let _ = worker.shutdown_device();
+                        emit(
+                            "mtkRead",
+                            json!({
+                                "port": port,
+                                "addr": format!("0x{addr:x}"),
+                                "size": size,
+                                "region": region,
+                                "out": out,
+                                "bytes": bytes,
+                            }),
+                        );
+                        0
+                    }
+                    Err(e) => error_exit("read", e),
+                }
+            }
+        }
+        // 擦除分区（按名，破坏性：必须 --yes；关键分区受保护）
+        Some("erase") => {
+            let port = match require_port(args) {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
+            let da = match require_da(args) {
+                Ok(d) => d,
+                Err(code) => return code,
+            };
+            let names = opt_partition_list(args);
+            if names.is_empty() {
+                return error_exit("usage", "--partition <分区名>[,<分区名>…] 必填");
+            }
+            if !has_flag(args, "yes") {
+                return error_exit(
+                    "confirm",
+                    format!("擦除 {} 个分区会清空数据且不可回滚：请显式加 --yes", names.len()),
+                );
+            }
+            for name in &names {
+                if is_protected_partition(name) {
+                    return error_exit(
+                        "confirm",
+                        format!("「{name}」是关键分区（preloader/GPT），禁止擦除"),
+                    );
+                }
+            }
+            let preloader = opt_string(args, "preloader").unwrap_or_default();
+            let mut worker = mtk_worker(args);
+            if let Err(e) = worker.open_and_boot(&port, &da, &preloader) {
+                return error_exit("transport", e);
+            }
+            let mut done = 0usize;
+            for name in &names {
+                if let Err(e) = worker.erase_partition_by_name(name) {
+                    return error_exit(
+                        "erase",
+                        format!("擦除 {} 失败（已完成 {}/{}）：{}", name, done, names.len(), e.message),
+                    );
+                }
+                done += 1;
+            }
+            let _ = worker.shutdown_device();
+            emit(
+                "mtkErase",
+                json!({ "port": port, "erased": done, "partitions": names }),
+            );
+            0
+        }
+        // 按模式重启（normal / home / fastboot）
+        Some("reboot") => {
+            let port = match require_port(args) {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
+            let da = match require_da(args) {
+                Ok(d) => d,
+                Err(code) => return code,
+            };
+            let mode_name = opt_string(args, "mode").unwrap_or_else(|| "normal".to_string());
+            let Some(mode) = kun_mtk::da::RebootMode::from_name(&mode_name) else {
+                return error_exit(
+                    "usage",
+                    format!("未知 --mode {}（可选 normal / home / fastboot）", mode_name),
+                );
+            };
+            let preloader = opt_string(args, "preloader").unwrap_or_default();
+            let mut worker = mtk_worker(args);
+            if let Err(e) = worker.open_and_boot(&port, &da, &preloader) {
+                return error_exit("transport", e);
+            }
+            match worker.reboot_device(mode) {
+                Ok(()) => {
+                    emit("mtkReboot", json!({ "port": port, "mode": mode.as_str() }));
+                    0
+                }
+                Err(e) => error_exit("reboot", e),
             }
         }
         Some("flash") => {
@@ -102,6 +482,12 @@ pub fn run_mtk(args: &[String]) -> i32 {
                 let addr = item.get("addr").and_then(serde_json::Value::as_u64).unwrap_or(0);
                 let size = item.get("size").and_then(serde_json::Value::as_u64).unwrap_or(0);
                 let region = item.get("region").and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+                // 可选：按设备分区名写（由 DA 自己定位，addr/size 可留空）。
+                let partition = item
+                    .get("partition")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 jobs.push(kun_mtk::worker::MtkJob {
                     row: i as i32,
                     name,
@@ -110,12 +496,70 @@ pub fn run_mtk(args: &[String]) -> i32 {
                     size,
                     storage: kun_mtk::types::StorageType::from_name(&region),
                     region,
+                    partition,
                 });
             }
             let preloader = opt_string(args, "preloader").unwrap_or_default();
-            let mut worker = kun_mtk::worker::MtkWorker::new();
-            worker.set_log_fn(Box::new(|level, msg| emit_log(&format!("[mtk/{}] {}", level, msg))));
-            worker.set_progress_fn(Box::new(|done, total| crate::emit_progress(done, total)));
+            let mut worker = mtk_worker(args);
+            // ── 行级状态 + 双进度（对齐参考实现的分区表行状态 / 进度条口径）──
+            //   · mtkRowStatus：{row, name, status: running|ok|fail} → UI 分区表「状态」列
+            //     显示 旋转弧+百分比 / ✓ 完成 / ✗ 失败，并平滑滚动到正在刷写的那一行；
+            //   · progress：当前分区字节进度（带 label = 分区名，小进度条 + 行内百分比）；
+            //   · totalProgress：已完成分区数 + 当前分区 fraction（大进度条）。
+            let job_names: Vec<String> = jobs.iter().map(|j| j.name.clone()).collect();
+            let total_jobs = jobs.len();
+            let done_jobs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let current_name = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+            {
+                let job_names = job_names.clone();
+                let done_jobs = done_jobs.clone();
+                let current_name = current_name.clone();
+                worker.set_row_status_fn(Box::new(move |row, status| {
+                    let name = job_names.get(row as usize).cloned().unwrap_or_default();
+                    match status {
+                        kun_mtk::worker::RowStatus::Running => {
+                            if let Ok(mut g) = current_name.lock() {
+                                *g = name.clone();
+                            }
+                            emit(
+                                "mtkRowStatus",
+                                json!({ "row": row, "name": name, "status": status.as_str() }),
+                            );
+                            let done = done_jobs.load(std::sync::atomic::Ordering::Relaxed);
+                            crate::emit_total_progress(done, total_jobs, 0.0, &name);
+                        }
+                        kun_mtk::worker::RowStatus::Ok => {
+                            let done =
+                                done_jobs.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                            emit(
+                                "mtkRowStatus",
+                                json!({ "row": row, "name": name, "status": status.as_str() }),
+                            );
+                            crate::emit_total_progress(done, total_jobs, 0.0, "");
+                        }
+                        kun_mtk::worker::RowStatus::Fail => {
+                            emit(
+                                "mtkRowStatus",
+                                json!({ "row": row, "name": name, "status": status.as_str() }),
+                            );
+                        }
+                    }
+                }));
+            }
+            {
+                let done_jobs = done_jobs.clone();
+                let current_name = current_name.clone();
+                worker.set_progress_fn(Box::new(move |done, total| {
+                    let label = current_name.lock().map(|g| g.clone()).unwrap_or_default();
+                    emit(
+                        "progress",
+                        json!({ "done": done, "total": total, "label": label }),
+                    );
+                    let fraction = if total > 0 { done as f64 / total as f64 } else { 0.0 };
+                    let done_parts = done_jobs.load(std::sync::atomic::Ordering::Relaxed);
+                    crate::emit_total_progress(done_parts, total_jobs, fraction, &label);
+                }));
+            }
             if let Err(e) = worker.open_and_boot(&port, &da, &preloader) {
                 return error_exit("transport", e);
             }
@@ -128,8 +572,195 @@ pub fn run_mtk(args: &[String]) -> i32 {
                 Err(e) => error_exit("flash", e),
             }
         }
+        Some("gpt-parse") => {
+            let Some(path) = opt_string(args, "file") else {
+                return error_exit("usage", "--file <GPT 二进制> 必填");
+            };
+            let storage = match opt_string(args, "storage").unwrap_or_default().to_ascii_lowercase().as_str() {
+                "emmc" => kun_mtk::storage::StorageKind::Emmc,
+                "ufs" => kun_mtk::storage::StorageKind::Ufs,
+                "" => kun_mtk::storage::StorageKind::Unknown,
+                other => {
+                    return error_exit("usage", &format!("未知 --storage {other}（可选 emmc / ufs）"))
+                }
+            };
+            let data = match std::fs::read(&path) {
+                Ok(d) => d,
+                Err(e) => return error_exit("io", e),
+            };
+            // 🔴 用高层入口 `parse_gpt`：它会自己判断文件是「完整 dump」
+            //    （GPT 头在第二个扇区）还是「只含头」（头在开头）。
+            //    写死按偏移 0 读的话，从设备读出来的 dump 会读错位置。
+            let (header, entries) = match kun_mtk::storage::parse_gpt(&data) {
+                Ok(v) => v,
+                Err(e) => return error_exit("parse", e),
+            };
+            let parts = kun_mtk::storage::partition_from_gpt(&storage, &entries, &header, None, false);
+            let list: Vec<_> = parts
+                .iter()
+                .map(|p| {
+                    json!({
+                        "name": p.name,
+                        "address": p.address,
+                        "size": p.size,
+                        "kind": format!("{:?}", p.kind),
+                    })
+                })
+                .collect();
+            emit(
+                "gptParse",
+                json!({
+                    "file": path,
+                    "storage": format!("{storage:?}"),
+                    "sectorSize": header.sector_size,
+                    "partitions": list,
+                }),
+            );
+            0
+        }
+        // ── A/B 槽位信息（bootctrl）──
+        Some("bootctrl") => {
+            let Some(path) = opt_string(args, "file") else {
+                return error_exit("usage", "--file <bootctrl 分区镜像> 必填");
+            };
+            let data = match std::fs::read(&path) {
+                Ok(d) => d,
+                Err(e) => return error_exit("io", e),
+            };
+            let Some(bc) = kun_mtk::boot_control::BootControl::parse(&data) else {
+                return error_exit(
+                    "parse",
+                    "这不是有效的 bootctrl（magic 不符）—— 该设备可能不是 A/B 双槽机型",
+                );
+            };
+            let marker_slot = kun_mtk::boot_control::BootControl::active_slot_from_data(&data);
+            let slot_json = |slot: kun_mtk::boot_control::Slot| {
+                let m = bc.slot(slot);
+                json!({
+                    "priority": m.priority,
+                    "triesRemaining": m.tries_remaining,
+                    "successfulBoot": m.successful_boot,
+                    "verityCorrupted": m.verity_corrupted,
+                })
+            };
+            emit(
+                "bootctrl",
+                json!({
+                    "file": path,
+                    "slotCount": bc.slot_count,
+                    "slotA": slot_json(kun_mtk::boot_control::Slot::A),
+                    "slotB": slot_json(kun_mtk::boot_control::Slot::B),
+                    "activeByPriority": match bc.active_slot() {
+                        kun_mtk::boot_control::Slot::A => "A",
+                        kun_mtk::boot_control::Slot::B => "B",
+                    },
+                    "activeByMarker": marker_slot.map(|s| match s {
+                        kun_mtk::boot_control::Slot::A => "A",
+                        kun_mtk::boot_control::Slot::B => "B",
+                    }),
+                }),
+            );
+            0
+        }
+        // ── 安全配置状态（seccfg，只读）──
+        Some("seccfg") => {
+            let Some(path) = opt_string(args, "file") else {
+                return error_exit("usage", "--file <seccfg 分区镜像> 必填");
+            };
+            let data = match std::fs::read(&path) {
+                Ok(d) => d,
+                Err(e) => return error_exit("io", e),
+            };
+            let cfg = match kun_mtk::boot_control::SecCfg::parse(&data) {
+                Ok(c) => c,
+                Err(e) => return error_exit("parse", e),
+            };
+            let lock_text = |s: kun_mtk::boot_control::LockState| match s {
+                kun_mtk::boot_control::LockState::Lock => "locked",
+                kun_mtk::boot_control::LockState::Unlock => "unlocked",
+            };
+            emit(
+                "seccfg",
+                json!({
+                    "file": path,
+                    "version": cfg.version,
+                    "algo": cfg.algo.map(|a| a.name()),
+                    "lockState": lock_text(cfg.lock_state),
+                    "criticalLockState": lock_text(cfg.critical_lock_state),
+                    "sbootRuntime": cfg.sboot_runtime,
+                    // 哈希本身是设备密钥材料，**不进日志**（只报有无）
+                    "hasEncHash": cfg.enc_hash.iter().any(|b| *b != 0),
+                }),
+            );
+            0
+        }
+        // ── RPMB 帧解析（只读）──
+        Some("rpmb") => {
+            let Some(path) = opt_string(args, "file") else {
+                return error_exit("usage", "--file <RPMB 帧镜像> 必填");
+            };
+            let data = match std::fs::read(&path) {
+                Ok(d) => d,
+                Err(e) => return error_exit("io", e),
+            };
+            if data.len() < kun_mtk::crypto::RPMB_FRAME_SIZE {
+                return error_exit("parse", "RPMB 帧数据不足 512 字节");
+            }
+            let frame = match kun_mtk::crypto::RpmbFrame::parse(&data) {
+                Ok(f) => f,
+                Err(e) => return error_exit("parse", e),
+            };
+            emit(
+                "rpmb",
+                json!({
+                    "file": path,
+                    "blockCount": frame.block_count,
+                    "result": frame.result,
+                    "resultText": frame.result_text(),
+                    "ok": frame.is_ok(),
+                    "writeCount": frame.write_count,
+                    "address": frame.address,
+                }),
+            );
+            0
+        }
+        // ── scatter → 高通 rawprogram.xml（死机救砖 / Easy JTAG 类工具用，只生成文本）──
+        Some("scatter-xml") => {
+            let Some(path) = opt_string(args, "file") else {
+                return error_exit("usage", "--file <scatter.txt|scatter.xml> 必填");
+            };
+            let scatter_path = std::path::Path::new(&path);
+            let out_path = opt_string(args, "out").map(std::path::PathBuf::from).unwrap_or_else(|| {
+                scatter_path
+                    .parent()
+                    .unwrap_or_else(|| std::path::Path::new("."))
+                    .join("rawprogram.xml")
+            });
+            match kun_mtk::scatter_xml::convert_scatter_file(scatter_path, &out_path) {
+                Ok(count) => {
+                    emit(
+                        "scatterXml",
+                        json!({
+                            "file": path,
+                            "out": out_path.to_string_lossy(),
+                            "programs": count,
+                        }),
+                    );
+                    0
+                }
+                Err(e) => error_exit("scatter", e),
+            }
+        }
         _ => {
-            eprintln!("用法：kunclient-cli mtk scan | da --file <DA> | info --port <COMx> | flash --port <COMx> --da <DA> --jobs <jobs.json> [--preloader <file>] --yes");
+            eprintln!("用法：kunclient-cli mtk scan | da --file <DA> | info --port <COMx> [--da <DA>] [--preloader <file>] [--auth <file>]");
+            eprintln!("设备操作：mtk partitions --port <COMx> --da <DA> [--preloader <file>]");
+            eprintln!("          mtk read --port <COMx> --da <DA> --partition <名> --out <文件>");
+            eprintln!("          mtk read --port <COMx> --da <DA> --addr <地址> --size <长度> [--region <区域>] [--storage emmc|ufs] --out <文件>");
+            eprintln!("          mtk erase --port <COMx> --da <DA> --partition <名>[,<名>…] --yes");
+            eprintln!("          mtk reboot --port <COMx> --da <DA> [--mode normal|home|fastboot]");
+            eprintln!("          mtk flash --port <COMx> --da <DA> --jobs <jobs.json> [--preloader <file>] --yes");
+            eprintln!("只读解析：mtk gpt-parse --file <GPT镜像> [--storage emmc|ufs] | mtk bootctrl --file <镜像> | mtk seccfg --file <镜像> | mtk rpmb --file <镜像>");
+            eprintln!("          mtk scatter-xml --file <scatter> [--out rawprogram.xml]   # MTK scatter → 高通 rawprogram.xml");
             64
         }
     }
@@ -168,6 +799,11 @@ pub fn run_storage(args: &[String]) -> i32 {
                 Err(e) => error_exit("io", e),
             }
         }
+        // ── 存储层解析（kun-mtk::storage）──
+        //
+        // 与上面的 `gpt` 命令的区别：`gpt` 走 kun-storage 的通用解析器，
+        // 这里走 MTK 专用的存储模型（eMMC 三地址空间 / UFS 各 LU 独立寻址），
+        // 并给出「这个分区在哪种存储的哪个空间里」的信息。
         Some("payload") => {
             let Some(path) = opt_string(args, "file") else {
                 return error_exit("usage", "--file <payload.bin> 必填");
@@ -217,17 +853,71 @@ pub fn run_storage(args: &[String]) -> i32 {
             }
         }
         Some("ocdt-generate") => {
-            let model = opt_string(args, "model").unwrap_or_default();
+            let model = opt_string(args, "model").unwrap_or_default().trim().to_string();
             let out = opt_string(args, "out").unwrap_or_default();
-            if model.is_empty() || out.is_empty() {
-                return error_exit("usage", "--model <机型代码> --out <输出文件> 必填");
+            if out.is_empty() {
+                return error_exit("usage", "--out <输出文件> 必填");
             }
-            let project = kun_storage::ocdt::try_get_project_id(&model).unwrap_or(0);
-            let platform = kun_storage::ocdt::parse_platform(&model).unwrap_or(kun_storage::ocdt::OcdtPlatform::Qualcomm128Kb);
-            let variant = kun_storage::ocdt::recommended_variant(&model);
-            match kun_storage::ocdt::generate(platform, project, variant, Path::new(&out), Some(&model), None) {
+            let platform = match opt_string(args, "platform") {
+                Some(p) if !p.trim().is_empty() => match kun_storage::ocdt::parse_platform(&p) {
+                    Some(v) => v,
+                    None => return error_exit("usage", format!("不支持的平台：{p}")),
+                },
+                _ => kun_storage::ocdt::parse_platform(&model)
+                    .unwrap_or(kun_storage::ocdt::OcdtPlatform::Qualcomm128Kb),
+            };
+            let project = match opt_string(args, "project") {
+                Some(p) if !p.trim().is_empty() => match p.trim().parse::<i32>() {
+                    Ok(n) if (1..=65535).contains(&n) => n,
+                    _ => return error_exit("usage", "项目号必须是 1 ~ 65535 的数字"),
+                },
+                _ => match kun_storage::ocdt::try_get_project_id(&model) {
+                    Some(n) => n,
+                    None => {
+                        return error_exit(
+                            "usage",
+                            "--project <1~65535> 必填，或使用内置机型代码（--model）自动带出",
+                        )
+                    }
+                },
+            };
+            let variant = match opt_string(args, "variant") {
+                Some(v) if !v.trim().is_empty() && !v.trim().eq_ignore_ascii_case("auto") => {
+                    match kun_storage::ocdt::parse_variant(&v) {
+                        Some(x) => x,
+                        None => return error_exit("usage", format!("不支持的变体：{v}")),
+                    }
+                }
+                _ => kun_storage::ocdt::recommended_variant(&model),
+            };
+            let osig_path = opt_string(args, "osig").unwrap_or_default();
+            let osig_bytes = if osig_path.trim().is_empty() {
+                None
+            } else {
+                match std::fs::read(osig_path.trim()) {
+                    Ok(bytes) => Some(bytes),
+                    Err(e) => return error_exit("io", format!("无法读取 OSIG 备份镜像：{e}")),
+                }
+            };
+            let model_arg = if model.is_empty() { None } else { Some(model.as_str()) };
+            match kun_storage::ocdt::generate(
+                platform,
+                project,
+                variant,
+                Path::new(&out),
+                model_arg,
+                osig_bytes.as_deref(),
+            ) {
                 Ok(()) => {
-                    emit("ocdt", json!({ "out": out, "model": model, "projectId": project, "platform": format!("{:?}", platform), "variant": format!("{:?}", variant) }));
+                    let model_name = kun_storage::device_codes::oplus_model_name(&model).unwrap_or("");
+                    emit("ocdt", json!({
+                        "out": out,
+                        "model": model,
+                        "modelName": model_name,
+                        "projectId": project,
+                        "platform": kun_storage::ocdt::platform_key(platform),
+                        "variant": kun_storage::ocdt::variant_key(variant),
+                    }));
                     0
                 }
                 Err(e) => error_exit("generate", e),
@@ -290,6 +980,93 @@ pub fn run_storage(args: &[String]) -> i32 {
             }
         }
         // ── simg2img：Android sparse → raw ──────────────────────────────────
+        // ── super-merge：按 super_def 把动态分区合并成 super.img（纯 Rust，等价 lpmake）──
+        Some("super-merge") | Some("merge-super") => {
+            let Some(dir) = opt_string(args, "dir") else {
+                return error_exit("usage", "--dir <固件目录> 必填");
+            };
+            let out = opt_string(args, "out").unwrap_or_else(|| format!("{dir}/super.img"));
+            let dry_run = has_flag(args, "dry-run");
+
+            // ① 找 rawprogram XML（super_def 的定位基准）
+            let discovered = match kun_storage::rawprogram::discover(&dir) {
+                Ok(v) => v,
+                Err(e) => return error_exit("io", format!("在 {dir} 里没找到 rawprogram XML：{e}")),
+            };
+            let Some(program_xml) = discovered.paths.first() else {
+                return error_exit("notfound", format!("{dir} 里没有 rawprogram*.xml"));
+            };
+
+            // ② 发现 super_def.*.json（META/ 优先，其次包根）
+            let program_xml = Path::new(program_xml);
+            let definition = match kun_storage::dynamicsuper::discover(program_xml) {
+                Ok(v) => v,
+                Err(e) => return error_exit("notfound", e.message),
+            };
+            emit(
+                "log",
+                json!({ "message": format!("super_def：{}", definition.display()) }),
+            );
+
+            // ③ 生成写入计划（校验 geometry/header/tables 的 SHA-256、extent 对齐与容量）
+            let plan = match kun_storage::dynamicsuper::create(program_xml, &definition) {
+                Ok(v) => v,
+                Err(e) => return error_exit("plan", e.message),
+            };
+            let list: Vec<_> = plan
+                .images
+                .iter()
+                .map(|i| {
+                    json!({
+                        "name": i.partition_name,
+                        "source": i.source_path,
+                        "expandedBytes": i.expanded_size,
+                        "allocatedBytes": i.allocated_size,
+                        "sparse": i.sparse,
+                        "extents": i.extents.len(),
+                    })
+                })
+                .collect();
+            emit(
+                "superMerge",
+                json!({
+                    "directory": discovered.used_directory,
+                    "definition": plan.definition_path,
+                    "metadataBytes": plan.metadata_image.len(),
+                    "blockDeviceBytes": plan.block_device_size,
+                    "totalWriteBytes": plan.total_write_bytes(),
+                    "slotCount": plan.metadata_slot_count,
+                    "version": format!("{}.{}", plan.metadata_major_version, plan.metadata_minor_version),
+                    "partitions": list,
+                    "dryRun": dry_run,
+                    "out": out,
+                }),
+            );
+
+            if dry_run {
+                return 0;
+            }
+            if !has_flag(args, "yes") {
+                return error_exit(
+                    "confirm",
+                    format!("将写出 {} 字节的 super.img 到 {out}，请显式加 --yes", plan.block_device_size),
+                );
+            }
+
+            // ④ 真正落盘
+            match kun_storage::dynamicsuper::write_super_image(&plan, Path::new(&out), |done, total, name| {
+                emit("progress", json!({ "done": done, "total": total, "name": name }));
+            }) {
+                Ok(bytes) => {
+                    emit(
+                        "superMergeDone",
+                        json!({ "out": out, "bytes": bytes, "partitions": plan.images.len() }),
+                    );
+                    0
+                }
+                Err(e) => error_exit("write", e.message),
+            }
+        }
         Some("simg2img") | Some("unsparse") => {
             let Some(src) = opt_string(args, "file") else {
                 return error_exit("usage", "--file <sparse.img> 必填");
@@ -572,6 +1349,7 @@ pub fn run_storage(args: &[String]) -> i32 {
             eprintln!("  ofp --file <x.ofp> [--out <目录>] [--entry <名>] [--list]");
             eprintln!("  gpt-rebuild --scatter <scatter.txt> [--out <目录>] [--sector-size 4096] [--total-sectors N]");
             eprintln!("  rawprogram --dir <固件目录>");
+            eprintln!("  super-merge --dir <固件目录> [--out <super.img>] [--dry-run] --yes");
             64
         }
     }

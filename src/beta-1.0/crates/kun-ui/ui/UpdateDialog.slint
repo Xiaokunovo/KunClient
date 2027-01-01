@@ -1,0 +1,236 @@
+// 更新弹窗（主窗口内的覆盖层）
+//
+// 同一个弹窗同时服务「启动自动检测」和「设置 → 检查更新」：
+//   · 发现新版本（非强制）：「立即更新」+「以后再说」，右上角 × 可关；
+//   · 发现强制更新：横幅提示程序必须退出，只有「更新并退出」一个按钮，× 隐藏；
+//   · 已是最新 / 检查失败（latest）：标题「检查更新」，只显示「知道了」；
+//   · 更新中（busy）：隐藏按钮与 ×，显示进度条 + 阶段文字，下载校验通过后自动安装并重启。
+import { Theme } from "theme/theme.slint";
+import { AccentButton, GhostButton } from "widgets/buttons.slint";
+import { ThinScrollBar } from "widgets/widgets.slint";
+
+export component UpdateDialog inherits Rectangle {
+    in property <string> version: "";
+    in property <string> current-version: "";
+    in property <string> note: "";
+    in property <bool> forced: false;
+    /// 手动检查更新的结果弹窗（已是最新 / 查询失败），不是「发现新版本」
+    in property <bool> latest: false;
+    in property <bool> busy: false;
+    in property <float> progress: 0.0;
+    in property <string> progress-text: "";
+    in property <string> message: "";
+    in property <bool> message-error: false;
+
+    callback primary-clicked();
+    callback later-clicked();
+    callback close-clicked();
+
+    background: Theme.surface;
+    border-radius: Theme.r-lg;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    clip: true;
+
+    // 拦掉落在空白处的点击，避免穿透到主窗口
+    TouchArea {
+        width: 100%;
+        height: 100%;
+    }
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 10px;
+
+        // ── 标题行：标题 + 可选的关闭按钮 ────────────────────────────
+        HorizontalLayout {
+            Text {
+                text: root.forced ? "发现强制更新" : root.latest ? "检查更新" : "发现新版本";
+                font-size: 15px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if !root.forced && !root.busy : Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 6px;
+                background: close-touch.has-hover ? Theme.quiet-hover : Theme.surface;
+                Text {
+                    text: "×";
+                    width: 100%;
+                    font-size: 14px;
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                close-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.close-clicked(); }
+                }
+            }
+        }
+
+        // ── 版本号 + 更新说明 ────────────────────────────────────────
+        Text {
+            text: root.latest
+                ? "当前已是最新版本" + (root.current-version == "" ? "" : " v" + root.current-version)
+                : "新版本 v" + root.version + " 已发布";
+            font-size: 13px;
+            font-weight: 600;
+            color: Theme.cta-fg;
+        }
+
+        if root.forced : Rectangle {
+            height: 26px;
+            border-radius: Theme.r-sm;
+            background: Theme.warning-bg;
+            HorizontalLayout {
+                width: 100%;
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                // 警告三角（矢量画，不依赖字体里有没有 ⚠ 字形）
+                Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    Path {
+                        commands: "M 8 2 L 14 13 L 2 13 Z";
+                        fill: Theme.log-warning;
+                        stroke: Theme.log-warning;
+                        stroke-width: 1px;
+                    }
+                    Text {
+                        text: "!";
+                        width: 100%;
+                        height: 100%;
+                        y: 2px;
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: Theme.warning-bg;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    text: "该版本必须更新，点「更新并退出」后程序将关闭";
+                    font-size: 11px;
+                    color: Theme.log-warning;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // ── 更新说明（内容超过可视高度时可滚动：滚轮 / 触控板 / 拖动右侧细滚动条）──
+        Rectangle {
+            horizontal-stretch: 1;
+            vertical-stretch: 1;
+            border-radius: Theme.r-sm;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+            background: Theme.surface-alt;
+            clip: true;
+
+            note-flick := Flickable {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                content-width: self.width;
+                // 上下各留 8px 内边距；内容不超过视口时 content-height 恰等于视口高度（不出现滚动条）
+                content-height: Math.max(self.height, note-text.preferred-height + 16px);
+                interactive: note-text.preferred-height + 16px > self.height;
+
+                note-text := Text {
+                    x: 10px;
+                    y: 8px;
+                    // 右侧多留 8px 给细滚动条（固定预留，避免出现/隐藏滚动条时文字重新折行跳动）
+                    width: note-flick.width - 28px;
+                    text: root.latest
+                        ? (root.note == "" ? "当前已是最新版本，无需更新。" : root.note)
+                        : (root.note == "" ? "服务端未提供更新说明。" : root.note);
+                    wrap: word-wrap;
+                    font-size: 12px;
+                    color: Theme.text-muted;
+                }
+            }
+
+            // 细滚动条：内容超出时才显示，可拖动
+            ThinScrollBar {
+                x: parent.width - 10px;
+                y: 5px;
+                height: parent.height - 10px;
+                content-height: note-flick.content-height;
+                viewport-height: note-flick.height;
+                content-y <=> note-flick.content-y;
+            }
+        }
+
+        // ── 更新进度（应用内下载更新包）──────────────────────────────
+        if root.busy : VerticalLayout {
+            spacing: 5px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.progress-text == "" ? "正在准备更新…" : root.progress-text;
+                    font-size: 11px;
+                    color: Theme.accent-2;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Text {
+                    text: Math.round(clamp(root.progress, 0.0, 1.0) * 100) + "%";
+                    font-size: 11px;
+                    font-weight: 700;
+                    color: Theme.accent-2;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.surface-alt;
+                Rectangle {
+                    // 固定 x: 0：Slint 里没写 x 的子元素会在轨道里水平居中，
+                    // 宽度增长时填充就从中间往两边扩散。进度条必须从左边缘向右生长。
+                    x: 0;
+                    width: parent.width * clamp(root.progress, 0.0, 1.0);
+                    height: 100%;
+                    border-radius: 3px;
+                    background: Theme.accent;
+                }
+            }
+        }
+
+        if !root.busy && root.message != "" : Text {
+            text: root.message;
+            font-size: 11px;
+            color: root.message-error ? Theme.danger : Theme.accent-2;
+            wrap: word-wrap;
+        }
+
+        // ── 按钮行 ──────────────────────────────────────────────────
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            if root.busy : AccentButton {
+                text: "正在更新…";
+                enabled: false;
+            }
+            if !root.busy && root.latest : AccentButton {
+                text: "知道了";
+                clicked => { root.close-clicked(); }
+            }
+            if !root.busy && !root.latest : AccentButton {
+                text: root.forced ? "更新并退出" : (root.message-error ? "重试更新" : "立即更新");
+                clicked => { root.primary-clicked(); }
+            }
+            if !root.busy && !root.forced && !root.latest : GhostButton {
+                text: "以后再说";
+                clicked => { root.later-clicked(); }
+            }
+        }
+    }
+}

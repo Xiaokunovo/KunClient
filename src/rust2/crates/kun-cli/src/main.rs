@@ -27,10 +27,14 @@
 //! 成功时以退出码 0 结束。刷写/擦除类命令必须显式 --yes，否则拒绝执行（退出码 64）。
 
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use kun_app::edl_session::{configure_storage, upload_programmer, upload_sahara_images};
+use kun_app::edl_session::{
+    ConfigureOutcome, LinkState, VipAuth, adopt_firehose, configure_storage_with_vip,
+    finish_pending_sahara_transfer, probe_link_state, upload_programmer, upload_sahara_images,
+};
 use kun_app::sahara_programmer::{self as sahara_xml, is_programmer_xml};
 use kun_core::{scan_start_elements, SessionState};
 use kun_edl::firehose::FirehoseClient;
@@ -59,6 +63,9 @@ pub fn run_args(args: &[String]) -> i32 {
 }
 
 fn run(args: &[String]) -> i32 {
+    // 订阅闸门预热：只读本地 subscription.dat 快照，不发网络。
+    // 与 C++ HeadlessMain 的 AuthSession::restore + primeGateFromCache 同口径。
+    prime_license_gate();
     match args.first().map(String::as_str) {
         Some("--version") | Some("version") => {
             emit(
@@ -97,6 +104,7 @@ fn run(args: &[String]) -> i32 {
         Some("mtk") => mtk_storage::run_mtk(&args[1..]),
         Some("storage") => mtk_storage::run_storage(&args[1..]),
         Some("tools") => run_tools(&args[1..]),
+        Some("history") => run_history(&args[1..]),
         _ => {
             eprintln!("KunClient headless CLI（Rust 重写）");
             eprintln!("用法：");
@@ -107,8 +115,8 @@ fn run(args: &[String]) -> i32 {
             eprintln!("  kunclient-cli edl ping --port <COMx> [--programmer <file.melf>] [--skip-identity]");
             eprintln!("  kunclient-cli edl info --port <COMx> [--programmer <file.melf>] [--resume] [--skip-identity]");
             eprintln!("  kunclient-cli edl read-gpt --port <COMx> [--programmer <file.melf>] [--resume] [--lun N] [--output gpt.bin]");
-            eprintln!("  kunclient-cli edl flash --port <COMx> --programmer <file.melf> --package <dir> [--yes|--dry-run]");
-            eprintln!("  kunclient-cli edl reboot --port <COMx> --programmer <file.melf> [--edl]");
+            eprintln!("  kunclient-cli edl flash --port <COMx> [--programmer <file.melf>] --package <dir> [--yes|--dry-run]");
+            eprintln!("  kunclient-cli edl reboot --port <COMx> [--programmer <file.melf>] [--edl]");
             eprintln!("  kunclient-cli edl reset --port <COMx>       # Firehose 卡住时复位设备");
             eprintln!("  ── 维护类（对应 UI「高通功能」菜单，写类必须 --yes）──");
             eprintln!("  kunclient-cli edl storage-info --port <COMx> --programmer <file>   # 逐 LUN 容量/型号");
@@ -129,8 +137,108 @@ fn run(args: &[String]) -> i32 {
             eprintln!("  kunclient-cli edl flash … [--keep-data] [--reboot] [--yes]");
             eprintln!("  kunclient-cli storage gpt|payload|sparse|rawprogram --file/--dir <路径>");
             eprintln!("  kunclient-cli mtk scan|da|info|flash [--yes]");
-            eprintln!("  kunclient-cli tools adb-devices | adb-info | adb-reboot-edl | fastboot-devices | scrcpy");
+            eprintln!("  kunclient-cli mtk gpt-parse|bootctrl|seccfg|rpmb --file <镜像>   # 只读解析");
+            eprintln!("  kunclient-cli history list|export|clear|append   # 刷机历史（flash-history.jsonl）");
+            eprintln!("  kunclient-cli tools check | adb-devices | adb-info | adb-reboot-edl | fastboot-devices | scrcpy");
             64 // EX_USAGE
+        }
+    }
+}
+
+// ------------------------------------------------------------------- 刷机历史
+
+/// `kunclient-cli history list|export|clear|append`
+///
+/// 读写 `flash-history.jsonl`（与 UI 同一份文件，`kun_app::diag::FlashHistory`）。
+fn run_history(args: &[String]) -> i32 {
+    use kun_app::diag::{records_to_csv, FlashHistory, FlashRecord};
+    let history = FlashHistory::new();
+    match args.first().map(String::as_str) {
+        Some("list") | None => {
+            let records = history.records();
+            let success = records.iter().filter(|r| r.success).count();
+            emit(
+                "history",
+                serde_json::json!({
+                    "file": history.file_path().to_string_lossy(),
+                    "total": records.len(),
+                    "success": success,
+                    "failed": records.len() - success,
+                    "records": records.iter().take(200).map(|r| serde_json::json!({
+                        "time": r.time_ms,
+                        "operation": r.operation,
+                        "device": r.device,
+                        "package": r.package,
+                        "partitions": r.partitions,
+                        "success": r.success,
+                        "message": r.message,
+                        "durationMs": r.duration_ms,
+                    })).collect::<Vec<_>>(),
+                }),
+            );
+            0
+        }
+        Some("export") => {
+            let records = history.records();
+            if records.is_empty() {
+                return error_exit("history", "没有记录可导出");
+            }
+            let out = opt_string(args, "out").unwrap_or_else(|| {
+                history.file_path().with_extension("csv").to_string_lossy().into_owned()
+            });
+            let csv = records_to_csv(&records);
+            match std::fs::write(&out, format!("\u{feff}{csv}")) {
+                Ok(_) => {
+                    emit("historyExported", serde_json::json!({ "file": out, "count": records.len() }));
+                    0
+                }
+                Err(e) => error_exit("history", format!("写入 {out} 失败：{e}")),
+            }
+        }
+        Some("clear") => {
+            // 清空历史是不可逆的破坏性动作：必须显式 --yes。
+            if !has_flag(args, "yes") {
+                emit("error", serde_json::json!({
+                    "kind": "confirm",
+                    "message": "清空刷机历史不可恢复：确认无误后加 --yes 再执行",
+                }));
+                return 64;
+            }
+            let path = history.file_path();
+            let count = history.records().len();
+            history.clear();
+            emit("historyCleared", serde_json::json!({
+                "file": path.to_string_lossy(),
+                "removed": count,
+            }));
+            0
+        }
+        Some("append") => {
+            // 供外部脚本/自动化补录一条记录（不带 --success 即失败记录）。
+            let Some(operation) = opt_string(args, "operation") else {
+                return error_exit("usage", "--operation <名称> 必填");
+            };
+            let record = FlashRecord {
+                time_ms: kun_app::billing_service::unix_now_ms(),
+                operation,
+                device: opt_string(args, "device").unwrap_or_default(),
+                package: opt_string(args, "package").unwrap_or_default(),
+                partitions: opt_string(args, "partitions").unwrap_or_default(),
+                success: has_flag(args, "success"),
+                message: opt_string(args, "message").unwrap_or_default(),
+                duration_ms: opt::<i64>(args, "duration-ms").unwrap_or(0),
+            };
+            if history.append(record) {
+                emit("historyAppended", serde_json::json!({ "file": history.file_path().to_string_lossy() }));
+                0
+            } else {
+                error_exit("history", "写 flash-history.jsonl 失败")
+            }
+        }
+        Some(other) => {
+            eprintln!("history 子命令：list | export [--out <csv>] | clear | append --operation <名> [--success]");
+            eprintln!("未知子命令：{other}");
+            64
         }
     }
 }
@@ -141,6 +249,15 @@ fn run_tools(args: &[String]) -> i32 {
     use kun_app::external_tools as t;
     let paths = t::ToolsPaths::detect();
     match args.first().map(String::as_str) {
+        Some("check") => {
+            let adb = paths.adb_exists();
+            let fastboot = paths.fastboot_exists();
+            let scrcpy = paths.scrcpy.as_ref().is_some_and(|path| path.is_file());
+            emit("toolsCheck", serde_json::json!({
+                "adb": adb, "fastboot": fastboot, "scrcpy": scrcpy,
+            }));
+            if adb && fastboot && scrcpy { 0 } else { 2 }
+        }
         Some("adb-devices") => match t::adb_devices(&paths) {
             Ok(devices) => {
                 let list: Vec<_> = devices
@@ -159,6 +276,11 @@ fn run_tools(args: &[String]) -> i32 {
                 Some(s) => s,
                 None => return error_exit("adb", "缺少 --serial <序列号>"),
             };
+            match t::adb_devices(&paths) {
+                Ok(devices) if devices.iter().any(|device| device.serial == serial) => {}
+                Ok(_) => return error_exit("adb", format!("设备 {serial} 未在线或未授权，请确认 USB 调试并重新扫描。")),
+                Err(err) => return error_exit("adb", err),
+            }
             let mut info = serde_json::Map::new();
             info.insert("serial".into(), serde_json::Value::String(serial.clone()));
             info.insert("rooted".into(), serde_json::Value::Bool(t::adb_is_root(&paths, &serial)));
@@ -200,8 +322,322 @@ fn run_tools(args: &[String]) -> i32 {
                 Err(e) => error_exit("scrcpy", e),
             }
         }
+        // ── 小米 OTA 查询（miotaV3，Shawu XiaomiOtaService 移植）──
+        Some("xiaomi-ota") => {
+            let (Some(codename), Some(version), Some(android)) = (
+                opt_string(args, "codename"),
+                opt_string(args, "version"),
+                opt_string(args, "android"),
+            ) else {
+                return error_exit(
+                    "usage",
+                    "用法：tools xiaomi-ota --codename <代号> --version <版本号> --android <Android 版本>",
+                );
+            };
+            match kun_app::xiaomi_ota::query_ota(&codename, &version, &android) {
+                Ok(Some(url)) => {
+                    emit("xiaomiOta", serde_json::json!({ "url": url }));
+                    0
+                }
+                Ok(None) => {
+                    emit("xiaomiOta", serde_json::json!({ "url": null, "note": "未找到可用 ROM" }));
+                    0
+                }
+                Err(e) => error_exit("xiaomi-ota", e),
+            }
+        }
+        // ── 欧加系 ROM 直链目录（小洺 ROM 下载器数据，内置 318 机型 / 4050 条）──
+        Some("oplus-rom") => {
+            let catalog = kun_app::oplus_rom::builtin_catalog();
+            let query = opt_string(args, "search").unwrap_or_default();
+            let version_filter = opt_string(args, "version").unwrap_or_default();
+            let hits = catalog.search(&query);
+            let devices: Vec<_> = hits
+                .iter()
+                .map(|d| {
+                    let versions: Vec<_> = catalog
+                        .versions(d, &version_filter)
+                        .iter()
+                        .map(|v| serde_json::json!({ "name": v.name, "url": v.url }))
+                        .collect();
+                    serde_json::json!({ "device": d.device, "versions": versions })
+                })
+                .collect();
+            emit(
+                "oplusRom",
+                serde_json::json!({
+                    "deviceCount": catalog.device_count(),
+                    "linkCount": catalog.link_count(),
+                    "matched": devices.len(),
+                    "devices": devices,
+                }),
+            );
+            0
+        }
+        // ── AVB vbmeta / footer 解析 ──
+        Some("avb-info") => {
+            let Some(path) = opt_string(args, "file") else {
+                return error_exit("usage", "--file <带 AVB footer 的镜像 或 裸 vbmeta blob> 必填");
+            };
+            let data = match std::fs::read(&path) {
+                Ok(d) => d,
+                Err(e) => return error_exit("io", e),
+            };
+            match kun_storage::avb::parse_image_info(&data) {
+                Some(info) => {
+                    emit("avbInfo", serde_json::json!({
+                        "file": path,
+                        "algorithm": info.algorithm_name,
+                        "rollbackIndex": info.rollback_index,
+                        "flags": info.flags,
+                        "rollbackIndexLocation": info.rollback_index_location,
+                        "releaseString": info.release_string,
+                        "originalImageSize": info.original_image_size,
+                        "imageSize": info.image_size,
+                        "hashDescriptors": info.hash_descriptors.iter().map(|d| serde_json::json!({
+                            "partitionName": d.partition_name,
+                            "hashAlgorithm": d.hash_algorithm,
+                            "imageSize": d.image_size,
+                            "salt": hex::encode(&d.salt),
+                            "digest": hex::encode(&d.digest),
+                            "flags": d.flags,
+                        })).collect::<Vec<_>>(),
+                        "propertyDescriptors": info.property_descriptors.iter().map(|p| serde_json::json!({
+                            "key": p.key, "value": p.value,
+                        })).collect::<Vec<_>>(),
+                    }));
+                    0
+                }
+                None => error_exit("avb", "未检测到 AVB footer / vbmeta（AVB0）"),
+            }
+        }
+        // ── 给镜像追加 AVB hash footer（用户自己的 RSA 私钥 PEM）──
+        Some("avb-hash-footer") => {
+            let (Some(image), Some(key), Some(partition)) = (
+                opt_string(args, "image"),
+                opt_string(args, "key"),
+                opt_string(args, "partition"),
+            ) else {
+                return error_exit(
+                    "usage",
+                    "用法：tools avb-hash-footer --image <img> --key <private.pem> --partition <名> --out <out.img> [--alg SHA256_RSA2048] [--salt-hex <hex>] [--rollback N] [--flags N] [--location N]",
+                );
+            };
+            if partition.trim().is_empty() {
+                return error_exit("usage", "缺少 --partition <分区名>（如 boot / vendor_boot）");
+            }
+            let out = opt_string(args, "out").unwrap_or_else(|| format!("{image}.avb"));
+            let image_bytes = match std::fs::read(&image) {
+                Ok(d) => d,
+                Err(e) => return error_exit("io", format!("读取 {image} 失败：{e}")),
+            };
+            let key_pem = match std::fs::read_to_string(&key) {
+                Ok(k) => k,
+                Err(e) => return error_exit("io", format!("读取私钥 {key} 失败：{e}")),
+            };
+            let alg = match opt_string(args, "alg") {
+                Some(name) => match kun_storage::avb::AvbAlgorithm::from_name(&name) {
+                    Some(a) => a,
+                    None => return error_exit("usage", format!("未知算法：{name}")),
+                },
+                None => match kun_storage::avb::detect_key_algorithm(&key_pem) {
+                    Ok(a) => a,
+                    Err(e) => return error_exit("avb", e),
+                },
+            };
+            let salt = match opt_string(args, "salt-hex") {
+                Some(s) => match hex::decode(s.trim()) {
+                    Ok(b) => b,
+                    Err(e) => return error_exit("usage", format!("--salt-hex 非法：{e}")),
+                },
+                None => Vec::new(),
+            };
+            let rollback = opt::<u64>(args, "rollback").unwrap_or(0);
+            let flags = opt::<u32>(args, "flags").unwrap_or(0);
+            let location = opt::<u32>(args, "location").unwrap_or(0);
+            match kun_storage::avb::add_hash_footer(
+                &image_bytes,
+                &partition,
+                alg.hash_name(),
+                &salt,
+                alg,
+                &key_pem,
+                rollback,
+                flags,
+                location,
+                &[],
+                flags & 1 != 0,
+            ) {
+                Ok(signed) => match std::fs::write(&out, &signed) {
+                    Ok(()) => {
+                        emit(
+                            "avbHashFooter",
+                            serde_json::json!({
+                                "image": image,
+                                "out": out,
+                                "partition": partition,
+                                "algorithm": alg.name(),
+                                "bytes": signed.len(),
+                                "rollbackIndex": rollback,
+                            }),
+                        );
+                        0
+                    }
+                    Err(e) => error_exit("io", format!("写入 {out} 失败：{e}")),
+                },
+                Err(e) => error_exit("avb", e),
+            }
+        }
+        // ── EXT4 / EROFS 镜像只读浏览 ──
+        Some("image-ls") => {
+            let Some(file) = opt_string(args, "file") else {
+                return error_exit("usage", "--file <ext4/erofs 镜像> [--path /目录] 必填");
+            };
+            let dir = opt_string(args, "path").unwrap_or_else(|| "/".to_string());
+            let mut fs = match kun_storage::imagefs::ImageFs::open(std::path::Path::new(&file)) {
+                Ok(fs) => fs,
+                Err(e) => return error_exit("imagefs", e),
+            };
+            match fs.list_dir(&dir) {
+                Ok(entries) => {
+                    let list: Vec<_> = entries
+                        .iter()
+                        .map(|e| {
+                            serde_json::json!({
+                                "name": e.name, "isDir": e.is_dir, "size": e.size,
+                            })
+                        })
+                        .collect();
+                    emit(
+                        "imageLs",
+                        serde_json::json!({
+                            "file": file,
+                            "kind": fs.kind().as_str(),
+                            "path": dir,
+                            "entries": list,
+                        }),
+                    );
+                    0
+                }
+                Err(e) => error_exit("imagefs", e),
+            }
+        }
+        Some("image-cat") => {
+            let (Some(file), Some(path)) = (opt_string(args, "file"), opt_string(args, "path")) else {
+                return error_exit("usage", "--file <ext4/erofs 镜像> --path <文件路径> [--out <文件>] 必填");
+            };
+            let mut fs = match kun_storage::imagefs::ImageFs::open(std::path::Path::new(&file)) {
+                Ok(fs) => fs,
+                Err(e) => return error_exit("imagefs", e),
+            };
+            match fs.read_file(&path) {
+                Ok(data) => {
+                    if let Some(out) = opt_string(args, "out") {
+                        if let Err(e) = std::fs::write(&out, &data) {
+                            return error_exit("io", format!("写入 {out} 失败：{e}"));
+                        }
+                        emit(
+                            "imageCat",
+                            serde_json::json!({
+                                "file": file, "path": path, "out": out, "bytes": data.len(),
+                                "kind": fs.kind().as_str(),
+                            }),
+                        );
+                    } else {
+                        use base64::Engine as _;
+                        emit(
+                            "imageCat",
+                            serde_json::json!({
+                                "file": file, "path": path, "bytes": data.len(),
+                                "kind": fs.kind().as_str(),
+                                "base64": base64::engine::general_purpose::STANDARD.encode(&data),
+                            }),
+                        );
+                    }
+                    0
+                }
+                Err(e) => error_exit("imagefs", e),
+            }
+        }
+        // ── 随包载荷 SHA-256 清单：生成 / 校验 ──
+        Some("payload-manifest") => {
+            let Some(dir) = opt_string(args, "dir") else {
+                return error_exit("usage", "--dir <根目录> --files a,b,c [--out manifest.json] | --verify <manifest.json>");
+            };
+            let root = std::path::Path::new(&dir);
+            if let Some(manifest_path) = opt_string(args, "verify") {
+                let text = match std::fs::read_to_string(&manifest_path) {
+                    Ok(t) => t,
+                    Err(e) => return error_exit("io", format!("读取清单 {manifest_path} 失败：{e}")),
+                };
+                let manifest = match kun_app::payload_manifest::PayloadManifest::from_json(&text) {
+                    Ok(m) => m,
+                    Err(e) => return error_exit("payload", e),
+                };
+                let problems = kun_app::payload_manifest::verify_manifest(root, &manifest);
+                emit(
+                    "payloadVerify",
+                    serde_json::json!({ "dir": dir, "ok": problems.is_empty(), "problems": problems }),
+                );
+                return if problems.is_empty() { 0 } else { 1 };
+            }
+            let Some(files) = opt_string(args, "files") else {
+                return error_exit("usage", "生成清单需要 --files a,b,c（相对 --dir 的路径列表）");
+            };
+            let list: Vec<&str> = files.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+            match kun_app::payload_manifest::build_manifest(root, &list) {
+                Ok(manifest) => {
+                    let json = manifest.to_json();
+                    if let Some(out) = opt_string(args, "out") {
+                        if let Err(e) = std::fs::write(&out, &json) {
+                            return error_exit("io", format!("写入 {out} 失败：{e}"));
+                        }
+                    }
+                    emit(
+                        "payloadManifest",
+                        serde_json::json!({ "dir": dir, "entries": manifest.entries.len(), "manifest": manifest }),
+                    );
+                    0
+                }
+                Err(e) => error_exit("payload", e),
+            }
+        }
+        // ── 欧加机型代号表（OcdtService.DEVICE_CODE_TO_MODEL 60 条）──
+        Some("device-code") => {
+            let code = opt_string(args, "code").unwrap_or_default();
+            let model = opt_string(args, "model").unwrap_or_default();
+            if !code.trim().is_empty() {
+                match kun_storage::device_codes::oplus_model_name(code.trim()) {
+                    Some(name) => {
+                        emit("deviceCode", serde_json::json!({
+                            "query": code, "code": code.trim().to_uppercase(), "modelName": name,
+                        }));
+                        0
+                    }
+                    None => error_exit("device-code", format!("未知机型代号：{code}")),
+                }
+            } else if !model.trim().is_empty() {
+                match kun_storage::device_codes::oplus_device_code(model.trim()) {
+                    Some(found) => {
+                        emit("deviceCode", serde_json::json!({
+                            "query": model, "code": found, "modelName": model.trim(),
+                        }));
+                        0
+                    }
+                    None => error_exit("device-code", format!("未找到匹配机型：{model}")),
+                }
+            } else {
+                error_exit("usage", "用法：tools device-code --code <机型代号> | --model <机型名>")
+            }
+        }
         _ => {
             eprintln!("tools 子命令：adb-devices | adb-info --serial <s> | adb-reboot-edl --serial <s> | fastboot-devices | scrcpy [--serial <s>]");
+            eprintln!("  tools xiaomi-ota --codename <c> --version <v> --android <a>   # 小米 OTA 查询（miotaV3）");
+            eprintln!("  tools oplus-rom [--search <机型>] [--version <版本筛选>]       # 欧加系 ROM 直链目录");
+            eprintln!("  tools avb-info --file <镜像> | tools avb-hash-footer --image <img> --key <pem> --partition <名> --out <out>");
+            eprintln!("  tools image-ls --file <img> [--path /目录] | tools image-cat --file <img> --path <文件> [--out <文件>]");
+            eprintln!("  tools payload-manifest --dir <根> --files a,b,c [--out m.json] | --dir <根> --verify m.json");
+            eprintln!("  tools device-code --code <代号> | --model <机型名>            # 欧加机型代号 ↔ 机型名（60 条）");
             64
         }
     }
@@ -289,6 +725,22 @@ fn emit_progress(done: u64, total: u64) {
     emit("progress", serde_json::json!({ "done": done, "total": total }));
 }
 
+/// 整个任务的实时进度：
+/// - `done` 已完成分区数；
+/// - `total` 本次任务总分区数；
+/// - `fraction` 当前分区内的 0~1 进度（大进度条 = (done + fraction) / total）。
+///
+/// 以前只在**每个分区写完后**发一次 totalProgress，第一个分区写入期间大进度条一直是 0
+/// 甚至不显示，看起来「不会动」。现在 100ms 一次的写入回调里也带上 fraction。
+fn emit_total_progress(done: usize, total: usize, fraction: f64, label: &str) {
+    emit("totalProgress", serde_json::json!({
+        "done": done,
+        "total": total,
+        "fraction": fraction.clamp(0.0, 1.0),
+        "label": label,
+    }));
+}
+
 fn emit_log(line: &str) {
     emit("log", serde_json::json!({ "message": line }));
 }
@@ -304,6 +756,103 @@ fn error_exit(kind: &str, message: impl std::fmt::Display) -> i32 {
     2
 }
 
+/// 需要订阅才能执行的退出码（与 C++ `HeadlessController::kLicenseExitCode` 一致）。
+const LICENSE_EXIT_CODE: i32 = 3;
+
+/// 启动时预热订阅闸门：只读本地 `subscription.dat` 快照，不发网络。
+///
+/// 与 C++ `HeadlessMain` 的 `AuthSession::restore()` + `SubscriptionService::primeGateFromCache()`
+/// 同口径：CLI 也要先看登录态，否则闸门永远认为「未登录」而一律拒绝。
+fn prime_license_gate() {
+    let mut session = kun_app::auth::AuthSession::new();
+    let logged_in = session.restore() && session.is_logged_in();
+    kun_app::billing_service::prime_gate_from_cache(logged_in);
+}
+
+/// 破坏性动作的登录闸门。放行返回 true；否则输出 `LICENSE_REQUIRED` 事件并返回 false。
+///
+/// 免费版下唯一拦截原因是「未登录」。事件形状对齐 C++ `licenseRequired()`，
+/// `code` 保留历史值以兼容外部读方。`KC_SKIP_LICENSE=1` 为历史兼容开关。
+fn ensure_licensed(action: &str) -> bool {
+    if kun_app::billing_service::license_skipped() {
+        return true;
+    }
+    if kun_app::billing_service::MembershipService::ensure_allowed("命令行", action) {
+        return true;
+    }
+    let reason = kun_app::billing_service::take_blocked_notice()
+        .map(|n| n.reason)
+        .unwrap_or_else(|| "请先登录后再使用该功能".to_string());
+    emit(
+        "error",
+        serde_json::json!({
+            "ok": false,
+            "kind": "LICENSE_REQUIRED",
+            "code": "LICENSE_REQUIRED",
+            "message": "请先登录后再使用该功能",
+            "reason": reason,
+            "action": action,
+        }),
+    );
+    false
+}
+
+/// 破坏性 EDL 子命令（与 UI 侧 `is_licensed_action` 保持同一集合）。
+pub fn is_licensed_edl_subcommand(sub: &str) -> bool {
+    matches!(
+        sub,
+        "flash"
+            | "erase-part"
+            | "format-disk"
+            | "erase-lun"
+            | "write-gpt"
+            | "clear-bcb"
+            | "factory-reset"
+            | "oem-unlock"
+            | "reboot-to"
+            | "baseband-backup"
+            | "read"
+            | "sens-read"
+            | "sens-write"
+            | "vip"
+            | "ro"
+            | "wo"
+            | "e"
+            | "fdl-mi"
+    )
+}
+
+/// 破坏性 MTK 子命令。
+fn is_licensed_mtk_subcommand(sub: &str) -> bool {
+    matches!(sub, "flash" | "erase" | "write" | "format")
+}
+
+/// 必须显式 `--yes` 才执行的 EDL 子命令（缺 `--yes` 时先报确认，不报订阅）。
+///
+/// 与各处理器里的 `require_yes(...)` 以及 `edl_flash` / `edl_fdl_mi` 自己的 `--yes`
+/// 检查保持同一集合；改动这里时记得同步那几处（否则订阅闸门会盖掉确认提示）。
+///
+/// 注意 `fdl-mi` 只在 `--phase enter` 时才破坏性，`--phase token` 是只读的，
+/// 所以由它自己按 phase 判；这里只负责「缺 --yes 时不拦订阅」。
+fn needs_yes_flag(sub: &str) -> bool {
+    matches!(
+        sub,
+        "flash"
+            | "erase-part"
+            | "format-disk"
+            | "erase-lun"
+            | "write-gpt"
+            | "clear-bcb"
+            | "factory-reset"
+            | "oem-unlock"
+            | "reboot-to"
+            | "sens-write"
+            | "wo"
+            | "e"
+            | "fdl-mi"
+    )
+}
+
 fn log_callbacks() -> Callbacks {
     Callbacks::new()
         .with_log(|line| emit_log(line))
@@ -311,6 +860,8 @@ fn log_callbacks() -> Callbacks {
 }
 
 struct Conn {
+    /// 端口名：Firehose 探测失败后要按 C++ 流程重开端口再走 Sahara。
+    port: String,
     transport: SerialPortTransport,
     cancelled: AtomicBool,
     /// configure 阶段协商出的 payload 上限；创建 FirehoseClient 时必须灌进去，
@@ -318,20 +869,111 @@ struct Conn {
     payload: u64,
 }
 
+/// 串口刚枚举 / 上一个句柄刚释放时的瞬时「占用」重试次数与间隔。
+///
+/// 🔴 2026-12-12 用户反馈「端口被占用」：QFIL / QPST 等工具读过分区表后**串口仍被它占着**，
+///    用户切回 KunClient 想直接读表 —— 原来 5 次 × 300ms = 1.5 秒就放弃，根本等不到
+///    对方释放（用户切窗口、点按钮的功夫都不够）。
+///    改为 10 次 × 500ms = 5 秒：覆盖「用户从别的工具切过来」的真实节奏。
+///    端口不存在的永久错误仍然立刻返回，不浪费等待。
+const PORT_OPEN_ATTEMPTS: u32 = 10;
+const PORT_OPEN_RETRY_DELAY_MS: u64 = 500;
+
+/// 「端口被占用 / 没权限」才值得重试；端口不存在之类的永久错误立刻返回，
+/// 否则一个手误的 COM99 会白白多等好几秒。
+fn is_port_busy_error(err: &kun_core::Error) -> bool {
+    let lower = err.message.to_ascii_lowercase();
+    err.message.contains("使用中")
+        || err.message.contains("拒绝访问")
+        || err.message.contains("占用")
+        || lower.contains("access is denied")
+        || lower.contains("permission denied")
+        || lower.contains("busy")
+        || lower.contains("in use")
+        || lower.contains("being used")
+}
+
+fn retry_open_port_with(
+    port: &str,
+    attempts: u32,
+    delay_ms: u64,
+    mut open: impl FnMut(&str) -> kun_core::Result<()>,
+) -> kun_core::Result<()> {
+    let attempts = attempts.max(1);
+    for attempt in 1..=attempts {
+        match open(port) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                if attempt >= attempts || !is_port_busy_error(&err) {
+                    return Err(err);
+                }
+                emit_log(&format!(
+                    "打开 {port} 失败（第 {attempt}/{attempts} 次）：{err}；{delay_ms} ms 后重试…"
+                ));
+                std::thread::sleep(Duration::from_millis(delay_ms));
+            }
+        }
+    }
+    unreachable!("循环要么返回 Ok，要么返回 Err")
+}
+
+fn retry_open_port(
+    port: &str,
+    open: impl FnMut(&str) -> kun_core::Result<()>,
+) -> kun_core::Result<()> {
+    retry_open_port_with(port, PORT_OPEN_ATTEMPTS, PORT_OPEN_RETRY_DELAY_MS, open)
+}
+
+/// 端口打不开时补一句可操作提示，别让用户对着「资源在使用中」猜。
+fn port_open_failure_message(err: kun_core::Error) -> String {
+    let busy = is_port_busy_error(&err);
+    let mut message = err.to_string();
+    if busy {
+        message.push_str(
+            "；端口可能被其他程序占用（QFIL / QPST / 串口助手 / 上一次刷机进程）。\
+             请关闭占用程序后重试；仍失败请拔插设备重新进入 9008",
+        );
+    }
+    message
+}
+
 fn connect(port: &str) -> Result<Conn, i32> {
     let transport = SerialPortTransport::new(None);
     let mut conn = Conn {
+        port: port.to_string(),
         transport,
         cancelled: AtomicBool::new(false),
         payload: 8 * 1024 * 1024,
     };
-    if let Err(err) = conn.transport.open(port) {
-        return Err(error_exit("transport", err));
-    }
+    retry_open_port(port, |name| conn.transport.open(name))
+        .map_err(|err| error_exit("transport", port_open_failure_message(err)))?;
     Ok(conn)
 }
 
-fn open_programmer(conn: &mut Conn, programmer: &str, skip_identity: bool, storage: kun_core::StorageType) -> Result<ShadowConfig, i32> {
+/// 从参数里取 VIP 认证材料（`--vip-digest` + `--vip-sign` 都有才算）。
+///
+/// 用途：OPPO / 一加等机型要求 **configure 之前**先过 VIP 签名验证，
+/// 否则设备只回 `Only nop and sig tag can be recevied before authentication`。
+///
+/// 返回借用（`&str`）而不是克隆：这两个路径要一路传到 `configure_storage_with_vip`，
+/// 用切片避免 `Box::leak` 那种为了拿 `'static` 而泄漏内存的做法。
+fn vip_auth(args: &[String]) -> Option<VipAuth<'_>> {
+    let find = |name: &str| -> Option<&str> {
+        let flag = format!("--{name}");
+        args.iter()
+            .position(|a| a == &flag)
+            .and_then(|i| args.get(i + 1))
+            .map(String::as_str)
+    };
+    let digest = find("vip-digest")?;
+    let sign = find("vip-sign")?;
+    Some(VipAuth {
+        digest_path: digest,
+        signature_path: sign,
+    })
+}
+
+fn open_programmer(conn: &mut Conn, programmer: &str, skip_identity: bool, storage: kun_core::StorageType, vip: Option<VipAuth<'_>>) -> Result<ShadowConfig, i32> {
     // 引导可以是单个 firehose 文件，也可以是 9008devprg 这类多镜像清单 XML。
     // 清单在开串口前就解析/校验完（缺镜像直接失败，不让设备卡在 Sahara）。
     let outcome = if is_programmer_xml(Path::new(programmer)) {
@@ -380,12 +1022,60 @@ fn open_programmer(conn: &mut Conn, programmer: &str, skip_identity: bool, stora
                     "storageBytes": info.storage_bytes,
                 }),
             );
-            match configure_storage(&mut conn.transport, storage, &conn.cancelled, log_callbacks()) {
+            match configure_storage_with_vip(
+                &mut conn.transport,
+                storage,
+                &conn.cancelled,
+                log_callbacks(),
+                vip,
+            ) {
                 Ok(configured) => Ok(ShadowConfig {
                     lun0_storage_bytes: configured.lun0_storage_bytes,
                     maximum_payload: configured.maximum_payload,
                 }),
-                Err(err) => Err(error_exit("configure", err)),
+                Err(err) => {
+                    // 9008devprg 这类多镜像引导传完后，设备常常**重新枚举 USB**：
+                    // 旧句柄还能写、但读不到任何东西，configure 只会报「等待
+                    // Firehose ACK 超时」。重开端口（必要时按 9008 重新挑口）再
+                    // 按「已在 Firehose」接管，比让用户手动重连一次友好得多。
+                    emit("log", serde_json::json!({
+                        "message": format!(
+                            "Configure 未完成（{err}）；引导后设备可能已重新枚举，重开端口后按 Firehose 接管"
+                        )
+                    }));
+                    if let Err(reopen) = reopen_after_bootstrap(conn) {
+                        return Err(reopen);
+                    }
+                    match adopt_firehose(
+                        &mut conn.transport,
+                        storage,
+                        &conn.cancelled,
+                        log_callbacks(),
+                    ) {
+                        Ok(Some(adoption)) => {
+                            emit("log", serde_json::json!({
+                                "message": if adoption.already_configured {
+                                    "重连成功：Firehose 存储已就绪，可直接读取分区表"
+                                } else {
+                                    "重连成功：已重新执行 Configure"
+                                }
+                            }));
+                            conn.payload = adoption.outcome.maximum_payload;
+                            Ok(ShadowConfig {
+                                lun0_storage_bytes: adoption.outcome.lun0_storage_bytes,
+                                maximum_payload: adoption.outcome.maximum_payload,
+                            })
+                        }
+                        Ok(None) => Err(error_exit(
+                            "configure",
+                            format!(
+                                "Configure 失败且重连后设备未响应：{err}；\
+                                 请确认引导清单与机型匹配，或先执行 edl reset 复位设备"
+                            ),
+                        )),
+                        Err(reopen_err) => Err(error_exit("configure", reopen_err)),
+                    }
+                }
             }
         }
         Err(err) => {
@@ -398,24 +1088,154 @@ fn open_programmer(conn: &mut Conn, programmer: &str, skip_identity: bool, stora
     }
 }
 
-/// 设备已在 Firehose 状态时跳过 Sahara 握手，直接重发 configure（修复二次握手超时）。
+/// 重开当前选中的串口。设备换口时由用户重新选择，避免把后续操作发给另一台设备。
+fn reopen_after_bootstrap(conn: &mut Conn) -> Result<(), i32> {
+    conn.transport.close();
+    std::thread::sleep(Duration::from_millis(600));
+    let port = conn.port.clone();
+    retry_open_port(&port, |name| conn.transport.open(name)).map_err(|err| {
+        error_exit(
+            "transport",
+            format!("引导后无法重开 {port}：{err}。如设备端口已变化，请重新扫描并选中该设备的端口，再重试。"),
+        )
+    })?;
+    emit_log(&format!("串口已重开：{port}"));
+    Ok(())
+}
+
+/// 设备已在 Firehose 状态时跳过 Sahara 握手，直接接管现有会话。
+///
+/// 这是「别的工具已经发过引导」的关键路径：先被动看端口有没有 Sahara 帧，
+/// 没有就发 `<nop>` 探测现有 Firehose；只有探测失败才回退到 Sahara 引导。
+/// 这样不会再向活着的 Firehose 会话写 Sahara 唤醒包，也不需要重新选引导文件。
 fn ensure_firehose(conn: &mut Conn, args: &[String]) -> Result<ShadowConfig, i32> {
     let storage = storage_arg(args);
-    let config = if has_flag(args, "resume") {
-        let configured =
-            configure_storage(&mut conn.transport, storage, &conn.cancelled, log_callbacks())
-                .map_err(|err| error_exit("configure", err))?;
-        ShadowConfig {
-            lun0_storage_bytes: configured.lun0_storage_bytes,
-            maximum_payload: configured.maximum_payload,
-        }
-    } else {
-        let programmer = opt_string(args, "programmer")
-            .ok_or_else(|| error_exit("invalid_input", "缺少 --programmer（设备已在 Firehose 时可加 --resume）"))?;
-        open_programmer(conn, &programmer, has_flag(args, "skip-identity"), storage)?
+    let shadow = |outcome: ConfigureOutcome| ShadowConfig {
+        lun0_storage_bytes: outcome.lun0_storage_bytes,
+        maximum_payload: outcome.maximum_payload,
     };
-    conn.payload = config.maximum_payload;
-    Ok(config)
+
+    if has_flag(args, "resume") {
+        // 调用方已明确设备在 Firehose：沿用「NOP 就绪 → configure」，
+        // 不做 Sahara 探测，避免把唤醒包写进活会话。
+        // 带 VIP：某些机型即使 resume 也要求先认证才能 configure。
+        let configured = configure_storage_with_vip(
+            &mut conn.transport,
+            storage,
+            &conn.cancelled,
+            log_callbacks(),
+            vip_auth(args),
+        )
+        .map_err(|err| error_exit("configure", err))?;
+        conn.payload = configured.maximum_payload;
+        return Ok(shadow(configured));
+    }
+
+    emit("log", serde_json::json!({ "message": "检测设备当前通信状态…" }));
+    match probe_link_state(&mut conn.transport) {
+        LinkState::Sahara => {
+            emit("log", serde_json::json!({
+                "message": "状态检测：设备处于 Sahara 模式，需要发送引导"
+            }));
+            let programmer = require_programmer(args, "设备处于 Sahara 模式")?;
+            let config =
+                open_programmer(conn, &programmer, has_flag(args, "skip-identity"), storage, vip_auth(args))?;
+            conn.payload = config.maximum_payload;
+            Ok(config)
+        }
+        LinkState::SaharaEndTransfer => {
+            emit("log", serde_json::json!({
+                "message": "状态检测：Programmer 已传输，正在完成 Sahara 交接"
+            }));
+            match finish_pending_sahara_transfer(
+                &mut conn.transport,
+                &conn.cancelled,
+                log_callbacks(),
+            ) {
+                Ok(()) => {
+                    let configured = configure_storage_with_vip(
+                        &mut conn.transport,
+                        storage,
+                        &conn.cancelled,
+                        log_callbacks(),
+                        vip_auth(args),
+                    )
+                    .map_err(|err| error_exit("configure", err))?;
+                    conn.payload = configured.maximum_payload;
+                    Ok(shadow(configured))
+                }
+                Err(err) => {
+                    emit("log", serde_json::json!({
+                        "message": format!("Sahara 交接失败：{err}；重开端口并回退到完整引导流程")
+                    }));
+                    let programmer = require_programmer(args, "Sahara 交接失败")?;
+                    reopen_for_sahara(conn)?;
+                    let config =
+                        open_programmer(conn, &programmer, has_flag(args, "skip-identity"), storage, vip_auth(args))?;
+                    conn.payload = config.maximum_payload;
+                    Ok(config)
+                }
+            }
+        }
+        LinkState::NotSahara => {
+            match adopt_firehose(
+                &mut conn.transport,
+                storage,
+                &conn.cancelled,
+                log_callbacks(),
+            ) {
+                Ok(Some(adoption)) => {
+                    emit("log", serde_json::json!({
+                        "message": "状态检测：设备已处于 Firehose 模式，跳过引导传输"
+                    }));
+                    if adoption.already_configured {
+                        emit("log", serde_json::json!({
+                            "message": "Firehose 存储已配置，可直接读取分区表"
+                        }));
+                    } else {
+                        emit("log", serde_json::json!({
+                            "message": "Firehose 存储尚未就绪，已自动执行 Configure"
+                        }));
+                    }
+                    conn.payload = adoption.outcome.maximum_payload;
+                    Ok(shadow(adoption.outcome))
+                }
+                Ok(None) => {
+                    emit("log", serde_json::json!({
+                        "message": "Firehose 探测未响应（2s）：设备不在 Firehose 模式，切换为 Sahara 引导流程"
+                    }));
+                    let programmer = require_programmer(args, "设备未响应 Firehose NOP")?;
+                    // 与 C++ 一致：重开端口丢掉探测残留，再按 Sahara 参数打开。
+                    reopen_for_sahara(conn)?;
+                    let config =
+                        open_programmer(conn, &programmer, has_flag(args, "skip-identity"), storage, vip_auth(args))?;
+                    conn.payload = config.maximum_payload;
+                    Ok(config)
+                }
+                Err(err) => Err(error_exit("configure", err)),
+            }
+        }
+    }
+}
+
+/// 设备不在 Firehose 时，重开端口再走 Sahara（C++ `EdlWorker` 同样会 close/open）。
+fn reopen_for_sahara(conn: &mut Conn) -> Result<(), i32> {
+    conn.transport.close();
+    std::thread::sleep(Duration::from_millis(220));
+    let port = conn.port.clone();
+    retry_open_port(&port, |name| conn.transport.open(name))
+        .map_err(|err| error_exit("transport", port_open_failure_message(err)))
+}
+
+fn require_programmer(args: &[String], reason: &str) -> Result<String, i32> {
+    opt_string(args, "programmer").ok_or_else(|| {
+        error_exit(
+            "invalid_input",
+            format!(
+                "{reason}，需要 --programmer 上传引导；若设备刚由其他工具发完引导，请等启动完成后重试"
+            ),
+        )
+    })
 }
 
 /// 创建与设备协商结果一致的 FirehoseClient。
@@ -426,6 +1246,40 @@ fn firehose_for(conn: &mut Conn) -> FirehoseClient<'_, SerialPortTransport> {
         &conn.cancelled,
         log_callbacks(),
     );
+    fh.set_maximum_payload(conn.payload);
+    fh
+}
+
+/// 带「整个任务」进度的 FirehoseClient。
+///
+/// 与 [`firehose_for`] 的唯一区别：每次底层进度回调（program/erase 每 ~100ms）
+/// 除了发 `progress`（当前分区），还发 `totalProgress` 的 `fraction`。
+/// `done` / `label` 用共享变量，循环每进入一个分区前更新。
+fn firehose_for_with_total_progress<'a>(
+    conn: &'a mut Conn,
+    done_parts: Arc<AtomicUsize>,
+    total_parts: usize,
+    current_label: Arc<Mutex<String>>,
+) -> FirehoseClient<'a, SerialPortTransport> {
+    let callbacks = Callbacks::new()
+        .with_log(|line| emit_log(line))
+        .with_progress(move |done_bytes, total_bytes| {
+            let done = done_parts.load(Ordering::Relaxed);
+            let label = current_label.lock().map(|s| s.clone()).unwrap_or_default();
+            // 小进度条也带上分区名，UI 显示「system 62%」
+            emit("progress", serde_json::json!({
+                "done": done_bytes,
+                "total": total_bytes,
+                "label": label,
+            }));
+            let fraction = if total_bytes > 0 {
+                done_bytes as f64 / total_bytes as f64
+            } else {
+                0.0
+            };
+            emit_total_progress(done, total_parts, fraction, &label);
+        });
+    let mut fh = FirehoseClient::new(&mut conn.transport, &conn.cancelled, callbacks);
     fh.set_maximum_payload(conn.payload);
     fh
 }
@@ -496,6 +1350,19 @@ fn run_edl(args: &[String]) -> i32 {
         return 64;
     };
     let args = &args[1..];
+    // 订阅闸门：破坏性动作先过权益校验（只读动作不拦）。
+    // dry-run 只是打印计划、不碰设备，因此也放行。
+    //
+    // 顺序很重要：**缺 --yes 时先让处理器报「确认」**，不要用「需要订阅」把它盖掉。
+    // 否则未登录用户跑 `edl flash` 只会看到订阅提示，看不到真正该先回答的
+    // 「你确认要刷这台机器吗」。C++ 版同样是参数校验在前、`ensureLicensed` 在后。
+    if is_licensed_edl_subcommand(sub)
+        && !has_flag(args, "dry-run")
+        && !(needs_yes_flag(sub) && !has_flag(args, "yes"))
+        && !ensure_licensed(sub)
+    {
+        return LICENSE_EXIT_CODE;
+    }
     match sub {
         "ping" => edl_ping(args),
         "vip" => edl_vip(args),
@@ -651,7 +1518,7 @@ fn edl_ping(args: &[String]) -> i32 {
         Ok(mut conn) => {
             if let Some(programmer) = programmer {
                 let (storage, skip_identity) = (storage_arg(args), has_flag(args, "skip-identity"));
-                match open_programmer(&mut conn, &programmer, skip_identity, storage) {
+                match open_programmer(&mut conn, &programmer, skip_identity, storage, vip_auth(args)) {
                     Ok(config) => {
                         emit("result", serde_json::json!({
                             "pong": true,
@@ -699,12 +1566,60 @@ fn edl_info(args: &[String]) -> i32 {
     }
 }
 
+/// 解析 read-gpt 的 LUN 范围与扇区大小，独立成纯函数便于回归测试。
+fn read_gpt_options(args: &[String]) -> (Vec<u32>, u32) {
+    // 🔴 2026-12-13 用户要求：自动读 LUN0-5，**有 6/7 再继续读**。
+    //    固定 0..=6 会对只有 6 个 LUN 的设备多发两次必然失败的读，
+    //    白白拖慢读表、还会刷「LUN6 无数据」的噪音日志。
+    //    这里只给「起始范围」，实际读多少由运行时探测决定（见 read_gpt_lun_plan）。
+    let explicit_lun = opt::<u32>(args, "lun");
+    let luns = if has_flag(args, "all-luns") || explicit_lun.is_none() {
+        (0..=5).collect()
+    } else {
+        vec![explicit_lun.unwrap_or(0)]
+    };
+    // eMMC 512B，UFS 4096B；坏掉的固定 4096 默认会把 eMMC GPT 读错。
+    let sector = opt(args, "sector-size")
+        .unwrap_or(if matches!(storage_arg(args), kun_core::StorageType::Emmc) { 512 } else { 4096 });
+    (luns, sector)
+}
+
+/// 读表时的 LUN 探测计划。
+///
+/// ## 用户要求（2026-12-13）
+///
+/// 「自动读取分区 LUN0-5，如果有 6/7 自动读取」—— 即：
+///   · 常规读 LUN 0..=5；
+///   · 如果 LUN6（或 7）能读出数据，就把它也纳入。
+///
+/// ## 为什么不是固定 0..=7
+///
+/// 大多数设备只有 6 个 LUN（UFS LU0-LU5）。固定读 0..=7 会对
+/// 不存在的 LUN 多发两次必然失败的读：既拖慢读表（每次失败都要等
+/// Firehose 超时），又会刷出「LUN6 无数据 / LUN7 无数据」的噪音日志，
+/// 用户以为设备有问题。
+///
+/// ## 怎么判断「有没有 LUN6」
+///
+/// 读 LUN6 的 GPT 头：能解析出分区且分区数 > 0 → 设备有这个 LUN。
+/// 读失败 / 解析失败 / 分区数为 0 → 没有（这很正常，不算错误）。
+fn read_gpt_lun_plan(base: &[u32], extended_max: u32) -> Vec<u32> {
+    let mut plan: Vec<u32> = base.to_vec();
+    // base 已经是 0..=5 时，再探测 6 与 7；base 是单 LUN（脚本显式指定）则不扩展。
+    if base.len() > 1 {
+        for extra in 6..=extended_max {
+            plan.push(extra);
+        }
+    }
+    plan
+}
+
 fn edl_read_gpt(args: &[String]) -> i32 {
     let Some(port) = opt_string(args, "port") else {
         return error_exit("invalid_input", "缺少 --port");
     };
-    let lun: u32 = opt(args, "lun").unwrap_or(0);
-    let sector_size: u32 = opt(args, "sector-size").unwrap_or(4096);
+    let (base_luns, sector_size) = read_gpt_options(args);
+    let all_luns = base_luns.len() > 1;
     let output = opt_string(args, "output");
 
     let run = || -> Result<i32, i32> {
@@ -712,36 +1627,111 @@ fn edl_read_gpt(args: &[String]) -> i32 {
         let config = ensure_firehose(&mut conn, args)?;
         let mut fh = firehose_for(&mut conn);
         apply_vip_if_requested(&mut fh, args)?;
-        // GPT 位于每个 LUN 的 LBA 0..33（多 LUN 设备只读 LUN0 头 34 扇区足够）
+        // GPT 位于每个 LUN 的 LBA 0..33。
+        //
+        // 🔴 2026-12-13 用户要求：自动读 LUN0-5，**有 6/7 再继续**。
+        //    读法：先把 0..=5 读完；如果这些 LUN 读到了数据，再去探测 6/7
+        //    —— 有数据的把分区也纳入，没有的（正常情况）安静跳过，不刷噪音日志。
         let sectors = 34u64;
-        let data = fh
-            .read_to_byte_array(0, sectors, lun, sector_size, "", "")
-            .map_err(|e| error_exit("read", e))?;
-        let gpt = kun_storage::gpt::parse_gpt(&data, sector_size, lun)
-            .map_err(|e| error_exit("gpt", e))?;
-        let partitions: Vec<serde_json::Value> = gpt
-            .iter()
-            .map(|p| {
-                serde_json::json!({
-                    "name": p.name,
-                    "typeGuid": p.type_guid,
-                    "uniqueGuid": p.unique_guid,
-                    "firstLba": p.first_lba,
-                    "lastLba": p.last_lba,
-                    "attributes": p.attributes,
-                    "lun": p.lun,
+        let mut ok_count = 0usize;
+        let mut last_error = String::new();
+        // 记录每个 LUN 读到多少分区，供最后汇总成「分区 LUN0-6」一句话。
+        let mut per_lun: Vec<(u32, u32)> = Vec::new();
+
+        // 读一个 LUN 的 GPT，返回 (分区列表, 原始数据)
+        // 🔴 闭包要 mut：它捕获并修改 last_error。
+        let mut read_lun = |fh: &mut kun_edl::firehose::FirehoseClient<
+            '_,
+            kun_edl::serial::SerialPortTransport,
+        >,
+                         current: u32|
+         -> (Vec<serde_json::Value>, Option<Vec<u8>>) {
+            let data = match fh.read_to_byte_array(0, sectors, current, sector_size, "", "") {
+                Ok(d) => d,
+                Err(e) => {
+                    last_error = e.to_string();
+                    return (Vec::new(), None);
+                }
+            };
+            let gpt = match kun_storage::gpt::parse_gpt(&data, sector_size, current) {
+                Ok(g) => g,
+                Err(e) => {
+                    last_error = e.to_string();
+                    return (Vec::new(), None);
+                }
+            };
+            let partitions: Vec<serde_json::Value> = gpt
+                .iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "name": p.name,
+                        "typeGuid": p.type_guid,
+                        "uniqueGuid": p.unique_guid,
+                        "firstLba": p.first_lba,
+                        "lastLba": p.last_lba,
+                        "attributes": p.attributes,
+                        "lun": p.lun,
+                    })
                 })
-            })
-            .collect();
-        emit("gpt", serde_json::json!({ "lun": lun, "partitions": partitions, "sectorSize": sector_size }));
-        if let Some(output) = output {
-            std::fs::write(&output, &data).map_err(|e| error_exit("io", e))?;
-            emit("log", serde_json::json!({ "message": format!("GPT 原始数据已写入 {output}") }));
+                .collect();
+            (partitions, Some(data))
+        };
+
+        // ① 基础范围：LUN0-5（脚本显式指定 --lun 时只有那一个）
+        for current in &base_luns {
+            let current = *current;
+            let (partitions, data) = read_lun(&mut fh, current);
+            if partitions.is_empty() {
+                // 空 LUN 正常（设备本来可能没有该分区组），不刷「失败」日志吓人。
+                per_lun.push((current, 0));
+                continue;
+            }
+            emit("gpt", serde_json::json!({ "lun": current, "partitions": partitions, "sectorSize": sector_size }));
+            per_lun.push((current, partitions.len() as u32));
+            if let (Some(data), Some(output)) = (data, &output) {
+                let path = if all_luns { format!("{output}.lun{current}") } else { output.clone() };
+                if let Err(e) = std::fs::write(&path, &data) {
+                    return Err(error_exit("io", e));
+                }
+                emit("log", serde_json::json!({ "message": format!("LUN {current} GPT 原始数据已写入 {path}") }));
+            }
+            ok_count += 1;
+        }
+
+        // ② 扩展探测：LUN6 / LUN7 —— 只在基础范围读到了数据时才探。
+        //
+        //    有数据 → 纳入分区表；没有 → 安静跳过（这是绝大多数设备的常态）。
+        if all_luns && ok_count > 0 {
+            for extra in 6..=7u32 {
+                let (partitions, data) = read_lun(&mut fh, extra);
+                if partitions.is_empty() {
+                    // 没有这个 LUN：正常，不算失败、不刷日志。
+                    continue;
+                }
+                emit("gpt", serde_json::json!({ "lun": extra, "partitions": partitions, "sectorSize": sector_size }));
+                per_lun.push((extra, partitions.len() as u32));
+                if let (Some(data), Some(output)) = (data, &output) {
+                    let path = format!("{output}.lun{extra}");
+                    if let Err(e) = std::fs::write(&path, &data) {
+                        return Err(error_exit("io", e));
+                    }
+                    emit("log", serde_json::json!({ "message": format!("LUN {extra} GPT 原始数据已写入 {path}") }));
+                }
+                ok_count += 1;
+            }
+        }
+
+        if ok_count == 0 {
+            return Err(error_exit("gpt", format!("所有 LUN 均读取失败：{last_error}")));
         }
         // 容量（若有）一并报告
         if let Some(bytes) = config.lun0_storage_bytes {
             emit("log", serde_json::json!({ "message": format!("LUN0 容量 {} 字节", bytes) }));
         }
+        // 汇总成一句：有数据就说「分区 LUN0-6」，一个分区都没读到就说「分区无数据」。
+        // 用户不想看 7 行「LUN x 读取失败/跳过」，只想知道到底读到没有。
+        let summary = summarize_partition_luns(&per_lun);
+        emit("log", serde_json::json!({ "message": summary }));
         Ok(0)
     };
     match run() {
@@ -750,14 +1740,33 @@ fn edl_read_gpt(args: &[String]) -> i32 {
     }
 }
 
+/// 把「每个 LUN 读到几个分区」汇总成一句人话。
+///
+/// 用户要求的确切措辞：读到多个就写 `分区 LUN0-6`，一个都没有就写 `分区无数据`。
+/// 连续 LUN 压成区间，不连续的逐个列出（`LUN0,2`），避免出现 `LUN0-0` 这种。
+fn summarize_partition_luns(per_lun: &[(u32, u32)]) -> String {
+    let non_empty: Vec<(u32, u32)> = per_lun.iter().copied().filter(|(_, n)| *n > 0).collect();
+    if non_empty.is_empty() {
+        return "分区无数据".to_string();
+    }
+    let luns: Vec<u32> = non_empty.iter().map(|(l, _)| *l).collect();
+    let total: u32 = non_empty.iter().map(|(_, n)| *n).sum();
+    let range = if luns.windows(2).all(|w| w[1] == w[0] + 1) {
+        if luns.len() == 1 {
+            format!("LUN{}", luns[0])
+        } else {
+            format!("LUN{}-{}", luns[0], luns[luns.len() - 1])
+        }
+    } else {
+        format!("LUN{}", luns.iter().map(u32::to_string).collect::<Vec<_>>().join(","))
+    };
+    format!("分区 {range}：共 {total} 个分区")
+}
+
 fn edl_flash(args: &[String]) -> i32 {
     let Some(port) = opt_string(args, "port") else {
         return error_exit("invalid_input", "缺少 --port");
     };
-    let programmer = opt_string(args, "programmer");
-    if programmer.is_none() && !has_flag(args, "resume") {
-        return error_exit("invalid_input", "缺少 --programmer（设备已在 Firehose 时可加 --resume）");
-    }
     let Some(package) = opt_string(args, "package") else {
         return error_exit("invalid_input", "缺少 --package");
     };
@@ -866,15 +1875,34 @@ fn edl_flash(args: &[String]) -> i32 {
         }
 
         // 5) 逐条写入
-        let mut fh = firehose_for(&mut conn);
+        //
+        // 🔴 双进度条的数据源（2026-12-13 / 12-15 用户反馈「进度条很奇怪」）：
+        //    · progress 事件 = 当前分区内的字节进度（小进度条）；
+        //    · totalProgress 事件 = 已完成分区 + 当前分区 fraction（大进度条）。
+        //    任务一开始先发 0/N，大进度条立刻出现；之后每 100ms 跟着写入进度走，
+        //    不再「刷完一个分区才跳一下」。
+        let writable: Vec<&kun_storage::rawprogram::RawProgramEntry> = entries
+            .iter()
+            .copied()
+            .filter(|e| !e.filename.is_empty())
+            .collect();
+        let total_parts = writable.len();
+        if total_parts > 0 {
+            emit_total_progress(0, total_parts, 0.0, "");
+        }
+        let done_parts = Arc::new(AtomicUsize::new(0));
+        let current_label = Arc::new(Mutex::new(String::new()));
+        let mut fh = firehose_for_with_total_progress(
+            &mut conn,
+            done_parts.clone(),
+            total_parts,
+            current_label.clone(),
+        );
         // 若前面已初始化 VIP，这里需重新载入签名身份表（新 FirehoseClient 实例）。
         if opt_string(args, "vip-digest").is_some() {
             fh.resume_oplus_vip(&opt_string(args, "vip-digest").unwrap_or_default());
         }
-        for entry in &entries {
-            if entry.filename.is_empty() {
-                continue; // 空文件名的条目在 erase 分支处理
-            }
+        for entry in &writable {
             let capacity = lun_sector_counts.get(&entry.lun).copied().flatten();
             let sectors = resolve_entry_sector(&entry.start_sector_expression, capacity, entry.start_sector)
                 .map_err(|e| error_exit("sector_expression", format!("{}: {e}", entry.filename)))?;
@@ -888,10 +1916,19 @@ fn edl_flash(args: &[String]) -> i32 {
             emit("log", serde_json::json!({
                 "message": format!("写入 {} → LUN {} 起始扇区 {}（{} 扇区）", entry.filename, entry.lun, sectors, entry.sector_count),
             }));
+            // 进入分区：大进度条定位到 k/N，小进度条从 0 开始
+            if let Ok(mut label) = current_label.lock() {
+                *label = entry.label.clone();
+            }
+            emit_total_progress(done_parts.load(Ordering::Relaxed), total_parts, 0.0, &entry.label);
             let mut file = file;
             fh.program(&mut file, input_size, sectors, entry.sector_count, entry.lun, sector_size, &entry.label, &entry.filename)
                 .map_err(|e| error_exit("program", e))?;
+            let done = done_parts.fetch_add(1, Ordering::Relaxed) + 1;
+            emit_total_progress(done, total_parts, 0.0, "");
         }
+        // 分区全部写完 → 总进度打满（UI 的大进度条据此收尾）
+        emit_total_progress(total_parts, total_parts, 1.0, "");
 
         // 6) 可选：执行 erase-only 条目
         for entry in &plan.erase_only_entries {
@@ -972,7 +2009,6 @@ fn apply_patches_and_set_bootable(
     let capacity_of = |lun: u32| lun_sector_counts.get(&lun).copied().flatten();
 
     let mut applied = 0usize;
-    let mut crc_applied = 0usize;
     let mut skipped: Vec<String> = Vec::new();
     for path in &patch_files {
         let file_name = path
@@ -1052,24 +2088,23 @@ fn apply_patches_and_set_bootable(
             })?;
             applied += 1;
             file_applied += 1;
-            if matches!(op.value, kun_storage::patch::PatchOpValue::Crc32 { .. }) {
-                crc_applied += 1;
-            }
         }
         if file_applied > 0 {
             emit(
                 "log",
-                serde_json::json!({"message": format!("{file_name}：应用 {file_applied} 条")}),
+                serde_json::json!({"message": format!("应用分区表修正 {file_name}：{file_applied} 项")}),
             );
         }
     }
+    // 用户视角的收尾结论：这是刷写流程「最后一步补分区表信息」，
+    // 说清楚「应用了 N 项、跳过 N 项」即可，不暴露 GPT Patch / CRC32 这些内部名词。
     emit("log", serde_json::json!({
         "message": format!(
-            "GPT Patch：应用 {applied} 条（含 {crc_applied} 条设备侧 CRC32），跳过 {} 条",
+            "应用分区表修正：共 {applied} 项，跳过 {} 项",
             skipped.len()
         ),
     }));
-    // 跳过原因逐条列出：以前只报一个总数，用户无从判断「是不是把 GPT 写坏了」。
+    // 跳过原因逐条列出：以前只报一个总数，用户无从判断「是不是把分区表写坏了」。
     for reason in &skipped {
         emit("log", serde_json::json!({"message": format!("  跳过 {reason}")}));
     }
@@ -1077,18 +2112,18 @@ fn apply_patches_and_set_bootable(
     // GPT 主备同步 + CRC 修复（C++ 同款 fixgpt）：主机侧 CRC32 patch 已按设备内容
     // 算出真值，但仍有 loader 依赖 fixgpt 重算主备；能修就修，修不了不判失败。
     if applied > 0 {
-        emit("log", serde_json::json!({"message": "修复 GPT（主备同步 + CRC）…"}));
+        emit("log", serde_json::json!({"message": "校准分区表…"}));
         match fh.fix_gpt(None, None) {
             Ok(true) => emit(
                 "log",
-                serde_json::json!({"message": "GPT 修复成功（主备同步 + CRC）"}),
+                serde_json::json!({"message": "分区表校准完成"}),
             ),
             Ok(false) => emit("log", serde_json::json!({
-                "message": "GPT 修复未完成：本 Firehose 不支持 fixgpt；分区数据与 CRC 补丁已写入"
+                "message": "分区表校准跳过：本设备不支持（分区数据已写入）"
             })),
             Err(err) => emit(
                 "log",
-                serde_json::json!({"message": format!("GPT 修复失败：{err}")}),
+                serde_json::json!({"message": format!("分区表校准失败：{err}")}),
             ),
         }
     }
@@ -1097,7 +2132,9 @@ fn apply_patches_and_set_bootable(
     let boot_value = if matches!(storage, kun_core::StorageType::Ufs) { 1u32 } else { 0u32 };
     fh.set_bootable_storage_drive(boot_value)
         .map_err(|e| error_exit("bootable", format!("设置启动盘失败：{e}")))?;
-    emit("log", serde_json::json!({"message": format!("已设置可启动存储盘 value={boot_value}")}));
+    // 不写 `value=1`：用户不知道 0/1 是什么，直接说存储类型。
+    let storage_name = if matches!(storage, kun_core::StorageType::Ufs) { "UFS" } else { "eMMC" };
+    emit("log", serde_json::json!({"message": format!("已指定启动盘：{storage_name}")}));
     Ok(())
 }
 
@@ -1105,10 +2142,6 @@ fn edl_reboot(args: &[String]) -> i32 {
     let Some(port) = opt_string(args, "port") else {
         return error_exit("invalid_input", "缺少 --port");
     };
-    let programmer = opt_string(args, "programmer");
-    if programmer.is_none() && !has_flag(args, "resume") {
-        return error_exit("invalid_input", "缺少 --programmer（设备已在 Firehose 时可加 --resume）");
-    }
     let to_edl = has_flag(args, "edl");
     let run = || -> Result<i32, i32> {
         let mut conn = connect(&port)?;
@@ -1495,7 +2528,11 @@ fn edl_storage_info(args: &[String]) -> i32 {
     run().unwrap_or_else(|code| code)
 }
 
-/// `edl chip-info`：只发 NOP 读存储芯片（厂商 / 类型 / 序列号 / 芯片型号）。
+/// `edl chip-info`：只发 NOP 读存储芯片 —— **MiUfsProbe 同口径**（2026-12-31 起）：
+///   · 只发一条 `<nop verbose="0"  value="ping"/>`，不额外 configure / getstorageinfo；
+///   · 用 `kun_edl::storage_brand::parse_storage_brand` 解析已观测的 loader 日志：
+///     storage_type 小写、vendor 只 Trim、rawLine（没有 INFO 行时 = 压缩后的回包）；
+///   · 厂商解析不到时仍照常返回结果（原版显示「完成，但未解析到厂商」并给出回包原文）。
 fn edl_chip_info(args: &[String]) -> i32 {
     let Some(port) = opt_string(args, "port") else {
         return error_exit("invalid_input", "缺少 --port");
@@ -1504,21 +2541,36 @@ fn edl_chip_info(args: &[String]) -> i32 {
         let (mut conn, sector_size, lun0) = open_edl(&port, args)?;
         let mut fh = firehose_for(&mut conn);
         apply_vip_if_requested(&mut fh, args)?;
-        // NOP 之外的线索都来自 configure / getstorageinfo 的返回报文。
+        // 与 MiUfsProbe 相同的读法：只发 NOP（verbose=0 的 ping 语义由 ping 封装），
+        // 其余线索全部来自这轮回包里的 loader 日志。
         let _ = fh.ping(5_000);
-        if lun0.is_none() {
-            let _ = fh.get_storage_info(0);
-        }
+        let brand = kun_edl::storage_brand::parse_storage_brand(&fh.observed_text());
         let mut info = kun_core::DeviceInfo::default();
         fh.enrich_device_info(&mut info);
+        let vendor = brand
+            .vendor
+            .clone()
+            .unwrap_or_else(|| fh.detected_storage_vendor().to_string());
+        let storage_type = if brand.storage_type.is_empty() {
+            info.storage.clone()
+        } else {
+            brand.storage_type.clone()
+        };
+        let chip_serial = brand
+            .chip_serial
+            .clone()
+            .unwrap_or_else(|| fh.detected_chip_serial().to_string());
+        let brand_title = kun_edl::storage_brand::storage_brand_title(&brand);
         // F4：--resume 跳过 Sahara，brand/model/msmId/saharaVersion 这些只存在于
         // Sahara 握手报文里的字段拿不到。明确标注来源，别让 UI 把空串当"未知设备"。
         let resumed = has_flag(args, "resume");
         emit("result", serde_json::json!({
-            "vendor": info.storage_vendor,
-            "type": info.storage,
+            "vendor": vendor,
+            "type": storage_type,
             "product": info.storage_product,
-            "chipSerial": info.serial,
+            "chipSerial": chip_serial,
+            "rawLine": brand.raw_line,
+            "brandTitle": brand_title,
             "model": info.model,
             "brand": info.brand,
             "msmId": info.msm_id,
@@ -1535,12 +2587,15 @@ fn edl_chip_info(args: &[String]) -> i32 {
         emit("log", serde_json::json!({
             "message": format!(
                 "字库：{} {} {}（序列号 {}）",
-                if info.storage_vendor.is_empty() { "厂商未知" } else { &info.storage_vendor },
-                if info.storage.is_empty() { "" } else { &info.storage },
+                if vendor.is_empty() { "厂商未知" } else { &vendor },
+                if storage_type.is_empty() { "" } else { &storage_type },
                 if info.storage_product.is_empty() { "" } else { &info.storage_product },
-                if info.serial.is_empty() { "未返回" } else { &info.serial },
+                if chip_serial.is_empty() { "未返回" } else { &chip_serial },
             )
         }));
+        if !brand.raw_line.is_empty() {
+            emit("log", serde_json::json!({ "message": format!("字库回包原文：{}", brand.raw_line) }));
+        }
         Ok(0)
     };
     run().unwrap_or_else(|code| code)
@@ -1820,11 +2875,14 @@ fn edl_erase_partitions(args: &[String]) -> i32 {
 
     let run = || -> Result<i32, i32> {
         let (mut conn, sector_size, _) = open_edl(&port, args)?;
-        let mut fh = firehose_for(&mut conn);
-        apply_vip_if_requested(&mut fh, args)?;
-        let partitions = match fetch_partitions(&mut fh, lun, sector_size) {
-            Ok(p) => p,
-            Err(e) => return Err(error_exit("gpt", format!("读取 GPT 失败：{e}"))),
+        // 先用临时 client 读分区表（不需要总进度）
+        let partitions = {
+            let mut fh = firehose_for(&mut conn);
+            apply_vip_if_requested(&mut fh, args)?;
+            match fetch_partitions(&mut fh, lun, sector_size) {
+                Ok(p) => p,
+                Err(e) => return Err(error_exit("gpt", format!("读取 GPT 失败：{e}"))),
+            }
         };
         // 保护分区：即使点名了也拦下来，避免把校准/基带指纹一起清掉。
         let protected = if has_flag(args, "no-protect") {
@@ -1845,14 +2903,40 @@ fn edl_erase_partitions(args: &[String]) -> i32 {
                 "message": format!("跳过保护分区 {name}（确实要擦就加 --no-protect）"),
             }));
         }
+        let attempted: Vec<&String> = names.iter().filter(|n| !protected.contains(n)).collect();
+        let total_parts = attempted.len();
+        if total_parts == 0 {
+            return Err(error_exit("erase", "没有可擦除的分区（全部是保护分区）"));
+        }
+        // 大进度条的数据源：擦除也有「第几个 / 共几个」+ 当前分区 fraction。
+        emit_total_progress(0, total_parts, 0.0, "");
+        let done_parts = Arc::new(AtomicUsize::new(0));
+        let current_label = Arc::new(Mutex::new(String::new()));
+        let mut fh = firehose_for_with_total_progress(
+            &mut conn,
+            done_parts.clone(),
+            total_parts,
+            current_label.clone(),
+        );
+        if opt_string(args, "vip-digest").is_some() {
+            fh.resume_oplus_vip(&opt_string(args, "vip-digest").unwrap_or_default());
+        }
         let mut erased = Vec::new();
-        for name in names.iter().filter(|n| !protected.contains(n)) {
+        for name in attempted {
+            if let Ok(mut label) = current_label.lock() {
+                *label = name.clone();
+            }
+            emit_total_progress(done_parts.load(Ordering::Relaxed), total_parts, 0.0, name);
             let Some(partition) = find_partition(&partitions, name).cloned() else {
                 emit("log", serde_json::json!({ "message": format!("跳过 {name}：分区表里没有这个分区") }));
+                let done = done_parts.fetch_add(1, Ordering::Relaxed) + 1;
+                emit_total_progress(done, total_parts, 0.0, "");
                 continue;
             };
             let sectors = partition.sector_count();
             if sectors == 0 {
+                let done = done_parts.fetch_add(1, Ordering::Relaxed) + 1;
+                emit_total_progress(done, total_parts, 0.0, "");
                 continue;
             }
             emit("log", serde_json::json!({
@@ -1869,8 +2953,11 @@ fn edl_erase_partitions(args: &[String]) -> i32 {
                 &format!("{}.bin", partition.name),
             )
             .map_err(|e| error_exit("erase", format!("擦除 {} 失败：{e}", partition.name)))?;
+            let done = done_parts.fetch_add(1, Ordering::Relaxed) + 1;
+            emit_total_progress(done, total_parts, 0.0, "");
             erased.push(partition.name);
         }
+        emit_total_progress(total_parts, total_parts, 1.0, "");
         if erased.is_empty() {
             return Err(error_exit("erase", "没有任何分区被擦除"));
         }
@@ -3049,6 +4136,35 @@ mod regression_tests {
         values.iter().map(|s| (*s).to_string()).collect()
     }
 
+    #[test]
+    fn read_gpt_reads_lun0_to_5_and_probes_6_7_on_demand() {
+        // 🔴 2026-12-13 用户要求：自动读 LUN0-5，**有 6/7 自动读取**。
+        //    基础范围只到 5；6/7 在运行时探测（见 edl_read_gpt 的扩展段）。
+        assert_eq!(read_gpt_options(&args(&["--port", "COM1"])), ((0..=5).collect::<Vec<_>>(), 4096));
+        assert_eq!(read_gpt_options(&args(&["--storage", "emmc"])), ((0..=5).collect::<Vec<_>>(), 512));
+        // 显式 --lun 仍只读那一个（脚本兼容）
+        assert_eq!(read_gpt_options(&args(&["--lun", "3", "--storage", "emmc"])), (vec![3], 512));
+        assert_eq!(read_gpt_options(&args(&["--storage", "emmc", "--sector-size", "4096"])), ((0..=5).collect::<Vec<_>>(), 4096));
+        // --all-luns 也从 0-5 起，6/7 靠探测
+        assert_eq!(read_gpt_options(&args(&["--all-luns"])), ((0..=5).collect::<Vec<_>>(), 4096));
+    }
+
+    #[test]
+    fn partition_lun_summary_matches_user_wording() {
+        // 用户要求：读到就说「分区 LUN0-6」，没读到就说「分区无数据」
+        let all: Vec<(u32, u32)> = (0..=6).map(|l| (l, 10)).collect();
+        assert_eq!(summarize_partition_luns(&all), "分区 LUN0-6：共 70 个分区");
+        assert_eq!(summarize_partition_luns(&[(0, 0), (1, 0)]), "分区无数据");
+        assert_eq!(summarize_partition_luns(&[]), "分区无数据");
+        // 单个 LUN 不能写成 LUN0-0
+        assert_eq!(summarize_partition_luns(&[(0, 42)]), "分区 LUN0：共 42 个分区");
+        // 不连续 LUN 逐个列出
+        assert_eq!(
+            summarize_partition_luns(&[(0, 5), (2, 7)]),
+            "分区 LUN0,2：共 12 个分区"
+        );
+    }
+
     /// F2/F3：不给 --lun 时必须扫全部 UFS LUN（devinfo/modem 常不在 LUN0）。
     #[test]
     fn target_luns_scans_all_ufs_by_default_and_honors_override() {
@@ -3085,5 +4201,59 @@ mod regression_tests {
         assert_eq!(fdl_parse_bytes("0xAABB"), Some(vec![0xAA, 0xBB]));
         assert_eq!(fdl_parse_bytes("AQID"), Some(vec![1, 2, 3])); // base64
         assert_eq!(fdl_parse_bytes("not-base64!"), None);
+    }
+
+    /// 端口刚释放/驱动刚枚举时的瞬时占用：前几次失败必须继续重试。
+    #[test]
+    fn retry_open_port_retries_until_success() {
+        let mut attempts = 0;
+        let result = retry_open_port_with("COM_TEST", 5, 0, |_| {
+            attempts += 1;
+            if attempts < 3 {
+                Err(kun_core::Error::transport("请求的资源在使用中。"))
+            } else {
+                Ok(())
+            }
+        });
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(attempts, 3);
+    }
+
+    /// 持续占用时按预算收尾，不能无限重试。
+    #[test]
+    fn retry_open_port_stops_after_budget() {
+        let mut attempts = 0;
+        let result = retry_open_port_with("COM_TEST", 3, 0, |_| {
+            attempts += 1;
+            Err(kun_core::Error::transport("拒绝访问。"))
+        });
+        assert!(result.is_err());
+        assert_eq!(attempts, 3);
+        assert!(result.unwrap_err().to_string().contains("拒绝访问"));
+    }
+
+    /// 端口不存在是永久错误，不能当成「驱动刚枚举」白白重试几秒。
+    #[test]
+    fn retry_open_port_does_not_retry_permanent_failure() {
+        let mut attempts = 0;
+        let result = retry_open_port_with("COM99", 5, 0, |_| {
+            attempts += 1;
+            Err(kun_core::Error::transport("系统找不到指定的文件。"))
+        });
+        assert!(result.is_err());
+        assert_eq!(attempts, 1);
+    }
+
+    /// 「资源在使用中」这类错误要补可操作提示；普通错误不要乱加。
+    #[test]
+    fn port_open_failure_message_adds_busy_hint() {
+        let busy = port_open_failure_message(kun_core::Error::transport(
+            "打开 COM3 失败：请求的资源在使用中。",
+        ));
+        assert!(busy.contains("端口可能被其他程序占用"), "{busy}");
+        let missing = port_open_failure_message(kun_core::Error::transport(
+            "打开 COM99 失败：系统找不到指定的文件。",
+        ));
+        assert!(!missing.contains("端口可能被其他程序占用"), "{missing}");
     }
 }

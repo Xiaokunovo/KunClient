@@ -34,6 +34,13 @@ pub struct SerialPortTransport {
     port: Option<Box<dyn SerialPort>>,
     buffer: Vec<u8>,
     read_offset: usize,
+    /// 读串口时的中转缓冲（复用，避免每块都分配）。
+    ///
+    /// 🔴 2026-12-13：原来每次 fill_buffer 都 `vec![0u8; want]`（最多 4 MiB），
+    ///    读 GPT / 回读校验时每 1 MiB 一块 → 每块一次 4 MiB 分配 + 一次清零。
+    ///    分配器要清零 4 MiB，在 921600 波特率下这段清零时间比传输本身还长。
+    ///    改成复用一块按需增长的缓冲，零分配。
+    scratch: Vec<u8>,
     cancelled: Option<Arc<AtomicBool>>,
 }
 
@@ -43,6 +50,7 @@ impl SerialPortTransport {
             port: None,
             buffer: Vec::new(),
             read_offset: 0,
+            scratch: Vec::new(),
             cancelled,
         }
     }
@@ -125,11 +133,19 @@ impl SerialPortTransport {
             if want == 0 {
                 return Ok(());
             }
-            let mut scratch = vec![0u8; want];
+            // 复用 scratch：只在需要时扩容，不再每次 vec![0u8; want]（清零 4 MiB 很贵）
+            if self.scratch.len() < want {
+                self.scratch.resize(want, 0);
+            }
+            // 🔴 先把 scratch 拆出来：`self.port()` 也要 &mut self，
+            //    同时 `&mut self.scratch` 会二次可变借用（E0499）。
+            let mut scratch = std::mem::take(&mut self.scratch);
             self.port()?.set_timeout(Duration::from_millis(50)).map_err(|e| Error::transport(format!("timeout: {e}")))?;
-            return match self.port()?.read(&mut scratch) {
+            let result = self.port()?.read(&mut scratch[..want]);
+            self.scratch = scratch;
+            return match result {
                 Ok(n) => {
-                    self.buffer.extend_from_slice(&scratch[..n]);
+                    self.buffer.extend_from_slice(&self.scratch[..n]);
                     Ok(())
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Ok(()),
@@ -146,11 +162,17 @@ impl SerialPortTransport {
             if remaining.is_zero() {
                 return Err(Error::timeout("等待设备数据超时"));
             }
-            let mut scratch = [0u8; 4096];
+            if self.scratch.len() < 4096 {
+                self.scratch.resize(4096, 0);
+            }
             let slice = remaining.min(Duration::from_millis(WAIT_SLICE_MS));
+            // 同上：scratch 拆出来再调 port()，避免二次可变借用。
+            let mut scratch = std::mem::take(&mut self.scratch);
             self.port()?.set_timeout(slice).map_err(|e| Error::transport(format!("timeout: {e}")))?;
-            match self.port()?.read(&mut scratch) {
-                Ok(n) => self.buffer.extend_from_slice(&scratch[..n]),
+            let result = self.port()?.read(&mut scratch[..4096]);
+            self.scratch = scratch;
+            match result {
+                Ok(n) => self.buffer.extend_from_slice(&self.scratch[..n]),
                 Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {}
                 Err(e) => return Err(Error::transport(format!("串口读取失败：{e}"))),
             }
@@ -251,6 +273,42 @@ impl Transport for SerialPortTransport {
 
     fn read_exactly(&mut self, size: usize, timeout_ms: u64) -> Result<Vec<u8>> {
         self.read_exactly_impl(size, timeout_ms, true)
+    }
+
+    /// 把数据读进调用方缓冲：省掉「内部缓冲 → 新 Vec → 再拷贝」的一次分配与拷贝。
+    ///
+    /// 读 GPT / 回读校验都是 1 MiB 一块，几十块下来省掉的是几十 MB 的
+    /// 分配 + 拷贝（外加分配器清零时间）。
+    fn read_into(&mut self, out: &mut [u8], timeout_ms: u64) -> Result<usize> {
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        let mut filled = 0usize;
+        while filled < out.len() {
+            if self.was_cancelled() {
+                return Err(Error::cancelled());
+            }
+            // 内部缓冲已有的先拷过去
+            let buffered = self.buffered();
+            if buffered > 0 {
+                let take = buffered.min(out.len() - filled);
+                out[filled..filled + take]
+                    .copy_from_slice(&self.buffer[self.read_offset..self.read_offset + take]);
+                self.read_offset += take;
+                filled += take;
+                if filled == out.len() {
+                    return Ok(filled);
+                }
+                continue;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now()).as_millis() as u64;
+            if remaining == 0 {
+                return Err(Error::timeout(format!(
+                    "等待设备数据超时（需要 {} 字节，已读到 {filled} 字节）",
+                    out.len()
+                )));
+            }
+            self.fill_buffer(remaining.min(5_000), FILL_BUDGET)?;
+        }
+        Ok(filled)
     }
 
     fn read_until(&mut self, marker: &[u8], max_size: usize, timeout_ms: u64) -> Result<Vec<u8>> {

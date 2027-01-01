@@ -1,0 +1,14 @@
+[package]
+name = "kun-website"
+description = "KunClient Rust 重写：官网（axum SSR）。页面清单与 _archive/website 对应（M4/M5），发布资料由 build.rs 读取 docs/releases 嵌入"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+
+[dev-dependencies]
+# 仅集成测试内联请求用（oneshot），不进二进制
+tower = { version = "0.5", features = ["util"] }

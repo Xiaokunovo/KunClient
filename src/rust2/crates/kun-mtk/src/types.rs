@@ -194,6 +194,7 @@ pub enum XCmd {
     SetResetKey = 0x020004,
     SetHostInfo = 0x020005,
     SetMetaBootMode = 0x020006,
+    SetRemoteSecPolicy = 0x02000B,
 
     GetEmmcInfo = 0x040001,
     GetNandInfo = 0x040002,
@@ -457,15 +458,13 @@ pub fn region_to_target(region: &str, storage_hint: StorageType) -> Option<DaTar
             Some(DaTarget { storage, part_type, label: label.to_string() })
         }
         StorageType::Ufs => {
-            // 🔴 LU→parttype 沿用 mtkclient（storage.py partitiontype_and_size）：
-            //    LU0=user / LU1=boot1 / LU2=boot2 / LU3=rpmb。不同 DA 版本口径可能不同。
+            // UFS 的 part_type = LU 序号 + 1（penumbra 1.1.0 真机验证口径）：
+            //   LU0→1、LU1→2、LU2→3（用户区）、LU3→4（RPMB）…；认不出 LU 时落到用户区 LU2。
             let (part_type, label) = match ufs_lu_index(&r) {
-                Some(1) => (UfsPartitionType::Boot1 as u32, "UFS-BOOT1"),
-                Some(2) => (UfsPartitionType::Boot2 as u32, "UFS-BOOT2"),
-                Some(3) => (UfsPartitionType::Rpmb as u32, "UFS-RPMB"),
-                _ => (UfsPartitionType::User as u32, "UFS-LU0"),
+                Some(n) if n <= 7 => ((n + 1) as u32, format!("UFS-LU{n}")),
+                _ => (UfsPartitionType::User as u32, "UFS-LU2".to_string()),
             };
-            Some(DaTarget { storage: DaStorage::Ufs, part_type, label: label.to_string() })
+            Some(DaTarget { storage: DaStorage::Ufs, part_type, label })
         }
         StorageType::Nand => Some(DaTarget {
             storage: DaStorage::Nand,
@@ -506,17 +505,12 @@ pub fn lun_to_target(storage: StorageType, lun: u32) -> Option<DaTarget> {
             Some(DaTarget { storage: DaStorage::Emmc, part_type, label: label.to_string() })
         }
         StorageType::Ufs => {
-            // 🔴 与 region_to_target 的 UFS 口径逐条对齐（mtkclient storage.py）：
-            //    LU0=user / LU1=boot1 / LU2=boot2 / LU3=rpmb。两处的标签也必须
-            //    一致，否则同一块分区在 scatter 路径与 LUN 路径下日志显示不同名。
-            let (part_type, label) = match lun {
-                0 => (UfsPartitionType::User as u32, "UFS-LU0"),
-                1 => (UfsPartitionType::Boot1 as u32, "UFS-BOOT1"),
-                2 => (UfsPartitionType::Boot2 as u32, "UFS-BOOT2"),
-                3 => (UfsPartitionType::Rpmb as u32, "UFS-RPMB"),
-                _ => return None, // 越界：UFS 只认 0..3
-            };
-            Some(DaTarget { storage: DaStorage::Ufs, part_type, label: label.to_string() })
+            // 与 region_to_target 的 UFS 口径一致：part_type = LU 序号 + 1。
+            if lun > 7 {
+                return None;
+            }
+            let label = format!("UFS-LU{lun}");
+            Some(DaTarget { storage: DaStorage::Ufs, part_type: lun + 1, label })
         }
         // 这几种没有"LUN"语义（NAND/NOR 用 cellusage + raw 地址；SDMMC 不是
         // MTK 的目标存储）—— 猜一个 parttype 只会让 DA 拒命令，直接判失败。
@@ -593,18 +587,18 @@ mod tests {
 
     #[test]
     fn region_to_target_ufs_regions() {
+        // UFS part_type = LU 序号 + 1（penumbra 口径）
         let t = region_to_target("UFS_LU1", StorageType::Ufs).unwrap();
         assert_eq!(t.storage, DaStorage::Ufs);
-        assert_eq!(t.part_type, UfsPartitionType::Boot1 as u32);
-        assert_eq!(t.label, "UFS-BOOT1");
-        assert_eq!(region_to_target("UFS_LU2", StorageType::None).unwrap().part_type,
-                   UfsPartitionType::Boot2 as u32);
-        assert_eq!(region_to_target("UFS_LU3", StorageType::None).unwrap().part_type,
-                   UfsPartitionType::Rpmb as u32);
-        // 未列举 / 无数字下标 → 按 mtkclient 口径落到 LU0=user
-        assert_eq!(region_to_target("UFS_LU0", StorageType::None).unwrap().part_type,
-                   UfsPartitionType::User as u32);
+        assert_eq!(t.part_type, 2);
+        assert_eq!(t.label, "UFS-LU1");
+        assert_eq!(region_to_target("UFS_LU2", StorageType::None).unwrap().part_type, 3);
+        assert_eq!(region_to_target("UFS_LU3", StorageType::None).unwrap().part_type, 4);
+        assert_eq!(region_to_target("UFS_LU0", StorageType::None).unwrap().part_type, 1);
+        // 未列举 / 越界数字下标 → 落到用户区 LU2（3）
         assert_eq!(region_to_target("UFS_LU9", StorageType::None).unwrap().part_type,
+                   UfsPartitionType::User as u32);
+        assert_eq!(region_to_target("UFS_USER", StorageType::Ufs).unwrap().part_type,
                    UfsPartitionType::User as u32);
     }
 
@@ -638,10 +632,11 @@ mod tests {
     #[test]
     fn lun_to_target_ufs() {
         assert_eq!(lun_to_target(StorageType::Ufs, 0).unwrap().label, "UFS-LU0");
-        assert_eq!(lun_to_target(StorageType::Ufs, 2).unwrap().part_type,
-                   UfsPartitionType::Boot2 as u32);
-        assert_eq!(lun_to_target(StorageType::Ufs, 3).unwrap().label, "UFS-RPMB");
-        assert!(lun_to_target(StorageType::Ufs, 4).is_none());
+        assert_eq!(lun_to_target(StorageType::Ufs, 0).unwrap().part_type, 1);
+        assert_eq!(lun_to_target(StorageType::Ufs, 2).unwrap().part_type, 3);
+        assert_eq!(lun_to_target(StorageType::Ufs, 3).unwrap().label, "UFS-LU3");
+        assert_eq!(lun_to_target(StorageType::Ufs, 3).unwrap().part_type, 4);
+        assert!(lun_to_target(StorageType::Ufs, 8).is_none());
     }
 
     #[test]

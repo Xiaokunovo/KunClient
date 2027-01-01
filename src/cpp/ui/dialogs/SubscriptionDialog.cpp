@@ -135,7 +135,7 @@ void SubscriptionDialog::buildUi()
 
     auto* host = new QWidget(scroll);
     auto* col = new QVBoxLayout(host);
-    col->setContentsMargins(28, 4, 28, 16);
+    col->setContentsMargins(16, 4, 16, 10);
     col->setSpacing(16);
 
     // ── 状态卡 ─────────────────────────────────────────────────────────────

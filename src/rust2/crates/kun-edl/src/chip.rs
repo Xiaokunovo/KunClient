@@ -188,55 +188,23 @@ fn find_hex_value_after(message: &str, marker: &str) -> Option<String> {
 /// `INFO: ufs: SAMSUNG` / `INFO: emmc` 行解析结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageVendorLine {
-    /// `ufs` / `emmc`（原文大小写归一为大写：`UFS` / `EMMC`）。
+    /// `ufs` / `emmc`（MiUfsProbe 口径 `ToLowerInvariant`：**小写**）。
     pub storage_type: String,
-    /// 厂商名（`SAMSUNG` 等，去掉空白、大写）；只有类型没有厂商时为 None。
+    /// 厂商名（MiUfsProbe 口径：**只 Trim**，保留原始大小写与标点）；
+    /// 只有类型没有厂商时为 None。
     pub vendor: Option<String>,
 }
 
-/// 解析 `INFO: <ufs|emmc>[: VENDOR]` 行（大小写不敏感，值可被引号/</行尾截断）。
+/// 解析 `INFO: <ufs|emmc>[: VENDOR]` 行 —— 与 MiUfsProbe 的
+/// `StorageProbeResult.FromText` 逐字符同口径（见 `storage_brand` 模块文档）：
+///   · `INFO:\s*(ufs|emmc)\s*:\s*([^"<\r\n]+)`（忽略大小写）→ storage_type 小写、vendor 只 Trim；
+///   · 只有类型：`INFO:\s*(ufs|emmc)(?=["<\r\n])`（lookahead 不含 `$`）。
 pub fn parse_storage_vendor_line(message: &str) -> Option<StorageVendorLine> {
-    let lower = message.to_lowercase();
-    let mut search_from = 0;
-    while let Some(rel) = lower[search_from..].find("info:") {
-        let after_info = search_from + rel + "info:".len();
-        let rest = &message[after_info..];
-        let trimmed = rest.trim_start_matches([' ', '\t']);
-        let lower_rest = trimmed.to_lowercase();
-        let kind = if lower_rest.starts_with("ufs") {
-            Some("UFS")
-        } else if lower_rest.starts_with("emmc") {
-            Some("EMMC")
-        } else {
-            None
-        };
-        if let Some(storage_type) = kind {
-            let after_kind = trimmed[storage_type.len()..].trim_start_matches([' ', '\t']);
-            if let Some(after_colon) = after_kind.strip_prefix(':') {
-                let vendor_raw = after_colon
-                    .split(['"', '<', '\r', '\n', '>'])
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .to_uppercase();
-                return Some(StorageVendorLine {
-                    storage_type: storage_type.to_string(),
-                    vendor: if vendor_raw.is_empty() { None } else { Some(vendor_raw) },
-                });
-            }
-            // 只有类型没有厂商：类型后必须是引号/</行尾（避免把 "INFO: ufsX" 当命中）
-            if after_kind.is_empty()
-                || matches!(after_kind.as_bytes()[0], b'"' | b'<' | b'\r' | b'\n' | b'>')
-            {
-                return Some(StorageVendorLine {
-                    storage_type: storage_type.to_string(),
-                    vendor: None,
-                });
-            }
-        }
-        search_from = after_info;
+    let parsed = crate::storage_brand::parse_storage_brand(message);
+    if parsed.storage_type.is_empty() {
+        return None;
     }
-    None
+    Some(StorageVendorLine { storage_type: parsed.storage_type, vendor: parsed.vendor })
 }
 
 /// `MSM_ID: SM8550` / `MSM ID=8550` 形态（冒号或等号，值为 [A-Za-z0-9_-]+）。
@@ -368,16 +336,20 @@ mod tests {
 
     #[test]
     fn storage_vendor_lines() {
+        // MiUfsProbe 同口径（2026-12-31 起）：类型小写、厂商只 Trim
         let line = parse_storage_vendor_line("INFO: ufs: SAMSUNG").unwrap();
-        assert_eq!(line.storage_type, "UFS");
+        assert_eq!(line.storage_type, "ufs");
         assert_eq!(line.vendor.as_deref(), Some("SAMSUNG"));
 
-        let line = parse_storage_vendor_line("INFO: emmc").unwrap();
-        assert_eq!(line.storage_type, "EMMC");
+        // 只有类型：类型后要跟 " < \r \n 之一（原版 lookahead 无 $）
+        let line = parse_storage_vendor_line("INFO: emmc\n").unwrap();
+        assert_eq!(line.storage_type, "emmc");
         assert_eq!(line.vendor, None);
+        assert!(parse_storage_vendor_line("INFO: emmc").is_none());
 
         let line = parse_storage_vendor_line(r#"INFO: ufs: Micron B34AME1"#).unwrap();
-        assert_eq!(line.vendor.as_deref(), Some("MICRON B34AME1"));
+        assert_eq!(line.storage_type, "ufs");
+        assert_eq!(line.vendor.as_deref(), Some("Micron B34AME1"), "只 Trim，不转大写");
 
         // 不是存储行
         assert!(parse_storage_vendor_line("INFO: something else").is_none());

@@ -1,0 +1,360 @@
+// 应用顶部标题栏（自绘，替代系统标题栏）—— 2026-12-21 重写
+//
+// 旧版是一整条高饱和蓝底 + 一串小字（版本 / 作者 / 个性签名全挤在一起），
+// 盯久了累、跟内容区也很割裂。新版做成轻量中性栏：
+//   · 36px 高，背景跟随深浅色（浅色纯白 / 深色石墨），底边 1px 细线，和内容区自然衔接；
+//   · 左侧：主题色淡底 logo 方块 + 「KunClient」+「测试版」小胶囊 + 版本号 + 个性签名
+//     （签名过长自动省略），层次清楚、不再堆「by 小坤ovo」这类重复信息；
+//   · 右侧：最小化 / 最大化(还原) / 关闭三个 44×36 按钮，悬停是一块内缩的圆角高亮，
+//     关闭键悬停变红底白叉；
+//   · 拖拽：整条栏（按钮除外）按下拖动，双击最大化/还原；最大化时不拖拽；
+//   · 变色：所有颜色都取自 Theme（主题色体现在 logo 底与「测试版」胶囊上，
+//     换主题色 / 深浅色都会即时刷新）。
+import { Theme } from "theme/theme.slint";
+import { NewYearFu, NewYearLantern, NewYearSeal } from "widgets/newyear.slint";
+
+// 一个窗口按钮：44×36，悬停出一块内缩 5px 的圆角高亮，关闭键悬停变红
+component WinButton inherits Rectangle {
+    in property <string> kind: "min"; // min | max | restore | close
+    callback clicked();
+    property <bool> is-close: root.kind == "close";
+    property <bool> hot: touch.has-hover;
+    property <color> glyph-color: root.is-close && root.hot ? #FFFFFF
+        : (root.hot ? Theme.bar-fg : Theme.bar-fg-muted);
+
+    width: 44px;
+    height: 36px;
+
+    Rectangle {
+        x: 5px;
+        y: 5px;
+        width: parent.width - 10px;
+        height: parent.height - 10px;
+        border-radius: 6px;
+        background: touch.pressed
+            ? (root.is-close ? Theme.titlebar-close-press : Theme.bar-press)
+            : touch.has-hover
+                ? (root.is-close ? Theme.titlebar-close-hover : Theme.bar-hover)
+                : transparent;
+        animate background { duration: 90ms; }
+    }
+
+    if root.kind == "min" : Path {
+        x: (root.width - 10px) / 2;
+        y: (root.height - 10px) / 2;
+        width: 10px;
+        height: 10px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: root.glyph-color;
+        stroke-width: 1.2px;
+        commands: "M 0 5 L 10 5";
+    }
+    if root.kind == "max" : Path {
+        x: (root.width - 10px) / 2;
+        y: (root.height - 10px) / 2;
+        width: 10px;
+        height: 10px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: root.glyph-color;
+        stroke-width: 1.2px;
+        commands: "M 0.6 0.6 L 9.4 0.6 L 9.4 9.4 L 0.6 9.4 Z";
+    }
+    if root.kind == "restore" : Path {
+        x: (root.width - 10px) / 2;
+        y: (root.height - 10px) / 2;
+        width: 10px;
+        height: 10px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: root.glyph-color;
+        stroke-width: 1.2px;
+        commands: "M 0.6 3.6 L 6.4 3.6 L 6.4 9.4 L 0.6 9.4 Z M 3.6 3.6 L 3.6 0.6 L 9.4 0.6 L 9.4 6.4 L 6.4 6.4";
+    }
+    if root.kind == "close" : Path {
+        x: (root.width - 10px) / 2;
+        y: (root.height - 10px) / 2;
+        width: 10px;
+        height: 10px;
+        viewbox-width: 10;
+        viewbox-height: 10;
+        stroke: root.glyph-color;
+        stroke-width: 1.2px;
+        commands: "M 0.8 0.8 L 9.2 9.2 M 9.2 0.8 L 0.8 9.2";
+    }
+
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 一只猫耳朵（45×31）：耳尖朝上、向外张开，平底贴内容区，耳尖顶住标题栏下沿。
+export component CatEar {
+    in property <bool> mirror: false;
+
+    width: 45px;
+    height: 31px;
+
+    Path {
+        x: 0px; y: 0px; width: 45px; height: 31px;
+        viewbox-width: 45; viewbox-height: 31;
+        fill: Theme.titlebar-ear;
+        stroke: Theme.titlebar-ear-line;
+        stroke-width: 1px;
+        commands: root.mirror
+            ? "M 44.5 30.8 L 44.5 27.2 C 44.4 19.5 42.0 11.5 38.4 5.0 C 36.0 1.6 32.6 0.2 30.3 1.0 C 29.0 1.5 27.7 2.7 26.0 4.5 C 20.4 10.4 11.8 20.6 0.6 29.6 L 0.2 30.8 Z"
+            : "M 0.5 30.8 L 0.5 27.2 C 0.6 19.5 3.0 11.5 6.6 5.0 C 9.0 1.6 12.4 0.2 14.7 1.0 C 16.0 1.5 17.3 2.7 19.0 4.5 C 24.6 10.4 33.2 20.6 44.4 29.6 L 44.8 30.8 Z";
+    }
+    Path {
+        x: 0px; y: 0px; width: 45px; height: 31px;
+        viewbox-width: 45; viewbox-height: 31;
+        fill: Theme.titlebar-ear-inner;
+        commands: root.mirror
+            ? "M 35.4 25.9 C 35.4 24.2 34.4 18.6 33.4 13.4 C 32.6 10.0 31.8 8.0 30.4 8.4 C 29.4 8.7 28.6 10.4 27.6 12.6 C 23.6 17.4 18.4 22.2 14.6 25.6 C 14.0 26.2 14.3 26.7 15.2 26.7 L 34.4 26.7 C 35.1 26.7 35.4 26.4 35.4 25.9 Z"
+            : "M 9.6 25.9 C 9.6 24.2 10.6 18.6 11.6 13.4 C 12.4 10.0 13.2 8.0 14.6 8.4 C 15.6 8.7 16.4 10.4 17.4 12.6 C 21.4 17.4 26.6 22.2 30.4 25.6 C 31.0 26.2 30.7 26.7 29.8 26.7 L 10.6 26.7 C 9.9 26.7 9.6 26.4 9.6 25.9 Z";
+    }
+}
+
+// 小胶囊标签（「测试版」）：宽度跟着文字走
+component TagPill inherits Rectangle {
+    in property <string> label;
+    in property <color> bg: transparent;
+    in property <color> fg: Theme.text;
+
+    height: 18px;
+    width: pill-text.width + 14px;
+    border-radius: 9px;
+    background: root.bg;
+
+    pill-text := Text {
+        x: 7px;
+        y: (parent.height - self.height) / 2;
+        text: root.label;
+        font-size: 10px;
+        font-weight: 600;
+        color: root.fg;
+    }
+}
+
+export component AppTitleBar inherits Rectangle {
+    in property <string> version;
+    in property <string> signature;
+    in property <bool> maximized: false;
+
+    callback minimize();
+    callback toggle-maximize();
+    callback close-window();
+    // 按下开始拖拽（Rust 侧记录屏幕坐标基准）；每帧上报指针位移（逻辑像素）
+    callback drag-start();
+    callback drag-by(length, length);
+    // 2027 新岁：点击「新岁」印章重看新年问候
+    callback open-greeting();
+
+    // 固定 36px；猫耳朵由 main.slint 叠在栏体下沿，不占这里的高度
+    height: 36px;
+    property <length> btn-area: 138px; // 3×44 + 右边距 6
+
+    background: transparent;
+
+    // ── 标题栏本体（36px，中性底 + 底边细线）──────────────────────────
+    Rectangle {
+        y: 0px;
+        width: 100%;
+        height: 36px;
+        background: Theme.titlebar-bg;
+
+        Rectangle {
+            y: parent.height - self.height;
+            width: 100%;
+            height: Theme.newyear ? 2px : 1px;
+            background: Theme.titlebar-line;
+        }
+
+        // ── 左侧：logo + 品牌名 + 测试版胶囊 + 版本号 + 个性签名 ──────
+        //
+        // 🔴 除个性签名外的每一格都必须显式 `horizontal-stretch: 0`：
+        //    Slint 的 Text 放进布局默认会参与拉伸，没有个性签名那段弹性文字时，
+        //    多余的宽度会被品牌名/版本号摊走 —— 表现就是「测试版」胶囊和版本号
+        //    被推到中间、字的位置全乱了。签名存在时才由它独占剩余宽度（超长省略）。
+        // 2027 新岁：两盏垂挂的大灯笼 + 右侧金底倒福（只挂在标题栏内，不挤压窗口按钮）
+        if Theme.newyear : NewYearLantern {
+            x: 4px;
+            y: 0px;
+            width: 22px;
+            height: 36px;
+        }
+        if Theme.newyear : NewYearLantern {
+            x: parent.width - root.btn-area - 30px;
+            y: 0px;
+            width: 22px;
+            height: 36px;
+        }
+        fu-badge := NewYearFu {
+            visible: Theme.newyear;
+            x: parent.width - root.btn-area - 72px;
+            y: 4px;
+            size: 29px;
+            bright: true;
+            inverted: false;
+        }
+
+        HorizontalLayout {
+            x: Theme.newyear ? 33px : 14px;
+            y: 0px;
+            width: parent.width - (Theme.newyear ? 33px : 14px) - root.btn-area - (Theme.newyear ? 86px : 8px);
+            height: parent.height;
+            spacing: 8px;
+            alignment: start;
+            cross-axis-alignment: center;
+
+            // logo：新岁时金纸淡底；标准外观仍是主题色淡底
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                horizontal-stretch: 0;
+                border-radius: 6px;
+                background: Theme.bar-logo-bg;
+                clip: true;
+                Image {
+                    x: 3px;
+                    y: 3px;
+                    width: 16px;
+                    height: 16px;
+                    source: @image-url("assets/logo.png");
+                    image-fit: contain;
+                }
+            }
+
+            Text {
+                text: "KunClient";
+                font-size: 13px;
+                font-weight: 700;
+                color: Theme.bar-fg;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+
+            TagPill {
+                label: "测试版";
+                bg: Theme.bar-pill-bg;
+                fg: Theme.bar-pill-fg;
+                horizontal-stretch: 0;
+            }
+
+            // 朱砂印章「新岁」：点击重看新年问候（visible 由 Theme.newyear 控制）
+            seal-badge := NewYearSeal {
+                visible: Theme.newyear;
+                bright: true;
+                size: 24px;
+                horizontal-stretch: 0;
+            }
+
+            Rectangle {
+                width: 1px;
+                height: 12px;
+                horizontal-stretch: 0;
+                background: Theme.bar-divider;
+            }
+
+            Text {
+                text: "v" + root.version;
+                font-size: 11px;
+                color: Theme.bar-fg-muted;
+                vertical-alignment: center;
+                horizontal-stretch: 0;
+            }
+
+            // 2027 · 新岁：金线小签，比裸文字更像标题栏徽标、不抢签名位置
+            if Theme.newyear : Rectangle {
+                horizontal-stretch: 0;
+                height: 17px;
+                width: ny-ver-text.preferred-width + 12px;
+                border-radius: 3px;
+                border-width: 1px;
+                border-color: Theme.fest-gold;
+                background: #FFFFFF12;
+                ny-ver-text := Text {
+                    x: 6px;
+                    y: (parent.height - self.height) / 2;
+                    text: "2027 · 新岁";
+                    font-size: 10px;
+                    font-weight: 600;
+                    color: Theme.fest-gold;
+                    vertical-alignment: center;
+                }
+            }
+
+            if root.signature != "" : Text {
+                text: root.signature;
+                font-size: 11px;
+                color: Theme.bar-fg-faint;
+                vertical-alignment: center;
+                horizontal-alignment: left;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+
+        // ── 右侧：最小化 / 最大化(还原) / 关闭 ─────────────────────────
+        HorizontalLayout {
+            x: parent.width - root.btn-area + 2px;
+            y: 0px;
+            width: root.btn-area - 2px;
+            height: parent.height;
+            spacing: 0px;
+
+            WinButton { kind: "min"; clicked => { root.minimize(); } }
+            WinButton { kind: root.maximized ? "restore" : "max"; clicked => { root.toggle-maximize(); } }
+            WinButton { kind: "close"; clicked => { root.close-window(); } }
+        }
+
+        // 拖拽区：整条标题栏（右侧三个按钮除外）。**必须放在最上面**（最后声明），
+        // 否则文字/胶囊会抢走命中测试导致按住拖不动。
+        // 🔴 几何必须显式写死 x/y/宽/高：Slint 1.19 下 TouchArea 默认几何会偏移，
+        //    曾把最小化按钮整颗盖住。
+        drag := TouchArea {
+            x: 0px;
+            y: 0px;
+            width: parent.width - root.btn-area;
+            height: 36px;
+            mouse-cursor: default;
+            moved => {
+                if drag.pressed {
+                    if !root.was-down {
+                        root.was-down = true;
+                        root.drag-start();
+                    }
+                    root.drag-by(drag.mouse-x - drag.pressed-x, drag.mouse-y - drag.pressed-y);
+                } else if root.was-down {
+                    root.was-down = false;
+                }
+            }
+            double-clicked => { root.toggle-maximize(); }
+        }
+
+        // 印章 / 倒福点击热区：必须排在拖拽区之后（最上层），否则会被拖拽区挡住收不到点击
+        if Theme.newyear && seal-badge.visible : TouchArea {
+            x: seal-badge.absolute-position.x;
+            y: seal-badge.absolute-position.y;
+            width: seal-badge.width;
+            height: seal-badge.height;
+            mouse-cursor: pointer;
+            clicked => { root.open-greeting(); }
+        }
+        if Theme.newyear && fu-badge.visible : TouchArea {
+            x: fu-badge.absolute-position.x;
+            y: fu-badge.absolute-position.y;
+            width: fu-badge.width;
+            height: fu-badge.height;
+            mouse-cursor: pointer;
+            clicked => { root.open-greeting(); }
+        }
+    }
+
+    // 拖拽累计值（手动拖拽的差分基准，每次按下归零）
+    property <bool> was-down: false;
+}

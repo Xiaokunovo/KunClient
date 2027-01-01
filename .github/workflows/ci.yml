@@ -64,3 +64,64 @@ jobs:
         run: |
           export PATH="/mingw64/bin:$PATH"
           node tools/release-check.js --artifacts
+
+  rust-workspace:
+    name: Rust workspace (tests + release builds)
+    runs-on: windows-latest
+    env:
+      # 发布签名：私钥通过 GitHub Secret 注入；未配置时下面的签名步骤自动跳过。
+      UPDATE_PRIVATE_KEY_B64: ${{ secrets.UPDATE_PRIVATE_KEY_B64 }}
+      UPDATE_PACKAGE_PATH: ${{ vars.UPDATE_PACKAGE_PATH }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Test + release builds
+        shell: pwsh
+        working-directory: src/rust2
+        run: |
+          $env:PATH = 'C:\msys64\mingw64\bin;' + $env:PATH
+          cargo test --workspace
+          cargo build --release -p kun-cli
+          cargo build --release -p kun-ui
+          cargo build --release -p kun-server
+          cargo build --release -p kun-website
+
+      # 发布包必须自带 console/ admin/ website/ assets/：
+      # kun-server 的静态路由从 exe 同目录找这些目录，漏了就 /console/ 404。
+      # 脚本内置自检（缺文件直接 fail），避免又发出一个打不开控制台的包。
+      - name: Package release zip
+        shell: pwsh
+        working-directory: src/rust2
+        run: |
+          $env:PATH = 'C:\msys64\mingw64\bin;' + $env:PATH
+          $ver = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME.TrimStart('v') } else { '' }
+          if ($ver) {
+            ./tools/package-release.ps1 -SkipBuild -Version $ver
+          } else {
+            ./tools/package-release.ps1 -SkipBuild
+          }
+
+      - name: Upload release zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: kunclient-rust-release
+          path: src/rust2/dist/KunClient-Rust-*.zip
+          if-no-files-found: error
+
+      - name: 生成更新签名清单（需配置 UPDATE_PRIVATE_KEY_B64 / UPDATE_PACKAGE_PATH）
+        if: env.UPDATE_PRIVATE_KEY_B64 != '' && env.UPDATE_PACKAGE_PATH != '' && startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        working-directory: src/rust2
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $key = Join-Path $pwd 'update-private.pem'
+          [IO.File]::WriteAllBytes($key, [Convert]::FromBase64String($env:UPDATE_PRIVATE_KEY_B64))
+          try {
+            $pkg = $env:UPDATE_PACKAGE_PATH
+            $ver = $env:GITHUB_REF_NAME.TrimStart('v')
+            node tools/sign-update.mjs --key $key --version $ver --file ([IO.Path]::GetFileName($pkg)) --package $pkg --out assets/update-manifest.json
+          } finally {
+            Remove-Item -Force $key -ErrorAction SilentlyContinue
+          }

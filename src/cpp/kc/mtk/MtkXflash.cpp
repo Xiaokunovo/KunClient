@@ -490,6 +490,19 @@ bool XflashSession::slaEnabledStatus(bool* enabled, QString* error)
     return true;
 }
 
+bool XflashSession::uploadDaSlaSignature(const QByteArray& signature, QString* error)
+{
+    if (signature.isEmpty()) {
+        if (error) *error = QStringLiteral("DA SLA 签名为空");
+        return false;
+    }
+    if (!sendDevCtrl(XCmd::SetRemoteSecPolicy, signature)) {
+        if (error) *error = QStringLiteral("上传 DA SLA 签名失败（SET_REMOTE_SEC_POLICY 未确认）");
+        return false;
+    }
+    return true;
+}
+
 bool XflashSession::getChipId(uint16_t* hwCode, uint16_t* hwSubCode, uint16_t* hwVersion, QString* error)
 {
     QByteArray data;

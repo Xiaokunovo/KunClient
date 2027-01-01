@@ -3,6 +3,7 @@
 #include "kc/update/ApplyScript.h"
 
 #include "kc/auth/AuthSession.h"
+#include "kc/config/AppSettings.h"
 #include "kc/config/AppStatePaths.h"
 #include "kc/net/ApiClient.h"
 #include "kc/update/UpdateVerifier.h"
@@ -15,7 +16,9 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPair>
 #include <QProcess>
+#include <QStringList>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
@@ -38,14 +41,72 @@ namespace kc::update {
 
 namespace {
 
-/// 版本号比较。用 QVersionNumber 而不是字符串比 —— "2.0.10" > "2.0.9"，
-/// 字符串比会得出相反的结论。
+// 版本后缀拆成可比较 token："beta-20261212" → ["beta","20261212"]，"rc1" → ["rc","1"]
+QStringList versionTokens(const QString& raw)
+{
+    QStringList tokens;
+    QString cur;
+    bool lastDigit = false;
+    auto flush = [&]() {
+        if (!cur.isEmpty()) { tokens << cur; cur.clear(); }
+    };
+    for (const QChar ch : raw) {
+        if (!ch.isLetterOrNumber()) { flush(); continue; }
+        const bool d = ch.isDigit();
+        if (!cur.isEmpty() && d != lastDigit) flush();
+        cur += ch;
+        lastDigit = d;
+    }
+    flush();
+    return tokens;
+}
+
+int compareVersionTokens(const QStringList& a, const QStringList& b)
+{
+    const int n = qMax(a.size(), b.size());
+    for (int i = 0; i < n; ++i) {
+        if (i >= a.size()) return -1;
+        if (i >= b.size()) return 1;
+        bool oa = false, ob = false;
+        const qulonglong na = a[i].toULongLong(&oa);
+        const qulonglong nb = b[i].toULongLong(&ob);
+        const int cmp = (oa && ob) ? (na < nb ? -1 : (na > nb ? 1 : 0))
+                                   : QString::compare(a[i], b[i], Qt::CaseInsensitive);
+        if (cmp < 0) return -1;
+        if (cmp > 0) return 1;
+    }
+    return 0;
+}
+
+/// 版本号比较。用 QVersionNumber 而不是字符串比 —— "2.0.10" > "2.0.9"。
+/// 2026-12-16：正式版也能收到 beta 更新（即使 beta 数字版本更低，如 3.1.7 → 1.0.0-beta-20261212）；
+/// beta 之间按核心数字 + 日期/序号 token 比较；beta 只收同主线的正式版收尾，避免降级回旧 3.x。
 bool isNewer(const QString& latest, const QString& current)
 {
-    const QVersionNumber a = QVersionNumber::fromString(latest);
-    const QVersionNumber b = QVersionNumber::fromString(current);
-    if (a.isNull() || b.isNull()) return false;
-    return a > b;
+    const QString l = latest.trimmed();
+    const QString c = current.trimmed();
+    if (l.isEmpty() || c.isEmpty() || l == c) return false;
+
+    auto split = [](const QString& raw) {
+        QString s = raw;
+        if (s.size() > 1 && (s[0] == QLatin1Char('v') || s[0] == QLatin1Char('V')) && s[1].isDigit())
+            s = s.mid(1);
+        int cut = 0;
+        while (cut < s.size() && (s[cut].isDigit() || s[cut] == QLatin1Char('.'))) ++cut;
+        return qMakePair(QVersionNumber::fromString(s.left(cut)), versionTokens(s.mid(cut)));
+    };
+    const auto lp = split(l);
+    const auto cp = split(c);
+    const bool lPre = !lp.second.isEmpty();
+    const bool cPre = !cp.second.isEmpty();
+
+    if (lPre && !cPre) return true;
+    if (!lPre && cPre) {
+        if (lp.first > cp.first) return lp.first.majorVersion() == cp.first.majorVersion();
+        return lp.first == cp.first;
+    }
+    if (lp.first != cp.first) return lp.first > cp.first;
+    return compareVersionTokens(lp.second, cp.second) > 0;
 }
 
 /// 从 JSON 里取字符串字段（不存在返回空）。
@@ -108,7 +169,13 @@ void UpdateService::check(std::function<void(const UpdateCheckResult&)> done)
             qWarning("[update] 握手失败（仍继续检查版本）：%s", qUtf8Printable(hsErr));
         }
 
-        d->api->get(QStringLiteral("/api/v2/app/version"),
+        // 更新通道由用户显式决定：默认 stable，勾选「接收 Beta 更新」后才请求 beta。
+        // 服务端不再根据客户端版本号自动向正式版用户推送测试版。
+        const bool betaChannel = kc::AppSettings::load().receiveBetaUpdates;
+        const QString versionPath = betaChannel
+            ? QStringLiteral("/api/v2/app/version?channel=beta")
+            : QStringLiteral("/api/v2/app/version?channel=stable");
+        d->api->get(versionPath,
                     [this, done, out](const net::ApiResult& r) mutable {
             if (!r.ok) {
                 out.ok = false;

@@ -70,7 +70,7 @@ void OnePlusFlashPage::buildUi()
     //   日志被挤成一条。现在按「选包 → 刷写 → 看日志」三张卡纵向铺满，
     //   日志吃剩余高度，不再套滚动区。
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setContentsMargins(12, 8, 12, 8);
     layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);

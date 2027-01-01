@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "kun-cli"
 description = "KunClient Rust 重写：无头 NDJSON CLI（对齐 C++ headless 模式的对外契约）"
 version.workspace = true
@@ -23,7 +23,7 @@ kun-core = { path = "../kun-core" }
 kun-edl = { path = "../kun-edl", features = ["serial"] }
 kun-app = { path = "../kun-app" }
 kun-storage = { path = "../kun-storage" }
-kun-mtk = { path = "../kun-mtk", features = ["serial"] }
+kun-mtk = { path = "../kun-mtk", features = ["serial", "usb"] }
 serde_json = "1"
 serialport = "4"
 base64 = "0.22"

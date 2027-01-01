@@ -7,24 +7,27 @@ This file is distributed with KunClient and kept in the repository root.
 重要须知 / IMPORTANT
 ───────────────────
 
-1. KunClient 自身代码以 MIT 许可证发布（见 LICENSE 文件）。
-   KunClient itself is licensed under MIT (see LICENSE).
+1. KunClient 自身代码以 GNU GPL v3.0（GPL-3.0-only）许可证发布（见 LICENSE 与 LICENSE-GPL-3.0.txt）。
+   KunClient itself is licensed under GNU GPL v3.0 only (see LICENSE and LICENSE-GPL-3.0.txt).
+   以二进制形式分发时，须一并提供对应版本的完整源代码：
+   https://github.com/Xiaokunovo/KunClient （镜像：https://gitee.com/Xiaokunovoawa/kun-client）。
 
-2. 本发行包内含 Qt 6（LGPL-3.0）、OpenSSL、FFmpeg（LGPL-2.1+）、
-   platform-tools（Apache-2.0）等动态链接的开源组件。这些组件**未经过修改**
+2. 本发行包内含 Qt 6（LGPL-3.0，仅 C++/Qt6 版）、OpenSSL、FFmpeg（LGPL-2.1+）、
+   platform-tools（Apache-2.0）等开源组件。这些组件**未经过修改**
    按原样随包分发；它们分别受下述或附带许可证文本约束。
-   This distribution bundles dynamically-linked open-source components
-   (Qt 6 under LGPL-3.0, OpenSSL, FFmpeg under LGPL-2.1+, platform-tools
+   This distribution bundles unmodified open-source components
+   (Qt 6 under LGPL-3.0 for the C++/Qt6 build, OpenSSL, FFmpeg under LGPL-2.1+, platform-tools
    under Apache-2.0) which are redistributed **unmodified**. Each is
    subject to its own license (see below / attached texts).
 
-3. KunClient 以**动态链接**方式使用 Qt 6（构建时链接系统/MSYS2 提供的 Qt 6.5+，
-   分发包仅随带 Qt 的 DLL 文件，不包含 Qt 的静态库）。由此：
-   （a）作为最终用户，您有权自行替换 Qt DLL 为接口兼容的版本重新链接本软件；
-   （b）Qt 的源代码可从上游获取：https://github.com/qt/qt6 （对应版本 6.7.x / 6.8.x）。
-   Qt is used via dynamic linking; users may replace Qt DLLs with
-   interface-compatible builds. Qt source is available from upstream
-   (version used: Qt 6.x series, matching the bundled Qt6Core.dll).
+3. 关于 Qt 6 的链接方式：本项目的 C++/Qt6 客户端在不同构建配置下分别采用
+   **动态链接**（随带 Qt DLL）或**静态链接**（单文件构建）。由于本项目整体以
+   GPL-3.0-only 发布，静态链接 Qt（LGPL-3.0）依 LGPLv3 第 4(b) 条随 GPL 条款整体分发，
+   属合规组合；动态链接构建下，您也可自行替换 Qt DLL 为接口兼容的版本。
+   Qt 的源代码可从上游获取：https://github.com/qt/qt6 （对应版本 6.7.x / 6.8.x）。
+   Qt is linked dynamically (bundled Qt DLLs) or statically (single-file build).
+   The static-link build is conveyed as a whole under GPL-3.0-only, which is a permitted
+   combination under LGPLv3 section 4(b). Qt source is available from upstream.
 
 4. 关于固件：本工具**不随包分发**任何设备固件、分区镜像或厂商引导程序。
    用户刷入的所有固件文件（payload、rawprogram、scatter、super 等）均由用户自行提供，
@@ -46,7 +49,7 @@ This file is distributed with KunClient and kept in the repository root.
 Qt 6（Qt6Core / Qt6Gui / Qt6Network / Qt6SerialPort / Qt6Widgets / Qt6Tls 等）
   许可证：LGPL-3.0            版权：The Qt Company Ltd.
   来源：  https://github.com/qt/qt6
-  说明：  LGPLv3 或您自行编译的 Qt 版本替换（动态链接）。
+  说明：  LGPL-3.0；动态链接构建可自行替换 Qt DLL；静态链接构建随整体 GPL-3.0 授权（LGPLv3 §4(b)）。
 
 qwindows / qmodernwindowsstyle / qcertonlybackend / qopensslbackend / qschannelbackend
   许可证：LGPL-3.0            版权：The Qt Company Ltd.（Qt 插件）

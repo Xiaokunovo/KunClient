@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::chunked_download::{ChunkedDownloader, DownloadOptions, UreqRangeFetcher};
 
-const USER_AGENT: &str = "KunClient/3.1.7";
+const USER_AGENT: &str = concat!("KunClient/", env!("CARGO_PKG_VERSION"));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResourceKind {
@@ -225,8 +225,54 @@ pub fn download_and_install(
     Ok(format!("已安装 {}（{count} 个文件）：{}", kind.name(), installed.display()))
 }
 
-fn kind_slug(kind: ResourceKind) -> &'static str {
-    match kind {
+/// 下载**单个**驱动安装包（`/assets/drivers/<名>`）到指定路径。
+///
+/// 与 `download_and_install` 的区别：驱动是散装文件（.exe / .zip / .inf），
+/// 服务端 `/api/v2/packages/drivers` 只给清单和直链，没有 meta 里的 SHA-256，
+/// 所以这里**不假装校验通过**：只做分段下载 + 落盘，并把本地 SHA-256 写进日志。
+pub fn download_driver(
+    url: &str,
+    target: &Path,
+    log: &dyn Fn(&str),
+) -> Result<u64, String> {
+    if url.trim().is_empty() {
+        return Err("驱动下载地址为空".to_string());
+    }
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("创建驱动目录失败：{e}"))?;
+    }
+    let partial = target.with_extension(format!(
+        "{}.part",
+        target
+            .extension()
+            .map(|e| e.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "bin".into())
+    ));
+    log(&format!("下载 {}（8 段并发）…", target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()));
+
+    let fetcher = UreqRangeFetcher { user_agent: USER_AGENT.to_string(), ..Default::default() };
+    let options = DownloadOptions { parallel: 8, min_chunk_bytes: 1024 * 1024, user_agent: USER_AGENT.to_string() };
+    let result = ChunkedDownloader::download(url, &partial, &options, &fetcher, None, None);
+    if !result.ok {
+        let _ = std::fs::remove_file(&partial);
+        return Err(format!("下载失败：{}", result.error));
+    }
+    let bytes = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+    if bytes == 0 {
+        let _ = std::fs::remove_file(&partial);
+        return Err("下载结果为空文件（服务端可能返回了错误页）".to_string());
+    }
+    // 原子替换：先删旧再改名，避免半包留在正式文件名上。
+    let _ = std::fs::remove_file(target);
+    std::fs::rename(&partial, target).map_err(|e| {
+        let _ = std::fs::remove_file(&partial);
+        format!("保存驱动失败：{e}")
+    })?;
+    log(&format!("本地 SHA-256：{}", crate::update::file_sha256(target)));
+    Ok(bytes)
+}
+
+fn kind_slug(kind: ResourceKind) -> &'static str {    match kind {
         ResourceKind::PlatformTools => "platform-tools",
         ResourceKind::Scrcpy => "scrcpy",
     }

@@ -1,0 +1,91 @@
+// 小米 FDL Auth 弹窗（移植 C++ FdlAuthDialog）：
+// 展示 fastboot getvar token 读回的 blob，用户复制到外部签名后粘贴 sig，
+// 点确认后由 Rust 侧执行 stage → oem edl → 等 9008（C++ XiaomiEdlPage 同款流程）。
+import { Theme } from "theme/theme.slint";
+import { AccentButton, GhostButton, TextField, SectionLabel } from "widgets/buttons.slint";
+
+export component FdlDialog inherits Window {
+    title: "KunClient · FDL Auth";
+    preferred-width: 620px;
+    preferred-height: 360px;
+    min-width: 560px;
+    min-height: 320px;
+    background: Theme.wallpaper-bottom;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    in-out property <string> blob: "";
+    in-out property <string> sig: "";
+    in-out property <string> status: "";
+    in property <bool> unlocked: false;
+
+    callback close-dialog();
+    callback submit(string);
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+
+        Text {
+            text: "小米 FDL · 进入 EDL";
+            font-size: 18px;
+            font-weight: 700;
+            color: Theme.text;
+        }
+
+        if root.unlocked : Text {
+            text: "BL 已解锁：无需签名，点「确认」直接进入 9008。";
+            color: Theme.success;
+            wrap: word-wrap;
+        }
+
+        if !root.unlocked : VerticalLayout {
+            spacing: 8px;
+            SectionLabel { text: "设备 blob（token）—— 复制到外部签名后粘贴 sig"; }
+            Rectangle {
+                background: Theme.card-bg;
+                border-radius: Theme.r-md;
+                border-width: 1px;
+                border-color: Theme.line-strong-liquid;
+                min-height: 68px;
+
+                Text {
+                    text: root.blob;
+                    font-family: Theme.mono-font-family;
+                    font-size: 11px;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                    // Rectangle 不是布局元素，padding 不生效：用四周留白撑出内边距。
+                    x: 10px;
+                    y: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height - 20px;
+                }
+            }
+            SectionLabel { text: "sig（十六进制 / Base64，只写 sig 本身，不含 blob）"; }
+            TextField {
+                text <=> root.sig;
+                placeholder: "粘贴签名…";
+                box-height: 76px;
+            }
+        }
+
+        Text {
+            text: root.status;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+            vertical-stretch: 1;
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+            Rectangle { horizontal-stretch: 1; }
+            GhostButton { text: "取消"; clicked => { root.close-dialog(); } }
+            AccentButton {
+                text: "确认进入 EDL";
+                enabled: root.unlocked || root.sig != "";
+                clicked => { root.submit(root.sig); }
+            }
+        }
+    }
+}

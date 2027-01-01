@@ -330,7 +330,7 @@ fn decode_compact_bits(low_bits: i32, data: &[u8], bit_position: i32) -> (i32, i
 }
 
 #[allow(clippy::too_many_arguments)]
-fn lz4(
+pub(crate) fn lz4_decompress(
     source: &[u8],
     source_at: usize,
     source_length: usize,
@@ -534,7 +534,7 @@ impl<'r, 'a> ErofsReader<'r, 'a> {
             }
         }
         if source_offset < compressed.len() {
-            let written = lz4(
+            let written = lz4_decompress(
                 &compressed,
                 source_offset,
                 compressed.len() - source_offset,
@@ -631,9 +631,9 @@ impl<'r, 'a> ErofsReader<'r, 'a> {
                     cursor -= previous_low;
                 }
             }
-            if !big_cluster && cursor >= 0 {
-                blocks += 1;
-            } else if big_cluster && previous_type != 2 {
+            // 两种编码对「一个 block」的判定不同：普通簇看游标是否还在包里，
+            // big cluster 看前一个簇类型是不是 2。合并成一个条件，避免两段一样的分支。
+            if (!big_cluster && cursor >= 0) || (big_cluster && previous_type != 2) {
                 blocks += 1;
             }
         }

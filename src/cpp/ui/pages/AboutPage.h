@@ -22,6 +22,7 @@
 #include <QVector>
 
 class QFrame;
+class QCheckBox;
 class QGridLayout;
 class QLabel;
 class QPushButton;
@@ -55,6 +56,7 @@ private:
 
     NotificationBar* m_notify = nullptr;
     QLabel* m_versionLabel = nullptr;
+    QCheckBox* m_betaUpdateCheck = nullptr;   ///< 与设置页「云端更新」共用 receiveBetaUpdates
     /// 关于页 logo（2026-11-17 起可连点 5 次触发彩带彩蛋）。
     QLabel* m_logoLabel = nullptr;
 

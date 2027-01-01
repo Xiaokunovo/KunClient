@@ -1,5 +1,4 @@
 // 真实文件的端到端验证（不是 mock）：直接调用 kun-storage 的解析层。
-use std::path::Path;
 
 #[test]
 fn boot_image_roundtrip_on_real_file() {

@@ -2,11 +2,11 @@ import { Theme } from "../theme/theme.slint";
 import { ActionBridge } from "../action.slint";
 import { Card, Pill, ToolProgressBar } from "../widgets/widgets.slint";
 import { AccentButton, GhostButton, TextField, SectionLabel } from "../widgets/buttons.slint";
-import { LogPanel, FilePickerDialog } from "../widgets/panels.slint";
+import { LogPanel } from "../widgets/panels.slint";
 
 // 欧加线刷：所有动作经 ActionBridge 派发真实 fastboot 命令；写/擦/格式化需二次确认
 export component OnePlusFlashPage {
-    in-out property <string> pack: "D:\\roms\\oplus\\images";
+    in-out property <string> pack: "";
     in-out property <string> partition: "boot";
     in-out property <string> image: "";
     in-out property <string> devices-output: "（尚未检测）";
@@ -14,7 +14,6 @@ export component OnePlusFlashPage {
     in-out property <string> status: "空闲";
     in-out property <string> pending: "";
     in-out property <float> progress: 0.0;
-    in-out property <bool> pick-pack: false;
 
     in-out property <string> log:
         "[欧加] 就绪：所有操作经 ActionBridge 派发真实 fastboot 命令\n" +
@@ -52,6 +51,24 @@ export component OnePlusFlashPage {
         root.info-output = ActionBridge.output == "" ? "（无输出）" : ActionBridge.output;
     }
 
+    // 真实系统对话框（`sys pick-dir` / `sys pick-file` 由 Rust 侧弹 Windows 原生对话框）。
+    // 以前这里是写死的假路径列表，选不出真文件。
+    function browse-pack() {
+        ActionBridge.run("sys pick-dir 选择欧加固件目录", "OnePlusFlash");
+        if (ActionBridge.output != "" && ActionBridge.status != "已取消") {
+            root.pack = ActionBridge.output;
+            root.log += "[欧加] 固件目录 → " + ActionBridge.output + "\n";
+        }
+    }
+
+    function browse-image() {
+        ActionBridge.run("sys pick-file 选择分区镜像 镜像 (*.img;*.bin)|*.img;*.bin", "OnePlusFlash");
+        if (ActionBridge.output != "" && ActionBridge.status != "已取消") {
+            root.image = ActionBridge.output;
+            root.log += "[欧加] 镜像 → " + ActionBridge.output + "\n";
+        }
+    }
+
     function flash-selected() {
         if (root.image == "") {
             root.pending = "";
@@ -62,7 +79,7 @@ export component OnePlusFlashPage {
     }
 
     Rectangle {
-        background: Theme.bg;
+        background: transparent;
 
         Flickable {
             width: 100%;
@@ -72,7 +89,7 @@ export component OnePlusFlashPage {
 
             col := HorizontalLayout {
                 width: parent.width;
-                padding: 14px;
+                padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px;
                 spacing: 12px;
 
                 Card {
@@ -93,7 +110,7 @@ export component OnePlusFlashPage {
                     HorizontalLayout {
                         spacing: 8px;
                         TextField { text <=> root.pack; placeholder: "固件目录…"; horizontal-stretch: 1; }
-                        GhostButton { text: "选择…"; tone: "muted"; clicked => { root.pick-pack = true; } }
+                        GhostButton { text: "选择…"; tone: "muted"; clicked => { root.browse-pack(); } }
                         GhostButton { text: "打开目录"; tone: "muted"; clicked => { root.do-run("sys open-dir \"" + (root.pack == "" ? "." : root.pack) + "\"", "打开目录"); } }
                     }
 
@@ -117,6 +134,7 @@ export component OnePlusFlashPage {
                         spacing: 8px;
                         TextField { text <=> root.partition; placeholder: "分区名（boot/system…）"; horizontal-stretch: 1; }
                         TextField { text <=> root.image; placeholder: "镜像路径（真实 .img）"; horizontal-stretch: 2; }
+                        GhostButton { text: "选镜像…"; tone: "muted"; clicked => { root.browse-image(); } }
                     }
 
                     Rectangle { vertical-stretch: 1; }
@@ -164,18 +182,6 @@ export component OnePlusFlashPage {
                     }
                 }
             }
-        }
-
-        FilePickerDialog {
-            open: root.pick-pack;
-            title: "选择固件目录";
-            options: [
-                "D:\\roms\\oplus\\images",
-                "D:\\roms\\oplus\\PLQ110_11.A.11_full",
-                "D:\\downloads\\oplus_flash",
-            ];
-            picked(p) => { root.pack = p; root.pick-pack = false; root.log += "[欧加] 固件目录 → " + p + "\n"; }
-            cancelled => { root.pick-pack = false; }
         }
     }
 }

@@ -1,0 +1,445 @@
+// Super 合并（独立顶层窗口）
+//
+// 2027-01-01 用户要求：工作台「ROM功能 → Super 合并」与安卓工具箱「Super 合并」卡片都点不动
+// （以前两处都只打开 ROM 工具箱的 Meta Super 页签，里面没有 Super 合并），现在和「一键 ROOT」/
+// ROM 工具箱一样做成独立顶层窗口，且真正可用：
+//   · 「预演计划」 → cli storage super-merge --dir <固件目录> [--def <super_def>] [--out <输出>] --dry-run
+//   · 「生成 super.img」 → 同上 + --yes（Rust 侧后台线程写盘，完成回写本窗自己的 global）
+//   · 「选择…」 → sys pick-dir 选固件目录（MTK 刷机包：rawprogram*.xml；欧加散包：META/super_def*.json）
+// 高级选项（指定 super_def / 输出路径）收起时窗口 620×520，展开后 620×580。
+// 🔴 独立 Window 的 ActionBridge / Theme 是另一份 global：on_run 等回调挂在本窗自己的 global 上
+//    （见 main.rs 的 super_merge_dialog 接线）。
+import { Theme } from "theme/theme.slint";
+import { ActionBridge } from "action.slint";
+import { AccentButton, GhostButton, TextField } from "widgets/buttons.slint";
+
+// 底部文字链：比普通描边按钮更轻，不抢主操作焦点（与 RomToolsDialog 同款）。
+component QuickLink inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+
+    height: 26px;
+    width: lbl.preferred-width + 16px;
+    border-radius: 6px;
+    background: touch.has-hover ? Theme.quiet-hover : transparent;
+    animate background { duration: 100ms; }
+    lbl := Text {
+        x: 8px;
+        y: 0;
+        height: 100%;
+        text: root.label;
+        font-size: 11px;
+        font-weight: 500;
+        color: Theme.btn-text;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => root.clicked();
+    }
+}
+
+export component SuperMergeDialog inherits Window {
+    title: "KunClient · Super 合并";
+    // 原生标题栏左上角的窗口图标（与主窗 / 一键 ROOT / 投屏小窗一致）
+    icon: @image-url("assets/logo.png");
+    // 高级选项收起 620×520；展开后窗口长高到 580（Rust 侧按 (620, 520) 居中）。
+    preferred-width: 620px;
+    preferred-height: root.sm-advanced-open ? 580px : 520px;
+    min-width: 620px;
+    min-height: root.sm-advanced-open ? 580px : 520px;
+    max-width: 620px;
+    max-height: root.sm-advanced-open ? 580px : 520px;
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    callback close-dialog();
+    callback navigate(string);
+
+    in-out property <string> sm-dir: "";
+    in-out property <string> sm-def: "";
+    in-out property <string> sm-out: "";
+    in-out property <bool> sm-advanced-open: false;
+
+    private property <bool> busy: ActionBridge.sm-busy;
+    private property <bool> failed: ActionBridge.status.starts-with("失败")
+        || ActionBridge.status.starts-with("错误")
+        || ActionBridge.status.starts-with("请选择")
+        || ActionBridge.status.starts-with("请先");
+    private property <bool> ok: ActionBridge.status.starts-with("完成")
+        || ActionBridge.status.starts-with("成功")
+        || ActionBridge.status.starts-with("预演完成")
+        || ActionBridge.status.starts-with("已选择");
+    private property <color> status-dot-color: root.busy ? Theme.btn-text
+        : root.failed ? Theme.danger
+        : root.ok ? Theme.success : Theme.text-faint;
+    private property <color> status-text-color: root.busy ? Theme.btn-text
+        : root.failed ? Theme.danger : Theme.text-muted;
+
+    function has-dir() -> bool {
+        if (root.sm-dir == "") {
+            ActionBridge.status = "请选择固件目录";
+            ActionBridge.output = "";
+            return false;
+        }
+        return true;
+    }
+
+    function extra-args() -> string {
+        let def = root.sm-def == "" ? "" : " --def \"" + root.sm-def + "\"";
+        let out = root.sm-out == "" ? "" : " --out \"" + root.sm-out + "\"";
+        return def + out;
+    }
+
+    function browse-dir() {
+        ActionBridge.run("sys pick-dir 选择固件目录（含 rawprogram*.xml 或 META/super_def*.json）", "SuperMerge");
+        if (ActionBridge.output != "" && ActionBridge.status != "已取消") {
+            root.sm-dir = ActionBridge.output;
+            ActionBridge.status = "已选择固件目录，可以预演计划";
+            ActionBridge.output = "";
+        }
+    }
+
+    function run-dry() {
+        if (root.busy) { return; }
+        if (root.has-dir()) {
+            ActionBridge.status = "正在预演计划…";
+            ActionBridge.output = "";
+            ActionBridge.run("cli storage super-merge --dir \"" + root.sm-dir + "\"" + root.extra-args() + " --dry-run", "SuperMerge");
+        }
+    }
+
+    function run-build() {
+        if (root.busy) { return; }
+        if (root.has-dir()) {
+            ActionBridge.status = "正在后台生成 super.img…";
+            ActionBridge.output = "";
+            ActionBridge.run("cli storage super-merge --dir \"" + root.sm-dir + "\"" + root.extra-args() + " --yes", "SuperMerge");
+        }
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.surface;
+        clip: true;
+
+        VerticalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: 15px;
+            padding-bottom: 14px;
+            spacing: 9px;
+
+            // ── 标题行 ───────────────────────────────────────────────────
+            HorizontalLayout {
+                height: 40px;
+                spacing: 10px;
+                cross-axis-alignment: center;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 10px;
+                    background: Theme.accent-subtle;
+                    border-color: Theme.cta-border;
+                    border-width: 1px;
+                    Text {
+                        text: "合并";
+                        width: 100%;
+                        height: 100%;
+                        font-size: 11px;
+                        font-weight: 600;
+                        color: Theme.btn-text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 1px;
+                    Text {
+                        text: "Super 合并";
+                        font-size: 17px;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: "按 super_def 合并动态分区生成 super.img（MTK 刷机包 / 欧加散包）· 纯本地，不写设备";
+                        font-size: 11px;
+                        color: Theme.text-muted;
+                        overflow: elide;
+                    }
+                }
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 8px;
+                    background: close-touch.has-hover ? Theme.quiet-hover : transparent;
+                    Text {
+                        text: "×";
+                        width: 100%;
+                        height: 100%;
+                        font-size: 18px;
+                        font-weight: 400;
+                        color: Theme.text-muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    close-touch := TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: pointer;
+                        clicked => root.close-dialog();
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.card-border; }
+
+            // ── 固件目录 ─────────────────────────────────────────────────
+            VerticalLayout {
+                height: 52px;
+                spacing: 4px;
+                Text {
+                    text: "固件目录";
+                    font-size: 11px;
+                    font-weight: 500;
+                    color: Theme.text;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    TextField {
+                        text <=> root.sm-dir;
+                        placeholder: "选择固件根目录（MTK 线刷包含 rawprogram*.xml；欧加散包含 META/super_def*.json）";
+                        box-height: 32px;
+                        horizontal-stretch: 1;
+                        enabled: !root.busy;
+                    }
+                    GhostButton {
+                        text: "选择…";
+                        tone: "muted";
+                        height: 32px;
+                        enabled: !root.busy;
+                        clicked => root.browse-dir();
+                    }
+                }
+            }
+
+            // ── 高级选项折叠条 ───────────────────────────────────────────
+            Rectangle {
+                height: 24px;
+                border-radius: 6px;
+                background: adv-touch.has-hover && !root.busy ? Theme.quiet-hover : transparent;
+                HorizontalLayout {
+                    padding-left: 2px;
+                    padding-right: 2px;
+                    spacing: 6px;
+                    Text {
+                        text: "高级选项 · 指定 super_def 配置 / 输出路径";
+                        font-size: 11px;
+                        color: Theme.text-muted;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: root.sm-advanced-open ? "收起" : "展开";
+                        font-size: 11px;
+                        font-weight: 500;
+                        color: Theme.btn-text;
+                        vertical-alignment: center;
+                    }
+                }
+                adv-touch := TouchArea {
+                    enabled: !root.busy;
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
+                    clicked => { root.sm-advanced-open = !root.sm-advanced-open; }
+                }
+            }
+
+            if root.sm-advanced-open : HorizontalLayout {
+                height: 52px;
+                spacing: 10px;
+                VerticalLayout {
+                    height: 100%;
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text {
+                        text: "配置文件（可选）";
+                        font-size: 11px;
+                        font-weight: 500;
+                        color: Theme.text;
+                    }
+                    TextField {
+                        text <=> root.sm-def;
+                        placeholder: "META/super_def.<NV>.json（有多个 super_def 时必填）";
+                        box-height: 32px;
+                        enabled: !root.busy;
+                    }
+                }
+                VerticalLayout {
+                    height: 100%;
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text {
+                        text: "输出文件（可选）";
+                        font-size: 11px;
+                        font-weight: 500;
+                        color: Theme.text;
+                    }
+                    TextField {
+                        text <=> root.sm-out;
+                        placeholder: "留空 → 固件目录\\super.img";
+                        box-height: 32px;
+                        enabled: !root.busy;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 30px;
+                background: Theme.surface-alt;
+                border-color: Theme.card-border;
+                border-width: 1px;
+                border-radius: Theme.r-sm;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    Text {
+                        text: "只读原镜像，仅写出新的 super.img；「预演计划」不落盘，确认分区与大小后再点「生成 super.img」。";
+                        font-size: 11px;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+
+            // ── 主操作 ───────────────────────────────────────────────────
+            HorizontalLayout {
+                height: 32px;
+                spacing: 8px;
+                GhostButton {
+                    text: "预演计划";
+                    tone: "muted";
+                    height: 32px;
+                    horizontal-stretch: 1;
+                    enabled: !root.busy;
+                    clicked => root.run-dry();
+                }
+                AccentButton {
+                    text: root.busy ? "正在执行…" : "生成 super.img";
+                    height: 32px;
+                    horizontal-stretch: 1;
+                    enabled: !root.busy;
+                    clicked => root.run-build();
+                }
+            }
+
+            // ── 结果区：状态 + 可滚动报告（预演报告 / 写出结果 / 失败原因）──
+            VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 4px;
+                HorizontalLayout {
+                    height: 20px;
+                    spacing: 6px;
+                    cross-axis-alignment: center;
+                    Text {
+                        text: "运行输出";
+                        font-size: 11px;
+                        font-weight: 500;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Rectangle {
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: root.status-dot-color;
+                    }
+                    Text {
+                        text: ActionBridge.status == "" ? "就绪" : ActionBridge.status;
+                        font-size: 11px;
+                        color: root.status-text-color;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.surface-alt;
+                    border-color: Theme.card-border;
+                    border-width: 1px;
+                    border-radius: Theme.r-md;
+                    clip: true;
+
+                    if ActionBridge.output == "" : Text {
+                        x: 11px;
+                        y: 9px;
+                        width: parent.width - 22px;
+                        text: root.busy ? "正在执行，完成后这里会显示结果…"
+                            : "先选固件目录点「预演计划」查看分区与大小；确认后再点「生成 super.img」。";
+                        font-size: 11px;
+                        color: Theme.text-faint;
+                        wrap: word-wrap;
+                    }
+
+                    out-flick := Flickable {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        interactive: true;
+                        content-width: self.width;
+                        content-height: Math.max(self.height, out-text.preferred-height + 18px);
+
+                        out-text := TextInput {
+                            x: 11px;
+                            y: 8px;
+                            width: out-flick.width - 22px;
+                            text: ActionBridge.output;
+                            read-only: true;
+                            single-line: false;
+                            wrap: word-wrap;
+                            font-family: Theme.mono-font-family;
+                            font-size: 11px;
+                            color: Theme.text;
+                            vertical-alignment: top;
+                        }
+                    }
+                }
+            }
+
+            // ── 底栏：其它小窗快捷入口 / 关闭 ────────────────────────────
+            HorizontalLayout {
+                height: 30px;
+                spacing: 6px;
+                cross-axis-alignment: center;
+                Text {
+                    text: "其它工具";
+                    font-size: 11px;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                QuickLink { label: "Payload 提取"; clicked => { root.navigate("Payload"); } }
+                QuickLink { label: "ROM 工具箱"; clicked => { root.navigate("RomTools"); } }
+                Rectangle { horizontal-stretch: 1; }
+                GhostButton {
+                    text: "关闭";
+                    tone: "muted";
+                    height: 28px;
+                    min-width: 56px;
+                    clicked => { root.close-dialog(); }
+                }
+            }
+        }
+    }
+}

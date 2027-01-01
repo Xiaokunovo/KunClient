@@ -158,7 +158,7 @@ pub struct UreqRangeFetcher {
 
 impl Default for UreqRangeFetcher {
     fn default() -> Self {
-        Self { user_agent: "KunClient/3.1.7".to_string(), timeout_secs: 30, headers: Vec::new() }
+        Self { user_agent: concat!("KunClient/", env!("CARGO_PKG_VERSION")).to_string(), timeout_secs: 30, headers: Vec::new() }
     }
 }
 

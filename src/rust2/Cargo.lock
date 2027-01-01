@@ -2707,8 +2707,9 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kun-app"
-version = "1.0.0-beta"
+version = "4.0.0"
 dependencies = [
+ "aes",
  "aes-gcm",
  "base64 0.22.1",
  "chrono",
@@ -2731,7 +2732,7 @@ dependencies = [
 
 [[package]]
 name = "kun-cli"
-version = "1.0.0-beta"
+version = "4.0.0"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -2746,11 +2747,11 @@ dependencies = [
 
 [[package]]
 name = "kun-core"
-version = "1.0.0-beta"
+version = "4.0.0"
 
 [[package]]
 name = "kun-edl"
-version = "1.0.0-beta"
+version = "4.0.0"
 dependencies = [
  "kun-core",
  "kun-storage",
@@ -2760,15 +2761,16 @@ dependencies = [
 
 [[package]]
 name = "kun-mtk"
-version = "1.0.0-beta"
+version = "4.0.0"
 dependencies = [
  "kun-core",
+ "rusb",
  "serialport",
 ]
 
 [[package]]
 name = "kun-server"
-version = "1.0.0-beta"
+version = "4.0.0"
 dependencies = [
  "aes-gcm",
  "axum",
@@ -2798,12 +2800,13 @@ dependencies = [
 
 [[package]]
 name = "kun-storage"
-version = "1.0.0-beta"
+version = "4.0.0"
 dependencies = [
  "aes",
  "bzip2",
  "kun-core",
  "lzma-rust2",
+ "rsa",
  "serde_json",
  "sha2",
  "zip",
@@ -2812,23 +2815,25 @@ dependencies = [
 
 [[package]]
 name = "kun-ui"
-version = "1.0.0-beta"
+version = "4.0.0"
 dependencies = [
  "chrono",
  "kun-app",
  "kun-cli",
+ "kun-edl",
  "kun-mtk",
  "kun-storage",
  "serde_json",
  "slint",
  "slint-build",
+ "tempfile",
  "ureq 3.5.2",
  "zip",
 ]
 
 [[package]]
 name = "kun-website"
-version = "1.0.0-beta"
+version = "4.0.0"
 dependencies = [
  "axum",
  "tokio",
@@ -2947,6 +2952,18 @@ checksum = "3c8469b4a23b962c1396b9b451dda50ef5b283e8dd309d69033475fa9b334324"
 dependencies = [
  "libc",
  "pkg-config",
+]
+
+[[package]]
+name = "libusb1-sys"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da050ade7ac4ff1ba5379af847a10a10a8e284181e060105bf8d86960ce9ce0f"
+dependencies = [
+ "cc",
+ "libc",
+ "pkg-config",
+ "vcpkg",
 ]
 
 [[package]]
@@ -4401,6 +4418,16 @@ dependencies = [
  "snafu",
  "unicode-linebreak",
  "unicode-width",
+]
+
+[[package]]
+name = "rusb"
+version = "0.9.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab9f9ff05b63a786553a4c02943b74b34a988448671001e9a27e2f0565cc05a4"
+dependencies = [
+ "libc",
+ "libusb1-sys",
 ]
 
 [[package]]

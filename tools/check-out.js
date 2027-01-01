@@ -1,191 +1,201 @@
-// 校验 next 静态导出产物是否包含重写后的内容与正确链接
+// 校验静态构建产物（Vue 3 + Vite + Vue Bits，预渲染到 out/）是否包含应有内容、动效结构与正确链接
+//
+// 2027-01-01 官网前端改用 Vue Bits 动效重做（「熔金暗夜」主题）后同步：
+//   · 构建从 Next 静态导出改为 Vite 多页构建（out/ 仍是纯静态目录，_next/static 放哈希资源；
+//     HTML 由 scripts/prerender.mjs 写回正文，所以下面既能查 HTML 正文，也能查 JS/CSS）。
+//   · 旧「新岁雅致风」浅色主题令牌与旧 Next 结构标记列入回归黑名单；
+//   · 新增 Vue Bits 动效结构（Threads / Beams / Aurora / SplitText / BlurText / SpotlightCard /
+//     TiltedCard / StarBorder / LogoLoop / GlareHover / GradientText ...）必须在 HTML 或 CSS 里真实出现；
+//   · 2027-01-01 追加浅色主题（「晨光暖纸」，html[data-theme="light"]）并设为默认主题；
+//     深色「熔金暗夜」保留为可切换主题。必须存在主题切换按钮、首帧主题脚本（kun_theme）、
+//     浅色 CSS 令牌与默认 light 的首屏 HTML，且旧「新岁雅致风」浅色色值仍不得回流；
+//   · 运营红线保持不变：QQ 群是唯一下载落点、不得出现直链 exe/Gitee、法务三页齐全、
+//     接口与「内测中」关闭态在 JS 包内仍存在、「Rust 客户端限定」口径不丢。
 const fs = require('fs');
 const path = require('path');
 
 const OUT = path.join(__dirname, '..', '_archive', 'website', 'out');
 const html = fs.readFileSync(path.join(OUT, 'index.html'), 'utf8');
 
-// 2026-10-03 官网重写后同步：下面两句标题被改写（去模板腔），护栏要跟着改，
-// 否则就是「预期内的失败」—— 护栏的意义是拦**意外**丢失，不是拦有意改动。
-// 2026-10-10 整站重做（3D）：同口径再同步 3 条，并把新增的 3D 结构纳入护栏。
-//   ① 界面一览区标题  '工具界面一览' → '深色专业界面'（区块还在，只是换了说法）
-//   ② 首屏背景层      'hero-grid'（CSS 网格视差） → 'hero-canvas'（Canvas 粒子星座）
-//   ③ 能力速览        'hero-chips'（静态 chip 行） → 'orbit-item'（3D 圆环公转）
-//   ④ 新增：'deck-panel'（首屏 3D 分层甲板）、'orbit-ring'（能力圆环容器）
-//      —— 这两个是本次 3D 的主结构，丢了就等于 3D 整块没了，必须有人看着。
-// 2026-10-10 二轮（跨页 3D + 人员）：再纳 4 条 ——
-//   ⑤ 'scene-bridge' —— 区块接缝带，是「首页 3D 连成一条路径」的唯一结构，
-//      它一没，三处场景就又退回各画各的。
-//   ⑥ 'legal-scene'  —— 法务页背景场景，跨页视觉贯穿的载体。
-//   ⑦ 'page-enter' / 'page-leave' —— 跨页转场的两个 body 类名，
-//      只存在于 CSS 里；这两个类丢了转场就成了「白等 340ms 再硬切」，比不做还糟。
-//   ⑧ 鸣谢/反馈人员：'清辞'、'反馈人员'、'河南省省长-青墨'。
-//      人名容易在重构数据数组时被整段覆盖掉，而这属于用户点名的内容。
-// 2026-10-12 C++/Qt6 原生单文件上线后同步：
-//   ⑨ '.NET 10 桌面运行时' → '无需安装，原生单文件'
-//      （2.0.0 起客户端不再依赖 .NET 运行时，旧断言与事实相悖必须换掉；
-//        顺带把「带版本号的下载文件名」纳入护栏——/assets/KunClient.exe
-//       被 CF 缓存死，复用无版本号 URL 等于官网导回旧包）
-// 2026-10-12 二轮（官网/控制台 IA 重做）：MTK 上线 + 能力面重排后同步 4 条 ——
-//   ⑩ '三种刷机通道，一个窗口' → '三块模块，覆盖全部功能'
-//   ⑪ '深色专业界面' → '两条芯片线，同一套界面'
-//   ⑫ '无需安装，原生单文件' → '无需额外运行时'
-//   ⑬ '高通 EDL 刷机工具' → '高通 / 联发科刷机工具'
-// 2026-11-17 方向 A「仪器稿」全站换肤后同步（本次）：
-//   ⑭ 首屏从「3D 作业台 + 网格地面」换成「仪器读数卡」：
-//      'hero-floor' / 'deck' 已随 Deck.tsx、GridFloor.tsx 一起删除（用户明确要求），
-//      护栏改为守新结构 'rig'（读数卡）、'gpt-t'（GPT 小表）、'proto-in'（协议条）；
-//      'btn-primary' 换成仪器稿的四角色按钮 'btn solid' / 'btn acid'。
-//   ⑮ 发布卡与页脚不再是深色块：'release' 仍在，但断言改成不再出现旧深色令牌。
-//   ⑯ 下载入口 2026-11-17 已统一收口到 QQ 群：产物里**不允许**出现任何
-//      /assets/KunClient*.exe|.7z 链接（见下方 MUST_NOT_HAVE 与单列检查段）。
-//      —— 旧版这两条 MUST_HAVE 是历史遗留，与「QQ_GROUP_URL 是唯一下载落点」相冲突，
-//         留着只会逼人改回直链，故删除。
+const STATIC_DIR = path.join(OUT, '_next', 'static');
+const jsFiles = fs.existsSync(STATIC_DIR) ? fs.readdirSync(STATIC_DIR).filter((f) => f.endsWith('.js')) : [];
+const cssFiles = fs.existsSync(STATIC_DIR) ? fs.readdirSync(STATIC_DIR).filter((f) => f.endsWith('.css')) : [];
+const jsText = jsFiles.map((f) => fs.readFileSync(path.join(STATIC_DIR, f), 'utf8')).join('\n');
+const cssText = cssFiles.map((f) => fs.readFileSync(path.join(STATIC_DIR, f), 'utf8')).join('\n');
+
+// 首页正文（预渲染后的 HTML）必须存在的文案 / 结构 / 真实截图
 const MUST_HAVE = [
   '把设备', '救回来',
   '十七个页面，收进一个窗口', '三块模块，覆盖全部功能',
   '四步走完一次刷机', '两条芯片线，同一套界面',
   '常见问题', '关于', '控制台', '无需额外运行时',
-  '高通 / 联发科刷机工具', '下载安装',
+  '高通 / 联发科刷机工具', '下载安装', '三步开始使用',
   '能力全景', '刷写与擦除', '读取与备份', '专项与工具',
   'MTK BROM', '云端驱动', '命令行',
-  // 2026-11-17 v7「与客户端一致」重写后的新结构：
-  //   首屏 = 真实截图 + 协议条；界面一览 = 四张真实截图。
-  //   仪器稿那一版（rig / gpt-t / CAPABILITIES / 黑框 / 酸性黄）已被用户否决并整体删除，
-  //   下面的标记换成 v7 真正存在的东西 —— 尤其是**真实截图的引用**，
-  //   这条最关键：它保证产物里不会又退回手绘 mockup 或干脆没图。
-  'proto-in', 'caps-grid', 'mods',
+  'proto-marquee', 'proto-chip', 'caps-grid', 'mods-grid', 'mod-card',
+  'flow-grid', 'shots-grid', 'win-body', 'shot-note',
+  'release-card', 'release-log', 'plans-grid', 'plan-card', 'my-sub',
+  'specs-card', 'records-grid', 'rust-note', 'h-section', 'faq-item', 'nav-ver',
   '/shots/device-home.png', '/shots/edl.png', '/shots/mtk.png',
   '/shots/tools.png', '/shots/settings.png',
-  'hero-shot', 'win-body', 'shot-note',
-  '清辞', '反馈人员', '河南省省长-青墨', '皓皓的小月',
-  'h-section', 'faq-item', 'nav-ver',
-  // 2026-12-12 刷机记录区块（只支持 Rust 客户端上报）：
-  //   'rust-note' / 'rust-badge' 是这套区块的结构标记；
-  //   'Rust 客户端限定' 是官网的对��口径 —— 少了它，用户会以为「记录丢了」。
-  //   （控制台那边用的是「仅 Rust 客户端上报」，由 check-console.js 另行把关。）
-  'rust-note', 'rust-badge', 'Rust 客户端限定',
+  '清辞', '皓皓的小月', '小楠xiaonan', 'A.孤刃.刷机root救砖',
+  'Rust 客户端限定',
+  // Vue Bits 动效组件在预渲染 DOM 里留下的真实容器（不是手写仿制）
+  'threads-canvas', 'tilted-card', 'star-border', 'logoloop',
+  'spotlight-card', 'beams-canvas', 'aurora-canvas', 'scroll-reveal', 'gradient-text',
 ];
 
-// ⚠️ 下面三项**只存在于 CSS / 别的 HTML 里**，不能塞进 MUST_HAVE 查 index.html：
-//   · 'legal-top'/'legal-body' 只在三个法务页的 HTML 里（首页没有它们）
-//   · 'page-enter'/'page-leave' 是运行时挂到 <body> 的类名，只在 CSS 里
-//   2026-10-10 我先按同口径塞进 MUST_HAVE，结果三条全 MISS —— 那是**护栏写错了
-//   检查位置**，不是产物真的丢了。护栏报错必须能一眼分清「产物坏了」还是「判据错了」，
-//   所以分开成独立的检查段。
-// 2026-12-11 Apple 风格重写：全站令牌改名（--accent → --blue / --ink / --paper），
-// 判据跟着走 —— 守卫的意义是拦「意外丢失」，不是拦有意的设计系统更换。
-const MUST_HAVE_IN_CSS = ['page-enter', 'page-leave', '--blue', '--ink'];
+// 旧结构 / 旧主题回归护栏：这些标记属于被替换掉的 Next / 旧版设计，回来就说明旧代码或旧样式混入
+const MUST_NOT_HAVE = [
+  '__next', '_next/static/chunks',
+  'hero-canvas', 'hero-chips', 'orbit-item', 'orbit-ring', 'deck-panel', 'scene-bridge',
+  'hero-floor', 'hero-deck', 'sec-soft-dark', 'dotgrid',
+  '免费开源', '全机型', '通常已自带', 'LoginModal',
+];
+
+// CSS 里必须存在的新主题令牌与 Vue Bits 样式（含 scoped SFC 编译后的类名）
+const MUST_HAVE_IN_CSS = [
+  '--bg:#07090c', '--ink:#f4eee4', '--gold:#f4b45f', '--red:#ff5a36', '--teal:#5fe3c0',
+  '.threads-container', '.beams-container', '.aurora-container',
+  '.split-parent', '.split-char-mask', '.blur-text', '.shiny-text',
+  '.gradient-text', '.scroll-reveal', '.spotlight-card', '.tilted-card',
+  '.glare-hover', '.logoloop', '.star-border',
+  // 全局适配：BlurText 中文折行修复 & 点击星火容器
+  '.blur-text>.inline-flex', '.spark-root',
+  // 浅色主题「晨光暖纸」（CSS 压缩后属性选择器不带引号）
+  'data-theme=light', '#f7f1e6', '#f2e9da', '#fffdf8', '#241a12', '#99510f',
+  '[data-theme=light] .hero-threads', '[data-theme=light] .spotlight-card.sc-card',
+  '.theme-toggle', '.theme-toggle__ico',
+];
+
+// 旧「新岁雅致风」浅色主题色与旧令牌：整站换肤后不得在 CSS / JS 里残留
+const OLD_THEME_HEXES = [
+  '#f6e7db', '#fbf1e7', '#efdccb', '#fffaf3', '#241713', '#5c453b', '#7d6558',
+  '#b93327', '#96241b', '#e0705f', '#a67c3d', '#d8b98a', '#2e6b5e', '#24564b',
+  '#0071e3', '#0060c0', '#0f172a', '#2563eb',
+];
+const OLD_CSS_TOKENS = ['--paper:', '--paper-2:', '--paper-3:', '--pine:', '--night:', '--blue:'];
+
 const MUST_HAVE_IN_LEGAL = ['legal-top', 'legal-body'];
-// 旧强调色回归护栏（**在构建产物里查，不是只查源码**）：
-//   v1 蓝  #2D7AF0 / #0067c0 / #2f8bff
-//   v2 墨绿 #0f6b4f / #1e8f63 / #2e9e73 / #45b183 / #6fcfa4 / #8fdcb9
-//   v2 成功绿 #16a34a
-//   v6 品牌蓝 #0071e3 / #0060c0 / 深色区 #0a0c10 / #12151a / #191d24 / #262b33
-//   v6 发丝线 #e2e5ea、浅灰底 #f4f5f7 / #eceef2
-// 换色是整站级的，漏一处就会在某个角落里留一块旧色补丁 —— 只靠肉眼翻页面必漏。
-//
-// 🔴 2026-12-11 Apple 风格重写：**#0071e3 / #0060c0 从黑名单里移除**，
-//    它们现在是本版的设计基准色（apple.com 的强调蓝），留着会永远误报。
-//    同时新增本次禁止回归的旧令牌（v7「与客户端一致」那套蓝黑灰）。
-const OLD_ACCENTS = ['#2D7AF0', '#0067c0', '#0067C0', '#2f8bff', '#2F8BFF', '#7ab8f3', '#7AB8F3',
-  '#0f6b4f', '#1e8f63', '#2e9e73', '#45b183', '#6fcfa4', '#8fdcb9', '#16a34a',
-  '#eef6ff', '#0a0c10', '#12151a', '#191d24', '#262b33',
-  '#e2e5ea', '#f4f5f7', '#eceef2', '#4d9fff', '#3fbf9a'];
-// Apple 重写里同样被整批替换的 v7 令牌：旧灰阶与旧强调色
-const OLD_V7_TOKENS = ['#0f172a', '#475467', '#667085', '#98a2b3', '#2563eb', '#1d4ed8',
-  '#eff4ff', '#f6f7f9', '#e4e7ec', '#eef1f5', '#d0d5dd', '#f1f4f8', '#f8fafc',
-  '#087443', '#b54708', '#b42318', '#ecfdf3', '#fffaeb', '#fef3f2'];
-const MUST_NOT_HAVE = ['/user', '免费开源', '全机型', '通常已自带', 'LoginModal',
-  'orbit-ring', 'scene-bridge', 'deck-panel',
-  // 仪器稿那一版的标记（2026-11-17 已整体删除，回来就说明旧结构被带回来了）
-  'hero-floor', 'class="deck"', 'dk-float', 'dotgrid', '--acid',
-  // 2026-11-17 v7：btn-primary / eyebrow 是**新设计系统正在用的类**，
-  // 它们曾在仪器稿被禁用（当时换成了 'btn solid'），v7 已恢复，故从禁用名单移除。
-  // 这里改留一个真正该消失的 v4 旧类，守住「不再退回旧结构」的本意。
-  'hero-deck', 'sec-soft-dark',
-  'data-theme', 'backdrop-filter'].concat(OLD_ACCENTS);
+const LEGAL_PAGES = [
+  { dir: 'privacy', attr: 'data-legal="privacy"', title: '隐私政策', minH2: 12 },
+  { dir: 'terms', attr: 'data-legal="terms"', title: '用户协议', minH2: 13 },
+  { dir: 'disclaimer', attr: 'data-legal="disclaimer"', title: '免责声明', minH2: 11 },
+];
+
+// JS 包内必须保留的接口 / 运营口径（客户端渲染逻辑，页面源码里看不到，只能查 bundle）
+const MUST_HAVE_IN_JS = [
+  '/api/app/version', '/api/site/info', '/api/app/limits',
+  '/api/v2/subscription/plans', '/api/profile', 'kun_token',
+  '内测中', '暂不开放下载', 'downloadEnabled', 'qun.qq.com',
+  '/console/', '/privacy/', '/terms/', '/disclaimer/',
+  'afdian.com',
+  // 浅色主题切换逻辑 & 主题色
+  'kun_theme', '切换到浅色主题', '切换到深色主题', '#f7f1e6',
+];
 
 let bad = 0;
-console.log('--- 必须包含 ---');
+const check = (ok, label) => {
+  if (!ok) bad++;
+  console.log((ok ? 'OK   ' : (label.startsWith('BAD') ? '' : 'MISS ')) + label);
+};
+
+console.log('--- 产物文件 ---');
+for (const f of ['index.html', 'privacy/index.html', 'terms/index.html', 'disclaimer/index.html']) {
+  check(fs.existsSync(path.join(OUT, f)), f);
+}
+for (const f of ['device-home.png', 'edl.png', 'mtk.png', 'tools.png', 'settings.png']) {
+  check(fs.existsSync(path.join(OUT, 'shots', f)), 'shots/' + f);
+}
+check(jsFiles.length > 0, `_next/static JS 包（${jsFiles.join(', ')}）`);
+check(cssFiles.length > 0, `_next/static CSS（${cssFiles.join(', ')}）`);
+
+console.log('--- 首页必须包含 ---');
 for (const s of MUST_HAVE) {
   const ok = html.includes(s);
   if (!ok) bad++;
   console.log((ok ? 'OK   ' : 'MISS ') + s);
 }
-console.log('--- 必须不存在 ---');
+
+console.log('--- 首页必须不存在（旧结构 / 旧文案 / 违规下载直链） ---');
 for (const s of MUST_NOT_HAVE) {
   const found = html.includes(s);
   if (found) bad++;
   console.log((found ? 'BAD  ' : 'OK   ') + s);
 }
 
-// 检查 css/chunk 文件
-const css = fs.readdirSync(path.join(OUT, '_next/static/chunks')).filter((f) => f.endsWith('.css'));
-console.log('--- css chunks ---', css.join(', '));
-const cssText = css.map((f) => fs.readFileSync(path.join(OUT, '_next/static/chunks', f), 'utf8')).join('\n');
-// 🔴 圆角：2026-12-11 Apple 风格重写后**改为 5 档令牌制**
-//    980px 胶囊（按钮）/ 28px 卡片 / 18px 中等块 / 12px 小控件 / 8px 微件，
-//    外加 50%（指示灯）与 6px（logo 图标的图片容器）。
-//    v7 的「只用 4 / 8 两档」是配合桌面客户端 ThemeManager 的约束；
-//    本版官网不再跟客户端主题绑定（用户明确要求按 apple.com 做），判据随之放开，
-//    但仍然禁止**裸写像素** —— 必须走 var(--r-*)，改一档是改一个变量的事。
-console.log('css 含 --blue #0071e3: ' + /--blue:\s*#0071e3/.test(cssText));
-console.log('css 含 --paper-2 #f5f5f7: ' + /--paper-2:\s*#f5f5f7/.test(cssText));
-console.log('css 含 .dl: ' + cssText.includes('.dl'));
-{
-  const radii = [...cssText.matchAll(/border-radius:\s*([^;}]+)/g)].map((m) => m[1].trim());
-  // 允许：令牌变量（含多值写法，如 "var(--r-xl) var(--r-xl) 0 0"）、50%、999px/980px/99px、0、6px。
-  const ALLOW = /^(var\(--r-(pill|xl|lg|md|sm)\)(\s+var\(--r-(pill|xl|lg|md|sm)\))*( \/)?( \d+)?|var\(--r-(pill|xl|lg|md|sm)\)(\s+var\(--r-(pill|xl|lg|md|sm)\))*( 0){0,2}|50%|999px|980px|99px|0|6px)$/;
-  const offenders = radii.filter((v) => !ALLOW.test(v));
-  if (offenders.length) bad++;
-  console.log((offenders.length ? 'BAD  ' : 'OK   ') + `圆角只用 var(--r-*) 五档 + 胶囊（违规 ${offenders.length}）`
-    + (offenders.length ? ' ← ' + [...new Set(offenders)].slice(0, 6).join(' | ') : ''));
-}
-
-// 🔴 旧色回归护栏必须**查 CSS**：强调色是写在 CSS 里的，只查 HTML 等于没查
-//    （HTML 里根本没有 hex）。大小写归一后再比，否则 #0F6B4F 会被漏掉。
-console.log('--- css 旧色残留 ---');
-const cssLower = cssText.toLowerCase();
-for (const c of [...OLD_ACCENTS, ...OLD_V7_TOKENS]) {
-  const found = cssLower.includes(c.toLowerCase());
-  if (found) bad++;
-  console.log((found ? 'BAD  ' : 'OK   ') + c);
-}
-
-// 只在 CSS 里存在的结构类（转场 / 仪器稿令牌）—— 检查位置与 MUST_HAVE 不同，
-// 详见文件顶部 MUST_HAVE_IN_CSS 的注释。
-console.log('--- css 专属结构类 ---');
+console.log('--- CSS 新主题令牌 & Vue Bits 结构 ---');
 for (const s of MUST_HAVE_IN_CSS) {
   const ok = cssText.includes(s);
   if (!ok) bad++;
   console.log((ok ? 'OK   ' : 'MISS ') + s);
 }
 
-// 三个法务页：必须有顶栏与正文容器
-console.log('--- 法务页 ---');
-for (const page of ['privacy', 'terms', 'disclaimer']) {
-  const p = fs.readFileSync(path.join(OUT, page, 'index.html'), 'utf8');
-  for (const s of MUST_HAVE_IN_LEGAL) {
-    const ok = p.includes(s);
-    if (!ok) bad++;
-    console.log((ok ? 'OK   ' : 'MISS ') + page + ' ← ' + s);
+console.log('--- 旧「新岁雅致风」浅色主题残留（CSS + JS） ---');
+{
+  const haystack = (cssText + '\n' + jsText).toLowerCase();
+  for (const hex of OLD_THEME_HEXES) {
+    const found = haystack.includes(hex);
+    if (found) bad++;
+    console.log((found ? 'BAD  ' : 'OK   ') + hex);
+  }
+  for (const tok of OLD_CSS_TOKENS) {
+    const found = cssText.includes(tok);
+    if (found) bad++;
+    console.log((found ? 'BAD  ' : 'OK   ') + tok);
   }
 }
 
-// 检查下载链接是否指向 assets
-const m = html.match(/href="([^"]*assets[^"]*)"/g);
-console.log('--- assets 链接 ---', m ? m.join(' | ') : '(无)');
-console.log('console 链接: ' + (html.match(/href="[^"]*console[^"]*"/g) || []).join(' | '));
+console.log('--- 法务三页 ---');
+for (const page of LEGAL_PAGES) {
+  const fp = path.join(OUT, page.dir, 'index.html');
+  const p = fs.readFileSync(fp, 'utf8');
+  for (const s of MUST_HAVE_IN_LEGAL) {
+    const ok = p.includes(s);
+    if (!ok) bad++;
+    console.log((ok ? 'OK   ' : 'MISS ') + page.dir + ' ← ' + s);
+  }
+  const probe = [
+    ['data-legal', p.includes(page.attr)],
+    ['标题「' + page.title + '」', p.includes(page.title)],
+    ['更新日期 2026-12-26', p.includes('2026-12-26')],
+    ['已预渲染正文 #app', /<div id="app">[\s\S]{500,}<\/div>/.test(p)],
+    [`h2 ≥ ${page.minH2}（实际 ${(p.match(/<h2[\s>]/g) || []).length}）`, (p.match(/<h2[\s>]/g) || []).length >= page.minH2],
+    ['legal-warn 提示框', p.includes('legal-warn')],
+    ['站长邮箱链接', p.includes('mailto:2089449185@qq.com')],
+    ['主题切换按钮', p.includes('theme-toggle')],
+    ['首帧主题脚本（kun_theme）', p.includes('kun_theme')],
+  ];
+  for (const [label, ok] of probe) {
+    if (!ok) bad++;
+    console.log((ok ? 'OK   ' : 'MISS ') + page.dir + ' ← ' + label);
+  }
+}
 
-// 🔴 下载落点（2026-11-17 口径）：唯一的对外下载入口是 QQ 群，
-//    产物里**任何** /assets/*.exe|.7z 链接都属于回归 —— 那正是 CF 缓存旧包的老坑。
-//    （历史：2026-10-12 / 10-14 曾要求 exe 链接必须带版本号；11-17 起一律不许出现。）
+console.log('--- JS 包接口 / 运营口径 ---');
+for (const s of MUST_HAVE_IN_JS) {
+  const ok = jsText.includes(s);
+  if (!ok) bad++;
+  console.log((ok ? 'OK   ' : 'MISS ') + s);
+}
+
+console.log('--- 主题（默认浅色「晨光暖纸」+ 可切深色「熔金暗夜」） ---');
+{
+  const probe = [
+    ['首页 <html> 默认 data-theme="light"', /<html[^>]*data-theme="light"/.test(html)],
+    ['首页默认浅色按钮状态（aria-label=切换到深色主题 / pressed=true）', html.includes('aria-label="切换到深色主题"') && html.includes('aria-pressed="true"')],
+    ['首页含首帧主题脚本（kun_theme）', html.includes('kun_theme') && html.includes("localStorage.getItem('kun_theme')")],
+    ['theme-color 默认浅色 #f7f1e6', html.includes('name="theme-color" content="#f7f1e6"')],
+    ['深色主题仍可切换（JS 内 #07090c）', jsText.includes('#07090c')],
+  ];
+  for (const [label, ok] of probe) {
+    if (!ok) bad++;
+    console.log((ok ? 'OK   ' : 'MISS ') + label);
+  }
+}
+
 console.log('--- 下载落点（QQ 群唯一） ---');
 {
-  const DL_CLOSED_LABEL = '内测中';
-  const closed = html.includes(DL_CLOSED_LABEL);
-
   const assetLinks = html.match(/href="[^"]*\/assets\/[^"]*"/g) || [];
   if (assetLinks.length) {
     bad++;
@@ -210,14 +220,31 @@ console.log('--- 下载落点（QQ 群唯一） ---');
   if (!qq) bad++;
   console.log((qq ? 'OK   ' : 'MISS ') + 'QQ 群落点存在');
 
-  if (closed) {
-    console.log('OK   关闭态：出现「内测中」说明');
-    if (!html.includes('下载安装')) { bad++; console.log('MISS 关闭态仍应保留「下载安装」区块标题'); }
-    else console.log('OK   关闭态仍保留「下载安装」区块');
-  } else {
-    if (!html.includes('三步开始使用')) { bad++; console.log('MISS 三步开始使用'); }
-    else console.log('OK   三步开始使用');
-  }
+  const openCta = html.includes('加入 QQ 群获取');
+  if (!openCta) bad++;
+  console.log((openCta ? 'OK   ' : 'MISS ') + '开放态下载 CTA「加入 QQ 群获取」');
+
+  const closedCopy = jsText.includes('内测中') && jsText.includes('暂不开放下载');
+  if (!closedCopy) bad++;
+  console.log((closedCopy ? 'OK   ' : 'MISS ') + '关闭态文案（内测中 / 暂不开放下载）保留在 JS 内');
+}
+
+console.log('--- HTML 壳检查 ---');
+{
+  const hasInlineCss = /<style data-inlined-css=/.test(html);
+  if (!hasInlineCss) bad++;
+  console.log((hasInlineCss ? 'OK   ' : 'MISS ') + 'CSS 已内联进 HTML（inline-css.js）');
+
+  const externalCssLink = /<link[^>]+rel="stylesheet"/.test(html);
+  if (externalCssLink) bad++;
+  console.log((externalCssLink ? 'BAD  ' : 'OK   ') + 'HTML 无阻塞式外链 stylesheet');
+
+  const hasPreload = /<link[^>]+rel="modulepreload"/.test(html);
+  console.log((hasPreload ? 'OK   ' : 'WARN ') + 'modulepreload 预加载共享 chunk');
+
+  const inlineApp = /<div id="app">[\s\S]{200,}<\/div>\s*<\/body>/.test(html);
+  if (!inlineApp) bad++;
+  console.log((inlineApp ? 'OK   ' : 'MISS ') + '首页 #app 已写入静态预渲染正文');
 }
 
 console.log(bad === 0 ? '\nALL CHECKS PASSED' : `\n${bad} CHECK(S) FAILED`);

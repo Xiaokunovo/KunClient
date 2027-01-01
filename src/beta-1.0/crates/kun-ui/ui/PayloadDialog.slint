@@ -1,0 +1,564 @@
+// Payload 提取（独立顶层窗口）
+//
+// 2027-01-01 用户要求：「payload 提取也改成这样（一键 ROOT 那种独立窗口），而且现在这个功能
+// 无法使用」——以前入口在工作台「ROM功能 → Payload 提取」却只打开 ROM 工具箱（里面没有它），
+// 旧 PayloadPage 的 6 个分区勾选框还是写死的假数据。现在：
+//   · 工作台 ROM功能 / 安卓工具箱卡片 / 其它小窗底栏都经 ActionBridge.show-payload() 打开本窗口；
+//   · 「解析清单」跑真实 CLI `cli storage payload --file <payload.bin>`（Rust 侧后台线程），
+//     把 `payload` 事件里的 `list` 明细（名称 / 大小 / 操作段数）投影成可逐项勾选的分区清单；
+//   · 「提取选中分区 / 全部提取」跑 `cli storage payload-extract --file … --out … [--partitions …] --yes`；
+//   · 勾选状态由 Rust 侧持有（PayloadSelection），要按原始字节数算合计大小、用原始分区名拼 --partitions。
+// 🔴 独立 Window 的 ActionBridge / Theme 是另一份 global：所有回调都挂在本窗自己的 global 上
+//    （见 main.rs 的 payload_dialog 接线），状态 / 结果也回写本窗自己的 global。
+import { Theme } from "theme/theme.slint";
+import { ActionBridge } from "action.slint";
+import { AccentButton, GhostButton, TextField } from "widgets/buttons.slint";
+import { CheckGlyph } from "widgets/widgets.slint";
+
+// 底部文字链：比普通描边按钮更轻，不抢主操作焦点（与 RomToolsDialog 同款）。
+component QuickLink inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+
+    height: 26px;
+    width: lbl.preferred-width + 16px;
+    border-radius: 6px;
+    background: touch.has-hover ? Theme.quiet-hover : transparent;
+    animate background { duration: 100ms; }
+    lbl := Text {
+        x: 8px;
+        y: 0;
+        height: 100%;
+        text: root.label;
+        font-size: 11px;
+        font-weight: 500;
+        color: Theme.btn-text;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => root.clicked();
+    }
+}
+
+// 分区清单一行：勾选框 + 分区名 + 大小 + 操作段数；整行可点切换勾选。
+component PartRow inherits Rectangle {
+    in property <string> part-name;
+    in property <string> part-size;
+    in property <string> part-detail;
+    in property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled();
+
+    height: 28px;
+    border-radius: 4px;
+    background: touch.has-hover && root.enabled ? Theme.hover : transparent;
+    animate background { duration: 100ms; }
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 8px;
+        cross-axis-alignment: center;
+        Rectangle {
+            width: 15px;
+            height: 15px;
+            border-radius: 4px;
+            border-width: 1px;
+            border-color: root.checked ? Theme.accent : Theme.input-border;
+            background: root.checked ? Theme.accent : Theme.input-bg;
+            if root.checked : CheckGlyph {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                glyph-size: 9px;
+                glyph-color: Theme.accent-text;
+            }
+        }
+        Text {
+            text: root.part-name;
+            horizontal-stretch: 1;
+            font-family: Theme.mono-font-family;
+            font-size: 11px;
+            color: root.enabled ? Theme.text : Theme.text-disabled;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.part-size;
+            width: 96px;
+            horizontal-alignment: right;
+            font-size: 11px;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.part-detail;
+            width: 72px;
+            horizontal-alignment: right;
+            font-size: 10px;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => root.toggled();
+    }
+}
+
+export component PayloadDialog inherits Window {
+    title: "KunClient · Payload 提取";
+    // 原生标题栏左上角的窗口图标（与主窗 / 一键 ROOT / 投屏小窗一致）
+    icon: @image-url("assets/logo.png");
+    preferred-width: 640px;
+    preferred-height: 670px;
+    min-width: 640px;
+    min-height: 670px;
+    max-width: 640px;
+    max-height: 670px;
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    callback close-dialog();
+    callback navigate(string);
+
+    private property <bool> failed: ActionBridge.status.starts-with("失败")
+        || ActionBridge.status.starts-with("错误")
+        || ActionBridge.status.starts-with("请");
+    private property <bool> ok: ActionBridge.status.starts-with("完成")
+        || ActionBridge.status.starts-with("成功")
+        || ActionBridge.status.starts-with("解析完成");
+    private property <bool> has-parts: ActionBridge.payload-part-count > 0;
+    private property <bool> can-extract: ActionBridge.payload-parsed && !ActionBridge.payload-busy;
+
+    pure function extract-label() -> string {
+        if (ActionBridge.payload-busy) { return "正在执行…"; }
+        return "提取选中分区";
+    }
+
+    function parse() {
+        if (ActionBridge.payload-busy) { return; }
+        if (ActionBridge.payload-file == "") {
+            ActionBridge.status = "请先选择 payload.bin";
+            ActionBridge.output = "";
+            return;
+        }
+        ActionBridge.status = "正在解析清单…";
+        ActionBridge.output = "";
+        ActionBridge.payload-parse();
+    }
+
+    function extract(all: bool) {
+        if (ActionBridge.payload-busy) { return; }
+        if (ActionBridge.payload-file == "") {
+            ActionBridge.status = "请先选择 payload.bin";
+            ActionBridge.output = "";
+            return;
+        }
+        if (!ActionBridge.payload-parsed) {
+            ActionBridge.status = "请先点「解析清单」";
+            ActionBridge.output = "";
+            return;
+        }
+        if (ActionBridge.payload-out == "") {
+            ActionBridge.status = "请选择输出目录";
+            ActionBridge.output = "";
+            return;
+        }
+        if (!all && ActionBridge.payload-selected == 0) {
+            ActionBridge.status = "请先勾选要提取的分区";
+            ActionBridge.output = "";
+            return;
+        }
+        ActionBridge.status = "正在提取…";
+        ActionBridge.output = "";
+        ActionBridge.payload-extract(all);
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.surface;
+        clip: true;
+
+        VerticalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: 15px;
+            padding-bottom: 14px;
+            spacing: 9px;
+
+            // ── 标题行 ───────────────────────────────────────────────────
+            HorizontalLayout {
+                height: 40px;
+                spacing: 10px;
+                cross-axis-alignment: center;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 10px;
+                    background: Theme.accent-subtle;
+                    border-color: Theme.cta-border;
+                    border-width: 1px;
+                    Text {
+                        text: "PL";
+                        width: 100%;
+                        height: 100%;
+                        font-size: 12px;
+                        font-weight: 700;
+                        color: Theme.btn-text;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 1px;
+                    Text {
+                        text: "Payload 提取";
+                        font-size: 17px;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: "解析 OTA payload.bin（CrAU），勾选分区提取成 .img · 纯本地文件，不操作设备";
+                        font-size: 11px;
+                        color: Theme.text-muted;
+                        overflow: elide;
+                    }
+                }
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 8px;
+                    background: close-touch.has-hover ? Theme.quiet-hover : transparent;
+                    Text {
+                        text: "×";
+                        width: 100%;
+                        height: 100%;
+                        font-size: 18px;
+                        font-weight: 400;
+                        color: Theme.text-muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    close-touch := TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: pointer;
+                        clicked => root.close-dialog();
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.card-border; }
+
+            // ── payload.bin 选择 + 解析清单 ──────────────────────────────
+            VerticalLayout {
+                height: 52px;
+                spacing: 4px;
+                Text {
+                    text: "payload.bin 路径";
+                    font-size: 11px;
+                    font-weight: 500;
+                    color: Theme.text;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    TextField {
+                        text <=> ActionBridge.payload-file;
+                        placeholder: "选择 OTA 固件里的 payload.bin（CrAU）";
+                        box-height: 32px;
+                        horizontal-stretch: 1;
+                        enabled: !ActionBridge.payload-busy;
+                    }
+                    GhostButton {
+                        text: "选择…";
+                        tone: "muted";
+                        width: 76px;
+                        height: 32px;
+                        enabled: !ActionBridge.payload-busy;
+                        clicked => { ActionBridge.pick-payload-file(); }
+                    }
+                    GhostButton {
+                        text: "解析清单";
+                        width: 88px;
+                        height: 32px;
+                        enabled: !ActionBridge.payload-busy;
+                        clicked => { root.parse(); }
+                    }
+                }
+            }
+
+            // ── 真实分区清单（来自 `cli storage payload` 的 list 明细）────────
+            Rectangle {
+                height: 240px;
+                background: Theme.surface-alt;
+                border-color: Theme.card-border;
+                border-width: 1px;
+                border-radius: Theme.r-md;
+                clip: true;
+
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 6px;
+
+                    HorizontalLayout {
+                        height: 22px;
+                        spacing: 6px;
+                        cross-axis-alignment: center;
+                        Text {
+                            text: "分区清单";
+                            font-size: 11px;
+                            font-weight: 500;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.has-parts ? "勾选要提取的分区（整行可点）" : "";
+                            font-size: 10px;
+                            color: Theme.text-faint;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        QuickLink {
+                            label: "全选";
+                            clicked => {
+                                if (root.has-parts && !ActionBridge.payload-busy) {
+                                    ActionBridge.payload-select-all(true);
+                                }
+                            }
+                        }
+                        QuickLink {
+                            label: "全不选";
+                            clicked => {
+                                if (root.has-parts && !ActionBridge.payload-busy) {
+                                    ActionBridge.payload-select-all(false);
+                                }
+                            }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Theme.card-border; }
+
+                    if !root.has-parts : Text {
+                        vertical-stretch: 1;
+                        text: ActionBridge.payload-busy ? "正在解析 payload.bin 的清单…"
+                            : "选择 payload.bin 后点「解析清单」，真实分区会列在这里，可逐项勾选再提取。";
+                        font-size: 11px;
+                        color: Theme.text-faint;
+                        wrap: word-wrap;
+                        vertical-alignment: top;
+                    }
+
+                    if root.has-parts : Flickable {
+                        vertical-stretch: 1;
+                        width: 100%;
+                        interactive: true;
+                        content-width: self.width;
+                        content-height: part-list.preferred-height;
+
+                        part-list := VerticalLayout {
+                            width: parent.width;
+                            spacing: 0px;
+
+                            for part[i] in ActionBridge.payload-parts : PartRow {
+                                part-name: part.name;
+                                part-size: part.size;
+                                part-detail: part.detail;
+                                checked: part.selected;
+                                enabled: !ActionBridge.payload-busy;
+                                toggled => { ActionBridge.payload-toggle(i); }
+                            }
+                        }
+                    }
+
+                    Text {
+                        height: 16px;
+                        text: ActionBridge.payload-summary;
+                        font-size: 10px;
+                        color: Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // ── 输出目录 ─────────────────────────────────────────────────
+            VerticalLayout {
+                height: 52px;
+                spacing: 4px;
+                Text {
+                    text: "输出目录（每个分区写出为 <分区名>.img）";
+                    font-size: 11px;
+                    font-weight: 500;
+                    color: Theme.text;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    TextField {
+                        text <=> ActionBridge.payload-out;
+                        placeholder: "选择提取出来的 .img 保存位置";
+                        box-height: 32px;
+                        horizontal-stretch: 1;
+                        enabled: !ActionBridge.payload-busy;
+                    }
+                    GhostButton {
+                        text: "选择…";
+                        tone: "muted";
+                        width: 76px;
+                        height: 32px;
+                        enabled: !ActionBridge.payload-busy;
+                        clicked => { ActionBridge.pick-payload-output(); }
+                    }
+                    GhostButton {
+                        text: "打开";
+                        tone: "muted";
+                        width: 60px;
+                        height: 32px;
+                        enabled: !ActionBridge.payload-busy && ActionBridge.payload-out != "";
+                        clicked => { ActionBridge.payload-open-output(); }
+                    }
+                }
+            }
+
+            // ── 主操作 ───────────────────────────────────────────────────
+            HorizontalLayout {
+                height: 34px;
+                spacing: 8px;
+                GhostButton {
+                    text: "全部提取";
+                    tone: "muted";
+                    height: 34px;
+                    horizontal-stretch: 1;
+                    enabled: root.can-extract;
+                    clicked => { root.extract(true); }
+                }
+                AccentButton {
+                    text: root.extract-label();
+                    height: 34px;
+                    horizontal-stretch: 1;
+                    enabled: root.can-extract;
+                    clicked => { root.extract(false); }
+                }
+            }
+
+            // ── 结果区：状态 + 可滚动结果说明（解析摘要 / 提取清单 / 失败原因）──
+            VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 4px;
+                HorizontalLayout {
+                    height: 20px;
+                    spacing: 6px;
+                    cross-axis-alignment: center;
+                    Text {
+                        text: "运行输出";
+                        font-size: 11px;
+                        font-weight: 500;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Rectangle {
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: ActionBridge.payload-busy ? Theme.btn-text
+                            : root.failed ? Theme.danger
+                            : root.ok ? Theme.success : Theme.text-faint;
+                    }
+                    Text {
+                        text: ActionBridge.status;
+                        font-size: 11px;
+                        color: root.failed ? Theme.danger
+                            : ActionBridge.payload-busy ? Theme.btn-text : Theme.text-muted;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.surface-alt;
+                    border-color: Theme.card-border;
+                    border-width: 1px;
+                    border-radius: Theme.r-md;
+                    clip: true;
+
+                    if ActionBridge.output == "" : Text {
+                        x: 11px;
+                        y: 9px;
+                        width: parent.width - 22px;
+                        text: ActionBridge.payload-busy ? "正在执行，完成后这里会显示结果…"
+                            : "选好 payload.bin 与输出目录后，解析摘要与提取清单会显示在这里。";
+                        font-size: 11px;
+                        color: Theme.text-faint;
+                        wrap: word-wrap;
+                    }
+
+                    out-flick := Flickable {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        interactive: true;
+                        content-width: self.width;
+                        content-height: Math.max(self.height, out-text.preferred-height + 18px);
+
+                        out-text := TextInput {
+                            x: 11px;
+                            y: 8px;
+                            width: out-flick.width - 22px;
+                            text: ActionBridge.output;
+                            read-only: true;
+                            single-line: false;
+                            wrap: word-wrap;
+                            font-family: Theme.mono-font-family;
+                            font-size: 11px;
+                            color: Theme.text;
+                            vertical-alignment: top;
+                        }
+                    }
+                }
+            }
+
+            // ── 底栏：其它小窗快捷入口 / 关闭 ────────────────────────────
+            HorizontalLayout {
+                height: 30px;
+                spacing: 6px;
+                cross-axis-alignment: center;
+                Text {
+                    text: "其它工具";
+                    font-size: 11px;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                QuickLink { label: "Super 合并"; clicked => { root.navigate("SuperMerge"); } }
+                QuickLink { label: "ROM 工具箱"; clicked => { root.navigate("RomTools"); } }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: "提取会写出新文件；同名 .img 会被覆盖";
+                    font-size: 10px;
+                    color: Theme.text-faint;
+                    vertical-alignment: center;
+                }
+                GhostButton {
+                    text: "关闭";
+                    tone: "muted";
+                    height: 28px;
+                    min-width: 56px;
+                    clicked => { root.close-dialog(); }
+                }
+            }
+        }
+    }
+}

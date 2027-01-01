@@ -99,6 +99,7 @@ QString roleLabelOf(const QString& role)
 {
     const QString r = role.trimmed().toLower();
     if (r == QLatin1String("user")) return QString::fromUtf8("普通用户");
+    if (r == QLatin1String("subscriber")) return QString::fromUtf8("订阅用户");
     if (r == QLatin1String("admin")) return QString::fromUtf8("管理员");
     if (r == QLatin1String("developer")) return QString::fromUtf8("开发者");
     return role;

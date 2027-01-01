@@ -407,9 +407,49 @@ CREATE TABLE IF NOT EXISTS client_logs (
     status TEXT DEFAULT 'new',
     created_at TEXT DEFAULT (datetime('now'))
 );
+
+-- 刷机操作记录：客户端每次 EDL/Fastboot/MTK 动作自动上报一条。
+--
+-- 与 client_logs 的区别：client_logs 是用户**手动上传的日志文件**（排查问题用，
+-- 一个文件一行）；本表是**每一次刷机操作的机读记录**，用来回答
+-- 「这个账号在什么时间对哪台设备做了什么、成功没有、耗时多久」。
+--
+-- 所有字段都可为空：老客户端不上报也不该报错。
+CREATE TABLE IF NOT EXISTS flash_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    username TEXT DEFAULT '',
+    -- 动作（读分区表 / 刷分区 / 擦除 …），已由客户端翻成人话
+    operation TEXT DEFAULT '',
+    -- 设备标识：序列号或型号，便于按设备回溯
+    device TEXT DEFAULT '',
+    -- 固件包目录或名称
+    package TEXT DEFAULT '',
+    -- 涉及的分区（逗号分隔）
+    partitions TEXT DEFAULT '',
+    -- 1=成功 0=失败
+    success INTEGER DEFAULT 0,
+    -- 失败原因或结果摘要
+    message TEXT DEFAULT '',
+    -- 客户端耗时（毫秒）
+    duration_ms INTEGER DEFAULT 0,
+    -- 客户端本地时间（毫秒时间戳），与服务器 created_at 可能有时差
+    client_time_ms INTEGER DEFAULT 0,
+    ip TEXT DEFAULT '',
+    -- 客户端版本，便于区分老客户端
+    app_version TEXT DEFAULT '',
+    -- 本次刷机伴随的整份操作日志（客户端上传）
+    log TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_flash_records_user ON flash_records(user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_flash_records_created ON flash_records(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_client_logs_user ON client_logs(user_id, created_at);
             "#,
         )?;
+        // 老库迁移：刷机记录新增整份操作日志列（已有表时 CREATE TABLE 不会补列）。
+        let _ = self.run("ALTER TABLE flash_records ADD COLUMN log TEXT DEFAULT ''", vec![]);
         Ok(())
     }
 }

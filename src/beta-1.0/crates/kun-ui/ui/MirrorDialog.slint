@@ -1,0 +1,573 @@
+import { Theme } from "theme/theme.slint";
+import { ActionBridge } from "action.slint";
+import { GhostButton, TextField } from "widgets/buttons.slint";
+import { CheckGlyph } from "widgets/widgets.slint";
+
+// ── 投屏小窗里的紧凑选项胶囊（11px 字 + 9px 左右留白 + 26px 高）──────────────
+// 不用全局 SelectChip：它 min-width 80、左右 padding 14、字 12，3~4 个就撑爆 320 宽的小窗。
+component Chip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 26px;
+    width: chip-label.preferred-width + 18px;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: !root.enabled ? Theme.line-liquid : root.active ? Theme.accent : Theme.line-strong-liquid;
+    background: !root.enabled ? Theme.surface
+        : root.active ? Theme.accent-subtle
+        : touch.has-hover ? Theme.quiet-hover : Theme.quiet-fill;
+    animate background { duration: 100ms; }
+    animate border-color { duration: 100ms; }
+
+    chip-label := Text {
+        text: root.label;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        font-size: 11px;
+        font-weight: root.active ? 700 : 500;
+        color: !root.enabled ? Theme.text-disabled
+            : root.active ? Theme.accent-2 : Theme.text-muted;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// ── 紧凑复选（音频 / 置顶）：14px 方框 + 文字，整块可点 ─────────────────────
+component MiniCheck inherits Rectangle {
+    in-out property <bool> checked: false;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback toggled();
+
+    height: 22px;
+    width: mc-text.preferred-width + 20px;
+    background: transparent;
+
+    HorizontalLayout {
+        spacing: 5px;
+        cross-axis-alignment: CrossAxisAlignment.center;
+        Rectangle {
+            width: 14px;
+            height: 14px;
+            border-radius: 4px;
+            border-width: 1.5px;
+            border-color: !root.enabled ? Theme.text-disabled
+                : root.checked ? Theme.accent : Theme.text-disabled;
+            background: root.checked && root.enabled ? Theme.accent : transparent;
+            animate background { duration: 100ms; }
+            if root.checked : CheckGlyph {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                glyph-size: 9px;
+            }
+        }
+        mc-text := Text {
+            text: root.label;
+            font-size: 11px;
+            color: !root.enabled ? Theme.text-disabled
+                : root.checked ? Theme.text : Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.checked = !root.checked; root.toggled(); }
+    }
+}
+
+// ── 左侧行标签（模式 / 画质 / 码率），定宽 22px 让各行胶囊对齐 ──────────────
+component RowLabel inherits Text {
+    font-size: 11px;
+    color: Theme.text-muted;
+    width: 22px;
+    vertical-alignment: center;
+}
+
+// ── 主操作大按钮（44px 高、整行宽）：投屏小窗只留一个最显眼的主按钮 ──────────
+// 状态式配色沿用 AccentButton：非危险 = 淡强调底 + 主题色描边；停止投屏 = 描边红字（无实心红）。
+component BigAction inherits Rectangle {
+    in property <string> text;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 44px;
+    border-radius: Theme.r-md;
+    border-width: 1px;
+    border-color: root.danger ? Theme.danger : Theme.cta-border;
+    background: root.danger
+        ? (big-touch.pressed || big-touch.has-hover ? Theme.danger-bg : Theme.quiet-fill)
+        : big-touch.pressed ? (Theme.dark ? Theme.accent-subtle.brighter(0.16) : Theme.cta-bg-hover.darker(0.06))
+        : big-touch.has-hover ? Theme.cta-bg-hover : Theme.cta-bg;
+    animate background { duration: 140ms; }
+
+    Text {
+        text: root.text;
+        width: 100%;
+        height: 100%;
+        font-size: 15px;
+        font-weight: 700;
+        color: root.danger ? Theme.danger : Theme.cta-fg;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        y: big-touch.pressed ? 1px : 0px;
+    }
+    big-touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 独立投屏小窗（2026-12-20 从 920×590 双栏大弹窗拆成独立窗口；2026-12-26 收紧到 320×288；
+// 2026-12-27 用户反馈「投屏功能非常难用」→ 改成「选设备 → 点开始」的直接流程）：
+//   · 设备不再是手抄序列号的输入框：打开小窗自动扫描，设备以「型号 · 序列号」下拉列表点选；
+//     一台设备时自动选中，零操作；多台时点开切换；
+//   · 一眼只有一个主操作「开始投屏」44px 整行大按钮；「截图」「高级设置」退到次行；
+//   · 模式 / 画质 / 帧率 / 码率 / 音频 / 置顶 / 无线连接（adb connect）全部收进「高级设置」折叠面板，
+//     默认收起，窗口保持 320×224；展开时窗口自动长到 320×396；
+//   · 截图 = 真实截屏并拉回电脑（图片\KunClient\KunShot-*.png），路径显示在状态区；
+//   · 投屏窗口被关掉后 Rust 侧监听 scrcpy 进程退出，自动把按钮恢复为「开始投屏」并提示「投屏已结束」。
+// 三种模式（ADB / OTG 鼠标 UHID / 纯 OTG AOA）与所有动作仍经 ActionBridge 派发真实 scrcpy / adb 命令。
+export component MirrorDialog inherits Window {
+    title: "KunClient · 手机投屏";
+    // 原生标题栏左上角的窗口图标：不设的话显示系统默认的空白程序图标（LoginWindow / 主窗都设了 logo）。
+    icon: @image-url("assets/logo.png");
+    preferred-width: 320px;
+    // 高级设置收起 320×224；展开 320×396（窗口随 advanced-open 自动调整高度）。
+    preferred-height: root.advanced-open ? 396px : 224px;
+    min-width: 320px;
+    min-height: root.advanced-open ? 396px : 224px;
+    max-width: 320px;
+    max-height: root.advanced-open ? 396px : 224px;
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    in-out property <string> serial: "";
+    in-out property <int> mode: 0; // 0=ADB 投屏, 1=OTG 鼠标(UHID), 2=纯 OTG(AOA)
+    in-out property <string> resolution: "1280x720";
+    // scrcpy 的 --video-bit-rate 单位是 bit/s（支持 K / M 后缀）：值是 "8M" 就直接传 "8M"。
+    // 🔴 以前值是 "8" 再拼 "K" → `--video-bit-rate 8K` = 8 kbps（低了 1000 倍），编码器根本出不了画面。
+    in-out property <string> bitrate: "8M";
+    in-out property <string> fps: "60";
+    in-out property <bool> opt-audio: true;
+    in-out property <bool> opt-top: false;
+    in-out property <bool> mirroring: false;
+    in-out property <string> status-text: "空闲";
+    // 第二行说明：失败时为失败原因 / 命令输出；为空时显示 device-hint（设备列表 / 下一步提示）。
+    in-out property <string> detail-text: "";
+    in-out property <string> device-hint: "";
+    // 旧日志面板已去掉；这个属性保留给 Rust 侧兼容（refresh_mirror_dialog_devices 会写它），界面不显示。
+    in-out property <string> log: "";
+
+    // ── 设备下拉（Rust 侧 refresh_mirror_dialog_devices 写入）──
+    in-out property <[string]> device-titles: [];   // 展示名：「一加 13 · 5A2B3C4D」
+    in-out property <[string]> device-serials: [];  // 与 device-titles 同下标的序列号
+    in-out property <string> device-label: "";      // 当前选中设备的展示名（空 = 未选 / 无设备）
+    in-out property <bool> device-menu-open: false;
+    // ── 高级设置折叠（默认收起）──
+    in-out property <bool> advanced-open: false;
+    in-out property <string> wireless-addr: "";     // 「无线调试」IP:端口
+
+    callback close-dialog();
+    callback refresh-devices();
+
+    private property <bool> is-failed: root.status-text.ends-with("失败");
+    private property <string> hint-line: root.detail-text != "" ? root.detail-text : root.device-hint;
+
+    pure function max-size-value(res: string) -> string {
+        if (res == "原始" || res == "") { return ""; }
+        let dotted = res.to-lowercase().replace-all("x", ".");
+        if (dotted.is-float()) {
+            let width = floor(dotted.to-float());
+            if (width > 0) { return "" + width; }
+        }
+        if (res == "1280x720") { return "1280"; }
+        if (res == "1920x1080") { return "1920"; }
+        return "";
+    }
+
+    function run(cmd: string, label: string) {
+        root.status-text = label + "…";
+        root.detail-text = "";
+        ActionBridge.run(cmd, "MirrorDialog");
+        let st = ActionBridge.status;
+        let out = ActionBridge.output;
+        if (st.ends-with("失败")) {
+            root.status-text = st;
+            root.detail-text = out;
+        } else if (st.starts-with("adb 退出码")) {
+            // adb 的原始退出码状态（adb 退出码 ExitStatus(..)）对用户没意义：
+            // 第一行换成「xx完成」，命令输出（如 /dev/uhid）放到第二行。
+            root.status-text = label + "完成";
+            root.detail-text = out;
+        } else if (st == "投屏已启动") {
+            root.status-text = st;
+            root.detail-text = "";
+        } else {
+            root.status-text = st;
+            root.detail-text = out;
+        }
+    }
+
+    function detect-uhid() {
+        if (root.serial == "") {
+            root.status-text = "请先选择设备";
+            return;
+        }
+        root.run("adb -s " + root.serial + " shell ls /dev/uhid", "检测 UHID");
+    }
+
+    // 无线调试：adb connect IP:端口 → 成功立刻刷新设备列表（无线设备会出现在下拉里并被自动选中）。
+    function connect-wireless() {
+        let addr = root.wireless-addr;
+        if (addr == "") {
+            root.status-text = "无线连接失败";
+            root.detail-text = "请填手机「无线调试」页面显示的 IP:端口，例如 192.168.1.5:5555";
+            return;
+        }
+        root.run("adb connect " + addr, "无线连接");
+        if (ActionBridge.status == "无线连接成功") {
+            root.refresh-devices();
+        }
+    }
+
+    function build-and-start() {
+        let max-size = root.max-size-value(root.resolution);
+        if (root.mode == 2) {
+            // 纯 OTG：libusb/AOA 直接接管 USB，不能传 -s，也没有画面。
+            let params = " --otg --keyboard=aoa --mouse=aoa --no-audio"
+                + (root.opt-top ? " --always-on-top" : "");
+            root.run("scrcpy" + params, "开始投屏（纯 OTG）");
+        } else {
+            let head = (root.serial == "" ? "" : " -s " + root.serial)
+                + (max-size == "" ? "" : " --max-size " + max-size);
+            let quality = " --video-bit-rate " + root.bitrate + " --max-fps " + root.fps;
+            let flags = (root.opt-audio ? "" : " --no-audio")
+                + (root.opt-top ? " --always-on-top" : "")
+                + (root.mode == 1 ? " --keyboard=uhid --mouse=uhid" : "");
+            root.run("scrcpy" + head + quality + flags,
+                root.mode == 1 ? "开始投屏（OTG 鼠标）" : "开始投屏（ADB）");
+        }
+        root.mirroring = ActionBridge.status == "投屏已启动";
+    }
+
+    function stop-mirror() {
+        if (!root.mirroring) { return; }
+        root.run("scrcpy-stop", "停止投屏");
+        root.mirroring = false;
+    }
+
+    // 截图：走 mirror-shot，由 Rust 侧 adb 截屏并拉回电脑（图片\KunClient），输出保存路径。
+    function take-shot() {
+        root.run("mirror-shot" + (root.serial == "" ? "" : " " + root.serial), "截图");
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            padding: 14px;
+            spacing: 8px;
+
+            // ── 设备：点击展开真实设备列表（自动扫描；无设备时点一下 = 刷新）──
+            HorizontalLayout {
+                height: 34px;
+                spacing: 6px;
+                Rectangle {
+                    height: parent.height;
+                    horizontal-stretch: 1;
+                    border-radius: Theme.r-sm;
+                    border-width: 1px;
+                    border-color: root.device-menu-open ? Theme.accent
+                        : sel-touch.has-hover ? Theme.input-border-hover : Theme.input-border;
+                    background: Theme.input-bg;
+                    animate border-color { duration: 120ms; }
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        spacing: 4px;
+                        cross-axis-alignment: CrossAxisAlignment.center;
+                        Text {
+                            text: root.device-label != "" ? root.device-label
+                                : (root.device-titles.length == 0 ? "未发现设备 · 点此刷新" : "选择设备");
+                            font-size: 12px;
+                            color: root.device-label != "" ? Theme.text : Theme.text-muted;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+                        // 下拉箭头：用矢量折线画，不用 "▾" 字符（部分字体下会变成方框）
+                        Path {
+                            width: 10px;
+                            height: 6px;
+                            viewbox-width: 10.0;
+                            viewbox-height: 6.0;
+                            commands: "M 1 1 L 5 5 L 9 1";
+                            stroke: Theme.text-faint;
+                            stroke-width: 1.5px;
+                            stroke-line-cap: round;
+                            stroke-line-join: round;
+                            fill: transparent;
+                        }
+                    }
+                    sel-touch := TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (root.device-titles.length == 0) {
+                                root.detail-text = "";
+                                root.refresh-devices();
+                            } else {
+                                root.device-menu-open = !root.device-menu-open;
+                            }
+                        }
+                    }
+                }
+                GhostButton {
+                    text: "刷新";
+                    tone: "muted";
+                    height: 34px;
+                    width: 52px;
+                    enabled: root.mode != 2;
+                    clicked => { root.device-menu-open = false; root.detail-text = ""; root.refresh-devices(); }
+                }
+            }
+
+            // ── 主操作：整行大按钮，只留「开始投屏 / 停止投屏」 ──
+            if !root.mirroring : BigAction {
+                text: "开始投屏";
+                clicked => { root.device-menu-open = false; root.build-and-start(); }
+            }
+            if root.mirroring : BigAction {
+                text: "停止投屏";
+                danger: true;
+                clicked => { root.stop-mirror(); }
+            }
+
+            // ── 次操作：截图 + 高级设置折叠 ──
+            HorizontalLayout {
+                height: 30px;
+                spacing: 6px;
+                GhostButton {
+                    text: "截图";
+                    tone: "muted";
+                    height: 30px;
+                    horizontal-stretch: 1;
+                    enabled: root.mode != 2 && (root.mirroring || root.serial != "");
+                    clicked => { root.take-shot(); }
+                }
+                GhostButton {
+                    text: root.advanced-open ? "收起高级设置" : "高级设置";
+                    tone: "muted";
+                    height: 30px;
+                    horizontal-stretch: 1;
+                    clicked => { root.advanced-open = !root.advanced-open; root.device-menu-open = false; }
+                }
+            }
+
+            // ── 状态区（固定高度）：第一行 状态点 + 状态文字；第二行 设备提示 / 失败原因 ──
+            Rectangle {
+                height: 64px;
+                clip: true;
+                background: transparent;
+                VerticalLayout {
+                    spacing: 3px;
+                    HorizontalLayout {
+                        height: 16px;
+                        spacing: 5px;
+                        cross-axis-alignment: CrossAxisAlignment.center;
+                        Rectangle {
+                            width: 6px;
+                            height: 6px;
+                            border-radius: 3px;
+                            background: root.is-failed ? Theme.danger
+                                : root.mirroring ? Theme.success : Theme.text-faint;
+                        }
+                        Text {
+                            text: root.status-text;
+                            font-size: 12px;
+                            color: root.is-failed ? Theme.danger
+                                : root.mirroring ? Theme.success : Theme.text-muted;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: root.hint-line;
+                        font-size: 11px;
+                        color: root.is-failed ? Theme.danger : Theme.text-faint;
+                        wrap: word-wrap;
+                        max-lines: 3;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            // ── 高级设置（折叠；展开后窗口向下长高）──
+            if root.advanced-open : VerticalLayout {
+                spacing: 6px;
+
+                Rectangle { height: 1px; background: Theme.line-liquid; }
+
+                // 模式：ADB 投屏 / OTG 鼠标（UHID）/ 纯 OTG（AOA）
+                HorizontalLayout {
+                    height: 26px;
+                    spacing: 5px;
+                    RowLabel { text: "模式"; }
+                    Chip { label: "ADB 投屏"; active: root.mode == 0; clicked => { root.mode = 0; } }
+                    Chip { label: "OTG 鼠标"; active: root.mode == 1; clicked => { root.mode = 1; } }
+                    Chip { label: "纯 OTG"; active: root.mode == 2; clicked => { root.mode = 2; } }
+                }
+                // 一行当前模式说明（OTG 鼠标模式带「检测 UHID」）
+                HorizontalLayout {
+                    height: 24px;
+                    spacing: 6px;
+                    Rectangle { width: 22px; }
+                    Text {
+                        text: root.mode == 2
+                            ? "无需 USB 调试，键鼠变手机物理外设（无画面）"
+                            : (root.mode == 1
+                                ? "键鼠模拟为物理 HID（需 /dev/uhid）"
+                                : "画面走 adb，鼠标作触控");
+                        font-size: 11px;
+                        color: Theme.text-faint;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        overflow: elide;
+                    }
+                    if root.mode == 1 : GhostButton {
+                        text: "检测 UHID";
+                        tone: "muted";
+                        height: 24px;
+                        width: 68px;
+                        clicked => { root.detect-uhid(); }
+                    }
+                }
+
+                // 画质：分辨率 + 帧率（纯 OTG 无画面，整行禁用）
+                HorizontalLayout {
+                    height: 26px;
+                    spacing: 5px;
+                    RowLabel { text: "画质"; }
+                    Chip { label: "原始"; active: root.resolution == "原始"; enabled: root.mode != 2; clicked => { root.resolution = "原始"; } }
+                    Chip { label: "1080P"; active: root.resolution == "1920x1080"; enabled: root.mode != 2; clicked => { root.resolution = "1920x1080"; } }
+                    Chip { label: "720P"; active: root.resolution == "1280x720"; enabled: root.mode != 2; clicked => { root.resolution = "1280x720"; } }
+                    Rectangle { width: 2px; }
+                    RowLabel { text: "帧率"; }
+                    Chip { label: "60"; active: root.fps == "60"; enabled: root.mode != 2; clicked => { root.fps = "60"; } }
+                    Chip { label: "30"; active: root.fps == "30"; enabled: root.mode != 2; clicked => { root.fps = "30"; } }
+                }
+
+                // 码率 + 音频 / 置顶开关
+                HorizontalLayout {
+                    height: 26px;
+                    spacing: 6px;
+                    RowLabel { text: "码率"; }
+                    Chip { label: "8M"; active: root.bitrate == "8M"; enabled: root.mode != 2; clicked => { root.bitrate = "8M"; } }
+                    Chip { label: "4M"; active: root.bitrate == "4M"; enabled: root.mode != 2; clicked => { root.bitrate = "4M"; } }
+                    Chip { label: "2M"; active: root.bitrate == "2M"; enabled: root.mode != 2; clicked => { root.bitrate = "2M"; } }
+                    Rectangle { horizontal-stretch: 1; }
+                    MiniCheck { label: "音频"; enabled: root.mode != 2; checked <=> root.opt-audio; }
+                    MiniCheck { label: "置顶"; checked <=> root.opt-top; }
+                }
+
+                // 无线调试：填 IP:端口 → adb connect → 成功后自动刷新设备列表
+                HorizontalLayout {
+                    height: 28px;
+                    spacing: 6px;
+                    RowLabel { text: "无线"; }
+                    TextField {
+                        text <=> root.wireless-addr;
+                        placeholder: "IP:端口（如 192.168.1.5:5555）";
+                        box-height: 28px;
+                        box-radius: Theme.r-sm;
+                        enabled: root.mode != 2;
+                        horizontal-stretch: 1;
+                    }
+                    GhostButton {
+                        text: "连接";
+                        tone: "muted";
+                        height: 28px;
+                        width: 52px;
+                        enabled: root.mode != 2 && root.wireless-addr != "";
+                        clicked => { root.connect-wireless(); }
+                    }
+                }
+            }
+        }
+
+        // ── 设备下拉：浮层（先铺一层透明遮罩，点菜单外任意处收起）──
+        if root.device-menu-open : TouchArea {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            clicked => { root.device-menu-open = false; }
+        }
+        if root.device-menu-open : Rectangle {
+            x: 14px;
+            y: 52px;
+            width: parent.width - 28px;
+            height: menu-col.preferred-height + 8px;
+            border-radius: Theme.r-md;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            background: Theme.surface-elevated;
+            drop-shadow-blur: 14px;
+            drop-shadow-offset-y: 4px;
+            drop-shadow-color: #00000040;
+
+            menu-col := VerticalLayout {
+                padding: 4px;
+                spacing: 0px;
+                for title[idx] in root.device-titles : Rectangle {
+                    height: 30px;
+                    border-radius: 6px;
+                    background: item-touch.has-hover ? Theme.quiet-hover : transparent;
+                    Text {
+                        x: 8px;
+                        text: title;
+                        font-size: 12px;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        width: parent.width - 30px;
+                        overflow: elide;
+                    }
+                    if root.device-serials[idx] == root.serial : CheckGlyph {
+                        x: parent.width - 22px;
+                        y: (parent.height - self.height) / 2;
+                        glyph-size: 11px;
+                        glyph-color: Theme.accent;
+                    }
+                    item-touch := TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.serial = root.device-serials[idx];
+                            root.device-label = root.device-titles[idx];
+                            root.device-menu-open = false;
+                            root.detail-text = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

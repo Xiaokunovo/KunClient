@@ -4,7 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const SERVER_DIR = path.join(__dirname, '..', 'server');
+const SERVER_DIR = require('./paths').serverDir();
 const TOOLS_DIR = __dirname;
 const MUT = path.join(SERVER_DIR, '_mut_server.js');
 const MUT_CHECK = path.join(TOOLS_DIR, '_check_mut.js');
@@ -15,7 +15,9 @@ if (mutated === orig) { console.error('无法构造变异体（找不到 applyTr
 fs.writeFileSync(MUT, mutated);
 
 const checker = fs.readFileSync(path.join(TOOLS_DIR, 'check-server.js'), 'utf8');
-fs.writeFileSync(MUT_CHECK, checker.replace("'server', 'server.js'", "'server', '_mut_server.js'"));
+// check-server.js 现在有 server/ → _archive/server/ 两级回落，两处都要指向变异体，
+// 否则自检会拿归档里的原始 server.js 检查，误报「检查器没发现 bug」。
+fs.writeFileSync(MUT_CHECK, checker.replaceAll("'server', 'server.js'", "'server', '_mut_server.js'"));
 
 let caught = false, output = '', spawnError = null;
 try {

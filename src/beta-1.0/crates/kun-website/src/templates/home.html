@@ -1,0 +1,444 @@
+<!-- 首页（/）· 原 _archive/website v7「与客户端一致」页面的 SSR 平移。
+     动态插值区：版本号 / 构建日期 / 最新版本更新文案（已转义的纯文本） -->
+<section class="hero" id="top">
+  <div class="wrap">
+    <div class="hero-inner">
+      <div class="hero-copy">
+        <span class="hero-pill"><i class="dot"></i>v{{LATEST_VERSION}} · 最新版本</span>
+
+        <h1 class="h-display">
+          把设备<br>
+          从<span class="u">砖</span>里救回来
+        </h1>
+
+        <p class="hero-tag">QUALCOMM · MEDIATEK / EDL · FASTBOOT · BROM</p>
+
+        <p class="hero-sub">
+          接上设备后自动判断它处在 ADB、Fastboot 还是 EDL 9008，联发科机型走 BROM。
+          读分区表、勾选分区、解析固件、写入并复位 —— 全在同一个窗口里，
+          每一步都留下可保存的日志。
+        </p>
+
+        <div class="hero-cta">
+          <a href="/download" class="btn btn-primary btn-lg">
+            查看下载渠道
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4 20h16"/></svg>
+          </a>
+          <a href="/console/" class="btn btn-lg">进入控制台</a>
+        </div>
+
+        <p class="hero-note">单文件免安装 · Windows 10 / 11 64 位 · 无需额外运行时 · GPL-3.0 开源</p>
+        <p class="hero-note hero-mirrors">
+          下载镜像：<a href="https://gitee.com/Xiaokunovoawa/kun-client" rel="noreferrer">Gitee 镜像</a>　·　
+          <a href="https://github.com/Xiaokunovo/KunClient/releases" rel="noreferrer">GitHub</a>　·　
+          <a href="/download">全部下载渠道</a>　·　<a href="/changelog">更新日志</a>
+        </p>
+      </div>
+
+      <div class="hero-visual">
+        <div class="hero-shot">
+          <img src="/assets/shots/device-home.png"
+               alt="KunClient 设备主页界面：左侧导航、中间设备读数与就绪检查、右侧最近刷机记录"
+               width="1280" height="820" loading="eager" fetchpriority="high">
+        </div>
+        <p class="hero-caption">设备主页 · 界面示意</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="proto">
+    <div class="wrap">
+      <div class="proto-in">
+        <div class="proto-c"><b>EDL 9008</b><span>高通底层写入</span></div>
+        <div class="proto-c"><b>FASTBOOT</b><span>槽位识别与快刷</span></div>
+        <div class="proto-c"><b>MTK BROM</b><span>联发科刷写通道</span></div>
+        <div class="proto-c"><b>ADB</b><span>应用 / 文件 / 命令行</span></div>
+        <div class="proto-c"><b>OFP · OPS</b><span>欧加线刷固件</span></div>
+        <div class="proto-c"><b>SCATTER</b><span>MTK 分区布局</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 01 能力速览 -->
+<section class="sec sec-soft" id="caps">
+  <div class="wrap">
+    <div class="sec-head rv">
+      <span class="eyebrow"><i>01</i>能力速览</span>
+      <h2 class="h-section">十七个页面，收进一个窗口</h2>
+      <p class="lede">从最底层的 9008 写入，到最表层的投屏操作 —— 整条链路收在同一个界面里，不用在几个工具之间来回倒固件。</p>
+    </div>
+
+    <div class="caps-grid rv d1">
+      <article class="cap">
+        <div class="cap-top"><span class="cap-proto">EDL 9008</span><span class="cap-no">01</span></div>
+        <h3>救砖级底层写入</h3>
+        <p>绕过系统直接对 UFS / eMMC 写分区，连 Fastboot 都进不去的机器也能拉回来。</p>
+      </article>
+      <article class="cap">
+        <div class="cap-top"><span class="cap-proto">FASTBOOT</span><span class="cap-no">02</span></div>
+        <h3>槽位识别与快刷</h3>
+        <p>自动识别 A/B 槽位与当前活动槽，boot / dtbo / vbmeta 按槽位写入。</p>
+      </article>
+      <article class="cap">
+        <div class="cap-top"><span class="cap-proto">MTK BROM</span><span class="cap-no">03</span></div>
+        <h3>联发科刷写通道</h3>
+        <p>BROM 握手与 DA 高速通道，解析 scatter，下载、读回、擦除分区。</p>
+      </article>
+      <article class="cap">
+        <div class="cap-top"><span class="cap-proto">GPT / LUN</span><span class="cap-no">04</span></div>
+        <h3>按分区勾选即刷</h3>
+        <p>逐 LUN 解析分区表，可搜索、可分组勾选，只动你选中的那几个。</p>
+      </article>
+      <article class="cap">
+        <div class="cap-top"><span class="cap-proto">OFP / OPS</span><span class="cap-no">05</span></div>
+        <h3>欧加线刷固件</h3>
+        <p>直接解析厂商 OFP / OPS 包，不必先手工转成 rawprogram 再刷。</p>
+      </article>
+      <article class="cap">
+        <div class="cap-top"><span class="cap-proto">SCRCPY</span><span class="cap-no">06</span></div>
+        <h3>投屏与键鼠接管</h3>
+        <p>内置 scrcpy，刷机前后都能在电脑上直接操作设备、看进度。</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- 02 能力全景 -->
+<section id="features" class="sec">
+  <div class="wrap">
+    <div class="sec-head rv">
+      <span class="eyebrow"><i>02</i>能力全景</span>
+      <h2 class="h-section">三块模块，覆盖全部功能</h2>
+      <p class="lede">刷写与擦除、读取与备份、专项与工具 —— 客户端十七个页面按这三块组织，登录后即可使用全部功能，没有订阅、会员等级或卡密，官网、控制台与程序里看到的分类是同一套。</p>
+    </div>
+
+    <div class="mods">
+      <article class="mod rv">
+        <div class="mod-head">
+          <div class="mod-top"><span class="mod-no">MODULE 01</span><span class="mod-count">9 项</span></div>
+          <h3>刷写与擦除</h3>
+          <p class="mod-desc">EDL / Fastboot / MTK 刷写、擦除、GPT 与引导锁操作。</p>
+        </div>
+        <ul class="mod-list">
+          <li>Qualcomm · EDL 9008 写入指定分区</li>
+          <li>Qualcomm · 擦除 / 格式化分区</li>
+          <li>Qualcomm · GPT 分区表写入 / 修复</li>
+          <li>FASTBOOT · 槽位识别与快刷</li>
+          <li>FASTBOOT · 擦除 / 格式化</li>
+          <li>FASTBOOT · 引导锁解锁 / 回锁</li>
+          <li>欧加线刷 · OFP / OPS 一键刷写</li>
+          <li>小米线刷 · flash_all 三档脚本</li>
+          <li>MTK · BROM 握手与 scatter 刷写</li>
+        </ul>
+        <div class="mod-foot">归入模块 01 · 登录后全部可用</div>
+      </article>
+
+      <article class="mod rv">
+        <div class="mod-head">
+          <div class="mod-top"><span class="mod-no">MODULE 02</span><span class="mod-count">4 项</span></div>
+          <h3>读取与备份</h3>
+          <p class="mod-desc">读取分区表、分区备份 / 导出镜像、Payload 分区提取、MTK 分区读回。</p>
+        </div>
+        <ul class="mod-list">
+          <li>分区表 · 按 LUN 分组读取，可搜索</li>
+          <li>分区回读 · 导出为镜像文件</li>
+          <li>Payload · 超级镜像分区提取</li>
+          <li>MTK · BROM 直读分区</li>
+        </ul>
+        <div class="mod-foot">归入模块 02 · 登录后全部可用</div>
+      </article>
+
+      <article class="mod rv">
+        <div class="mod-head">
+          <div class="mod-top"><span class="mod-no">MODULE 03</span><span class="mod-count">6 项</span></div>
+          <h3>专项与工具</h3>
+          <p class="mod-desc">Android 工具（OFP / OPS / Super）、屏幕镜像、应用管理、文件传输、命令行、云端驱动。</p>
+        </div>
+        <ul class="mod-list">
+          <li>安卓工具 · OFP / OPS / Super 处理</li>
+          <li>投屏 · scrcpy 键鼠接管</li>
+          <li>应用管理 · 卸载 / 冻结 / 备份 APK</li>
+          <li>文件传输 · 拖放与批量安装</li>
+          <li>命令行 · ADB 与 Fastboot 指令台</li>
+          <li>云端驱动 · USB / ADB / MTK 驱动下载</li>
+        </ul>
+        <div class="mod-foot">归入模块 03 · 登录后全部可用</div>
+      </article>
+    </div>
+  </div>
+</section>
+
+<!-- 数据带 -->
+<section class="sec-tight">
+  <div class="wrap">
+    <div class="stats stats-3 rv">
+      <div class="stat"><b>17</b><i>功能页面 · 三组导航</i></div>
+      <div class="stat"><b>6</b><i>刷机通道 · 高通 / 联发科 / 厂商专用</i></div>
+      <div class="stat"><b>4</b><i>设备模式 · 自动识别</i></div>
+    </div>
+  </div>
+</section>
+
+<!-- 03 使用流程 -->
+<section id="flow" class="sec sec-soft">
+  <div class="wrap">
+    <div class="sec-head rv">
+      <span class="eyebrow"><i>03</i>使用流程</span>
+      <h2 class="h-section">四步走完一次刷机</h2>
+      <p class="lede">每一步都可以停下来看日志、看进度，出了问题能回到上一步；不需要刷机时，工具组的七个页面可以单独使用。</p>
+    </div>
+
+    <div class="flow rv">
+      <div class="flow-item"><span class="flow-node">01</span><h3>连接设备</h3><p>自动检测 ADB / Fastboot / EDL 9008 与联发科 BROM 设备，认出芯片型号，驱动异常时给出明确指引。</p></div>
+      <div class="flow-item"><span class="flow-node">02</span><h3>读取分区表</h3><p>逐 LUN 解析 GPT，分区按组呈现，可搜索、可勾选 —— 只动你选中的那几个。</p></div>
+      <div class="flow-item"><span class="flow-node">03</span><h3>解析固件</h3><p>rawprogram / patch XML 与 MTK scatter 全量解析，分段镜像按原始扇区完整刷入。</p></div>
+      <div class="flow-item"><span class="flow-node">04</span><h3>刷写与复位</h3><p>实时进度与速率反馈，完成后自动重启；全程日志可保存回溯。</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- 04 界面一览 -->
+<section id="shots" class="sec sec-soft">
+  <div class="wrap">
+    <div class="sec-head rv">
+      <span class="eyebrow"><i>04</i>界面一览</span>
+      <h2 class="h-section">两条芯片线，同一套界面</h2>
+      <p class="lede">高通 EDL 与联发科 MTK 是两套底层协议，但分区表、勾选方式、进度与日志的读法是一致的 —— 换机型不用重新学一遍。下面都是当前版本的实际界面。</p>
+    </div>
+
+    <div class="shots">
+      <figure class="shot-cell a rv" style="margin:0">
+        <div class="win">
+          <div class="win-bar"><span class="win-dots"><i></i><i></i><i></i></span><span class="win-title">KunClient — Qualcomm · EDL 9008</span></div>
+          <div class="win-body"><img src="/assets/shots/edl.png" alt="KunClient 的 EDL 刷写页：左侧分区表、底部操作按钮、右侧操作日志与设备信息" width="1280" height="820" loading="lazy" decoding="async"></div>
+        </div>
+        <figcaption class="shot-note"><b>Qualcomm · EDL 9008</b><span>读取分区表 → 勾选 → 写入，右侧日志逐步记录；分区保护与自动重启按设置生效。</span></figcaption>
+      </figure>
+
+      <figure class="shot-cell b rv" style="margin:0">
+        <div class="win">
+          <div class="win-bar"><span class="win-dots"><i></i><i></i><i></i></span><span class="win-title">KunClient — MediaTek · BROM</span></div>
+          <div class="win-body"><img src="/assets/shots/mtk.png" alt="KunClient 的 MTK 刷写页：scatter 分区列表面板" width="1280" height="820" loading="lazy" decoding="async"></div>
+        </div>
+        <figcaption class="shot-note"><b>MediaTek · BROM</b><span>BROM 握手后走 DA 通道，scatter 解析出分区布局，下载、读回、擦除都在这页。</span></figcaption>
+      </figure>
+
+      <figure class="shot-cell c rv" style="margin:0">
+        <div class="win">
+          <div class="win-bar"><span class="win-dots"><i></i><i></i><i></i></span><span class="win-title">KunClient — 安卓工具</span></div>
+          <div class="win-body"><img src="/assets/shots/tools.png" alt="KunClient 的安卓工具页" width="1280" height="820" loading="lazy" decoding="async"></div>
+        </div>
+        <figcaption class="shot-note"><b>安卓工具</b><span>OFP / OPS 解包、super 处理、sparse 转换等常用操作集中在一处。</span></figcaption>
+      </figure>
+
+      <figure class="shot-cell d rv" style="margin:0">
+        <div class="win">
+          <div class="win-bar"><span class="win-dots"><i></i><i></i><i></i></span><span class="win-title">KunClient — 设置</span></div>
+          <div class="win-body"><img src="/assets/shots/settings.png" alt="KunClient 的设置页" width="1280" height="820" loading="lazy" decoding="async"></div>
+        </div>
+        <figcaption class="shot-note"><b>设置</b><span>主题、字体、诊断与日志开关；诊断默认关闭，开启后才上报匿名环境信息。</span></figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<!-- 05 下载安装 -->
+<section id="download" class="sec sec-soft">
+  <div class="wrap">
+    <div class="sec-head rv">
+      <span class="eyebrow"><i>05</i>下载安装</span>
+      <h2 class="h-section">三步开始使用</h2>
+      <p class="lede">下载页汇总官方 QQ 群、GitHub 发行版和 Gitee 项目入口。</p>
+    </div>
+
+    <div class="dl">
+      <div class="steps rv">
+        <div class="step">
+          <span class="step-num">01</span>
+          <div>
+            <h3>前往官网下载安装包</h3>
+            <p>在<a href="/download">下载页</a>选择渠道，按发布说明选择适合的 Windows 安装包或压缩包。</p>
+          </div>
+        </div>
+        <div class="step">
+          <span class="step-num">02</span>
+          <div>
+            <h3>注册并登录</h3>
+            <p>在控制台用邮箱注册（需邮件验证码），回到程序登录即可开始。账号同时管理密钥与使用记录。<a href="/console/">前往控制台注册账号</a></p>
+          </div>
+        </div>
+        <div class="step">
+          <span class="step-num">03</span>
+          <div>
+            <h3>连接设备</h3>
+            <p>数据线连接手机，程序自动判断它处在 ADB、Fastboot 还是 EDL 9008；联发科机型走 BROM 通道。读分区表、勾选分区、写入并复位。</p>
+          </div>
+        </div>
+        <div class="step step-warn">
+          <span class="step-num">!</span>
+          <div>
+            <h3>遇到问题？</h3>
+            <p>登录失败或提示版本过低，在<a href="/download">下载页</a>重新下载最新版本即可；使用中的疑问可在控制台反馈，或邮件联系站长。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="release rv">
+        <div class="release-top">
+          <div class="release-ver"><b>v{{LATEST_VERSION}}</b></div>
+          <div class="release-meta">发布日期：{{BUILD_DATE}}</div>
+          <a href="/download" class="btn btn-primary btn-lg btn-block" target="_blank" rel="noreferrer">
+            查看下载渠道
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" width="18" height="18"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4 20h16"/></svg>
+          </a>
+          <p class="release-alt">
+            镜像：<a href="https://gitee.com/Xiaokunovoawa/kun-client" rel="noreferrer">Gitee 镜像</a>　·　
+            <a href="https://github.com/Xiaokunovo/KunClient/releases" rel="noreferrer">GitHub 发行版</a>　·　
+            <a href="/changelog">全部版本 →</a>
+          </p>
+          <p class="release-alt">包型与校验信息以对应渠道的发布说明为准。</p>
+          <p class="release-legal">
+            仅限对本人合法拥有、或已获得所有者明确授权的设备使用；
+            请勿用于来历不明、遗失或被盗的设备，或用于绕开设备的防盗与账号保护机制。
+            KunClient 客户端源码以 GPL-3.0 协议开源。
+          </p>
+        </div>
+
+        <div class="release-body">
+          <div class="log-title">更新内容（v{{LATEST_VERSION}}）</div>
+<pre class="log">{{CHANGELOG_LATEST}}</pre>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 06 技术规格 -->
+<section id="specs" class="sec">
+  <div class="wrap">
+    <div class="sec-head rv">
+      <span class="eyebrow"><i>06</i>技术规格</span>
+      <h2 class="h-section">运行环境一目了然</h2>
+    </div>
+
+    <dl class="specs rv">
+      <div class="spec"><dt>支持系统</dt><dd>Windows 10 / 11 64 位</dd></div>
+      <div class="spec"><dt>程序大小</dt><dd>单文件约 27 MB · 完整安装包约 51 MB</dd></div>
+      <div class="spec"><dt>当前版本</dt><dd class="mono">v{{LATEST_VERSION}}</dd></div>
+      <div class="spec"><dt>芯片支持</dt><dd>高通 Qualcomm · 联发科 MTK</dd></div>
+      <div class="spec"><dt>设备模式</dt><dd>ADB · Fastboot · EDL 9008 · MTK BROM</dd></div>
+      <div class="spec"><dt>使用许可</dt><dd>GPL-3.0 开源协议</dd></div>
+    </dl>
+  </div>
+</section>
+
+<!-- 07 常见问题 -->
+<section id="faq" class="sec">
+  <div class="wrap">
+    <div class="sec-head rv">
+      <span class="eyebrow"><i>07</i>常见问题</span>
+      <h2 class="h-section">使用前先看这里</h2>
+    </div>
+
+    <div class="faq-list rv">
+      <div class="faq-item open">
+        <button type="button" class="faq-q" aria-expanded="true"><span class="qno">01</span><span class="qt">KunClient 收费吗？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div class="faq-a"><div><p>不收费。全部功能免费开放，只需要注册并登录账号：没有订阅、没有会员等级、没有卡密、没有试用期限，也没有每日次数限制。登录仅用于账号体系与技术支持，不影响您在本地刷写。</p></div></div>
+      </div>
+      <div class="faq-item">
+        <button type="button" class="faq-q" aria-expanded="false"><span class="qno">02</span><span class="qt">需要安装额外的运行环境吗？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div class="faq-a"><div><p>不需要。自 2.0.0 起 KunClient 为原生单文件程序，下载后双击即可运行，无需安装 .NET 或其他运行时。</p></div></div>
+      </div>
+      <div class="faq-item">
+        <button type="button" class="faq-q" aria-expanded="false"><span class="qno">03</span><span class="qt">安装包在哪里下载？有哪些镜像？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div class="faq-a"><div><p>打开<a href="/download">下载页</a>查看官方 QQ 群、GitHub 发行版和 Gitee 项目入口。各渠道的包型与版本以实际发布为准。</p></div></div>
+      </div>
+      <div class="faq-item">
+        <button type="button" class="faq-q" aria-expanded="false"><span class="qno">04</span><span class="qt">文件太大，有没有更小的下载？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div class="faq-a"><div><p>如果对应发行版提供 7z 压缩包，可以选择解压使用。请先阅读该版本的发布说明。</p></div></div>
+      </div>
+      <div class="faq-item">
+        <button type="button" class="faq-q" aria-expanded="false"><span class="qno">05</span><span class="qt">支持哪些设备？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div class="faq-a"><div><p>分两条芯片线：高通机型走 Fastboot / EDL，常见品牌包括 OPPO、OnePlus、realme、小米、vivo、iQOO、三星等；联发科机型走 MTK BROM 通道。实际能否刷写取决于机型固件与解锁状态。</p></div></div>
+      </div>
+      <div class="faq-item">
+        <button type="button" class="faq-q" aria-expanded="false"><span class="qno">06</span><span class="qt">支持联发科（MTK）机型吗？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div class="faq-a"><div><p>支持。MTK 页负责设备发现、BROM 握手与 scatter 解析，已打通 DA 高速通道，可直接下载、读回与擦除分区。</p></div></div>
+      </div>
+      <div class="faq-item">
+        <button type="button" class="faq-q" aria-expanded="false"><span class="qno">07</span><span class="qt">EDL 模式是什么？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div class="faq-a"><div><p>EDL（Emergency Download）是高通芯片的紧急下载模式，设备管理器中显示为 9008 端口，用于深度刷机与救砖。联发科对应的底层通道是 BROM。</p></div></div>
+      </div>
+      <div class="faq-item">
+        <button type="button" class="faq-q" aria-expanded="false"><span class="qno">08</span><span class="qt">命令行页能做什么？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div class="faq-a"><div><p>它是一个 ADB / Fastboot 指令台：常用指令有可视化入口，也可直接输入原始命令，输出原样回显，适合排查设备状态或执行工具里没做成按钮的操作。</p></div></div>
+      </div>
+      <div class="faq-item">
+        <button type="button" class="faq-q" aria-expanded="false"><span class="qno">09</span><span class="qt">账号在哪里注册？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div class="faq-a"><div><p>在控制台首页即可注册，注册需要填写邮箱并输入邮件验证码；登录邮件通知可在注册时自行选择是否开启。</p></div></div>
+      </div>
+      <div class="faq-item">
+        <button type="button" class="faq-q" aria-expanded="false"><span class="qno">10</span><span class="qt">KunClient 是开源的吗？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div class="faq-a"><div><p>客户端源码以 GPL-3.0 协议开源（<a href="https://github.com/Xiaokunovo/KunClient/releases" rel="noreferrer">GitHub</a> / <a href="https://gitee.com/Xiaokunovoawa/kun-client" rel="noreferrer">Gitee</a> 镜像）；本地刷写不经过服务器。账号登录与云端驱动分发由服务器提供。</p></div></div>
+      </div>
+      <div class="faq-item">
+        <button type="button" class="faq-q" aria-expanded="false"><span class="qno">11</span><span class="qt">刷机有风险吗？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div class="faq-a"><div><p>有风险。刷机可能导致数据丢失或设备无法开机，操作前请务必备份重要数据，并自行承担相应后果。本工具仅供学习交流使用，仅限对本人合法拥有、或已获得所有者明确授权的设备使用，详见<a href="/legal/disclaimer">《免责声明》</a>。</p></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 关于 / 鸣谢 -->
+<section id="about" class="sec sec-soft">
+  <div class="wrap">
+    <div class="sec-head rv">
+      <span class="eyebrow"><i>08</i>关于</span>
+      <h2 class="h-section">由爱好者维护的工具</h2>
+      <p class="lede">KunClient 由刷机爱好者一起开发维护，服务器、界面与测试都由社区成员志愿投入；客户端源码以 GPL-3.0 协议开源。</p>
+    </div>
+
+    <div class="team">
+      <div class="team-card rv">
+        <span class="team-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.5 8.5 5 12l3.5 3.5"/><path d="M15.5 8.5 19 12l-3.5 3.5"/><path d="M13.4 6.5 10.6 17.5"/></svg></span>
+        <h3>开发者</h3>
+        <p>小坤ovo</p>
+        <small>QQ: 2089449185</small>
+      </div>
+      <div class="team-card rv">
+        <span class="team-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="6.5"/><rect x="3.5" y="13.5" width="17" height="6.5"/><path d="M7 7.25h.01"/><path d="M7 16.75h.01"/></svg></span>
+        <h3>服务器支持</h3>
+        <p>香菜</p>
+        <small>QQ: 3328761646</small>
+      </div>
+      <div class="team-card rv">
+        <span class="team-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4" width="17" height="16"/><path d="M3.5 9h17"/><path d="M9.5 9v11"/><path d="M13 14.5h4"/></svg></span>
+        <h3>UI 设计</h3>
+        <p>魚</p>
+        <small>QQ: 1708315952</small>
+      </div>
+    </div>
+
+    <div class="thanks rv">
+      <div class="thanks-title">鸣谢</div>
+      <div class="thanks-list">
+        <div class="thanks-item"><b>张天师</b><span>QQ: 3098258542</span></div>
+        <div class="thanks-item"><b>Ramdisk</b><span>QQ: 2669016593</span></div>
+        <div class="thanks-item"><b>小楠xiaonan</b><span>QQ: 487825006</span></div>
+        <div class="thanks-item"><b>清辞</b><span>QQ: 3756541352</span></div>
+        <div class="thanks-item"><b>皓皓的小月</b><span>QQ: 1541420886</span></div>
+        <div class="thanks-item"><b>木尘</b><span>QQ: 1742192857</span></div>
+      </div>
+    </div>
+
+    <div class="thanks rv">
+      <div class="thanks-title">反馈人员<i class="thanks-note">提交缺陷与体验问题</i></div>
+      <div class="thanks-list">
+        <div class="thanks-item"><b>河南省省长-青墨</b><span>QQ: 2117598242</span></div>
+        <div class="thanks-item"><b>♂甩@棍🇨🇳</b><span>QQ: 2433862624</span></div>
+        <div class="thanks-item"><b>是宝不是贝^</b><span>QQ: 1781653834</span></div>
+      </div>
+    </div>
+  </div>
+</section>

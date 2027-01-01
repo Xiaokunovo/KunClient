@@ -11,7 +11,6 @@
 //! 本模块不依赖 Qt：网络通过 [`AuthTransport`] 注入，测试用内存假传输。
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use kun_core::Result as KResult;
@@ -24,10 +23,7 @@ const XOR_KEY: &[u8] = b"KunClient-login-state-obfuscation-key";
 const LOGIN_IN_FLIGHT_TIMEOUT_MS: i64 = 60 * 1000;
 
 pub fn unix_now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    crate::time_util::unix_now_ms()
 }
 
 // ─────────────────────────── SignCodec ───────────────────────────
@@ -138,11 +134,11 @@ impl LoginResult {
 }
 
 fn str_field(v: &Value, key: &str) -> String {
-    v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+    crate::json_util::str_field(v, key)
 }
 
 fn first_nonempty(a: String, b: String) -> String {
-    if a.is_empty() { b } else { a }
+    crate::json_util::first_nonempty(a, b)
 }
 
 /// 把失败响应翻译成分类结果（对应 C++ `classifyFailure`）。

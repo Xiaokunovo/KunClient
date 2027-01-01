@@ -5,7 +5,8 @@
 //
 //  历史：这个类原先是「会员等级 + 每日额度」的服务端裁决层（每次动作前向
 //  POST /api/v2/app/check|consume）。2026-10 付费体系下线后变成一律放行的空壳；
-//  2026-11 订阅制上线，这里重新变成真正的闸门：
+//  2026-12 免费版：闸门只检查「是否已登录」，登录后所有功能开放；原先的订阅
+//  权益判断已下线，保留本类与 SubscriptionGate 以复用未登录拦截通路。
 //
 //    ensureAllowed(module, action)   → SubscriptionGate::instance().ensure(...)
 //    guardAndConsume(module, key)    → 同上（不再有额度概念，key 作为动作名）
@@ -13,10 +14,9 @@
 //
 //  🔴 线程：这些方法会在 worker 线程被调用（EDL / MTK / 批量 / 快捷指令…），
 //     所以只读 SubscriptionGate 的线程安全快照，**不发网络、不碰 UI、不弹窗**。
-//     订阅引导弹窗由 UI 外壳轮询 SubscriptionGate::takeBlockedNotice() 负责。
+//     未登录提示由 UI 外壳轮询 SubscriptionGate::takeBlockedNotice() 负责。
 //
-//  🔴 KC_SKIP_LICENSE=1：CI / UI 自动化 / 排障用的总开关，直接放行全部闸门。
-//     只认精确值 "1"（避免误把 "0"/"false" 当成开启）。
+//  🔴 KC_SKIP_LICENSE=1：历史兼容开关，免费版下已无实际作用。
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <QString>

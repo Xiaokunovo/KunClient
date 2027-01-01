@@ -26,7 +26,7 @@ ToolDialog::ToolDialog(QWidget* parent)
     outer->addWidget(root);
 
     auto* layout = new QVBoxLayout(root);
-    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setContentsMargins(12, 8, 12, 8);
     layout->setSpacing(12);
 
     m_title = new QLabel(root);

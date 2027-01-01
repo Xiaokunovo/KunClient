@@ -1,0 +1,98 @@
+<!-- 下载页（/download）· 官方社区与项目发布渠道。
+     动态插值区：版本号 / 构建日期 / 最新更新文案 / 版本总数 / 最近 5 个版本列表 -->
+<section class="sec" style="padding-top:48px">
+  <div class="wrap">
+    <div class="sec-head rv">
+      <span class="eyebrow"><i>05</i>下载安装</span>
+      <h2 class="h-section">下载 KunClient</h2>
+      <p class="lede">请选择下列渠道获取客户端。版本、包型和校验信息以各渠道实际发布为准。</p>
+    </div>
+
+    <div class="channels rv">
+      <a class="channel" href="#qq-download">
+        <span class="channel-ico">官</span>
+        <span class="channel-main">
+          <b>官方 QQ 群文件</b>
+          <span>打开 QQ 搜索群号 {{DOWNLOAD_GROUP_NUMBER}}，加入后查看群文件。</span>
+        </span>
+        <span class="channel-tag">推荐</span>
+      </a>
+      <a class="channel" href="{{GITEE_URL}}" target="_blank" rel="noreferrer">
+        <span class="channel-ico">Gitee</span>
+        <span class="channel-main">
+          <b>Gitee · 项目镜像</b>
+          <span>浏览镜像项目与其发布说明</span>
+        </span>
+        <span class="channel-tag mirror">镜像</span>
+      </a>
+      <a class="channel" href="{{GITHUB_URL}}/releases" target="_blank" rel="noreferrer">
+        <span class="channel-ico">GH</span>
+        <span class="channel-main">
+          <b>GitHub · 发行版</b>
+          <span>查看发布记录与可用附件</span>
+        </span>
+        <span class="channel-tag mirror">镜像</span>
+      </a>
+    </div>
+
+    <div class="dl" style="margin-top:44px">
+      <div class="steps rv">
+        <div class="step">
+          <span class="step-num">01</span>
+          <div>
+            <h3>下载并安装</h3>
+            <p>如果发行版提供 Windows 安装程序，运行安装程序即可。也可选该版本提供的便携包，按发布说明解压使用。</p>
+          </div>
+        </div>
+        <div class="step">
+          <span class="step-num">02</span>
+          <div>
+            <h3>注册并登录</h3>
+            <p>在控制台用邮箱注册（需邮件验证码），回到程序登录即可开始。<a href="/console/">前往控制台注册</a></p>
+          </div>
+        </div>
+        <div class="step">
+          <span class="step-num">03</span>
+          <div>
+            <h3>连接设备</h3>
+            <p>数据线连接手机，程序自动判断它处在 ADB、Fastboot 还是 EDL 9008；联发科机型走 BROM 通道。读分区表、勾选分区、写入并复位。</p>
+          </div>
+        </div>
+        <div class="step step-warn">
+          <span class="step-num">!</span>
+          <div>
+            <h3>下载后请核对文件</h3>
+            <p>请通过上述项目渠道取得安装包。如果发布说明提供了校验值，下载后核对再运行。收到程序版本过低提示时，可返回本页查看可用发行版。</p>
+          </div>
+        </div>
+
+        <h2 class="h-section" style="font-size:22px;margin-top:8px">最近发布的版本</h2>
+        {{RECENT_LIST}}
+        <p class="release-alt" style="margin-top:4px"><a href="/changelog">查看全部 {{RELEASE_COUNT}} 个版本 →</a></p>
+      </div>
+
+      <div class="release rv">
+        <div class="release-top" id="qq-download">
+          <div class="release-ver"><b>站点更新记录 v{{LATEST_VERSION}}</b></div>
+          <div class="release-meta">发布日期：{{BUILD_DATE}}</div>
+          <p class="release-alt">在 QQ 中搜索 <strong>{{DOWNLOAD_GROUP_NUMBER}}</strong>（Kun awa Client qwq），加入后打开群文件，查看可用安装包。</p>
+          <p class="release-legal">
+            仅限对本人合法拥有、或已获得所有者明确授权的设备使用；
+            请勿用于来历不明、遗失或被盗的设备，或用于绕开设备的防盗与账号保护机制。
+            刷机有风险，操作前请备份重要数据并自行承担后果。详见<a href="/legal/disclaimer">《免责声明》</a>。
+          </p>
+        </div>
+
+        <div class="release-body">
+          <div class="log-title">更新内容（v{{LATEST_VERSION}}）</div>
+<pre class="log pre-scroll">{{CHANGELOG_LATEST}}</pre>
+        </div>
+      </div>
+    </div>
+
+    <p class="lede rv" style="margin-top:36px;font-size:14px">
+      合规提示：本工具全部功能免费开放，只需注册并登录账号；客户端源码以 <strong>GPL-3.0</strong> 协议开源。
+      使用本工具即表示您已阅读并同意<a href="/legal/terms">《用户协议》</a>、<a href="/legal/privacy">《隐私政策》</a>与<a href="/legal/disclaimer">《免责声明》</a>。
+    </p>
+  </div>
+</section>

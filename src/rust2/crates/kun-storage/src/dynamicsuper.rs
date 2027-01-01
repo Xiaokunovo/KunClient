@@ -43,11 +43,7 @@ fn sha256(data: &[u8]) -> [u8; 32] {
 }
 
 fn fixed_string(bytes: &[u8], offset: usize, length: usize) -> String {
-    let Some(slice) = bytes.get(offset..offset + length) else {
-        return String::new();
-    };
-    let end = slice.iter().position(|&b| b == 0).unwrap_or(slice.len());
-    String::from_utf8_lossy(&slice[..end]).trim().to_string()
+    crate::util::fixed_string(bytes, offset, length)
 }
 
 /// 校验 SHA-256 字段：checksum 字段预先清零后，对整段数据取哈希与原字段比对。
@@ -261,9 +257,7 @@ fn package_root_for(program_xml_path: &Path, definition_path: Option<&Path>) -> 
 }
 
 fn canonical_string(path: &Path) -> String {
-    fs::canonicalize(path)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| path.to_string_lossy().into_owned())
+    crate::util::canonical_string(path)
 }
 
 /// super_def 里的 path 基本是相对包根的；路径限定候选全部落空后再用裸文件名兜底。
@@ -767,6 +761,94 @@ fn build_metadata_image(metadata: &VendorMetadata) -> Vec<u8> {
     result
 }
 
+/// 把 `create` 算出来的计划落成真正的 `super.img`（等价于 C++ 调外部 `lpmake`，
+/// 但这里纯 Rust 自己写，不需要随包带 lpmake/simg2img）。
+///
+/// 布局与 `lpmake --output` 一致：
+///   · 整盘长度 = `plan.block_device_size`（super 分区容量，未用部分保持全零）
+///   · `[0, metadata_image.len())` 写 LP 元数据区（保留 + 主/备 geometry + 各 slot）
+///   · 每个动态分区按 extent 的 `physical_offset` 写入其 `logical_offset` 起的数据
+///   · extent 尾部不足部分补零（lpmake 也是这么做的，`allocated_size` 会大于实际镜像）
+///
+/// 返回写出的总字节数（= `block_device_size`）。进度回调 `(已写, 总量, 当前分区名)`。
+pub fn write_super_image(
+    plan: &DynamicSuperPlan,
+    output: &Path,
+    mut on_progress: impl FnMut(u64, u64, &str),
+) -> Result<u64> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+
+    let total = plan.block_device_size;
+    if total == 0 {
+        return Err(Error::invalid_input("super 容量为 0，无法写出镜像"));
+    }
+    if plan.metadata_image.len() as u64 > total {
+        return Err(Error::invalid_input(format!(
+            "LP 元数据区 {} 字节超过 super 容量 {} 字节",
+            plan.metadata_image.len(),
+            total
+        )));
+    }
+
+    let mut out = fs::File::create(output)
+        .map_err(|e| Error::io(format!("创建 {} 失败：{e}", output.display())))?;
+    out.set_len(total)
+        .map_err(|e| Error::io(format!("预分配 {} 失败：{e}", output.display())))?;
+    out.seek(SeekFrom::Start(0))
+        .map_err(|e| Error::io(format!("定位 super 元数据区失败：{e}")))?;
+    out.write_all(&plan.metadata_image)
+        .map_err(|e| Error::io(format!("写 LP 元数据区失败：{e}")))?;
+    let mut written = plan.metadata_image.len() as u64;
+    on_progress(written, total, "LP 元数据");
+
+    // 1 MiB 搬运块：与 sparse 展开的缓冲一致，避免大分区一次性读进内存。
+    let mut buffer = vec![0u8; 1 << 20];
+    for image in &plan.images {
+        // sparse 源先展开成临时 raw 文件（extent 需要按字节偏移随机读）。
+        let mut temp: Option<PathBuf> = None;
+        let source: PathBuf = if image.sparse {
+            let tmp = output.with_extension(format!(
+                "sparse-{}.raw.tmp",
+                image.partition_name.replace(['/', '\\', ':'], "_")
+            ));
+            crate::sparse::expand_to_file(&image.source_path, &tmp)?;
+            temp = Some(tmp.clone());
+            tmp
+        } else {
+            PathBuf::from(&image.source_path)
+        };
+        let mut src = fs::File::open(&source)
+            .map_err(|e| Error::io(format!("打开动态分区镜像失败（{}）：{e}", source.display())))?;
+
+        for extent in &image.extents {
+            // extent 只承载到 expanded_size 为止；尾部是分配余量，保持零。
+            let available = image.expanded_size.saturating_sub(extent.logical_offset);
+            let mut remaining = extent.byte_count.min(available);
+            src.seek(SeekFrom::Start(extent.logical_offset))
+                .map_err(|e| Error::io(format!("定位源镜像失败（{}）：{e}", image.partition_name)))?;
+            out.seek(SeekFrom::Start(extent.physical_offset))
+                .map_err(|e| Error::io(format!("定位 super 目标偏移失败：{e}")))?;
+            while remaining > 0 {
+                let step = remaining.min(buffer.len() as u64) as usize;
+                src.read_exact(&mut buffer[..step])
+                    .map_err(|e| Error::io(format!("读源镜像失败（{}）：{e}", image.partition_name)))?;
+                out.write_all(&buffer[..step])
+                    .map_err(|e| Error::io(format!("写 super 镜像失败：{e}")))?;
+                remaining -= step as u64;
+                written += step as u64;
+                on_progress(written, total, &image.partition_name);
+            }
+        }
+        if let Some(tmp) = temp {
+            let _ = fs::remove_file(tmp);
+        }
+    }
+
+    out.flush()
+        .map_err(|e| Error::io(format!("刷新 super 镜像失败：{e}")))?;
+    Ok(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -956,6 +1038,53 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let err = discover(&root.join("rawprogram0.xml")).unwrap_err();
         assert_eq!(err.kind, ErrorKind::NotFound);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// `write_super_image` 必须产出与 plan 完全一致的字节布局：
+    /// 元数据区在前、每个 extent 落在 `physical_offset`、容量等于 block_device_size。
+    #[test]
+    fn write_super_image_lays_out_extents_at_physical_offsets() {
+        let root = std::env::temp_dir().join(format!(
+            "kun-storage-dynamicsuper-test-{}-write",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(root.join("META")).unwrap();
+        std::fs::write(root.join("rawprogram0.xml"), "<data/>").unwrap();
+        std::fs::write(root.join("META").join("super_meta.raw"), build_test_super_meta()).unwrap();
+        let payload: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(root.join("system.img"), &payload).unwrap();
+        let definition = root.join("META").join("super_def.00000000.json");
+        let definition_json = serde_json::json!({
+            "super_meta": { "path": "META/super_meta.raw" },
+            "block_devices": [ { "size": 1_048_576 } ],
+            "partitions": [ { "name": "system", "is_dynamic": true, "path": "system.img" } ]
+        });
+        std::fs::write(&definition, serde_json::to_vec(&definition_json).unwrap()).unwrap();
+
+        let plan = create(&root.join("rawprogram0.xml"), &definition).expect("计划应生成");
+        let output = root.join("super.img");
+        let mut seen = Vec::new();
+        let total = write_super_image(&plan, &output, |done, all, name| {
+            seen.push((done, all, name.to_string()));
+        })
+        .expect("应写出 super.img");
+
+        assert_eq!(total, plan.block_device_size);
+        assert_eq!(std::fs::metadata(&output).unwrap().len(), plan.block_device_size);
+        assert!(seen.iter().any(|(_, _, n)| n == "LP 元数据"));
+        assert!(seen.iter().any(|(_, _, n)| n == "system"));
+
+        let bytes = std::fs::read(&output).unwrap();
+        let meta_len = plan.metadata_image.len();
+        assert_eq!(&bytes[..meta_len], &plan.metadata_image[..]);
+        let extent = &plan.images[0].extents[0];
+        let start = extent.physical_offset as usize;
+        let end = start + payload.len();
+        assert_eq!(&bytes[start..end], &payload[..]);
+        // extent 之后的分配余量必须是零。
+        assert!(bytes[end..(start + extent.byte_count as usize)].iter().all(|&b| b == 0));
+
         std::fs::remove_dir_all(&root).ok();
     }
 }

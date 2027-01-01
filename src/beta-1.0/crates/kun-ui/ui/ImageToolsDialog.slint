@@ -1,0 +1,450 @@
+// 镜像与 ROM 工具（独立顶层窗口）
+//
+// 2027-01-01 用户要求：不要做在安卓工具箱里当卡片，做成一键 ROOT 小窗（RootDialog）那种
+// 独立顶层窗口；入口在工作台「ROM功能」菜单（6 个工具各自直达本窗口对应工具）。
+// 六个工具全部落到真实 kunclient-cli 子命令（与检查器同一套实现）：
+//   · AVB 信息      → cli tools avb-info --file <镜像>
+//   · AVB 签名      → cli tools avb-hash-footer --image <镜像> --key <私钥 PEM> --partition <分区>
+//   · 镜像浏览      → cli tools image-ls --file <镜像> --path <目录>
+//   · 小米 OTA 查询 → cli tools xiaomi-ota --codename <c> --version <v> --android <a>
+//   · 欧加 ROM 直链 → cli tools oplus-rom --search <关键词>
+//   · scatter 转 XML → cli mtk scatter-xml --file <scatter.txt>
+// 执行在 Rust 侧后台线程（大镜像解析 / 网络查询不卡窗口），状态与结果回写本窗自己的
+// ActionBridge.status / output（Slint 的 global 每个窗口实例一份，Rust 侧单独挂 on_run）。
+import { Theme } from "theme/theme.slint";
+import { ActionBridge } from "action.slint";
+import { AccentButton, GhostButton, SelectChip, TextField } from "widgets/buttons.slint";
+
+// 一行参数：说明标签 + 输入框（pickable 时右侧带「选择…」按钮，打开系统文件对话框）。
+component FieldRow inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    in property <bool> pickable: false;
+    callback picked();
+
+    height: 52px;
+    spacing: 4px;
+    Text {
+        text: root.label;
+        font-size: 11px;
+        font-weight: 500;
+        color: root.enabled ? Theme.text : Theme.text-disabled;
+        overflow: elide;
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        TextField {
+            text <=> root.text;
+            placeholder: root.placeholder;
+            box-height: 34px;
+            horizontal-stretch: 1;
+            enabled: root.enabled;
+        }
+        if root.pickable : GhostButton {
+            text: "选择…";
+            tone: "muted";
+            height: 34px;
+            width: 76px;
+            enabled: root.enabled;
+            clicked => { root.picked(); }
+        }
+    }
+}
+
+export component ImageToolsDialog inherits Window {
+    title: "KunClient · 镜像与 ROM 工具";
+    // 原生标题栏左上角的窗口图标（与主窗 / 一键 ROOT / 投屏小窗一致）
+    icon: @image-url("assets/logo.png");
+    preferred-width: 560px;
+    preferred-height: 600px;
+    min-width: 560px;
+    min-height: 600px;
+    max-width: 560px;
+    max-height: 600px;
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    callback close-dialog();
+
+    // 点过主按钮后才显示本次状态 / 结果；打开小窗时由 Rust 侧复位。
+    in-out property <bool> started: false;
+
+    private property <bool> failed: ActionBridge.status.starts-with("失败")
+        || ActionBridge.status.starts-with("错误")
+        || ActionBridge.status.starts-with("请先")
+        || ActionBridge.status.starts-with("请选择");
+    private property <bool> ok: ActionBridge.status.starts-with("完成")
+        || ActionBridge.status.starts-with("成功");
+
+    pure function action-label() -> string {
+        if (ActionBridge.it-busy) { return "正在执行…"; }
+        if (ActionBridge.image-tool == "avb-info") { return "解析 AVB 信息"; }
+        if (ActionBridge.image-tool == "avb-sign") { return "签名并写出 .avb"; }
+        if (ActionBridge.image-tool == "image-ls") { return "列出目录"; }
+        if (ActionBridge.image-tool == "xiaomi-ota") { return "查询 OTA 直链"; }
+        if (ActionBridge.image-tool == "oplus-rom") { return "搜索 ROM 直链"; }
+        return "转换为 rawprogram.xml";
+    }
+
+    pure function tool-desc() -> string {
+        if (ActionBridge.image-tool == "avb-info") {
+            return "解析带 AVB footer 的镜像（boot / vbmeta 等）或裸 vbmeta blob：签名算法、回滚索引、hash 与 property 描述符。";
+        }
+        if (ActionBridge.image-tool == "avb-sign") {
+            return "给镜像追加 AVB hash footer 并用你自己的 RSA 私钥 PEM 签名；输出写到「镜像路径.avb」，原镜像不改。";
+        }
+        if (ActionBridge.image-tool == "image-ls") {
+            return "只读浏览 EXT4 / EROFS 镜像（system / vendor / product 等）的目录结构；镜像内目录留空则列根目录（/）。";
+        }
+        if (ActionBridge.image-tool == "xiaomi-ota") {
+            return "按机型代号 + 当前系统版本 + Android 版本查询小米官方 OTA 直链（miotaV3）。";
+        }
+        if (ActionBridge.image-tool == "oplus-rom") {
+            return "内置 318 机型 / 4050 条 OPPO · 一加 · realme 官方 ROM 直链目录，按机型名或代号搜索。";
+        }
+        return "把 MTK scatter.txt 分区表转换成高通 rawprogram.xml（默认写到 scatter 同目录）。";
+    }
+
+    // 参数区高度按当前工具的字段数取（1 字段 94 / 2 字段 152 / 3 字段 210），
+    // 少字段的工具把空间让给结果区，切换工具时重排一次（同一 layout 里都不跳动）。
+    pure function fields-height() -> length {
+        if (ActionBridge.image-tool == "avb-sign" || ActionBridge.image-tool == "xiaomi-ota") { return 210px; }
+        if (ActionBridge.image-tool == "image-ls") { return 152px; }
+        return 94px;
+    }
+
+    // 把当前工具的输入拼成一条真实 CLI 命令；必填项没填时返回空串（由 execute() 提示，不乱发命令）。
+    pure function build-cmd() -> string {
+        if (ActionBridge.image-tool == "avb-info") {
+            if (ActionBridge.it-avb-file == "") { return ""; }
+            return "cli tools avb-info --file \"" + ActionBridge.it-avb-file + "\"";
+        }
+        if (ActionBridge.image-tool == "avb-sign") {
+            if (ActionBridge.it-sign-image == "" || ActionBridge.it-sign-key == "" || ActionBridge.it-sign-partition == "") {
+                return "";
+            }
+            return "cli tools avb-hash-footer --image \"" + ActionBridge.it-sign-image
+                + "\" --key \"" + ActionBridge.it-sign-key
+                + "\" --partition " + ActionBridge.it-sign-partition;
+        }
+        if (ActionBridge.image-tool == "image-ls") {
+            if (ActionBridge.it-ls-file == "") { return ""; }
+            let dir = ActionBridge.it-ls-dir == "" ? "/" : ActionBridge.it-ls-dir;
+            return "cli tools image-ls --file \"" + ActionBridge.it-ls-file + "\" --path \"" + dir + "\"";
+        }
+        if (ActionBridge.image-tool == "xiaomi-ota") {
+            if (ActionBridge.it-ota-codename == "" || ActionBridge.it-ota-version == "" || ActionBridge.it-ota-android == "") {
+                return "";
+            }
+            return "cli tools xiaomi-ota --codename " + ActionBridge.it-ota-codename
+                + " --version " + ActionBridge.it-ota-version
+                + " --android " + ActionBridge.it-ota-android;
+        }
+        if (ActionBridge.image-tool == "oplus-rom") {
+            if (ActionBridge.it-rom-query == "") { return ""; }
+            return "cli tools oplus-rom --search \"" + ActionBridge.it-rom-query + "\"";
+        }
+        if (ActionBridge.it-scatter-file == "") { return ""; }
+        return "cli mtk scatter-xml --file \"" + ActionBridge.it-scatter-file + "\"";
+    }
+
+    function execute() {
+        if (ActionBridge.it-busy) { return; }
+        let cmd = root.build-cmd();
+        if (cmd == "") {
+            root.started = true;
+            ActionBridge.status = "请先填写 / 选择必填项";
+            ActionBridge.output = "";
+            return;
+        }
+        root.started = true;
+        ActionBridge.status = "正在执行…";
+        ActionBridge.output = "";
+        ActionBridge.run(cmd, "ImageTools");
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding: 14px;
+            spacing: 9px;
+
+            // ── 标题 ──
+            HorizontalLayout {
+                height: 36px;
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Text {
+                    text: "镜像与 ROM 工具";
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: "本地解析，不操作设备";
+                    font-size: 10px;
+                    color: Theme.text-faint;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle { height: 1px; background: Theme.card-border; }
+
+            // ── 工具选择：六个工具两行铺开 ──
+            VerticalLayout {
+                spacing: 6px;
+                HorizontalLayout {
+                    spacing: 6px;
+                    SelectChip {
+                        label: "AVB 信息";
+                        horizontal-stretch: 1;
+                        active: ActionBridge.image-tool == "avb-info";
+                        clicked => { if !ActionBridge.it-busy { ActionBridge.image-tool = "avb-info"; } }
+                    }
+                    SelectChip {
+                        label: "AVB 签名";
+                        horizontal-stretch: 1;
+                        active: ActionBridge.image-tool == "avb-sign";
+                        clicked => { if !ActionBridge.it-busy { ActionBridge.image-tool = "avb-sign"; } }
+                    }
+                    SelectChip {
+                        label: "镜像浏览";
+                        horizontal-stretch: 1;
+                        active: ActionBridge.image-tool == "image-ls";
+                        clicked => { if !ActionBridge.it-busy { ActionBridge.image-tool = "image-ls"; } }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    SelectChip {
+                        label: "小米 OTA 查询";
+                        horizontal-stretch: 1;
+                        active: ActionBridge.image-tool == "xiaomi-ota";
+                        clicked => { if !ActionBridge.it-busy { ActionBridge.image-tool = "xiaomi-ota"; } }
+                    }
+                    SelectChip {
+                        label: "欧加 ROM 直链";
+                        horizontal-stretch: 1;
+                        active: ActionBridge.image-tool == "oplus-rom";
+                        clicked => { if !ActionBridge.it-busy { ActionBridge.image-tool = "oplus-rom"; } }
+                    }
+                    SelectChip {
+                        label: "scatter 转 XML";
+                        horizontal-stretch: 1;
+                        active: ActionBridge.image-tool == "scatter-xml";
+                        clicked => { if !ActionBridge.it-busy { ActionBridge.image-tool = "scatter-xml"; } }
+                    }
+                }
+            }
+
+            // ── 当前工具说明 + 参数区（高度随字段数变化，结果区吃掉剩余空间）──
+            VerticalLayout {
+                height: root.fields-height();
+                spacing: 8px;
+                Text {
+                    height: 34px;
+                    text: root.tool-desc();
+                    font-size: 11px;
+                    color: Theme.text-faint;
+                    wrap: word-wrap;
+                    max-lines: 2;
+                    overflow: elide;
+                }
+
+                if ActionBridge.image-tool == "avb-info" : FieldRow {
+                    label: "镜像文件路径（带 AVB footer 的镜像，或裸 vbmeta blob）";
+                    text <=> ActionBridge.it-avb-file;
+                    placeholder: "boot.img / vbmeta.img 等镜像路径";
+                    enabled: !ActionBridge.it-busy;
+                    pickable: true;
+                    picked => { ActionBridge.pick-image-tool-file("avb"); }
+                }
+                if ActionBridge.image-tool == "avb-sign" : FieldRow {
+                    label: "镜像文件路径";
+                    text <=> ActionBridge.it-sign-image;
+                    placeholder: "boot.img / vbmeta.img 等镜像路径";
+                    enabled: !ActionBridge.it-busy;
+                    pickable: true;
+                    picked => { ActionBridge.pick-image-tool-file("sign-image"); }
+                }
+                if ActionBridge.image-tool == "avb-sign" : FieldRow {
+                    label: "RSA 私钥（PKCS#8 PEM 文件路径）";
+                    text <=> ActionBridge.it-sign-key;
+                    placeholder: "private.pem";
+                    enabled: !ActionBridge.it-busy;
+                    pickable: true;
+                    picked => { ActionBridge.pick-image-tool-file("sign-key"); }
+                }
+                if ActionBridge.image-tool == "avb-sign" : FieldRow {
+                    label: "分区名（如 boot / vendor_boot / system）";
+                    text <=> ActionBridge.it-sign-partition;
+                    placeholder: "boot";
+                    enabled: !ActionBridge.it-busy;
+                }
+                if ActionBridge.image-tool == "image-ls" : FieldRow {
+                    label: "镜像文件路径（ext4 / erofs 分区镜像）";
+                    text <=> ActionBridge.it-ls-file;
+                    placeholder: "system.img / vendor.img 等";
+                    enabled: !ActionBridge.it-busy;
+                    pickable: true;
+                    picked => { ActionBridge.pick-image-tool-file("ls-file"); }
+                }
+                if ActionBridge.image-tool == "image-ls" : FieldRow {
+                    label: "镜像内目录（留空 = 根目录 /）";
+                    text <=> ActionBridge.it-ls-dir;
+                    placeholder: "/";
+                    enabled: !ActionBridge.it-busy;
+                }
+                if ActionBridge.image-tool == "xiaomi-ota" : FieldRow {
+                    label: "机型代号";
+                    text <=> ActionBridge.it-ota-codename;
+                    placeholder: "如 aurora / houji";
+                    enabled: !ActionBridge.it-busy;
+                }
+                if ActionBridge.image-tool == "xiaomi-ota" : FieldRow {
+                    label: "当前系统版本";
+                    text <=> ActionBridge.it-ota-version;
+                    placeholder: "如 OS2.0.5.0.VNCCNXM";
+                    enabled: !ActionBridge.it-busy;
+                }
+                if ActionBridge.image-tool == "xiaomi-ota" : FieldRow {
+                    label: "Android 版本";
+                    text <=> ActionBridge.it-ota-android;
+                    placeholder: "如 14 / 15";
+                    enabled: !ActionBridge.it-busy;
+                }
+                if ActionBridge.image-tool == "oplus-rom" : FieldRow {
+                    label: "搜索关键词";
+                    text <=> ActionBridge.it-rom-query;
+                    placeholder: "如 一加13 / 真我GT / OPPO Reno";
+                    enabled: !ActionBridge.it-busy;
+                }
+                if ActionBridge.image-tool == "scatter-xml" : FieldRow {
+                    label: "scatter.txt 文件路径";
+                    text <=> ActionBridge.it-scatter-file;
+                    placeholder: "MTK 刷机包里的 scatter.txt";
+                    enabled: !ActionBridge.it-busy;
+                    pickable: true;
+                    picked => { ActionBridge.pick-image-tool-file("scatter"); }
+                }
+            }
+
+            // ── 主按钮 ──
+            AccentButton {
+                text: root.action-label();
+                height: 34px;
+                horizontal-stretch: 1;
+                enabled: !ActionBridge.it-busy;
+                clicked => { root.execute(); }
+            }
+
+            // ── 结果区：状态 + 可滚动原始输出（JSON / 报错原文）──
+            VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 4px;
+                HorizontalLayout {
+                    height: 20px;
+                    spacing: 6px;
+                    cross-axis-alignment: center;
+                    Text {
+                        text: "运行输出";
+                        font-size: 11px;
+                        font-weight: 500;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Rectangle {
+                        width: 6px;
+                        height: 6px;
+                        border-radius: 3px;
+                        background: ActionBridge.it-busy ? Theme.btn-text
+                            : root.failed ? Theme.danger
+                            : root.ok ? Theme.success : Theme.text-faint;
+                    }
+                    Text {
+                        text: ActionBridge.status;
+                        font-size: 11px;
+                        color: root.failed ? Theme.danger
+                            : ActionBridge.it-busy ? Theme.btn-text : Theme.text-muted;
+                        vertical-alignment: center;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    background: Theme.surface-alt;
+                    border-color: Theme.card-border;
+                    border-width: 1px;
+                    border-radius: Theme.r-md;
+                    clip: true;
+
+                    if ActionBridge.output == "" : Text {
+                        x: 11px;
+                        y: 9px;
+                        width: parent.width - 22px;
+                        text: ActionBridge.it-busy ? "正在执行，完成后这里会显示结果…"
+                            : (!root.started ? "选好工具、填好参数后点上方按钮，结果会显示在这里。"
+                                : "暂无输出");
+                        font-size: 11px;
+                        color: Theme.text-faint;
+                        wrap: word-wrap;
+                    }
+
+                    out-flick := Flickable {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        interactive: true;
+                        content-width: self.width;
+                        content-height: Math.max(self.height, out-text.preferred-height + 18px);
+
+                        out-text := TextInput {
+                            x: 11px;
+                            y: 8px;
+                            width: out-flick.width - 22px;
+                            text: ActionBridge.output;
+                            read-only: true;
+                            single-line: false;
+                            wrap: word-wrap;
+                            font-family: Theme.mono-font-family;
+                            font-size: 11px;
+                            color: Theme.text;
+                            vertical-alignment: top;
+                        }
+                    }
+                }
+            }
+
+            // ── 底栏 ──
+            HorizontalLayout {
+                height: 30px;
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Text {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: "只读解析在本地完成；AVB 签名会写出新文件（默认 <镜像>.avb），不改原镜像";
+                    font-size: 10px;
+                    color: Theme.text-faint;
+                    overflow: elide;
+                }
+                GhostButton {
+                    width: 68px;
+                    height: 30px;
+                    text: "关闭";
+                    tone: "muted";
+                    clicked => { root.close-dialog(); }
+                }
+            }
+        }
+    }
+}

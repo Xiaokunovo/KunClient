@@ -23,8 +23,11 @@ pub fn app() -> Router {
         .route("/legal/disclaimer", get(pages::legal_disclaimer))
         // 旧法务路径兼容（原静态站 /privacy/ 目录形态）
         .route("/terms", get(pages::redirect_terms))
+        .route("/terms/", get(pages::redirect_terms))
         .route("/privacy", get(pages::redirect_privacy))
+        .route("/privacy/", get(pages::redirect_privacy))
         .route("/disclaimer", get(pages::redirect_disclaimer))
+        .route("/disclaimer/", get(pages::redirect_disclaimer))
         // 带尾斜杠的规整重定向
         .route("/download/", get(pages::slash_download))
         .route("/changelog/", get(pages::slash_changelog))

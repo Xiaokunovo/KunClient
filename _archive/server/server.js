@@ -10,9 +10,13 @@ const net = require('net');
 const https = require('https');
 const nodemailer = require('nodemailer');
 const cfg = require('./config');
+// 官网人机检测（2026-12-27）：自托管图形验证码状态机，实现见 lib/humanCheck.js。
+const { HumanCheck, normalizePurpose: normalizeHumanPurpose } = require('./lib/humanCheck');
 // 订阅系统内核（2026-11）：建表/裁决/用户端+管理端路由/支付页都在这里，server.js 只做接线。
 // 依赖用注入而不是 require('./server')，避免循环依赖；见文件底部 subModule()。
 const subscription = require('./subscription');
+// 客户端上传日志「智能分析」引擎（2026-12-31）：错误聚类 / 关键轨迹 / 设备线索 / 排查建议。
+const { analyzeClientLog } = require('./client-log-analyzer');
 
 const app = express();
 // ====== 软配置（config.json > 环境变量 > 默认值），不要在这里写死 ======
@@ -305,11 +309,35 @@ app.use(cors({
 // verify 钩子照挂：sigGuard 要用 req.rawBody 的原始字节算 sha256 验签
 // （该端点已进 SIG_REQUIRED_PATHS）。
 // 注：原来的「壁纸上传 40mb」同款注释随云端背景功能一起删了（2026-10-21）。
-app.use('/api/v2/client/logs', express.json(Object.assign({ limit: '8mb' }, { verify: (req, res, buf) => { req.rawBody = buf; } })));
+app.use('/api/v2/client/logs', express.json(Object.assign({ limit: '16mb' }, { verify: (req, res, buf) => { req.rawBody = buf; } })));
+// 刷机记录附带整份操作日志（2026-12-16）：日志可能有上千行，全局 1mb 解析器会先 413。
+app.use('/api/v2/client/flash-records', express.json(Object.assign({ limit: '8mb' }, { verify: (req, res, buf) => { req.rawBody = buf; } })));
 // v2 请求签名需要原始字节做 sha256（JSON.stringify 再序列化的字节不一定与请求体一致），
 // 所以在全局解析器上挂 verify 钩子把原始缓冲留在 req.rawBody。
 app.use(express.json(Object.assign({ limit: '1mb', verify: (req, res, buf) => { req.rawBody = buf; } })));
-app.use('/', express.static(path.join(__dirname, 'website')));
+// 2026-12-31 官网静态资源分级缓存（解决部分地区打开官网卡顿）：
+//  · /_next/static/* 文件名带内容哈希 → 永久缓存（CF 边缘 + 浏览器都不再回源，HIT 直接边缘返回）
+//  · 图片/字体/图标 → 7 天缓存
+//  · HTML → 短缓存（2 分钟）+ SWR，既让 CF/浏览器少回源，又不影响发版后尽快看到新版
+//  · 其余（txt/ico 等）→ 1 小时
+// 说明：CF 之前把 max-age=0 改写成 4 小时且每次 REVALIDATE 回源（跨境 1.5s+），
+//       显式给 hashed 资源长 max-age 后 CF 才会真正 HIT。
+const WEBSITE_DIR = path.join(__dirname, 'website');
+const websiteStatic = express.static(WEBSITE_DIR, {
+  setHeaders: (res, filePath) => {
+    const rel = path.relative(WEBSITE_DIR, filePath).replace(/\\/g, '/');
+    if (rel.startsWith('_next/static/')) {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    } else if (/\.(?:png|jpe?g|webp|gif|svg|ico|woff2?|ttf|otf|eot)$/i.test(rel)) {
+      res.setHeader('Cache-Control', 'public, max-age=604800, stale-while-revalidate=86400');
+    } else if (/\.html?$/i.test(rel)) {
+      res.setHeader('Cache-Control', 'public, max-age=120, s-maxage=300, stale-while-revalidate=600');
+    } else {
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+    }
+  },
+});
+app.use('/', websiteStatic);
 // 🔴 控制台 / 管理后台是「源码直出、文件名不带内容哈希」的静态资源，必须每次回源协商：
 //    默认的 public,max-age=0 会被 Cloudflare 按边缘 TTL 放大成 4 小时，部署完用户看到的还是旧 JS
 //    （2026-10-20 实测：origin 已经是新文件，浏览器里还显示旧的会员页）。
@@ -359,11 +387,21 @@ app.use('/assets', (req, res, next) => {
 //    发布流程「上传制品 → 验签」经常拿到旧 sig.json 而卡死；no-store 让 Express
 //    直接给 `Cache-Control: no-cache, no-store, must-revalidate`，nginx 不再缓存。
 //    非制品（logo、favicon 等图）保留原样 maxAge=4h，减少回源压力。
+//
+// 2026-12-19 下载提速：版本号命名的客户端安装包（/assets/KunClient-<版本>.exe）放行 CDN 缓存。
+//    · 每次发版都是新文件名（版本号在 Cargo.toml 里递增），可视为不可变资源 → public, max-age=86400；
+//      此前 no-store 让 Cloudflare 每次下载都 BYPASS，20 MiB 安装包只能单连接回源（~100–200 KB/s）。
+//    · 留 24h 而不是 immutable：万一需要同版本重传，最多 1 天后自愈（CF 会按 max-age 缓存 .exe）。
+//    · .sig.json / update-manifest*.json / 其它 .exe(tools/*) / .7z / .zip 仍保持 no-store，发布验签不受影响。
 app.use('/assets', express.static(path.join(__dirname, 'assets'), {
   etag: true,
   lastModified: true,
   setHeaders: (res, filePath) => {
-    if (/\.(exe|7z|zip|sig\.json)$/i.test(filePath)) {
+    if (/[\\/]KunClient-[^\\/]+\.exe$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.removeHeader('Pragma');
+      res.removeHeader('Expires');
+    } else if (/\.(exe|7z|zip|sig\.json)$/i.test(filePath)) {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
@@ -555,6 +593,9 @@ const loginIpLimiter   = makeLimiter(20, 10 * 60 * 1000);  // 登录：20 次/10
 const loginUserLimiter = makeLimiter(8, 10 * 60 * 1000);   // 登录：8 次/10 分钟/(IP+账号)
 const registerLimiter  = makeLimiter(5, 60 * 60 * 1000);   // 注册：5 次/小时/IP
 const codeLimiter      = makeLimiter(8, 60 * 60 * 1000);   // 发验证码：8 次/小时/IP
+// 人机检测（2026-12-27）：取题宽松（切换表单/看不清会换图），提交失败收紧。
+const captchaIssueLimiter = makeLimiter(120, 10 * 60 * 1000); // 取题：120 次/10 分钟/IP
+const captchaFailLimiter  = makeLimiter(30, 10 * 60 * 1000);  // 验证失败：30 次/10 分钟/IP
 // 更新接口：120 次/分钟/IP（2026-10-12「更新鉴权」）—— 本端点刻意不做签名硬校验
 // （旧版升级入口，拦了就死锁），于是成了最容易被脚本轮询/爬取下载链接的地方，单独收紧。
 // 120 是「远高于任何真实客户端、又足以掐断轮询脚本」的量：真实客户端一次启动只查一次。
@@ -573,6 +614,64 @@ const loginRateLimited = (res) => {
     message: '登录尝试过于频繁：同一 IP 每 10 分钟最多 20 次、同一账号最多 8 次，请稍后再试',
   });
 };
+
+// ─────────────────────────── 官网人机检测闸门（2026-12-27）───────────────────────────
+// 只拦「官网浏览器」通道，不拦已签名 / 原生客户端通道：
+//   · 官网控制台的 api() 统一走 /api/*（v1），服务端内部重写到 /api/v2/* 并标记 v1Rewritten；
+//     当前 Rust / C++ 客户端走 /api/v2/* 并带有签名，没有 v1Rewritten；
+//   · 因此对 v1Rewritten 的登录 / 注册 / 发码 / 找回强制人机验证；原生客户端的合法调用
+//     继续免检验（如果它自己声明 app:'console' 则仍按官网通道处理）。
+// 这不是前端隐藏按钮：没有通过检验的请求会在进入业务处理器前被这里直接拒绝。
+const humanCheck = new HumanCheck();
+function humanCheckApplies(req) {
+  if (req.v1Rewritten) return true;
+  const app = req.body && typeof req.body.app === 'string' ? req.body.app.trim().toLowerCase() : '';
+  return app === 'console';
+}
+function humanFailure(res, result) {
+  const reason = result && result.reason;
+  if (reason === 'wrong') {
+    return res.status(400).json({ success: false, code: 'CAPTCHA_WRONG', message: '人机验证码错误，请重新输入' });
+  }
+  if (reason === 'missing') {
+    return res.status(400).json({ success: false, code: 'CAPTCHA_REQUIRED', message: '请先完成人机验证' });
+  }
+  return res.status(400).json({ success: false, code: 'CAPTCHA_EXPIRED', message: '人机验证已失效，请刷新后重试' });
+}
+
+/**
+ * 官网通道的人机检测闸门。返回 true = 放行（原生客户端直接放行；官网请求必须验证通过）。
+ * 校验成功时退还本次占用，只有失败才消耗 captchaFailLimiter 的额度。
+ */
+function humanGate(req, res, purpose) {
+  if (!humanCheckApplies(req)) return true;
+  const ip = clientIpOf(req);
+  if (!captchaFailLimiter(ip)) {
+    res.setHeader('Retry-After', String(10 * 60));
+    res.status(429).json({ success: false, code: 'CAPTCHA_RATE_LIMITED', message: '人机验证失败次数过多，请稍后再试' });
+    return false;
+  }
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const verdict = humanCheck.check({
+    ip,
+    purpose,
+    captchaId: body.captchaId,
+    captchaAnswer: body.captchaAnswer,
+    humanTicket: body.humanTicket,
+  });
+  if (!verdict.ok) {
+    humanFailure(res, verdict);
+    return false;
+  }
+  captchaFailLimiter.refund(ip);
+  return true;
+}
+
+/** 发码成功后的短时通关票据：只给官网通道签发，原生客户端响应保持原样。 */
+function issueHumanTicket(req, purpose) {
+  if (!humanCheckApplies(req)) return '';
+  return humanCheck.issueTicket(clientIpOf(req), purpose).token;
+}
 
 app.use('/api', (req, res, next) => {
   if (!apiLimiter(clientIpOf(req))) return rateLimited(res);
@@ -653,6 +752,8 @@ const API_ENC_PUBLIC_PATHS = new Set([
   '/api/v2/announcement',
   '/api/v2/subscription/plans',
   '/api/v2/afdian/webhook',
+  // 官网人机验证取题：需在 enforce 模式下也能被浏览器明文读取（题目本身不敏感）。
+  '/api/v2/auth/captcha',
 ]);
 const API_ENC_PUBLIC_PREFIXES = [
   '/api/v2/app/download/',
@@ -906,11 +1007,17 @@ function verifyDownloadTicket(ticket) {
 /** 允许下载的文件名白名单 —— 只认 app_settings.download_url 指向的 exe 与其同名 7z。
  *  白名单是**防目录穿越**的关键：票据里的 file 必须逐字命中，绝不把用户输入拼进路径。 */
 function downloadAllowlist() {
-  const dl = String(getSetting('download_url', '') || '');
-  const exe = decodeURIComponent(((dl.split('/').pop() || '').split('?')[0] || ''));
   const out = [];
-  if (exe) out.push(exe);
-  if (/\.exe$/i.test(exe)) out.push(exe.replace(/\.exe$/i, '.7z'));
+  // 2026-12-16 双通道：正式版 3.1.8 起可接收 beta 更新，beta 下载地址也要进白名单。
+  for (const key of ['download_url', 'beta_download_url']) {
+    const dl = String(getSetting(key, '') || '');
+    const exe = decodeURIComponent(((dl.split('/').pop() || '').split('?')[0] || ''));
+    if (exe && !out.includes(exe)) out.push(exe);
+    if (/\.exe$/i.test(exe)) {
+      const zip = exe.replace(/\.exe$/i, '.7z');
+      if (!out.includes(zip)) out.push(zip);
+    }
+  }
   return out;
 }
 
@@ -1198,23 +1305,25 @@ function rowsToArr(r) {
 }
 
 // ====== 角色层级与鉴权（RBAC） ======
-// 三级角色，等级越高权限越大：user(0) < admin(2) < developer(3)（agent 已于 2026-10-21 删除）
+// 四级角色，等级越高权限越大：user(0) < subscriber(1) < admin(2) < developer(3)
+//   · subscriber（订阅用户）不是人工角色：由订阅状态自动授予 / 自动收回
+//     （见 subscription.js 的 syncSubscriberRole / reconcileSubscriberRoles）；
+//     其权限与普通用户完全相同，只是身份标识 + 排在管理员之下。
 // 核心规则（顺序敏感）：
 //   1) 任何人都不能管理「等级 >= 自己」的账号 —— 不能动同级，更不能动上级
 //      例外：开发者（最高权）可以管理全部账号，包括其他开发者和自己
 //   2) 任何人都不能把角色分配成「等级 >= 自己」的角色 —— 管理员造不出第二个管理员
-//      例外：开发者可以分配任意角色（含 developer）
+//      例外：开发者可以分配任意角色（含 developer）；订阅用户只能由系统自动授予
 //   3) 任何人都不能修改自己的角色 —— 防自提权
 //      例外：开发者可以改自己的角色（已是最高权，不存在提权；且 config.json 的 developer 播种
 //            会在每次启动时把该账号校正回 developer，误改可自愈）
 //   4) 鉴权一律以**数据库里的当前角色**为准，绝不信 JWT 里带的旧 role
 //      —— 否则管理员被降权后，旧 token 在 24h 有效期内仍然是管理员
-// 2026-10-21：**代理（agent）角色已删除** —— 只剩 普通用户 / 管理员 / 开发者 三级。
+// 2026-10-21：**代理（agent）角色已删除**。2026-12-29 新增 subscriber（订阅用户，rank 1）。
 // 存量库里如果有 role='agent' 的行，normalizeRole 会把它降成 'user'（见下），不需要迁移脚本。
-// 数值保留空洞（0 / 2 / 3）是**故意的**：各处比较都用 ROLE_RANK.admin 这类符号，
-// 但日志、审计里出现过的历史数字不该突然换个含义。
-const ROLE_RANK = { user: 0, admin: 2, developer: 3 };
-const ROLE_LABEL = { user: '普通用户', admin: '管理员', developer: '开发者' };
+// 管理员 / 开发者的一切权限判定仍用 >= ROLE_RANK.admin，不会把订阅用户误当成后台人员。
+const ROLE_RANK = { user: 0, subscriber: 1, admin: 2, developer: 3 };
+const ROLE_LABEL = { user: '普通用户', subscriber: '订阅用户', admin: '管理员', developer: '开发者' };
 
 function normalizeRole(r) {
   const v = String(r || '').trim().toLowerCase();
@@ -1450,6 +1559,24 @@ const CLIENT_UA_RE = /\bKunClient\/(\d+(?:\.\d+)*)/i;
 function clientVersionOf(req) {
   const m = CLIENT_UA_RE.exec(String((req.headers && req.headers['user-agent']) || ''));
   return m ? m[1] : '';
+}
+
+// 完整客户端版本（保留 beta 后缀），用于区分正式版 / 测试版更新通道。
+function clientFullVersionOf(req) {
+  const m = /\bKunClient\/([0-9][0-9A-Za-z._-]*)/i.exec(String((req.headers && req.headers['user-agent']) || ''));
+  return m ? m[1] : '';
+}
+
+// 数字版本比较：a >= b（忽略 - 后缀；用于判断客户端是否具备接收 beta 更新的能力）。
+function versionAtLeast(a, b) {
+  const pa = String(a || '').split('-')[0].split('.').map(x => parseInt(x, 10) || 0);
+  const pb = String(b || '').split('-')[0].split('.').map(x => parseInt(x, 10) || 0);
+  const n = Math.max(pa.length, pb.length);
+  for (let i = 0; i < n; i++) {
+    const x = pa[i] || 0, y = pb[i] || 0;
+    if (x !== y) return x > y;
+  }
+  return true;
 }
 
 function minClientVersion() {
@@ -2318,6 +2445,41 @@ function buildAccountMail(kind, info) {
     };
   }
 
+  // 账号自助注销回执（2026-11）：注销入口只在官网控制台，客户端不提供。
+  // 这封信发到原绑定邮箱，是「如果不是你本人操作」的最后一道警报。
+  if (kind === 'account_deleted') {
+    const acct = String(i.account || '') || '（已删除）';
+    return {
+      subject: '【KunClient】账号已注销',
+      title: '账号已注销',
+      subtitle: '你的 KunClient 账号已按你的请求完成注销。',
+      tone: 'danger',
+      panel:
+        '<div style="font-size:13px;line-height:1.95;color:#8a3b32">'
+        + '<b>账号：</b>' + htmlEscape(acct) + '<br>'
+        + '<b>注销时间：</b>' + htmlEscape(today)
+        + '</div>',
+      body:
+        '<div style="font-size:13px;line-height:1.95;color:#4a5568">'
+        + '账号与你相关的数据已从数据库删除：用户名、邮箱、头像、个性签名与偏好设置已清除，'
+        + '登录与使用记录已一并删除，订阅、密钥与反馈随账号一并失效。<br>'
+        + '这个邮箱现在可以重新注册新账号。<br>'
+        + '<b>如果这不是你本人操作</b>，请立即发邮件联系我们，我们会尽力协助核查。'
+        + '</div>',
+      text: [
+        '你的 KunClient 账号已按你的请求完成注销。',
+        '',
+        '账号：' + acct,
+        '注销时间：' + today,
+        '',
+        '账号与你相关的数据已从数据库删除：用户名、邮箱、头像、个性签名与偏好设置已清除，',
+        '登录与使用记录已一并删除，订阅、密钥与反馈随账号一并失效。',
+        '这个邮箱现在可以重新注册新账号。',
+        '如果这不是你本人操作，请立即发邮件联系我们，我们会尽力协助核查。',
+      ],
+    };
+  }
+
   // 默认：ban
   return {
     subject: `【KunClient】账号已被限制${until ? '至 ' + until : ''}`,
@@ -2709,7 +2871,10 @@ function applyTrialDays(user) {
   const days = parseInt(getSetting('vip_trial_days', '0'), 10) || 0;
   if (days <= 0) return;
   const iso = addVipDays(user.id, days);
-  if (iso) console.log(`[注册] 已为新用户 ${user.username} 赠送 ${days} 天会员试用（到期 ${iso.slice(0, 10)}）`);
+  if (iso) {
+    syncSubscriberRole(user.id);   // 赠送了会员时长 → 自动授予订阅用户角色
+    console.log(`[注册] 已为新用户 ${user.username} 赠送 ${days} 天会员试用（到期 ${iso.slice(0, 10)}）`);
+  }
 }
 
 // ====== VIP 剩余天数（小于 1 天按 0 计；无到期时间返回 0） ======
@@ -2761,7 +2926,7 @@ const VIP_LEVEL_LABEL = { normal: '普通用户', vip: '高级会员', svip: '�
 //    2026-09-29 踩过：改了隐私内容只 bump 了 ③，①②④ 还停在 4 ——
 //    后果是注册凭证里写的是**旧版本号**，而 users.legal_version **全项目没有任何读取方**，
 //    所以这个错**不会自己暴露**，只能靠发版时四处一起 grep。
-const LEGAL_VERSION = 6;
+const LEGAL_VERSION = 8; // v8（2026-12-04）：订阅制改为免费版，账号条款同步更新
 const LEGAL_DOCS = '《用户协议》《隐私政策》《免责声明》';
 
 function normalizeVipLevel(v) {
@@ -3211,6 +3376,17 @@ function entitlementOf(user) {
   return subModule().entitlementOf(user);
 }
 
+/**
+ * 订阅用户角色自动同步（2026-12-29）：按当前订阅 / 旧 VIP 状态把 user ↔ subscriber 对齐。
+ * 失败不抛、返回 null（调用方回落到原角色）—— 角色同步绝不能连累登录等主流程。
+ */
+function syncSubscriberRole(userId) {
+  try { return subModule().syncSubscriberRole(userId); } catch (e) { return null; }
+}
+function reconcileSubscriberRoles() {
+  try { return subModule().reconcileSubscriberRoles(); } catch (e) { return 0; }
+}
+
 function getAdminEmail() {
   return getSetting('admin_email', cfg.admin_email) || cfg.admin_email;
 }
@@ -3521,6 +3697,10 @@ async function start() {
     created_at TEXT DEFAULT (datetime('now'))
   )`);
   try { db.run("CREATE INDEX IF NOT EXISTS idx_client_logs_user ON client_logs(user_id, created_at)"); } catch(e) {}
+  // 智能分析缓存列（2026-12-31）：上传时自动分析并写入，旧日志打开详情时补算回填。
+  try { db.run("ALTER TABLE client_logs ADD COLUMN analysis_summary TEXT DEFAULT ''"); } catch(e) {}
+  try { db.run("ALTER TABLE client_logs ADD COLUMN analysis_level TEXT DEFAULT ''"); } catch(e) {}
+  try { db.run("ALTER TABLE client_logs ADD COLUMN analysis_json TEXT DEFAULT ''"); } catch(e) {}
 
   // ====== 刷机记录（2026-12-12）======
   // 与 client_logs 的区别：client_logs 是用户**手动上传的日志文件**（排查问题用）；
@@ -3528,7 +3708,9 @@ async function start() {
   // 成功没有、耗时多久」。
   //
   // 🔴 **只支持 Rust 客户端**（用户 2026-12-12 明确要求）：
-  //    刷机记录的上报端只存在于 Rust 客户端；C++ 客户端（src/cpp）没有这个上报点。
+  //    刷机记录的上报端只存在于 Rust 客户端（src/rust2/crates/kun-ui/src/edl_job.rs
+  //    的 report_flash_record → POST /api/v2/client/flash-records）；
+  //    C++ 客户端（src/cpp）根本没有这个上报点。
   //    所以服务端额外存一列 client_kind = 'rust'，作为**硬闸门**：
   //    非 Rust 来源的上报一律拒收（见下面 flashRecordsReport）。
   //    这样「只支持 Rust」是服务端强制的，不依赖客户端自觉 —— 将来若有人给 C++
@@ -3550,12 +3732,15 @@ async function start() {
     ip TEXT DEFAULT '',
     app_version TEXT DEFAULT '',
     client_kind TEXT DEFAULT 'rust',
+    log TEXT DEFAULT '',
     created_at TEXT DEFAULT (datetime('now'))
   )`);
   try { db.run("CREATE INDEX IF NOT EXISTS idx_flash_records_user ON flash_records(user_id, id DESC)"); } catch(e) {}
   try { db.run("CREATE INDEX IF NOT EXISTS idx_flash_records_created ON flash_records(created_at DESC)"); } catch(e) {}
   // 存量行（若曾由别的路径写入）统一标记为 rust：本表只服务 Rust 上报链路。
   try { db.run("UPDATE flash_records SET client_kind = 'rust' WHERE client_kind IS NULL OR client_kind = ''"); } catch(e) {}
+  // 老库迁移：刷机记录新增整份操作日志列（2026-12-16 用户要求「刷机记录要上传整个日志」）。
+  try { db.run("ALTER TABLE flash_records ADD COLUMN log TEXT DEFAULT ''"); } catch(e) {}
 
   // Add columns if missing
   try { db.run("ALTER TABLE users ADD COLUMN email TEXT DEFAULT ''"); } catch {}
@@ -3584,6 +3769,14 @@ async function start() {
   seedSetting('build_date', '2026-09-13');
   seedSetting('changelog', '1. 全新 Fluent UI 界面\n2. EDL 页面重构与性能优化\n3. 用户信息移至设置\n4. 多项问题修复与体验优化');
   seedSetting('force_update', '1');
+  // Beta 通道（2026-12-17）：仅在客户端显式勾选「接收 Beta 更新」并携带 channel=beta，
+  // 且此处总开关开启、beta_version 非空时，才下发 Beta 版本；正式版客户端不再自动被推 Beta。
+  seedSetting('beta_push_enabled', '1');
+  seedSetting('beta_version', '');
+  seedSetting('beta_build_date', '');
+  seedSetting('beta_download_url', '');
+  seedSetting('beta_changelog', '');
+  seedSetting('beta_force_update', '0');
   // 版本硬闸门底线（空 = 不启用）。置为某个版本号即可**关闭以往版本**：
   // 低于它的客户端所有业务请求一律 426 VERSION_TOO_OLD，旧版彻底进不来。
   // 由控制台「系统设置」维护（键名已进 ADMIN_SETTING_KEYS）。
@@ -3718,6 +3911,8 @@ async function start() {
     sub.initSchema();
     sub.seedPlans();
     sub.migrateLegacy();
+    const roleFixed = sub.reconcileSubscriberRoles();
+    if (roleFixed) console.log(`[订阅] 已为 ${roleFixed} 个账号同步订阅用户角色`);
     console.log('[订阅] 表结构、套餐种子与旧数据迁移就绪');
   } catch (e) {
     console.error('[订阅] 初始化失败（订阅相关接口将不可用）:', e.message);
@@ -3819,6 +4014,27 @@ async function start() {
     res.json({ success: true, data: { serverTime: Date.now() } });
   });
 
+  // ====== 官网人机检测：取题（2026-12-27）======
+  // 公开 GET，但按 IP 限流；题目一次性、3 分钟过期。响应里的 image 已是位图 data URI，
+  // 答案不进响应、不写日志、不落库 —— 只在 humanCheck 的内存状态机里以摘要形式存在。
+  app.get('/api/v2/auth/captcha', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const purpose = normalizeHumanPurpose(req.query.purpose);
+      if (!purpose) return res.status(400).json({ success: false, code: 'CAPTCHA_PURPOSE', message: '人机验证场景无效' });
+      const ip = clientIpOf(req);
+      if (!captchaIssueLimiter(ip)) {
+        res.setHeader('Retry-After', String(10 * 60));
+        return res.status(429).json({ success: false, code: 'CAPTCHA_RATE_LIMITED', message: '获取人机验证过于频繁，请稍后再试' });
+      }
+      const c = humanCheck.issue(ip, purpose);
+      res.json({ success: true, data: { id: c.id, image: c.image, expiresIn: c.expiresIn, purpose } });
+    } catch (e) {
+      console.error('[Captcha] 生成失败:', e.message);
+      res.status(500).json({ success: false, code: 'CAPTCHA_ERROR', message: '人机验证加载失败，请稍后重试' });
+    }
+  });
+
   // ====== Auth: Username + Password ======
   app.post('/api/v2/login', async (req, res) => {
     const { username, password } = req.body;
@@ -3827,6 +4043,8 @@ async function start() {
     if (!username || !password) return res.status(400).json({ success: false, message: '请输入用户名和密码' });
     // 防撞库：按 IP 与 (IP+账号) 双维度限流（2026-10-01）
     const ip = clientIpOf(req);
+    // 官网通道先过人机检测，再消耗登录失败额度；原生客户端（无 v1Rewritten）直接放行。
+    if (!humanGate(req, res, 'login')) return;
     const loginUserKey = ip + '|' + String(username || '');
     if (!loginIpLimiter(ip)) return loginRateLimited(res);
     if (!loginUserLimiter(loginUserKey)) { loginIpLimiter.refund(ip); return loginRateLimited(res); }
@@ -3886,6 +4104,7 @@ async function start() {
     req._loginApp = loginAppNameOf(req);
     sendLoginNotification(user, req).catch(e => console.error('[LoginMail] 登录通知异常:', e.message));
 
+    user.role = syncSubscriberRole(user.id) || user.role;
     const token = signToken({ userId: user.id, username: user.username, role: user.role });
     res.json({ success: true, message: '登录成功', data: { token, username: user.username, role: user.role, signature: user.signature || '', expiresIn: 86400, entitlement: entitlementOf(user) } });
   });
@@ -3905,6 +4124,8 @@ async function start() {
     const uErr = usernameError(username);
     if (uErr) return res.status(400).json({ success: false, message: uErr });
     if (password.length < 6) return res.status(400).json({ success: false, message: '密码至少6个字符' });
+    // 旧版 /api/register 也走官网 v1 通道：这里同样强制人机验证，防止绕过新版注册页。
+    if (!humanGate(req, res, 'register')) return;
 
     try {
       // 同 code-register：存下同意时间与条款版本（用户没显式同意过则记 NULL，由法律口径兜底）
@@ -3918,6 +4139,7 @@ async function start() {
       saveDb();
       const user = rowToObj(db.exec("SELECT * FROM users WHERE username = ?", [username]));
       applyTrialDays(user);   // 付费模式下的新用户试用天数（vip_trial_days，默认 0 = 不赠送）
+      user.role = syncSubscriberRole(user.id) || user.role;
       const token = signToken({ userId: user.id, username: user.username, role: user.role });
       res.json({ success: true, message: '注册成功', data: { token, username: user.username, role: user.role, expiresIn: 86400, entitlement: entitlementOf(rowToObj(db.exec("SELECT * FROM users WHERE id = ?", [user.id]))) } });
     } catch (e) {
@@ -4015,6 +4237,7 @@ async function start() {
     saveDb();
 
     const fresh = rowToObj(db.exec("SELECT * FROM users WHERE id = ?", [user.id]));
+    fresh.role = syncSubscriberRole(fresh.id) || fresh.role;
 
     // 必须挂 .catch：这是 async 函数，Node 15+ 对未处理的 rejection 默认直接终止进程。
     // 登录通知只是副产品，绝不能因为发信异常把整个服务打挂。
@@ -4022,9 +4245,9 @@ async function start() {
     req._loginApp = loginAppNameOf(req);
     sendLoginNotification(user, req).catch(e => console.error('[LoginMail] 登录通知异常:', e.message));
 
-    const token = signToken({ userId: user.id, username: user.username, role: user.role });
+    const token = signToken({ userId: user.id, username: user.username, role: fresh.role });
     const grantMsg = grantDays > 0 ? `，已自动开通 ${grantDays} 天会员` : '';
-    res.json({ success: true, message: `密钥登录成功${grantMsg}`, data: { token, username: user.username, role: user.role, signature: user.signature || '', expiresIn: 86400, grantedDays: grantDays, entitlement: entitlementOf(fresh) } });
+    res.json({ success: true, message: `密钥登录成功${grantMsg}`, data: { token, username: user.username, role: fresh.role, signature: user.signature || '', expiresIn: 86400, grantedDays: grantDays, entitlement: entitlementOf(fresh) } });
   });
 
   // ====== Auth: 兑换卡密（已登录用户用卡密给自己的账号加会员时长） ======
@@ -4095,6 +4318,10 @@ async function start() {
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
         return res.status(400).json({ success: false, message: '请输入有效的邮箱地址' });
 
+      // 官网发码先过人机检测：防止脚本用验证码接口轰炸任意邮箱。
+      // 已通过上一次验证的短时票据也可用（例如没收到邮件、60 秒后重发），成功后会换发新票。
+      if (!humanGate(req, res, type)) return;
+
       // Rate limit: max 1 code per email per 60s
       const recent = rowToObj(db.exec(
         "SELECT id FROM verification_codes WHERE email = ? AND created_at > datetime('now', '-60 seconds')",
@@ -4148,7 +4375,10 @@ async function start() {
         return res.status(502).json({ success: false, message: '验证码发送失败，请稍后重试或联系管理员' });
       }
 
-      res.json({ success: true, message: '验证码已发送，若未收到请检查垃圾邮件', data: { expiresIn: 600 } });
+      const humanTicket = issueHumanTicket(req, type);
+      const data = { expiresIn: 600 };
+      if (humanTicket) data.humanTicket = humanTicket;
+      res.json({ success: true, message: '验证码已发送，若未收到请检查垃圾邮件', data });
     } catch (e) {
       console.error('[Auth] send-code 失败:', e.message);
       res.status(500).json({ success: false, message: '服务器繁忙，请稍后重试' });
@@ -4165,6 +4395,8 @@ async function start() {
         return res.status(400).json({ success: false, message: '请填写邮箱、验证码和新密码' });
       if (newPassword.length < 6)
         return res.status(400).json({ success: false, message: '密码至少 6 个字符' });
+
+      if (!humanGate(req, res, 'reset')) return;
 
       const user = rowToObj(db.exec("SELECT * FROM users WHERE email = ?", [email]));
       if (!user) return res.status(404).json({ success: false, message: '该邮箱未注册' });
@@ -4202,6 +4434,8 @@ async function start() {
     const { email, code } = req.body;
     if (!email || !code) return res.status(400).json({ success: false, message: '请输入邮箱和验证码' });
 
+    if (!humanGate(req, res, 'login')) return;
+
     const ck = fetchValidCode(email, 'login', code);
     if (ck.locked) return res.status(429).json({ success: false, message: CODE_LOCKED_MSG });
     if (!ck.row) return res.status(401).json({ success: false, message: '验证码无效或已过期' });
@@ -4234,6 +4468,7 @@ async function start() {
     req._loginApp = loginAppNameOf(req);
     sendLoginNotification(user, req).catch(e => console.error('[LoginMail] 登录通知异常:', e.message));
 
+    user.role = syncSubscriberRole(user.id) || user.role;
     const token = signToken({ userId: user.id, username: user.username, role: user.role });
     res.json({ success: true, message: '登录成功', data: { token, username: user.username, role: user.role, signature: user.signature || '', expiresIn: 86400, entitlement: entitlementOf(user) } });
   });
@@ -4260,6 +4495,8 @@ async function start() {
     if (password.length < 6)
       return res.status(400).json({ success: false, message: '密码至少6个字符' });
 
+    if (!humanGate(req, res, 'register')) return;
+
     const ck = fetchValidCode(email, 'register', code);
     if (ck.locked) return res.status(429).json({ success: false, message: CODE_LOCKED_MSG });
     if (!ck.row) return res.status(401).json({ success: false, message: '验证码无效或已过期' });
@@ -4280,6 +4517,7 @@ async function start() {
       saveDb();
 
       const user = rowToObj(db.exec("SELECT * FROM users WHERE username = ?", [username]));
+      user.role = syncSubscriberRole(user.id) || user.role;
       const token = signToken({ userId: user.id, username: user.username, role: user.role });
       res.json({ success: true, message: '注册成功', data: { token, username: user.username, role: user.role, signature: '', expiresIn: 86400, entitlement: entitlementOf(user) } });
     } catch (e) {
@@ -4373,12 +4611,16 @@ async function start() {
     try {
       const d = jwt.verify(token, JWT_SECRET);
       const user = rowToObj(db.exec("SELECT id, username, email, role, signature FROM users WHERE id = ?", [d.userId]));
-      res.json({ success: true, data: { userId: d.userId, username: d.username, role: d.role, signature: user?.signature || '' } });
+      const role = user ? (syncSubscriberRole(user.id) || normalizeRole(user.role)) : d.role;
+      res.json({ success: true, data: { userId: d.userId, username: d.username, role, signature: user?.signature || '' } });
     } catch { res.status(401).json({ success: false, message: 'Token无效' }); }
   });
 
   // ====== Users (Admin) ======
   app.get('/api/v2/users', authMiddleware, staffMiddleware, (req, res) => {
+    // 先把所有普通账号的订阅用户角色按当前订阅状态对齐（到期自动回落、续费自动授予），
+    // 这样列表 / 筛选 / 人数统计永远是当前真实角色。
+    reconcileSubscriberRoles();
     // ⚠️ banned_until / ban_reason / ban_level / mid_strike 必须 SELECT 出来：
     //   控制台要给「环境检测封禁」打红标 + 支持按封禁筛选 + 直接解封，
     //   缺了这几列前端就只能看到 status='active'，把被环境检测封掉的账号显示成「正常」。
@@ -4398,28 +4640,51 @@ async function start() {
       });
     } catch (e) { /* 极老库没有这张表：不影响用户列表本身 */ }
 
-    // ── 订阅读数概要（2026-11；仅 developer 下发，普通管理员拿不到）──────────
+    // ── 订阅读数概要（2026-12-30：所有管理员/开发者都下发，管理用户列表/弹窗直接展示订阅时长）──
     // 一次查全表再内存归并，不在循环里逐用户查库（同 user_modules 的做法）。
-    if (req.actorRole === 'developer') {
-      const subByUser = {};
-      try {
-        rowsToArr(db.exec("SELECT user_id, plan_code, status, period_end FROM subscriptions WHERE status IN ('active','trialing') ORDER BY datetime(period_end) DESC, id DESC"))
-          .forEach(r => { const uid = Number(r.user_id); if (!subByUser[uid]) subByUser[uid] = r; });
-      } catch (e) { /* 极老库没有 subscriptions 表：静默跳过 */ }
-      users.forEach(u => {
-        const s = subByUser[Number(u.id)] || null;
-        if (!s) { u.subscription = null; return; }
-        const raw = String(s.period_end || '');
-        const d = new Date(raw.includes('T') || raw.includes('Z') ? raw : raw.replace(' ', 'T') + 'Z');
-        const daysLeft = isNaN(d.getTime()) ? 0 : Math.max(0, Math.ceil((d.getTime() - Date.now()) / (24 * 60 * 60 * 1000)));
-        u.subscription = {
-          planCode: s.plan_code,
-          periodEnd: isNaN(d.getTime()) ? null : d.toISOString(),
-          daysLeft,
-          permanent: d.getTime() >= new Date('9999-12-30T00:00:00.000Z').getTime(),
-        };
+    const subPlanNames = {
+      trial: '免费试用', legacy: '历史会员迁移', key: '卡密激活',
+      admin: '人工开通', redeem: '兑换码开通', forever: '永久订阅',
+    };
+    try {
+      rowsToArr(db.exec("SELECT code, name FROM subscription_plans")).forEach(p => {
+        if (p && p.code) subPlanNames[String(p.code)] = String(p.name || p.code);
       });
-    }
+    } catch (e) { /* 极老库没有套餐表：用内置名兜底 */ }
+    const subByUser = {};
+    try {
+      // 同一用户可能有多条记录：取到期日最晚的那条有效/试用订阅（已到期也返回，前端显示「已到期」）。
+      rowsToArr(db.exec("SELECT user_id, plan_code, status, period_start, period_end, source FROM subscriptions WHERE status IN ('active','trialing') ORDER BY datetime(period_end) DESC, id DESC"))
+        .forEach(r => { const uid = Number(r.user_id); if (!subByUser[uid]) subByUser[uid] = r; });
+    } catch (e) { /* 极老库没有 subscriptions 表：静默跳过 */ }
+    const parseSubDate = (raw) => {
+      const s = String(raw || '');
+      if (!s) return null;
+      const d = new Date(s.includes('T') || s.includes('Z') ? s : s.replace(' ', 'T') + 'Z');
+      return isNaN(d.getTime()) ? null : d;
+    };
+    users.forEach(u => {
+      const s = subByUser[Number(u.id)] || null;
+      if (!s) { u.subscription = null; return; }
+      const end = parseSubDate(s.period_end);
+      const start = parseSubDate(s.period_start);
+      const daysLeft = end ? Math.max(0, Math.ceil((end.getTime() - Date.now()) / (24 * 60 * 60 * 1000))) : 0;
+      const permanent = !!end && end.getTime() >= new Date('9999-12-30T00:00:00.000Z').getTime();
+      const totalDays = (start && end && !permanent)
+        ? Math.max(1, Math.round((end.getTime() - start.getTime()) / (24 * 60 * 60 * 1000)))
+        : null;
+      u.subscription = {
+        planCode: s.plan_code || '',
+        planName: subPlanNames[String(s.plan_code || '')] || s.plan_code || '订阅',
+        status: s.status || 'active',
+        periodStart: start ? start.toISOString() : null,
+        periodEnd: end ? end.toISOString() : null,
+        daysLeft,
+        totalDays,
+        permanent,
+        source: s.source || '',
+      };
+    });
 
     // 在线状态来源是内存里的 LAST_SEEN（见 authMiddleware）。顺手剪掉 1 小时没动静的记录，
     // 免得长跑的服务把 Map 越撑越大（上界本来就只是账号数，剪一下更省心）。
@@ -4472,6 +4737,9 @@ async function start() {
     if (uErr) return res.status(400).json({ success: false, message: uErr });
     if (password.length < 6) return res.status(400).json({ success: false, message: '密码至少6个字符' });
     const newRole = normalizeRole(role || 'user');
+    // 订阅用户不是人工角色：只能由订阅状态自动授予（防止手工造出一个没有订阅的「订阅用户」）
+    if (newRole === 'subscriber')
+      return res.status(400).json({ success: false, message: '「订阅用户」角色由订阅状态自动授予，不能手动创建' });
     // 只能创建「等级严格低于自己」的账号：管理员造不出第二个管理员
     if (!canAssignRole(req.actorRole, newRole))
       return res.status(403).json({ success: false, message: `权限不足：不能创建「${ROLE_LABEL[newRole]}」及更高等级的账号` });
@@ -4490,12 +4758,24 @@ async function start() {
     // 目标账号守卫：管理员不能管理同级或更高等级（管理员之间互不可改）；开发者不受此限
     const target = guardTarget(req, res);
     if (!target) return;
+    // 订阅用户角色只能由订阅状态自动授予 / 收回：
+    //   · 不能手动把别的人设成订阅用户（没有订阅就不该有这个标识）
+    //   · 订阅仍在有效期内的订阅用户不能手动降回普通用户（否则下次同步又会被自动授回，徒增困惑）
+    const wantedRole = (role !== undefined && role !== '') ? normalizeRole(role) : '';
+    if (wantedRole === 'subscriber' && normalizeRole(target.role) !== 'subscriber')
+      return res.status(400).json({ success: false, message: '「订阅用户」角色由订阅状态自动授予，不能手动设置' });
+    if (wantedRole === 'user' && normalizeRole(target.role) === 'subscriber') {
+      let stillActive = false;
+      try { stillActive = subModule().hasActiveEntitlement(target.id); } catch (e) { /* 订阅模块异常时按可改处理 */ }
+      if (stillActive)
+        return res.status(400).json({ success: false, message: '该账号订阅仍在有效期内，「订阅用户」角色由系统自动管理' });
+    }
     // 改角色属于提权操作，单独校验：不许改自己（开发者除外）、也不许给出 >= 自己的角色
-    if (role !== undefined && role !== '' && normalizeRole(role) !== normalizeRole(target.role)) {
+    if (wantedRole && wantedRole !== normalizeRole(target.role)) {
       if (target.id === req.user.userId && !isDeveloper(req.actorRole))
         return res.status(403).json({ success: false, message: '不能修改自己的角色' });
-      if (!canAssignRole(req.actorRole, role))
-        return res.status(403).json({ success: false, message: `权限不足：不能将账号设置为「${ROLE_LABEL[normalizeRole(role)]}」` });
+      if (!canAssignRole(req.actorRole, wantedRole))
+        return res.status(403).json({ success: false, message: `权限不足：不能将账号设置为「${ROLE_LABEL[wantedRole]}」` });
     }
     const sets = [];
     const vals = [];
@@ -4843,7 +5123,7 @@ async function start() {
       user.vipPriceNote = getSetting('vip_price_note', '');
       // 客户端标题 / 设置页「会员等级 + 到期时间」都靠这三个字段，缺一个就会退化成
       // 「只有到期时间、没有等级」的旧逻辑。等级按过期判定回落，别直接回原始 vip_level。
-      user.role = normalizeRole(user.role);
+      user.role = syncSubscriberRole(user.id) || normalizeRole(user.role);
       user.vipLevel = effectiveVipLevel(user);
       user.vipLevelLabel = VIP_LEVEL_LABEL[user.vipLevel];
       // 兼容字段：客户端曾经只认 camelCase 的 vipExpireAt（而本接口回的是表列名
@@ -4891,6 +5171,212 @@ async function start() {
     res.json({ success: true, message: `已保存 ${n} 项设置` });
   });
 
+  // ====== 账号自助注销（2026-11，仅官网控制台）======
+  // 产品口径：注销入口**只在官网控制台**，客户端不加任何入口。
+  // 注销 = **直接删库**（2026-11 起）：
+  //   · 该账号在 users / 环境数据 / 模块授权 / 申诉 / 验证码 / 客户端日志包 /
+  //     登录日志 / 使用日志 / 反馈 里的行全部 DELETE —— 注销即从库里消失；
+  //   · 财务记录（subscription_orders / subscription_events）保留，user_id 归零（0 不指向任何人）；
+  //   · 订阅标记 canceled 并脱离账号，兑换码 used_by 解绑，名下卡密停用并脱钩；
+  //   · 删完留下的空闲页由「数据库整理」回收（VACUUM）。
+  // 密码尝试限流：防「拿到 token 后暴力试密码再删号」，5 次/10 分钟/账号
+  const accountDeleteLimiter = makeLimiter(5, 10 * 60 * 1000);
+
+  app.get('/api/v2/user/account/delete-preview', authMiddleware, (req, res) => {
+    const user = rowToObj(db.exec(
+      "SELECT id, username, email, role, password FROM users WHERE id = ?", [req.user.userId]));
+    if (!user) return res.status(404).json({ success: false, message: '用户不存在' });
+    user.role = syncSubscriberRole(user.id) || normalizeRole(user.role);
+
+    const email = String(user.email || '').trim();
+    const staff = rankOf(user.role) >= 2;
+    const hasEmail = !!email;
+    const hasPassword = !!String(user.password || '');
+    const canDelete = !staff && (hasEmail || hasPassword);
+
+    // reason：为什么不能注销（仅 !canDelete 时非空）；notice：能注销但要提醒的边界情况
+    let reason = '';
+    let notice = '';
+    if (staff) {
+      reason = '管理员 / 开发者账号不能自助注销，请开发者账号在控制台「用户」里处理。';
+    } else if (!canDelete) {
+      reason = '该账号没有绑定邮箱，也没有可用的登录密码，无法自助注销；请发邮件联系站长处理。';
+    } else if (!hasEmail) {
+      notice = '该账号未绑定邮箱，只能用登录密码确认身份；如果这是卡密自动创建的账号、你并不知道密码，请发邮件联系站长处理。';
+    }
+
+    const cnt = (sql) => Number((rowToObj(db.exec(sql, [user.id])) || {}).n || 0);
+    res.json({
+      success: true,
+      data: {
+        userId: user.id,
+        username: user.username,
+        email,
+        role: normalizeRole(user.role),
+        canDelete,
+        reason,
+        notice,
+        requirePassword: hasPassword,
+        requireEmailCode: hasEmail,
+        impact: {
+          keys: cnt("SELECT COUNT(*) AS n FROM license_keys WHERE user_id = ?"),
+          activeKeys: cnt("SELECT COUNT(*) AS n FROM license_keys WHERE user_id = ? AND status = 'active'"),
+          subscriptions: cnt("SELECT COUNT(*) AS n FROM subscriptions WHERE user_id = ? AND status IN ('active','trialing')"),
+          orders: cnt("SELECT COUNT(*) AS n FROM subscription_orders WHERE user_id = ?"),
+          paidOrders: cnt("SELECT COUNT(*) AS n FROM subscription_orders WHERE user_id = ? AND status = 'paid'"),
+          feedback: cnt("SELECT COUNT(*) AS n FROM feedback WHERE user_id = ?"),
+          clientLogs: cnt("SELECT COUNT(*) AS n FROM client_logs WHERE user_id = ?"),
+        },
+        confirmText: user.username,
+      },
+    });
+  });
+
+  app.post('/api/v2/user/account/delete-code', authMiddleware, async (req, res) => {
+    if (rankOf(req.user.role) >= 2)
+      return res.status(403).json({ success: false, message: '管理员 / 开发者账号不能自助注销' });
+    const user = rowToObj(db.exec("SELECT email FROM users WHERE id = ?", [req.user.userId]));
+    const email = String((user && user.email) || '').trim();
+    if (!email) return res.status(400).json({ success: false, message: '该账号未绑定邮箱，无法发送验证码' });
+
+    const recent = rowToObj(db.exec(
+      "SELECT id FROM verification_codes WHERE email = ? AND type = 'delete_account' AND created_at > datetime('now', '-60 seconds')",
+      [email]));
+    if (recent) return res.status(429).json({ success: false, message: '请60秒后再试' });
+    const hourly = rowToObj(db.exec(
+      "SELECT COUNT(*) AS n FROM verification_codes WHERE email = ? AND created_at > datetime('now', '-1 hour')",
+      [email]));
+    if (Number((hourly && hourly.n) || 0) >= 10)
+      return res.status(429).json({ success: false, message: '该邮箱验证码发送过于频繁，请1小时后再试' });
+
+    const code = generateCode();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    db.run("DELETE FROM verification_codes WHERE email = ? AND type = 'delete_account'", [email]);
+    db.run("INSERT INTO verification_codes (email, code, type, expires_at) VALUES (?, ?, 'delete_account', ?)", [email, code, expiresAt]);
+    saveDb();
+
+    if (!mailTransporter) {
+      db.run("DELETE FROM verification_codes WHERE email = ? AND type = 'delete_account'", [email]);
+      saveDb();
+      return res.status(503).json({ success: false, message: '本站邮件服务未启用，无法发送验证码' });
+    }
+    try {
+      await sendEmail(email, code, 10);
+      res.json({ success: true, message: '注销验证码已发送到绑定邮箱，10 分钟内有效', data: { expiresIn: 600 } });
+    } catch (e) {
+      db.run("DELETE FROM verification_codes WHERE email = ? AND type = 'delete_account'", [email]);
+      saveDb();
+      console.log('[AccountDelete] 验证码发送失败: ' + (e && e.message));
+      res.status(502).json({ success: false, message: '验证码发送失败，请稍后重试或联系管理员' });
+    }
+  });
+
+  app.post('/api/v2/user/account/delete', authMiddleware, (req, res) => {
+    const body = req.body || {};
+    const uid = req.user.userId;
+    const role = normalizeRole(req.user.role);
+    if (rankOf(role) >= 2)
+      return res.status(403).json({ success: false, message: '管理员 / 开发者账号不能自助注销，请开发者账号在控制台「用户」里处理' });
+
+    const confirm = String(body.confirm || '').trim();
+    const password = String(body.password || '');
+    const code = String(body.code || '').trim();
+    if (!confirm) return res.status(400).json({ success: false, message: '请输入用户名以确认注销' });
+
+    if (!accountDeleteLimiter(String(uid)))
+      return res.status(429).json({ success: false, message: '注销尝试过于频繁，请 10 分钟后再试' });
+
+    const user = rowToObj(db.exec("SELECT * FROM users WHERE id = ?", [uid]));
+    if (!user) return res.status(404).json({ success: false, message: '用户不存在' });
+    if (confirm !== String(user.username || ''))
+      return res.status(400).json({ success: false, message: '用户名不一致，请按提示重新输入' });
+
+    const email = String(user.email || '').trim();
+    const storedPassword = String(user.password || '');
+
+    let passwordOk = false;
+    if (password && storedPassword) {
+      try { passwordOk = bcrypt.compareSync(password, storedPassword); } catch (e) { passwordOk = false; }
+    }
+    let codeOk = false;
+    if (!passwordOk && code && email) {
+      const ck = fetchValidCode(email, 'delete_account', code);
+      if (ck.locked) return res.status(429).json({ success: false, message: CODE_LOCKED_MSG });
+      if (ck.row) codeOk = true;
+    }
+    if (!passwordOk && !codeOk) {
+      if (!password && !code) return res.status(400).json({ success: false, message: '请输入当前密码或邮箱验证码' });
+      const hasPassword = !!storedPassword;
+      const hasEmail = !!email;
+      const msg = hasPassword && hasEmail ? '密码错误，或邮箱验证码不正确'
+        : hasPassword ? '密码错误'
+        : hasEmail ? '邮箱验证码不正确'
+        : '该账号未绑定邮箱且没有可用密码，无法自助注销；请发邮件联系站长处理';
+      // 用 403 而不是 401：控制台的 api() 对「带 token 的 401」一律当登录过期处理
+      // （清会话 + 回登录页）。注销时密码打错不该把人踢下线 —— 关掉弹窗重试即可。
+      return res.status(403).json({ success: false, message: msg });
+    }
+
+    // 客户端日志包：先把文件名取出来，事务提交后再删磁盘文件
+    const logFiles = rowsToArr(db.exec("SELECT file FROM client_logs WHERE user_id = ?", [uid]))
+      .map(r => String((r && r.file) || '')).filter(Boolean);
+
+    const nowIso = new Date().toISOString();
+    try {
+      db.run('BEGIN');
+      // ── 直接删库：该账号在所有业务表里的行 ──
+      db.run("DELETE FROM feature_usage WHERE user_id = ?", [uid]);
+      db.run("DELETE FROM user_modules WHERE user_id = ?", [uid]);
+      db.run("DELETE FROM env_challenges WHERE user_id = ?", [uid]);
+      db.run("DELETE FROM env_reports WHERE user_id = ?", [uid]);
+      db.run("DELETE FROM env_bans WHERE user_id = ?", [uid]);
+      db.run("DELETE FROM appeals WHERE user_id = ?", [uid]);
+      db.run("DELETE FROM client_logs WHERE user_id = ?", [uid]);
+      db.run("DELETE FROM login_logs WHERE user_id = ?", [uid]);
+      db.run("DELETE FROM usage_logs WHERE user_id = ?", [uid]);
+      db.run("DELETE FROM feedback WHERE user_id = ?", [uid]);
+      if (email) db.run("DELETE FROM verification_codes WHERE email = ?", [email]);
+
+      // ── 财务记录保留，user_id 归零（0 不指向任何账号；两表 user_id 是 NOT NULL）──
+      db.run("UPDATE subscription_orders SET user_id = 0 WHERE user_id = ?", [uid]);
+      db.run("UPDATE subscription_events SET user_id = 0 WHERE user_id = ?", [uid]);
+      db.run("UPDATE subscriptions SET status = 'canceled', user_id = 0, note = '账号注销', updated_at = ? WHERE user_id = ?", [nowIso, uid]);
+      db.run("UPDATE redeem_codes SET used_by = NULL WHERE used_by = ?", [uid]);
+      db.run("UPDATE license_keys SET user_id = NULL, status = 'disabled' WHERE user_id = ? AND status = 'active'", [uid]);
+      db.run("UPDATE license_keys SET user_id = NULL WHERE user_id = ?", [uid]);
+      db.run("UPDATE license_keys SET owner_id = NULL WHERE owner_id = ?", [uid]);
+      db.run("UPDATE users SET agent_id = NULL WHERE agent_id = ?", [uid]);
+
+      db.run("DELETE FROM users WHERE id = ?", [uid]);
+      db.run('COMMIT');
+      saveDb();
+    } catch (e) {
+      try { db.run('ROLLBACK'); } catch (_) { /* 已经回滚 */ }
+      console.log('[AccountDelete] 账号 #' + uid + ' 注销失败: ' + (e && e.message));
+      return res.status(500).json({ success: false, message: '注销失败，请稍后重试或联系站长' });
+    }
+
+    LAST_SEEN.delete(Number(uid));
+    if (email) codeFailClear(email, 'delete_account');
+    logFiles.forEach(f => {
+      try { fs.unlinkSync(path.join(CLIENT_LOG_DIR, path.basename(f))); } catch (_) { /* 文件可能已过期清理 */ }
+    });
+    console.log('[AccountDelete] 用户 #' + uid + '（' + user.username + '）已自助注销');
+
+    // 注销回执（发到原绑定邮箱，作为最后一道「如果不是你」的告警）
+    if (email) {
+      sendAccountMail('account_deleted',
+        { id: uid, username: user.username, email },
+        { account: user.username + ' #' + uid, force: true }).catch(() => {});
+    }
+
+    res.json({
+      success: true,
+      message: '账号已注销。该账号的数据已从数据库删除，绑定邮箱现在可以重新注册。',
+      data: { username: user.username },
+    });
+  });
+
   app.post('/api/v2/change-password', authMiddleware, (req, res) => {
     const { oldPassword, newPassword } = req.body;
     if (!oldPassword || !newPassword) return res.status(400).json({ success: false, message: '请填写完整信息' });
@@ -4922,7 +5408,8 @@ async function start() {
     db.run("UPDATE users SET username = ? WHERE id = ?", [newUsername, req.user.userId]);
     saveDb();
 
-    const token = signToken({ userId: user.id, username: newUsername, role: user.role });
+    const role = syncSubscriberRole(user.id) || user.role;
+    const token = signToken({ userId: user.id, username: newUsername, role });
     res.json({ success: true, message: '用户名修改成功', data: { token, username: newUsername } });
   });
 
@@ -4943,6 +5430,7 @@ async function start() {
   app.get('/api/v2/user/full-profile', authMiddleware, (req, res) => {
     const user = rowToObj(db.exec("SELECT id, username, email, role, status, signature, avatar, created_at, last_login FROM users WHERE id = ?", [req.user.userId]));
     if (!user) return res.status(404).json({ success: false, message: '用户不存在' });
+    user.role = syncSubscriberRole(user.id) || normalizeRole(user.role);
     res.json({ success: true, data: user });
   });
 
@@ -5271,9 +5759,10 @@ async function start() {
 
       // 会员字段要在卡密消费**之后**重取，否则 entitlement 还是消费前的旧值。
       const fresh = rowToObj(db.exec("SELECT * FROM users WHERE id = ?", [user.id]));
-      const token = signToken({ userId: user.id, username: user.username, role: user.role });
+      fresh.role = syncSubscriberRole(fresh.id) || fresh.role;
+      const token = signToken({ userId: user.id, username: user.username, role: fresh.role });
       const grantMsg = grantDays > 0 ? `，已自动开通 ${grantDays} 天会员` : '';
-      res.json({ success: true, message: `登录成功${grantMsg}`, data: { token, username: user.username, role: user.role, signature: user.signature || '', expiresIn: 86400, grantedDays: grantDays, entitlement: entitlementOf(fresh) } });
+      res.json({ success: true, message: `登录成功${grantMsg}`, data: { token, username: user.username, role: fresh.role, signature: user.signature || '', expiresIn: 86400, grantedDays: grantDays, entitlement: entitlementOf(fresh) } });
     } catch (e) {
       console.error('[2FA] verify 异常:', e.message);
       res.status(500).json({ success: false, message: '服务器繁忙，请稍后重试' });
@@ -5546,22 +6035,68 @@ async function start() {
     //    两者是**正交**的两级：internal_stage 管下载、cloud_update_enabled 管自更新（见 isCloudUpdateOpen）。
     const internal = isInternalStage();
     const updateOpen = isCloudUpdateOpen();
-    const dlUrl = updateOpen ? getSetting('download_url', `${cfg.publicUrl}/assets/KunClient.exe`) : '';
+    // 2026-12-17 更新通道改为「用户显式选择」：
+    //   · channel=beta   → 控制台 Beta 总开关开启且配置了 beta_version 时返回测试版；
+    //   · channel=stable → 永远只返回正式版；
+    //   · 不带 channel（3.1.8 之前的存量客户端）→ 测试版客户端继续走 beta，正式版只拿 stable。
+    //   正式版不再仅因版本号达到 3.1.8 就被自动推进 Beta 通道。
+    const rawChannel = String(req.query.channel || '').trim().toLowerCase();
+    const betaEnabled = getSetting('beta_push_enabled', '1') !== '0';
+    const betaVer = String(getSetting('beta_version', '') || '').trim();
+    const clientFullVer = clientFullVersionOf(req);
+    let wantBeta = false;
+    if (rawChannel === 'beta') wantBeta = betaEnabled && !!betaVer;
+    else if (rawChannel === 'stable') wantBeta = false;
+    else wantBeta = betaEnabled && !!betaVer && clientFullVer.includes('-');
+    const eff = wantBeta ? {
+      version: betaVer,
+      buildDate: getSetting('beta_build_date', getSetting('build_date', '2026-09-13')),
+      downloadUrl: getSetting('beta_download_url', ''),
+      changelog: getSetting('beta_changelog', ''),
+      forceUpdate: getSetting('beta_force_update', '0') === '1',
+      channel: 'beta',
+    } : {
+      version: getSetting('version', '1.0.1'),
+      buildDate: getSetting('build_date', '2026-09-13'),
+      downloadUrl: getSetting('download_url', `${cfg.publicUrl}/assets/KunClient.exe`),
+      changelog: getSetting('changelog', ''),
+      forceUpdate: getSetting('force_update', '1') === '1',
+      channel: 'stable',
+    };
+    const dlUrl = updateOpen ? eff.downloadUrl : '';
     // sigGuard 对非保护路径也验一次签名 + 查一次登录态（验过即打 req.v2Signed / req.v2LoggedIn）。
     // 仅当「v2 签名**且**已登录」才签发下载票据 —— 2026-10-13：下载要求已登录，
     // 匿名/过期/被踢的 token 一律拿不到票；不带签名 ⇒ 旧客户端，其余字段照旧返回（升级链路不断）。
     const verified = req.v2Signed === true && req.v2LoggedIn === true;
-    const dlFile = downloadAllowlist()[0] || '';
+    const dlFile = decodeURIComponent(((dlUrl.split('/').pop() || '').split('?')[0] || ''));
     const ticket = (verified && dlFile && updateOpen) ? signDownloadTicket(dlFile) : '';
+    // 2026-12-17：Rust beta 客户端的云端自更新需要「离线签名清单 + 下载地址」。
+    // 清单由发布机用离线私钥签好放到 assets/（服务端不持有私钥）：
+    //   · beta 通道 → assets/update-manifest-beta.json
+    //   · 正式通道 → assets/update-manifest.json
+    // 两个文件哪个不存在就返回空 updateManifestUrl，客户端会明确提示更新不可用。
+    const manifestName = eff.channel === 'beta' ? 'update-manifest-beta.json' : 'update-manifest.json';
+    const manifestExists = fs.existsSync(path.join(__dirname, 'assets', manifestName));
+    // 带上版本号做缓存穿透：静态资源可能被 CDN / 浏览器缓存旧清单，
+    // 版本号变化后 URL 随之变化，客户端才会立刻拿到新签名的清单。
+    const manifestVersion = encodeURIComponent(String(eff.version || '').trim());
+    const updateManifestUrl = (updateOpen && manifestExists)
+      ? `/assets/${manifestName}${manifestVersion ? `?v=${manifestVersion}` : ''}`
+      : '';
+    // 有下载票据就下发带票下载地址；未登录/未签名时回落到公开直链，避免旧链路断掉。
+    const packageUrl = ticket
+      ? `/api/v2/app/download/${encodeURIComponent(dlFile)}?t=${encodeURIComponent(ticket)}`
+      : dlUrl;
     res.json({
       success: true,
       data: {
-        version: getSetting('version', '1.0.1'),
-        forceUpdate: getSetting('force_update', '1') === '1',
+        version: eff.version,
+        forceUpdate: eff.forceUpdate,
         // 硬闸门底线：客户端据此提前提示「必须升级」，不必等撞上 426 才知道。
         minVersion: minClientVersion(),
         clientVersion: clientVersionOf(req),   // 回显服务端识别到的版本，便于排查 UA 未生效
-        buildDate: getSetting('build_date', '2026-09-13'),
+        channel: eff.channel,
+        buildDate: eff.buildDate,
         // ── 云端更新通道状态（2026-10-14）：客户端据此区分「暂无更新」与「通道被关」──
         //    updateEnabled=false 时客户端应显示「内测中 / 暂不开放更新」，而不是「已是最新版本」。
         updateEnabled: updateOpen,
@@ -5569,7 +6104,10 @@ async function start() {
         downloadUrl: dlUrl,
         zipUrl: updateOpen && /\.exe(\?|$)/i.test(dlUrl) ? dlUrl.replace(/\.exe(\?|$)/i, '.7z$1') : '',
         sizeText: updateOpen ? packageSizeText(dlUrl) : '',
-        changelog: getSetting('changelog', ''),
+        changelog: eff.changelog,
+        // ── Rust beta 自更新（2026-12-17）──
+        updateManifestUrl,
+        packageUrl,
         toolExpire: getSetting('tool_expire', ''),
         // ── 更新鉴权（2026-10-12 ~ 10-13）──
         verified: verified,                            // 本请求是否已通过 v2 签名 + 登录
@@ -5903,10 +6441,75 @@ async function start() {
   // 已登录才收（authMiddleware）：按账号归属记录，开发者才能定位与回访。
   // 客户端启动即要求登录，正常路径不会未登录打到这。
   //
-  // 体量与客户端同口径：files ≤ 5、单个解 base64 后 ≤ 1MB、合计 ≤ 2MB。
+  // 体量与客户端同口径（2026-12-22 放宽以容纳完整日志）：files ≤ 5、单个解 base64 后 ≤ 4MB、合计 ≤ 8MB。
   // 存的是客户端原始请求体（req.rawBody，本身就是自描述 JSON：
   // { build, note, meta, files:[{name,size,content(base64)}] }）——
   // 不重新编码，开发者下载到的就是客户端发出的原包。
+  // ── 2026-12-31：一个账号只保留一份日志包 ─────────────────────────────
+  // 用户反馈「日志收集很散、一个用户的日志要分很多次上传，难看又占空间」：
+  // 同一账号再次上传时不再新建条目，而是把文件并入该账号已有的日志包：
+  //   · 同名文件（如同一天的 session-YYYYMMDD.log）用新内容覆盖（不重复占空间）；
+  //   · 新文件追加进去；总量上限 8 个文件 / 解码后 12MB，超出时丢最旧文件；
+  //   · 合并后重新跑智能分析并刷新上传时间（列表按最近上传倒序）。
+  // 限流改用内存计数（同一账号 1 小时 5 次），因为合并后库里永远只有 1 行。
+  const _clientLogUploadTimes = new Map();
+  function clientLogRateLimited(userId) {
+    const now = Date.now();
+    const arr = (_clientLogUploadTimes.get(userId) || []).filter(t => now - t < 3600 * 1000);
+    if (arr.length >= 5) { _clientLogUploadTimes.set(userId, arr); return true; }
+    arr.push(now);
+    _clientLogUploadTimes.set(userId, arr);
+    if (_clientLogUploadTimes.size > 5000) {
+      for (const [uid, times] of _clientLogUploadTimes) {
+        if (!times.some(t => now - t < 3600 * 1000)) _clientLogUploadTimes.delete(uid);
+      }
+    }
+    return false;
+  }
+  const CLIENT_LOG_BUNDLE_MAX_FILES = 8;
+  const CLIENT_LOG_BUNDLE_MAX_BYTES = 12 * 1024 * 1024;
+  function mergeClientLogFiles(prevEnvelope, incomingFiles, build, note, meta) {
+    const map = new Map();
+    const put = (f) => {
+      const name = String((f && f.name) || '').slice(0, 64);
+      if (!name) return;
+      let buf;
+      try { buf = Buffer.from(String((f && f.content) || ''), 'base64'); } catch { return; }
+      if (!buf.length) return;
+      map.set(name, { name, content: buf.toString('base64'), size: buf.length });
+    };
+    for (const f of (prevEnvelope && Array.isArray(prevEnvelope.files) ? prevEnvelope.files : [])) put(f);
+    for (const f of incomingFiles) put(f);
+    let list = Array.from(map.values());
+    // session-YYYYMMDD.log 按文件名倒序 = 新的在前；超限时从尾部丢最旧文件
+    list.sort((a, b) => String(b.name).localeCompare(String(a.name)));
+    const incomingNames = new Set(incomingFiles.map(f => String((f && f.name) || '')).filter(Boolean));
+    const dropOldest = () => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (!incomingNames.has(list[i].name) || list.length === 1) { list.splice(i, 1); return; }
+      }
+      list.pop();
+    };
+    while (list.length > CLIENT_LOG_BUNDLE_MAX_FILES) dropOldest();
+    let totalBytes = list.reduce((s, f) => s + f.size, 0);
+    while (totalBytes > CLIENT_LOG_BUNDLE_MAX_BYTES && list.length > 1) {
+      let idx = -1;
+      for (let i = list.length - 1; i >= 0; i--) { if (!incomingNames.has(list[i].name) || list.length === 1) { idx = i; break; } }
+      if (idx < 0) idx = list.length - 1;
+      totalBytes -= list[idx].size;
+      list.splice(idx, 1);
+    }
+    const mergedMeta = (meta && typeof meta === 'object' && Object.keys(meta).length)
+      ? meta : ((prevEnvelope && prevEnvelope.meta) || {});
+    return {
+      build: build || (prevEnvelope && prevEnvelope.build) || '',
+      note: note || (prevEnvelope && prevEnvelope.note) || '',
+      meta: mergedMeta,
+      files: list.map(f => ({ name: f.name, size: f.size, content: f.content })),
+      mergedAt: new Date().toISOString(),
+    };
+  }
+
   app.post('/api/v2/client/logs', authMiddleware, (req, res) => {
     const body = req.body || {};
     const build = String(body.build || '').slice(0, 40);
@@ -5915,10 +6518,10 @@ async function start() {
     if (!files.length) return res.status(400).json({ success: false, message: '没有要上传的日志文件' });
     if (files.length > 5) return res.status(400).json({ success: false, message: '一次最多上传 5 个日志文件' });
 
-    // 防刷：同账号 1 小时 5 份。正常用户手动点，一天也点不满 5 次。
-    const recent = db.exec("SELECT COUNT(*) FROM client_logs WHERE user_id = ? AND datetime(created_at) > datetime('now', '-1 hour')", [req.user.userId]);
-    const recentCount = recent.length ? Number(recent[0].values[0][0]) : 0;
-    if (recentCount >= 5) return res.status(429).json({ success: false, message: '上传太频繁，请稍后再试（每小时最多 5 份）' });
+    // 防刷：同账号 1 小时 5 次。正常用户手动点，一天也点不满 5 次。
+    if (clientLogRateLimited(req.user.userId)) {
+      return res.status(429).json({ success: false, message: '上传太频繁，请稍后再试（每小时最多 5 次）' });
+    }
 
     // 先校验再落盘：名字只允许 字母数字._-（防路径穿越），base64 逐个解。
     let total = 0;
@@ -5930,28 +6533,81 @@ async function start() {
       try { buf = Buffer.from(String((f && f.content) || ''), 'base64'); }
       catch { return res.status(400).json({ success: false, message: '日志内容不是合法 base64' }); }
       if (!buf.length) continue;   // 空文件跳过（客户端也可能传了个空日志）
-      if (buf.length > 1024 * 1024)
-        return res.status(400).json({ success: false, message: '单个日志文件不能超过 1MB' });
+      if (buf.length > 4 * 1024 * 1024)
+        return res.status(400).json({ success: false, message: '单个日志文件不能超过 4MB' });
       total += buf.length;
-      if (total > 2 * 1024 * 1024)
-        return res.status(400).json({ success: false, message: '日志总大小不能超过 2MB' });
+      if (total > 8 * 1024 * 1024)
+        return res.status(400).json({ success: false, message: '日志总大小不能超过 8MB' });
     }
     if (!req.rawBody || !req.rawBody.length)
       return res.status(400).json({ success: false, message: '上传内容为空' });
 
     try {
-      // 先插行拿自增 id，再用 id 命名文件 —— 文件与行一一对应，删行即删文件。
-      db.run("INSERT INTO client_logs (user_id, username, build, note, size, file, ip, status) VALUES (?, ?, ?, ?, 0, '', ?, 'new')",
-        [req.user.userId, req.actor.username, build, note, clientIpOf(req)]);
-      const idRow = db.exec("SELECT last_insert_rowid()");
-      const logId = idRow.length ? Number(idRow[0].values[0][0]) : 0;
-      const fileName = `client-log-${logId}.json`;
-      fs.writeFileSync(path.join(CLIENT_LOG_DIR, fileName), req.rawBody);
-      const size = req.rawBody.length;
-      db.run("UPDATE client_logs SET file = ?, size = ? WHERE id = ?", [fileName, size, logId]);
+      // 1) 该账号已有日志包 → 合并（同名覆盖 / 新文件追加），只保留一条记录
+      const existing = rowToObj(db.exec(
+        "SELECT * FROM client_logs WHERE user_id = ? ORDER BY datetime(created_at) DESC, id DESC LIMIT 1",
+        [req.user.userId]));
+      let logId = 0, fileName = '', storedSize = 0, merged = false, mergedEnvelope = null;
+      if (existing && existing.file) {
+        const prevPath = path.join(CLIENT_LOG_DIR, path.basename(String(existing.file)));
+        if (fs.existsSync(prevPath)) {
+          try {
+            const prevEnv = JSON.parse(fs.readFileSync(prevPath, 'utf8'));
+            if (prevEnv && Array.isArray(prevEnv.files)) {
+              mergedEnvelope = mergeClientLogFiles(prevEnv, files, build, note, body.meta);
+              const mergedBuf = Buffer.from(JSON.stringify(mergedEnvelope), 'utf8');
+              const tmpPath = prevPath + '.tmp';
+              fs.writeFileSync(tmpPath, mergedBuf);
+              fs.renameSync(tmpPath, prevPath);
+              logId = Number(existing.id);
+              fileName = String(existing.file);
+              storedSize = mergedBuf.length;
+              merged = true;
+            }
+          } catch (me) {
+            console.warn('[ClientLogs] 合并已有日志失败，改为新建：', me.message);
+          }
+        }
+      }
+
+      // 2) 智能分析：合并后的完整日志包；新建则分析本次上传
+      const analyzePayload = merged && mergedEnvelope
+        ? mergedEnvelope : { build, note, meta: body.meta, files };
+      let analysis = null;
+      try {
+        analysis = analyzeClientLog(analyzePayload);
+      } catch (ae) {
+        console.error('[ClientLogs] 智能分析失败:', ae.message);
+      }
+      const analysisSummary = analysis ? String(analysis.summary || '').slice(0, 300) : '';
+      const analysisLevel = analysis ? String(analysis.severity || '') : '';
+      let analysisJson = '';
+      try { analysisJson = analysis ? JSON.stringify(analysis) : ''; } catch { analysisJson = ''; }
+
+      if (merged && mergedEnvelope) {
+        db.run("UPDATE client_logs SET username = ?, build = ?, note = ?, size = ?, status = 'new', created_at = datetime('now'), analysis_summary = ?, analysis_level = ?, analysis_json = ? WHERE id = ?",
+          [req.actor.username, build || mergedEnvelope.build || '', mergedEnvelope.note || note, storedSize, analysisSummary, analysisLevel, analysisJson, logId]);
+      } else {
+        // 先插行拿自增 id，再用 id 命名文件 —— 文件与行一一对应，删行即删文件。
+        db.run("INSERT INTO client_logs (user_id, username, build, note, size, file, ip, status, analysis_summary, analysis_level, analysis_json) VALUES (?, ?, ?, ?, 0, '', ?, 'new', ?, ?, ?)",
+          [req.user.userId, req.actor.username, build, note, clientIpOf(req), analysisSummary, analysisLevel, analysisJson]);
+        const idRow = db.exec("SELECT last_insert_rowid()");
+        logId = idRow.length ? Number(idRow[0].values[0][0]) : 0;
+        fileName = `client-log-${logId}.json`;
+        fs.writeFileSync(path.join(CLIENT_LOG_DIR, fileName), req.rawBody);
+        storedSize = req.rawBody.length;
+        db.run("UPDATE client_logs SET file = ?, size = ? WHERE id = ?", [fileName, storedSize, logId]);
+      }
       saveDb();
-      console.log(`[ClientLogs] #${logId} 收到 ${req.actor.username} 的日志（${size} B，build ${build || '-'}）`);
-      res.json({ success: true, message: '日志已上传，谢谢！', data: { id: logId, size } });
+      const nFiles = merged && mergedEnvelope ? mergedEnvelope.files.length : files.length;
+      console.log(`[ClientLogs] #${logId} ${merged ? '合并' : '收到'} ${req.actor.username} 的日志（${storedSize} B，共 ${nFiles} 个文件，build ${build || '-'}）｜智能分析：${analysisSummary || '无'}`);
+      const head = merged
+        ? `日志已归并到您的同一份日志包（共 ${nFiles} 个文件）`
+        : '日志已上传';
+      const smartMsg = analysis
+        ? `${head}｜智能分析：${analysis.summary}`
+        : `${head}，谢谢！`;
+      res.json({ success: true, message: smartMsg.slice(0, 200), data: { id: logId, size: storedSize, merged, fileCount: nFiles, analysis: analysis ? { severity: analysis.severity, summary: analysis.summary, issues: (analysis.issues || []).slice(0, 3).map(i => ({ title: i.title, count: i.count, severity: i.severity })) } : null } });
     } catch (e) {
       res.status(500).json({ success: false, message: '保存日志失败：' + e.message });
     }
@@ -6020,6 +6676,8 @@ async function start() {
     const packageName = take('package', 400);
     const partitions = take('partitions', 2000);
     const message = take('message', 2000);
+    // 整份操作日志（最多 2000 行），上限给足避免截断。
+    const log = take('log', 1500000);
     const appVersion = take('appVersion', 40);
     const success = body && body.success ? 1 : 0;
     const durationMs = Math.max(0, parseInt(body && body.durationMs, 10) || 0);
@@ -6033,10 +6691,10 @@ async function start() {
     try {
       db.run(
         "INSERT INTO flash_records " +
-        "(user_id, username, operation, device, package, partitions, success, message, duration_ms, client_time_ms, ip, app_version, client_kind) " +
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "(user_id, username, operation, device, package, partitions, success, message, duration_ms, client_time_ms, ip, app_version, client_kind, log) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [userId, username, operation, device, packageName, partitions, success, message,
-         durationMs, clientTimeMs, ip, appVersion, FLASH_CLIENT_KIND]
+         durationMs, clientTimeMs, ip, appVersion, FLASH_CLIENT_KIND, log]
       );
       const idRow = db.exec("SELECT last_insert_rowid()");
       const id = idRow.length ? Number(idRow[0].values[0][0]) : 0;
@@ -6055,12 +6713,23 @@ async function start() {
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 100, 1), 500);
     const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
     const rows = rowsToArr(db.exec(
-      "SELECT id, operation, device, package, partitions, success, message, duration_ms, client_time_ms, app_version, client_kind, created_at " +
+      "SELECT id, operation, device, package, partitions, success, message, duration_ms, client_time_ms, app_version, client_kind, " +
+      "CASE WHEN length(COALESCE(log, '')) > 0 THEN 1 ELSE 0 END AS has_log, created_at " +
       "FROM flash_records WHERE user_id = ? ORDER BY id DESC LIMIT " + limit + " OFFSET " + offset,
       [req.user.userId]));
     const totalRow = db.exec("SELECT COUNT(*) FROM flash_records WHERE user_id = ?", [req.user.userId]);
     const total = totalRow.length ? Number(totalRow[0].values[0][0]) : 0;
     res.json({ success: true, data: { items: rows, total, limit, offset, clientKind: FLASH_CLIENT_KIND } });
+  });
+
+  // 用户查看自己某条刷机记录的完整操作日志（只能查自己的记录）。
+  // 2026-12-22：官网「刷机记录」里用户也能点「日志」查看详细操作日志。
+  app.get('/api/v2/client/flash-records/:id/log', authMiddleware, (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isFinite(id)) return res.status(400).json({ success: false, message: '无效的记录编号' });
+    const row = rowToObj(db.exec("SELECT id, log FROM flash_records WHERE id = ? AND user_id = ?", [id, req.user.userId]));
+    if (!row) return res.status(404).json({ success: false, message: '记录不存在或无权查看' });
+    res.json({ success: true, data: { id, log: String(row.log || '') } });
   });
 
   // 管理端：所有账号的刷机操作回溯。staff（管理员 + 开发者）即可查看。
@@ -6086,12 +6755,22 @@ async function start() {
 
     const rows = rowsToArr(db.exec(
       "SELECT id, user_id, username, operation, device, package, partitions, success, message, " +
-      "duration_ms, client_time_ms, ip, app_version, client_kind, created_at " +
+      "duration_ms, client_time_ms, ip, app_version, client_kind, " +
+      "CASE WHEN length(COALESCE(log, '')) > 0 THEN 1 ELSE 0 END AS has_log, created_at " +
       "FROM flash_records" + whereSql + " ORDER BY id DESC LIMIT " + limit + " OFFSET " + offset,
       params));
     const totalRow = db.exec("SELECT COUNT(*) FROM flash_records" + whereSql, params);
     const total = totalRow.length ? Number(totalRow[0].values[0][0]) : 0;
     res.json({ success: true, data: rows, total, limit, offset, clientKind: FLASH_CLIENT_KIND });
+  });
+
+  // 管理端：查看单条刷机记录的完整操作日志。
+  app.get('/api/v2/admin/flash-records/:id/log', authMiddleware, adminMiddleware, (req, res) => {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isFinite(id)) return res.status(400).json({ success: false, message: '无效的记录编号' });
+    const row = rowToObj(db.exec("SELECT id, log FROM flash_records WHERE id = ?", [id]));
+    if (!row) return res.status(404).json({ success: false, message: '记录不存在或已删除' });
+    res.json({ success: true, data: { id, log: String(row.log || '') } });
   });
 
   // 管理端：统计摘要（总记录 / 失败 / 今日 / 涉及账号 / 近 7 天趋势）。
@@ -6230,6 +6909,7 @@ async function start() {
   });
 
   app.get('/api/v2/admin/bans/accounts', authMiddleware, developerMiddleware, (req, res) => {
+    reconcileSubscriberRoles();
     const limit = Math.min(parseInt(req.query.limit, 10) || 200, 500);
     const rows = rowsToArr(db.exec(
       "SELECT u.id, u.username, u.email, u.status, u.role, u.banned_until, u.ban_reason, u.ban_level, " +
@@ -6314,13 +6994,44 @@ async function start() {
   app.get('/api/v2/admin/client-logs', authMiddleware, developerMiddleware, (req, res) => {
     const limit = Math.min(parseInt(req.query.limit, 10) || 200, 500);
     const rows = rowsToArr(db.exec(
-      "SELECT id, user_id, username, build, note, size, status, ip, created_at FROM client_logs ORDER BY id DESC LIMIT " + limit));
+      "SELECT id, user_id, username, build, note, size, status, ip, created_at, analysis_summary, analysis_level FROM client_logs ORDER BY datetime(created_at) DESC, id DESC LIMIT " + limit));
     const retentionDays = Math.max(1, parseInt(getSetting('client_log_retention_days', '30'), 10) || 30);
     res.json({ success: true, data: rows, retentionDays, newCount: rows.filter(r => r.status === 'new').length });
   });
 
-  // 详情：回传 meta + 逐文件解码后的文本（预览用，>512KB 或解不出 UTF-8 的标记为 binary，
-  // 完整内容走下载）。打开一次即把 new 置成 viewed —— 省掉一个「标记已读」按钮。
+  // 批量删除选中的日志（仅开发者）：逐条把磁盘文件与元数据一起删掉，不存在的 id 跳过。
+  // 用 POST + JSON `{ ids: [...] }`，一次最多 500 条（与控制台单次加载上限一致）。
+  app.post('/api/v2/admin/client-logs/batch-delete', authMiddleware, developerMiddleware, (req, res) => {
+    const items = req.body && Array.isArray(req.body.ids) ? req.body.ids : null;
+    if (!items || items.length === 0) return res.status(400).json({ success: false, message: '请先选择要删除的日志' });
+    const ids = [];
+    for (const raw of items) {
+      const id = typeof raw === 'number' ? raw
+        : (typeof raw === 'string' && /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : NaN);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ success: false, message: '日志编号不合法' });
+      }
+      if (!ids.includes(id)) ids.push(id);
+    }
+    if (ids.length > 500) return res.status(400).json({ success: false, message: '一次最多删除 500 份日志' });
+    const deletedIds = [], missingIds = [];
+    for (const id of ids) {
+      const row = rowToObj(db.exec("SELECT file FROM client_logs WHERE id = ?", [id]));
+      if (!row) { missingIds.push(id); continue; }
+      if (row.file) { try { fs.unlinkSync(path.join(CLIENT_LOG_DIR, path.basename(String(row.file)))); } catch {} }
+      db.run("DELETE FROM client_logs WHERE id = ?", [id]);
+      deletedIds.push(id);
+    }
+    if (deletedIds.length) saveDb();
+    const message = deletedIds.length
+      ? '已删除 ' + deletedIds.length + ' 份日志' + (missingIds.length ? '（' + missingIds.length + ' 份已不存在，已跳过）' : '')
+      : '所选日志已不存在';
+    res.json({ success: true, message, data: { deletedIds, deletedCount: deletedIds.length, missingIds } });
+  });
+
+  // 详情：回传 meta + 逐文件**完整**解码后的文本（2026-12-22 起不再把 >512KB 的日志
+  // 当二进制隐藏；只有解不出 UTF-8 的才标记 binary）。控制台直接预览整份日志。
+  // 打开一次即把 new 置成 viewed —— 省掉一个「标记已读」按钮。
   app.get('/api/v2/admin/client-logs/:id', authMiddleware, developerMiddleware, (req, res) => {
     const id = parseInt(req.params.id, 10);
     if (!Number.isFinite(id)) return res.status(400).json({ success: false, message: '无效的日志编号' });
@@ -6336,25 +7047,47 @@ async function start() {
 
     const files = (Array.isArray(envelope.files) ? envelope.files : []).map(f => {
       const name = String((f && f.name) || '');
-      const size = Number((f && f.size) || 0);
+      let size = Number((f && f.size) || 0);
       let text = '', binary = false;
       try {
         const buf = Buffer.from(String((f && f.content) || ''), 'base64');
-        if (buf.length > 512 * 1024) { binary = true; }
-        else {
-          text = buf.toString('utf8');
-          if (text.indexOf('\uFFFD') >= 0) { binary = true; text = ''; }   // 解出替换符 = 不是文本
-        }
+        if (!size) size = buf.length;   // 客户端载荷不一定带 size，用解码后的真实字节数
+        text = buf.toString('utf8');
+        if (text.indexOf('\uFFFD') >= 0) { binary = true; text = ''; }   // 解出替换符 = 不是文本
       } catch { binary = true; }
       return { name, size, text, binary };
     });
 
+    // 智能分析：每次都基于当前文件内容实时计算（规则迭代后旧日志立即受益），
+    // 并把结果回填到数据库，供列表直接展示摘要与级别。
+    let analysis = null;
+    try {
+      analysis = analyzeClientLog({
+        build: envelope.build || row.build || '',
+        note: envelope.note || row.note || '',
+        meta: (envelope.meta && typeof envelope.meta === 'object') ? envelope.meta : {},
+        files: files.filter(f => !f.binary).map(f => ({ name: f.name, size: f.size, text: f.text })),
+      });
+    } catch (ae) {
+      console.error('[ClientLogs] 详情智能分析失败:', ae.message);
+    }
+    if (analysis) {
+      try {
+        const s = String(analysis.summary || '').slice(0, 300);
+        const lv = String(analysis.severity || '');
+        const js = JSON.stringify(analysis);
+        db.run("UPDATE client_logs SET analysis_summary = ?, analysis_level = ?, analysis_json = ? WHERE id = ?", [s, lv, js, id]);
+      } catch {}
+    }
+
     if (row.status === 'new') { db.run("UPDATE client_logs SET status = 'viewed' WHERE id = ?", [id]); saveDb(); }
+    else if (analysis) saveDb();
     res.json({ success: true, data: {
       id: row.id, username: row.username, build: row.build, note: row.note,
       ip: row.ip, size: row.size, createdAt: row.created_at,
       meta: (envelope.meta && typeof envelope.meta === 'object') ? envelope.meta : {},
       files,
+      analysis,
     }});
   });
 
@@ -6586,7 +7319,7 @@ async function start() {
   // ⚠️ member_limits 已从名单移除（2026-09-28）：不再按等级限次，
   //    且 getMemberLimits() 已经完全不读它 —— 留在这里只会让控制台
   //    显示一个「看着能配、其实不起作用」的项。
-  const ADMIN_SETTING_KEYS = ['login_mail_notify', 'version', 'download_url', 'build_date', 'changelog', 'force_update', 'min_client_version', 'env_auto_ban_enabled', 'env_ban_high_days', 'env_ban_mid_days', 'env_mid_strike_threshold', 'env_multi_instance_threshold', 'env_breaker_accounts', 'env_ban_ip_hours', 'env_ban_mail_enabled', 'dev_alert_email', 'client_log_retention_days', 'console_bg_color', 'admin_email', 'feedback_notify', 'paid_mode', 'vip_required', 'vip_trial_days', 'vip_price_note', 'subscription_enforced', 'subscription_trial_days', 'subscription_trial_enabled', 'site_stage', 'site_download_enabled', 'internal_stage', 'cloud_update_enabled', 'announcement', 'tool_expire', 'member_modules'];
+  const ADMIN_SETTING_KEYS = ['login_mail_notify', 'version', 'download_url', 'build_date', 'changelog', 'force_update', 'beta_push_enabled', 'beta_version', 'beta_build_date', 'beta_download_url', 'beta_changelog', 'beta_force_update', 'min_client_version', 'env_auto_ban_enabled', 'env_ban_high_days', 'env_ban_mid_days', 'env_mid_strike_threshold', 'env_multi_instance_threshold', 'env_breaker_accounts', 'env_ban_ip_hours', 'env_ban_mail_enabled', 'dev_alert_email', 'client_log_retention_days', 'console_bg_color', 'admin_email', 'feedback_notify', 'paid_mode', 'vip_required', 'vip_trial_days', 'vip_price_note', 'subscription_enforced', 'subscription_trial_days', 'subscription_trial_enabled', 'site_stage', 'site_download_enabled', 'internal_stage', 'cloud_update_enabled', 'announcement', 'tool_expire', 'member_modules'];
 
   app.get('/api/v2/admin/settings', authMiddleware, adminMiddleware, (req, res) => {
     const data = {};
@@ -6599,9 +7332,134 @@ async function start() {
         !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(req.body.admin_email))
       return res.status(400).json({ success: false, message: '管理员邮箱格式不正确' });
     let n = 0;
+    if (req.body.subscription_enforced !== undefined && req.actorRole !== 'developer') {
+      return res.status(403).json({ success: false, message: '订阅系统开关仅开发者可操作' });
+    }
     ADMIN_SETTING_KEYS.forEach(k => {
       if (req.body[k] !== undefined) { setSetting(k, req.body[k]); n++; }
     });
+    res.json({ success: true, message: `已保存 ${n} 项设置` });
+  });
+
+  // ====== Admin: 数据库整理（仅开发者）======
+  // 与 Rust 版 maintenance.rs 同口径：清过期数据 → VACUUM → saveDb 落盘。
+  // sql.js 是内存库，saveDb 会整库重写文件；VACUUM 仍必要 ——
+  // export() 导出的是完整页镜像，不 VACUUM 的话空闲页也会被写进文件。
+  function dbFileBytes() {
+    try { return fs.statSync(DB_PATH).size; } catch (_) { return 0; }
+  }
+  function dbFreePages() {
+    const r = rowToObj(db.exec("PRAGMA freelist_count"));
+    return Number((r && (r.freelist_count ?? Object.values(r)[0])) || 0);
+  }
+  function dbPageSize() {
+    const r = rowToObj(db.exec("PRAGMA page_size"));
+    return Number((r && (r.page_size ?? Object.values(r)[0])) || 0);
+  }
+
+  app.get('/api/v2/admin/maintenance', authMiddleware, developerMiddleware, (req, res) => {
+    const freePages = dbFreePages();
+    const pageSize = dbPageSize();
+    res.json({
+      success: true,
+      data: {
+        db: {
+          path: DB_PATH,
+          fileBytes: dbFileBytes(),
+          pageSize,
+          freePages,
+          freeBytes: freePages * pageSize,
+        },
+        autoEnabled: getSetting('auto_maintenance_enabled', '1') === '1',
+        intervalHours: Number(getSetting('maintenance_interval_hours', '24')) || 24,
+        lastRunAt: getSetting('last_maintenance_at', '') || null,
+        envReportRetentionDays: getSetting('env_report_retention_days', '90'),
+      },
+    });
+  });
+
+  app.post('/api/v2/admin/maintenance/run', authMiddleware, developerMiddleware, (req, res) => {
+    try {
+      const wantCompact = req.body.compact !== false;
+      const before = dbFileBytes();
+      const rep = {};
+
+      db.run("DELETE FROM verification_codes WHERE datetime(expires_at) < datetime('now')");
+      rep.expiredCodes = db.getRowsModified();
+      db.run("DELETE FROM banned_ips WHERE expire_at IS NOT NULL AND expire_at <> '' AND datetime(expire_at) < datetime('now')");
+      rep.expiredIpBans = db.getRowsModified();
+      db.run("DELETE FROM login_logs WHERE user_id IS NOT NULL AND user_id NOT IN (SELECT id FROM users)");
+      rep.orphanLoginLogs = db.getRowsModified();
+      db.run("DELETE FROM usage_logs WHERE user_id IS NOT NULL AND user_id NOT IN (SELECT id FROM users)");
+      rep.orphanUsageLogs = db.getRowsModified();
+
+      const envDays = Math.max(1, Number(getSetting('env_report_retention_days', '90')) || 90);
+      db.run("DELETE FROM env_reports WHERE datetime(created_at) < datetime('now', ?)", [`-${envDays} days`]);
+      rep.staleEnvReports = db.getRowsModified();
+      db.run("DELETE FROM env_bans WHERE datetime(created_at) < datetime('now', ?)", [`-${envDays} days`]);
+      rep.staleEnvBans = db.getRowsModified();
+
+      // 客户端日志包：复用既有清理（会删行 + 删磁盘文件）
+      const logsBefore = Number((rowToObj(db.exec("SELECT COUNT(*) AS n FROM client_logs")) || {}).n || 0);
+      try { pruneClientLogs('维护'); } catch (_) { /* 清理失败不影响主流程 */ }
+      const logsAfter = Number((rowToObj(db.exec("SELECT COUNT(*) AS n FROM client_logs")) || {}).n || 0);
+      rep.staleClientLogs = Math.max(0, logsBefore - logsAfter);
+
+      let vacuumed = false;
+      if (wantCompact) {
+        try { db.run("VACUUM"); vacuumed = true; } catch (e) { rep.vacuumNote = String(e && e.message); }
+      }
+      try { db.run("PRAGMA optimize"); } catch (_) { /* 非致命 */ }
+
+      saveDb();
+      const after = dbFileBytes();
+      setSetting('last_maintenance_at', new Date().toISOString());
+
+      const deleted = (rep.expiredCodes || 0) + (rep.expiredIpBans || 0) + (rep.orphanLoginLogs || 0) +
+        (rep.orphanUsageLogs || 0) + (rep.staleEnvReports || 0) + (rep.staleEnvBans || 0) + (rep.staleClientLogs || 0);
+
+      res.json({
+        success: true,
+        message: `整理完成：删除 ${deleted} 行，库 ${Math.round(before / 1024)} KB → ${Math.round(after / 1024)} KB`,
+        data: {
+          report: {
+            expiredCodes: rep.expiredCodes || 0,
+            expiredIpBans: rep.expiredIpBans || 0,
+            orphanLoginLogs: rep.orphanLoginLogs || 0,
+            orphanUsageLogs: rep.orphanUsageLogs || 0,
+            staleEnvReports: rep.staleEnvReports || 0,
+            staleEnvBans: rep.staleEnvBans || 0,
+            staleClientLogs: rep.staleClientLogs || 0,
+            bytesBefore: before,
+            bytesAfter: after,
+            bytesFreed: Math.max(0, before - after),
+            vacuumed,
+            notes: rep.vacuumNote ? [rep.vacuumNote] : [],
+          },
+          db: { path: DB_PATH, fileBytes: after, freePages: dbFreePages(), freeBytes: dbFreePages() * dbPageSize() },
+        },
+      });
+    } catch (e) {
+      console.log('[维护] 失败: ' + (e && e.message));
+      res.status(500).json({ success: false, message: '整理失败：' + (e && e.message) });
+    }
+  });
+
+  app.put('/api/v2/admin/maintenance/settings', authMiddleware, developerMiddleware, (req, res) => {
+    let n = 0;
+    if (req.body.enabled !== undefined) {
+      setSetting('auto_maintenance_enabled', req.body.enabled === true || req.body.enabled === '1' || req.body.enabled === 1 ? '1' : '0');
+      n++;
+    }
+    if (req.body.intervalHours !== undefined) {
+      setSetting('maintenance_interval_hours', String(Math.min(720, Math.max(1, Number(req.body.intervalHours) || 24))));
+      n++;
+    }
+    if (req.body.envReportRetentionDays !== undefined) {
+      setSetting('env_report_retention_days', String(Math.min(3650, Math.max(1, Number(req.body.envReportRetentionDays) || 90))));
+      n++;
+    }
+    if (!n) return res.status(400).json({ success: false, message: '没有需要更新的设置' });
     res.json({ success: true, message: `已保存 ${n} 项设置` });
   });
 
@@ -6761,22 +7619,154 @@ async function start() {
     res.json({ success: true, data: data.toString('base64'), size: data.length });
   });
 
-  // ══════════ EDL 云端引导库 —— 2026-10-20 合规下线 ══════════
-  // 原实现把 65 个厂商 firehose loader（56 MB，高通 / 各品牌的专有二进制）放在
-  // assets/loaders/firehose 下直出下载。兼容性反向工程本身可以做，**分发提取出来的
-  // 二进制不行**（《计算机软件保护条例》第 17 条只豁免反向工程，不豁免复制与发行）。
-  // 现在两个接口只回「已下线」的说明：客户端引导库选择器会展示这句提示，
-  // 取 loader 的正道是从用户自己的官方固件包里提取（固件解析页已支持）。
-  const FIREHOSE_OFFLINE_NOTE =
-    '云端引导库已按合规要求下线：请从你手机对应版本的官方固件包中提取 loader ' +
-    '（本工具的固件解析可直接识别），不要使用来源不明的引导文件。';
+  // ══════════ EDL 云端引导库（2026-12-19 重新上线：免授权引导整合包） ══════════
+  // 目录结构 assets/loaders/firehose/<品牌>/…：
+  //   · <品牌>/<型号>.elf          —— 单文件条目（如 小米免授权引导/439.elf）
+  //   · <品牌>/<型号>/<多个文件>    —— 整套包（如 欧加/7+Gen2/ 的 Firehose.melf + Digest + Sign；
+  //                                    联想Y700 / 红魔 的 qsahara_device_programmer.xml 多镜像包）
+  // 目录即清单：每次请求现读目录，丢文件进去即生效，无需改库 / 重启。
+  // 客户端按条目里的 files 整套下载，下载完自动识别 VIP 三件套 / 多镜像清单。
+  const FIREHOSE_ROOT = path.join(__dirname, 'assets', 'loaders', 'firehose');
+  const FIREHOSE_BRAND_ORDER = ['小米免授权引导', '欧加', '红魔', '联想Y700引导', '魅族', '黑鲨'];
+  const FIREHOSE_PROG_EXT = ['.elf', '.melf', '.mbn', '.bin'];
+
+  function firehoseNumberedPriority(stem) {
+    const m = /programmer(\d+)$/.exec(stem);
+    if (!m) return 0;
+    return Math.max(1, 100 - Number(m[1]));
+  }
+  function firehoseIsVipPart(stem) {
+    return stem.includes('digest') || stem.includes('design') || stem.includes('signature')
+      || stem.includes('sign') || stem.startsWith('sig') || stem.endsWith('_sig');
+  }
+  // 一个目录里挑「主引导」：优先多镜像清单 XML，其次按打分选 Programmer 本体
+  // （与客户端 vip_discover 同一套权重；编程器带编号时优先 1 号）。
+  function firehosePickMain(files) {
+    const xml = files.find((f) => /\.xml$/i.test(f.base) && /(programmer|sahara)/i.test(f.base));
+    if (xml) return xml;
+    let best = null;
+    let bestScore = -1;
+    for (const f of files) {
+      const lower = f.base.toLowerCase();
+      if (!FIREHOSE_PROG_EXT.some((ext) => lower.endsWith(ext))) continue;
+      const stem = lower.replace(/\.[^.]+$/, '');
+      if (firehoseIsVipPart(stem)) continue;
+      let score = 0;
+      if (lower.includes('devprg')) score += 180;
+      if (lower.includes('programmer')) score += 160;
+      if (lower.includes('prog')) score += 120;
+      if (lower.includes('firehose')) score += 100;
+      if (lower.includes('ddr')) score += 30;
+      if (lower.includes('ufs') || lower.includes('emmc')) score += 50;
+      if (lower.endsWith('.elf')) score += 20;
+      if (lower.endsWith('.melf')) score += 30;
+      score += firehoseNumberedPriority(stem);
+      if (score > 0 && score > bestScore) { best = f; bestScore = score; }
+    }
+    if (best) return best;
+    return files.find((f) => !firehoseIsVipPart(f.base.toLowerCase().replace(/\.[^.]+$/, ''))) || files[0];
+  }
+  function buildCloudFirehoseIndex(rootDir) {
+    const out = [];
+    const skip = (n) => !n || n.startsWith('.') || /^(thumbs\.db|desktop\.ini)$/i.test(n);
+    const readFiles = (dir) => {
+      let list = [];
+      try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+      const files = [];
+      for (const e of list) {
+        if (!e.isFile() || skip(e.name)) continue;
+        const full = path.join(dir, e.name);
+        let size = 0;
+        try { size = fs.statSync(full).size; } catch { }
+        if (size > 0) files.push({ full, base: e.name, size });
+      }
+      return files;
+    };
+    let brands = [];
+    try { brands = fs.readdirSync(rootDir, { withFileTypes: true }).filter((e) => e.isDirectory() && !skip(e.name)); } catch { brands = []; }
+    for (const brandDir of brands) {
+      const brand = brandDir.name;
+      const brandPath = path.join(rootDir, brand);
+      // 品牌根目录下的散文件：每个文件单独一条（小米免授权引导/*.elf、联想Y700引导/Y700-2.melf）
+      for (const f of readFiles(brandPath)) {
+        out.push({
+          brand,
+          model: f.base.replace(/\.[^.]+$/, ''),
+          name: `${brand}/${f.base}`,
+          size: f.size,
+          files: [{ name: `${brand}/${f.base}`, size: f.size }],
+        });
+      }
+      // 子目录：一个目录 = 一个整套包（Programmer + Digest/Sign 或 Sahara 多镜像）
+      const walkSub = (dir, relParts) => {
+        let entries = [];
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { }
+        const dirFiles = readFiles(dir);
+        if (dirFiles.length > 0) {
+          const relDir = [brand, ...relParts].join('/');
+          const main = firehosePickMain(dirFiles);
+          out.push({
+            brand,
+            model: relParts.join(' · '),
+            name: `${relDir}/${main.base}`,
+            size: main.size,
+            files: dirFiles
+              .slice()
+              .sort((a, b) => a.base.localeCompare(b.base))
+              .map((f) => ({ name: `${relDir}/${f.base}`, size: f.size })),
+          });
+        }
+        for (const e of entries) {
+          if (e.isDirectory() && !skip(e.name)) walkSub(path.join(dir, e.name), [...relParts, e.name]);
+        }
+      };
+      let subdirs = [];
+      try { subdirs = fs.readdirSync(brandPath, { withFileTypes: true }).filter((e) => e.isDirectory() && !skip(e.name)); } catch { }
+      for (const sd of subdirs) walkSub(path.join(brandPath, sd.name), [sd.name]);
+    }
+    const brandRank = (b) => { const i = FIREHOSE_BRAND_ORDER.indexOf(b); return i < 0 ? 99 : i; };
+    out.sort((a, b) => (brandRank(a.brand) - brandRank(b.brand))
+      || a.brand.localeCompare(b.brand, 'zh')
+      || a.model.localeCompare(b.model, 'zh'));
+    return out;
+  }
 
   app.get('/api/v2/loaders/firehose/index', (req, res) => {
-    res.json({ success: true, data: [], count: 0, message: FIREHOSE_OFFLINE_NOTE });
+    try {
+      const list = buildCloudFirehoseIndex(FIREHOSE_ROOT);
+      res.json({ success: true, data: list, count: list.length, message: `云端引导库共 ${list.length} 条` });
+    } catch (e) {
+      res.json({ success: false, data: [], count: 0, message: '读取云端引导库失败：' + e.message });
+    }
   });
 
   app.get('/api/v2/loaders/firehose/file', (req, res) => {
-    res.status(410).json({ success: false, message: FIREHOSE_OFFLINE_NOTE });
+    const raw = String(req.query.name || '').replace(/\\/g, '/');
+    if (!raw || raw.includes('\0')) {
+      return res.status(400).json({ success: false, message: '缺少引导文件名' });
+    }
+    let target;
+    try {
+      target = path.resolve(FIREHOSE_ROOT, raw);
+    } catch {
+      return res.status(400).json({ success: false, message: '引导文件名无效' });
+    }
+    const rootResolved = path.resolve(FIREHOSE_ROOT);
+    if (!target.startsWith(rootResolved + path.sep)) {
+      return res.status(400).json({ success: false, message: '引导文件名无效' });
+    }
+    let st;
+    try { st = fs.statSync(target); } catch { st = null; }
+    if (!st || !st.isFile()) {
+      return res.status(404).json({ success: false, message: '引导文件不存在' });
+    }
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Length', String(st.size));
+    // 2026-12-19 下载提速：与 /assets 静态直链同口径（4h）。此前 sendFile 默认的
+    // `public, max-age=0` 会让 Cloudflare 把 Range 分片请求降级成 200 整包，
+    // 客户端没法分段并发；给正数 max-age 后边缘按可缓存对象处理，Range/206 正常透传。
+    res.setHeader('Cache-Control', 'public, max-age=14400');
+    res.sendFile(target);
   });
 
   // scrcpy download API

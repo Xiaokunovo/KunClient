@@ -16,7 +16,10 @@ export component CommandConsolePage {
         "[console] 命令经 ActionBridge 真实派发（adb 模式自动加 adb shell，fastboot 模式加 fastboot，cmd 原样）\n" +
         "[console] 输入命令后回车执行；↑↓ 回看真实命令历史\n";
 
-    private property <string> prompt: root.mode == "adb" ? "aurora:/ $" : root.mode == "fastboot" ? "fastboot>" : "C:\\>";
+    // 🔴 2026-12-12：提示符不再伪造设备型号。
+    //    原来 adb 模式固定显示 "aurora:/ $"（aurora 是别人开发机的机型代号），
+    //    用户会以为连的是那台机器。改成中性的 shell 提示符。
+    private property <string> prompt: root.mode == "adb" ? "shell $" : root.mode == "fastboot" ? "fastboot>" : "C:\\>";
 
     pure function history-item(i: int) -> string {
         if (i < 0 || i >= root.history.length) { return ""; }
@@ -49,10 +52,10 @@ export component CommandConsolePage {
     }
 
     Rectangle {
-        background: Theme.bg;
+        background: transparent;
 
         VerticalLayout {
-            padding: 14px;
+            padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px;
             spacing: 12px;
 
             Card {

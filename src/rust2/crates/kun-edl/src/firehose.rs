@@ -20,12 +20,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use kun_core::{DeviceInfo, Error, Result, StorageType};
+use kun_core::xml::scan_start_elements;
 use kun_storage::lun_capacity::parse_lun_sizes;
 
 use crate::chip;
 use crate::transport::Transport;
 use crate::vip::{self, VipIdentity};
-use crate::xml::scan_start_elements;
 use crate::{Callbacks, LogCallback, ProgressCallback};
 
 const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
@@ -243,6 +243,9 @@ pub struct FirehoseClient<'a, T: Transport> {
     oplus_vip: bool,
     vip_signed_filenames: BTreeMap<String, String>,
     erase_sentinel_wait_ms: u64,
+    /// 已观测到的 loader 日志消息（原始顺序，上限 4096 条）。
+    /// 字库牌子（MiUfsProbe 同口径的 rawLine 兜底）要用整包回文，见 observed_text。
+    observed_messages: Vec<String>,
 }
 
 impl<'a, T: Transport> FirehoseClient<'a, T> {
@@ -268,6 +271,7 @@ impl<'a, T: Transport> FirehoseClient<'a, T> {
             oplus_vip: false,
             vip_signed_filenames: BTreeMap::new(),
             erase_sentinel_wait_ms: 350,
+            observed_messages: Vec::new(),
         }
     }
 
@@ -323,6 +327,14 @@ impl<'a, T: Transport> FirehoseClient<'a, T> {
     pub fn detected_chip_serial(&self) -> &str {
         &self.detected_serial
     }
+    /// 已观测到的全部 loader 日志消息（原始顺序；上限 4096 条）。
+    pub fn observed_messages(&self) -> &[String] {
+        &self.observed_messages
+    }
+    /// 已观测日志按行拼接出的原始文本（MiUfsProbe 同口径的字库解析用）。
+    pub fn observed_text(&self) -> String {
+        self.observed_messages.join("\n")
+    }
     pub fn lun_storage_bytes(&self, lun: u32) -> Option<u64> {
         self.lun_storage_bytes.get(&lun).copied()
     }
@@ -358,8 +370,20 @@ impl<'a, T: Transport> FirehoseClient<'a, T> {
     // ---------------------------------------------------------------- 帧层
 
     fn transact(&mut self, xml: &str, timeout_ms: u64) -> Result<FirehoseResponse> {
-        self.transport.write_all(xml.as_bytes(), 8_000.min(timeout_ms))?;
-        self.receive_response(timeout_ms)
+        // 与 C++ `FirehoseClient::transact` 一致：任一步失败都丢掉传输层残留。
+        // 尤其是 NOP 就绪探测：设备启动慢时上一条命令的迟到帧若留到下一次探测，
+        // 会被误当成本次响应；清掉后每次探测都是干净的一问一答。
+        if let Err(err) = self.transport.write_all(xml.as_bytes(), 8_000.min(timeout_ms)) {
+            self.transport.clear();
+            return Err(err);
+        }
+        match self.receive_response(timeout_ms) {
+            Ok(response) => Ok(response),
+            Err(err) => {
+                self.transport.clear();
+                Err(err)
+            }
+        }
     }
 
     /// 读帧直到见到 ACK 或 NAK；累积量超限 / 帧数超限报协议错误。
@@ -566,6 +590,48 @@ impl<'a, T: Transport> FirehoseClient<'a, T> {
         self.check_ack(&response, "NOP")
     }
 
+    /// 等待 Firehose 就绪：按短超时逐级试探 `<nop>`，设备一应答立刻返回。
+    ///
+    /// programmer 从 Sahara DONE 到能应答 NOP 的启动时间随固件/平台差异很大，
+    /// C++ `EdlWorker` 用 `{120,180,300,600,1200}` ms 递进试探来覆盖这段空窗。
+    /// 多镜像 `9008devprg` 在部分平台启动更慢，这里把尾档延长到 3s/4s，
+    /// 总预算约 13s；快固件通常第一档就通过，不会因为表长而变慢。
+    ///
+    /// 单次失败不立即判死：设备可能只是还没启动完。失败帧由 [`Self::transact`]
+    /// 清掉，避免迟到的 ACK/半帧污染下一次探测。
+    pub fn wait_until_ready(&mut self, timeouts_ms: &[u64]) -> Result<()> {
+        if timeouts_ms.is_empty() {
+            return Err(Error::invalid_input("Firehose 就绪探测超时表为空"));
+        }
+        self.log_line("等待 Firehose 就绪（NOP 探测）…");
+        let started = Instant::now();
+        let mut last_error = Error::timeout("等待 Firehose 就绪超时");
+        for (index, &timeout) in timeouts_ms.iter().enumerate() {
+            if self.is_cancelled() {
+                return Err(Error::cancelled());
+            }
+            match self.ping(timeout) {
+                Ok(()) => {
+                    self.log_line(&format!(
+                        "Firehose 已就绪（第 {} 次 NOP，{} ms）",
+                        index + 1,
+                        timeout.max(50)
+                    ));
+                    return Ok(());
+                }
+                Err(err) if err.is(kun_core::ErrorKind::Cancelled) => return Err(err),
+                Err(err) => last_error = err,
+            }
+        }
+        Err(Error::new(
+            last_error.kind,
+            format!(
+                "Firehose 启动检查失败（已等待 {} ms，programmer 未应答 NOP）：{last_error}",
+                started.elapsed().as_millis()
+            ),
+        ))
+    }
+
     /// 查询 LUN 存储信息；返回该 LUN 的字节容量（0 = 查询成功但 loader 未返回容量）。
     /// 失败时清空传输缓冲重试一次（丢迟到帧）。
     pub fn get_storage_info(&mut self, lun: u32) -> Result<u64> {
@@ -678,6 +744,119 @@ impl<'a, T: Transport> FirehoseClient<'a, T> {
         self.oplus_vip = true;
         self.log_line("OPPO VIP 原生协议初始化完成");
         Ok(())
+    }
+
+    /// 小米 `<sig>` 认证（适用于 Snapdragon 888 及更早的小米机型）。
+    ///
+    /// ## 协议
+    ///
+    /// 分两步，都是 `<sig>` 标签（见 GeekFlashCore 的 `XiaomiSigCommand`）：
+    ///
+    /// 1. `<sig TargetName="req"/>` → 设备返回 challenge（本实现不需要它的内容，
+    ///    因为内置签名是**静态**的、与 challenge 无关 —— 这是小米老机型的特性）。
+    /// 2. `<sig TargetName="sig" size_in_bytes="256" verbose="1"/>` → 设备回 ACK 后
+    ///    进入 raw 模式，紧接着发 256 字节签名，再取最终的 ACK。
+    ///
+    /// ## 为什么签名是内置的
+    ///
+    /// 这些是公开流传的**兼容签名**（来自 GeekFlashCore 的 `BuiltInSignatures`，
+    /// AGPL-3.0）。小米 888 及更早的 Firehose 只校验「是不是已知的合法签名」，
+    /// 不绑定具体 challenge，所以一组通用签名能过多个机型。
+    /// 新机型（8 Gen 1 之后）改了校验方式，这组签名不再有效 ——
+    /// 那种情况必须走用户提供的签名。
+    ///
+    /// ## 顺序
+    ///
+    /// 逐个尝试，第一个被接受就停。每次失败后设备仍可用（失败的是
+    /// XML 前导的 NAK，不是 raw 阶段），所以能接着试下一个。
+    pub fn authenticate_xiaomi_builtin(&mut self) -> Result<bool> {
+        for (index, encoded) in crate::xiaomi_sig::BUILTIN_SIGNATURES.iter().enumerate() {
+            let Some(signature) = crate::xiaomi_sig::decode_builtin(index, encoded) else {
+                continue;
+            };
+            self.log_line(&format!(
+                "小米签名：尝试内置兼容签名 #{}/{}",
+                index + 1,
+                crate::xiaomi_sig::BUILTIN_SIGNATURES.len()
+            ));
+            match self.authenticate_xiaomi_signature(&signature) {
+                Ok(true) => {
+                    self.log_line(&format!("小米签名：第 {} 个被接受", index + 1));
+                    return Ok(true);
+                }
+                Ok(false) => continue,
+                Err(err) => {
+                    // 会话已不可恢复时不要继续试 —— 继续只会连环超时。
+                    if self.is_cancelled() {
+                        return Err(err);
+                    }
+                    self.log_line(&format!("小米签名：第 {} 个被拒（继续）", index + 1));
+                    continue;
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// 用一份**用户提供**的签名做小米认证（256 字节）。
+    pub fn authenticate_xiaomi_signature(&mut self, signature: &[u8]) -> Result<bool> {
+        if signature.len() != crate::xiaomi_sig::SIGNATURE_LENGTH {
+            return Err(Error::invalid_input(format!(
+                "小米签名长度必须是 {} 字节，实际 {}",
+                crate::xiaomi_sig::SIGNATURE_LENGTH,
+                signature.len()
+            )));
+        }
+
+        // 第一步：请求 challenge。
+        //
+        // 内置签名与 challenge 无关，所以这里**只确认设备应答**，不解析内容。
+        // 如果设备连 req 都不应答，说明它没有小米签名能力（或已经认证过）。
+        let request = self.transact(
+            &xml_envelope(r#"<sig TargetName="req" />"#),
+            15_000,
+        )?;
+        if !request.ack {
+            self.log_line("小米签名：设备未应答 sig req（可能不支持或已认证）");
+            return Ok(false);
+        }
+
+        // 第二步：声明要发 256 字节原始签名。
+        let preamble = self.try_raw_mode(&format!(
+            r#"<sig TargetName="sig" size_in_bytes="{}" verbose="1" />"#,
+            crate::xiaomi_sig::SIGNATURE_LENGTH
+        ))?;
+        match preamble {
+            RawModeOutcome::Entered => {}
+            RawModeOutcome::Rejected(msg) => {
+                // 设备拒绝：可能是这个签名不被接受，也可能是机型不支持。
+                // 交给调用方决定继续试下一个还是放弃。
+                // 只截断到 120 字符：设备的 NAK 文本可能很长，日志会折行糊成一片。
+                let shown: String = msg.chars().take(120).collect();
+                self.log_line(&format!("小米签名：设备拒绝（{shown}）"));
+                return Ok(false);
+            }
+        }
+
+        // 第三步：发签名本体，等最终 ACK。
+        self.transport.write_all(signature, 30_000)?;
+        let response = self.receive_response(20_000)?;
+        match self.check_ack(&response, "小米签名") {
+            Ok(()) => {
+                // 有的机型 ACK 里带 authenticated 字样，有的只有 ACK —— 都以 ACK 为准。
+                let text = response.joined_messages();
+                if text.to_ascii_lowercase().contains("authenticated") {
+                    self.log_line("小米签名：设备确认已认证");
+                }
+                Ok(true)
+            }
+            Err(err) => {
+                if self.is_cancelled() {
+                    return Err(err);
+                }
+                Ok(false)
+            }
+        }
     }
 
     fn send_vip_file(&mut self, path: &str, label: &str) -> Result<()> {
@@ -907,9 +1086,14 @@ impl<'a, T: Transport> FirehoseClient<'a, T> {
                 .maximum_payload
                 .min(READ_CHUNK_CAP)
                 .min(total_bytes - completed) as usize;
-            let block = self.transport.read_exactly(request, 30_000)?;
-            output[completed as usize..completed as usize + block.len()].copy_from_slice(&block);
-            completed += block.len() as u64;
+            // 🔴 直接读进 output 的目标区间：不再「read_exactly → 新 Vec → 拷贝」。
+            //    读 GPT / 回读校验都是 1 MiB 一块、几十块，省掉的是几十 MB 分配+拷贝。
+            let chunk = &mut output[completed as usize..completed as usize + request];
+            let got = self.transport.read_into(chunk, 30_000)?;
+            if got == 0 {
+                return Err(Error::timeout("读取设备数据超时（未收到任何字节）"));
+            }
+            completed += got as u64;
             self.progress(completed, total_bytes);
         }
         self.log_line(&format!(
@@ -988,6 +1172,8 @@ impl<'a, T: Transport> FirehoseClient<'a, T> {
 
         let transfer_bytes = sectors * sector_size as u64;
         let mut completed = 0u64;
+        // 复用同一块缓冲写所有分片：原来每个分区重新分配一次（最大 16 MiB）。
+        // 分区多时（60+ 个）这部分分配+清零占了可观的启动时间。
         let mut block = vec![0u8; self.maximum_payload as usize];
         let throughput = Instant::now();
         let mut progress_clock = Instant::now() - Duration::from_millis(200);
@@ -1407,6 +1593,9 @@ impl<'a, T: Transport> FirehoseClient<'a, T> {
 
     fn observe_messages(&mut self, messages: &[String]) {
         for message in messages {
+            if self.observed_messages.len() < 4096 {
+                self.observed_messages.push(message.clone());
+            }
             let (serial, chip_id) = chip::parse_chip_serial_and_id(message);
             if let Some(serial) = serial {
                 self.detected_serial = serial;

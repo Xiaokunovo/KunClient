@@ -1,0 +1,10 @@
+KunClient 测试版 v1.0.0-beta-20261220.1 更新说明
+
+修复欧加 VIP 机型读取 GPT 分区表被拒（not allowed on external network）
+1. 根因：Rust 版读主 GPT 时无论扇区大小都写死读 34 个扇区；欧加 VIP 的 Digest 权限表
+   对 4K 扇区的 UFS 只授权 PrimaryGPT 0~5 共 6 个扇区，多读被判越界，设备报
+   「read on PrimaryGPT:0:34 not allowed on external network / not get permission」。
+2. 现在按扇区大小计算：UFS（4096B 扇区）读 6 个扇区、eMMC（512B 扇区）读 34 个扇区，
+   与 4.1.0 正式版一致。
+3. 「连接并读分区」「读取 GPT 文件」「检查 BCB 残留」等所有需要先读分区表的操作一并修复。
+4. 「格式化磁盘（保留分区表）」的首尾保留扇区数同步按扇区大小计算（UFS 6 / eMMC 34）。

@@ -15,7 +15,7 @@ use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use serde_json::json;
 
 use crate::config::MailConfig;
-use crate::util::{fmt_bytes, html_escape, html_to_text, mask_ip};
+use crate::util::{fmt_bytes, html_escape, html_to_text};
 
 // ─────────────────────────── 数据结构 ───────────────────────────
 
@@ -402,7 +402,6 @@ fn is_permanent_error(msg: &str) -> bool {
 
 // ─────────────────────────── ip-api.com 归属地查询（登录通知邮件用） ───────────────────────────
 
-struct GeoCache;
 static GEO_CACHE: Mutex<Option<std::collections::HashMap<String, (String, Instant)>>> = Mutex::new(None);
 
 pub fn ip_location(ip: &str) -> String {
@@ -694,14 +693,14 @@ impl Default for AccountMailInfo {
     }
 }
 
-struct AccountMailParts {
-    subject: String,
-    title: String,
-    subtitle: String,
-    tone: &'static str,
-    panel: String,
-    body: String,
-    text: Vec<String>,
+pub struct AccountMailParts {
+    pub subject: String,
+    pub title: String,
+    pub subtitle: String,
+    pub tone: &'static str,
+    pub panel: String,
+    pub body: String,
+    pub text: Vec<String>,
 }
 
 pub fn build_account_mail(kind: &str, info: &AccountMailInfo) -> AccountMailParts {

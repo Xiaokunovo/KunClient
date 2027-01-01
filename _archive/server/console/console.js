@@ -20,11 +20,11 @@
   /* 法务版本号。必须与 server.js 的 LEGAL_VERSION 一致（改一边就要改另一边）。 */
   var LEGAL_VERSION = 8; // 免费版条款（2026-12-04），与 server.js 一致
 
-  /* 2026-10-21：代理（agent）角色已删除，只剩三级。数值保留空洞（0/2/3），
-     与服务端 server.js 的 ROLE_RANK 逐字一致。 */
-  var ROLE_RANK = { user: 0, admin: 2, developer: 3 };
-  var ROLE_LABEL = { user: '普通用户', admin: '管理员', developer: '开发者' };
-  var ROLE_BADGE = { user: '', admin: 'info', developer: 'warn' };
+  /* 2026-10-21：代理（agent）角色已删除。2026-12-29：新增 subscriber（订阅用户，rank 1，
+     由订阅状态自动授予/收回，权限与普通用户相同）。数值与服务端 server.js 的 ROLE_RANK 逐字一致。 */
+  var ROLE_RANK = { user: 0, subscriber: 1, admin: 2, developer: 3 };
+  var ROLE_LABEL = { user: '普通用户', subscriber: '订阅用户', admin: '管理员', developer: '开发者' };
+  var ROLE_BADGE = { user: '', subscriber: 'ok', admin: 'info', developer: 'warn' };
 
   /* 环境信号码 → 中文。码名必须与 server.js 的 ENV_SIGNAL_LEVEL 逐字一致。 */
   var ENV_SIGNAL_CN = {
@@ -57,6 +57,8 @@
       group: '工作台',
       items: [
         { route: 'overview', label: '概览', abbr: 'O', icon: 'home' },
+        /* 订阅（2026-12-19）：普通用户看自己的订阅状态、去爱发电开通、绑定昵称、认领订单、兑换码 */
+        { route: 'subscription', label: '订阅', abbr: 'S', icon: 'crown' },
         { route: 'keys', label: '密钥', abbr: 'K', icon: 'key' },
         /* 刷机记录：普通用户看自己的，跨设备可查（跟账号走） */
         { route: 'flash', label: '刷机记录', abbr: 'R', icon: 'activity' },
@@ -75,6 +77,8 @@
       group: '管理',
       items: [
         { route: 'admin/ops', label: '运营', abbr: 'A', icon: 'chart', rank: 2 },
+        /* 订阅（2026-12-18）：套餐订单 / 爱发电待认领 / 手动开通 */
+        { route: 'admin/subscriptions', label: '订阅', abbr: 'S', icon: 'crown', rank: 2 },
         /* 刷机记录：管理员可看全部账号的操作回溯（含失败原因、耗时、设备） */
         { route: 'admin/flash', label: '刷机记录', abbr: 'R', icon: 'activity', rank: 2 },
         { route: 'admin/users', label: '用户', abbr: 'U', icon: 'users', rank: 2 },
@@ -622,7 +626,11 @@
     syncRailToggle();
 
     window.addEventListener('hashchange', function () { if (!el.app.hidden) renderRoute(); });
+    document.addEventListener('click', function (e) {
+      if (!e.target.closest || !e.target.closest('.tn-group')) closeNavGroups();
+    });
     document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeNavGroups();
       if ((e.ctrlKey || e.metaKey) && String(e.key).toLowerCase() === 'k') {
         e.preventDefault();
         if (!el.app.hidden) openPalette();
@@ -653,14 +661,40 @@
     el.rail.innerHTML = NAV.map(function (g) {
       var items = g.items.filter(function (it) { return rank >= (it.rank || 0); });
       if (!items.length) return '';
-      return '<div class="rail-sec"><div class="rail-lab">' + esc(g.group) + '</div>' +
-        items.map(function (it) {
+      /* 工作台是高频入口：直接铺在顶栏；账号 / 管理收进下拉，保持顶栏只有一行。 */
+      if (g.group === '工作台') {
+        return items.map(function (it) {
           var on = it.route === active;
-          return '<button class="rail-i ' + (on ? 'on' : '') + '" data-act="nav.go" data-route="' +
+          return '<button class="tn-link' + (on ? ' on' : '') + '" data-act="nav.go" data-route="' +
             it.route + '" title="' + esc(it.label) + '"' + (on ? ' aria-current="page"' : '') + '>' +
-            '<span class="g">' + esc(it.abbr) + '</span><span class="lb">' + esc(it.label) + '</span></button>';
-        }).join('') + '</div>';
+            esc(it.label) + '</button>';
+        }).join('');
+      }
+      var hasOn = items.some(function (it) { return it.route === active; });
+      return '<div class="tn-group' + (hasOn ? ' active' : '') + '">' +
+        '<button class="tn-group-btn" data-act="nav.group" aria-haspopup="true" aria-expanded="false">' +
+          esc(g.group) +
+          '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>' +
+        '</button>' +
+        '<div class="tn-drop" role="menu">' +
+          items.map(function (it) {
+            var on = it.route === active;
+            return '<button class="tn-item' + (on ? ' on' : '') + '" role="menuitem" data-act="nav.go" data-route="' +
+              it.route + '"' + (on ? ' aria-current="page"' : '') + '>' +
+              '<span class="tn-ic">' + esc(it.abbr) + '</span><span>' + esc(it.label) + '</span></button>';
+          }).join('') +
+        '</div>' +
+      '</div>';
     }).join('');
+  }
+
+  function closeNavGroups(except) {
+    Array.prototype.forEach.call(document.querySelectorAll('.tn-group.open'), function (g) {
+      if (g === except) return;
+      g.classList.remove('open');
+      var b = g.querySelector('.tn-group-btn');
+      if (b) b.setAttribute('aria-expanded', 'false');
+    });
   }
 
   function setCrumb(def) {
@@ -929,7 +963,15 @@
   }
 
   /* 外壳动作 */
-  act('nav.go', function (b) { go(b.dataset.route); });
+  act('nav.go', function (b) { closeNavGroups(); go(b.dataset.route); });
+  act('nav.group', function (b) {
+    var group = b.closest('.tn-group');
+    if (!group) return;
+    var willOpen = !group.classList.contains('open');
+    closeNavGroups(group);
+    group.classList.toggle('open', willOpen);
+    b.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+  });
   act('shell.rail', function () { toggleRail(); });
   act('shell.logout', function () { logout(); });
   act('shell.usermenu', function (b) { openUserMenu(b); });
@@ -948,6 +990,220 @@
     if (!msg) { b.className = 'form-error'; b.textContent = ''; return; }
     b.className = 'form-error on' + (ok ? ' ok' : '');
     b.textContent = msg;
+  }
+
+  /* ── 人机检测（2026-12-27）──────────────────────────────────────────────
+     官网的登录 / 注册 / 发码 / 找回全部带人机验证：
+       · 每个表单格子先取一道图题（/api/auth/captcha），答案只在服务端；
+       · 发验证码成功后服务端会回一张短时 humanTicket；同一用途的后续提交
+         （登录 / 注册 / 重置）自动改用它，界面上显示「已通过」，不用连做两张；
+       · 任何提交失败都会作废当前题/票并立刻换新题，前端不缓存旧答案。 */
+  var HUMAN_PANES = ['pwd', 'email', 'reg', 'forgot'];
+  var HUMAN_PURPOSE = { pwd: 'login', email: 'login', reg: 'register', forgot: 'reset' };
+  var HUMAN_SEND_PANE = { login: 'email', register: 'reg', reset: 'forgot' };
+  var humanTickets = { login: '', register: '', reset: '' };
+  var humanChallenges = { pwd: null, email: null, reg: null, forgot: null };
+  var humanSeq = { pwd: 0, email: 0, reg: 0, forgot: 0 };
+
+  function captchaHtml(mode) {
+    var inputId = 'cap-' + mode;
+    return '<div class="captcha" data-captcha="' + mode + '">' +
+      '<div class="captcha-hd"><span class="captcha-label">人机验证</span>' +
+        '<span class="captcha-tip" data-captcha-tip aria-live="polite">正在加载题目…</span></div>' +
+      '<div class="captcha-row" data-captcha-row>' +
+        '<button type="button" class="captcha-img" data-act="auth.captchaRefresh" disabled title="看不清？点击换一张" aria-label="换一张人机验证图片">' +
+          '<img data-captcha-img alt="人机验证图片：请输入图中的字符" hidden>' +
+          '<span class="captcha-loading" data-captcha-loading>加载中…</span>' +
+        '</button>' +
+        '<div class="captcha-ctl">' +
+          '<input class="input" id="' + inputId + '" data-captcha-input maxlength="5" placeholder="输入图中字符" ' +
+            'autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="人机验证码">' +
+          '<button type="button" class="captcha-refresh" data-act="auth.captchaRefresh">看不清？换一张</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="captcha-ok" data-captcha-ok hidden>已通过人机验证，本次操作无需重复输入</div>' +
+    '</div>';
+  }
+
+  function initCaptcha() {
+    for (var i = 0; i < HUMAN_PANES.length; i++) {
+      var mode = HUMAN_PANES[i];
+      var slot = document.querySelector('[data-captcha-slot="' + mode + '"]');
+      if (slot) slot.innerHTML = captchaHtml(mode);
+    }
+  }
+
+  function captchaNodes(mode) {
+    var root = document.querySelector('[data-captcha-slot="' + mode + '"] .captcha');
+    if (!root) return null;
+    return {
+      root: root,
+      row: root.querySelector('[data-captcha-row]'),
+      ok: root.querySelector('[data-captcha-ok]'),
+      tip: root.querySelector('[data-captcha-tip]'),
+      imgBtn: root.querySelector('.captcha-img'),
+      img: root.querySelector('[data-captcha-img]'),
+      loading: root.querySelector('[data-captcha-loading]'),
+      input: root.querySelector('[data-captcha-input]'),
+      refresh: root.querySelector('.captcha-refresh')
+    };
+  }
+
+  function renderCaptchaState(mode) {
+    var nodes = captchaNodes(mode);
+    if (!nodes) return;
+    var purpose = HUMAN_PURPOSE[mode];
+    var ch = humanChallenges[mode];
+    if (humanTickets[purpose]) {
+      nodes.root.classList.add('is-passed');
+      nodes.row.hidden = true;
+      nodes.ok.hidden = false;
+      nodes.tip.textContent = '验证已通过';
+      nodes.input.disabled = true;
+      return;
+    }
+    if (ch && ch.unsupported) {
+      /* 后端没有 /api/auth/captcha（其他部署形态）：前端放行；
+         服务端若有闸门仍会拒绝未验证的提交，不会因此绕过。 */
+      nodes.root.classList.remove('is-passed');
+      nodes.row.hidden = true;
+      nodes.ok.hidden = true;
+      nodes.tip.textContent = '人机验证服务不可用，可直接继续';
+      nodes.input.disabled = true;
+      return;
+    }
+    nodes.root.classList.remove('is-passed');
+    nodes.row.hidden = false;
+    nodes.ok.hidden = true;
+    nodes.input.disabled = false;
+    if (!ch || ch.loading || ch.error) {
+      nodes.img.hidden = true;
+      nodes.loading.hidden = false;
+      nodes.loading.textContent = ch && ch.error ? '加载失败，点此重试' : '加载中…';
+      nodes.imgBtn.disabled = !ch || !!ch.loading;
+      nodes.refresh.disabled = nodes.imgBtn.disabled;
+      nodes.tip.textContent = ch && ch.error ? '题目加载失败' : '正在加载题目…';
+      nodes.imgBtn.title = ch && ch.error ? '点击重新加载人机验证' : '看不清？点击换一张';
+      return;
+    }
+    nodes.img.hidden = false;
+    nodes.loading.hidden = true;
+    if (nodes.img.getAttribute('src') !== ch.image) nodes.img.src = ch.image;
+    nodes.imgBtn.disabled = false;
+    nodes.refresh.disabled = false;
+    nodes.imgBtn.title = '看不清？点击换一张';
+    nodes.tip.textContent = '请输入图中字符';
+  }
+
+  function loadCaptcha(mode) {
+    var purpose = HUMAN_PURPOSE[mode];
+    if (!purpose) return;
+    if (humanTickets[purpose]) { renderCaptchaState(mode); return; }
+    var seq = ++humanSeq[mode];
+    humanChallenges[mode] = { loading: true };
+    var input = document.querySelector('[data-captcha-slot="' + mode + '"] [data-captcha-input]');
+    if (input) input.value = '';
+    renderCaptchaState(mode);
+    fetch('/api/auth/captcha?purpose=' + encodeURIComponent(purpose) + '&_=' + Date.now(), { cache: 'no-store' }).then(function (res) {
+      /* 404/501 = 端点不存在（部署形态不同）：标记 unsupported 前端放行；其余一律可重试。 */
+      if (res.status === 404 || res.status === 501) return { unsupported: true };
+      return res.json().catch(function () { return null; });
+    }).then(function (j) {
+      if (seq !== humanSeq[mode]) return;
+      if (j && j.unsupported) {
+        humanChallenges[mode] = { unsupported: true };
+        renderCaptchaState(mode);
+        return;
+      }
+      if (!j || !j.success || !j.data || !j.data.id || !j.data.image) {
+        humanChallenges[mode] = { error: true };
+        renderCaptchaState(mode);
+        return;
+      }
+      humanChallenges[mode] = { id: j.data.id, image: j.data.image, expiresIn: j.data.expiresIn };
+      renderCaptchaState(mode);
+    }, function () {
+      if (seq !== humanSeq[mode]) return;
+      humanChallenges[mode] = { error: true };
+      renderCaptchaState(mode);
+    });
+  }
+
+  /** 发码成功后拿到 humanTicket：同用途的登录 / 注册 / 找回表单直接显示「已通过」。 */
+  function setHumanTicket(purpose, token) {
+    if (!Object.prototype.hasOwnProperty.call(humanTickets, purpose)) return;
+    humanTickets[purpose] = token || '';
+    for (var i = 0; i < HUMAN_PANES.length; i++) {
+      var mode = HUMAN_PANES[i];
+      if (HUMAN_PURPOSE[mode] !== purpose) continue;
+      humanSeq[mode]++;
+      humanChallenges[mode] = null;
+      renderCaptchaState(mode);
+    }
+  }
+
+  function clearHumanTicket(purpose) {
+    if (Object.prototype.hasOwnProperty.call(humanTickets, purpose)) humanTickets[purpose] = '';
+    for (var i = 0; i < HUMAN_PANES.length; i++) {
+      var mode = HUMAN_PANES[i];
+      if (HUMAN_PURPOSE[mode] !== purpose) continue;
+      humanSeq[mode]++;
+      humanChallenges[mode] = null;
+    }
+  }
+
+  /** 某次提交失败：服务端已消费掉本次题 / 票，清空并用同一表单重新取题。 */
+  function humanAfterFailure(mode) {
+    var purpose = HUMAN_PURPOSE[mode];
+    if (!purpose) return;
+    clearHumanTicket(purpose);
+    var input = document.querySelector('[data-captcha-slot="' + mode + '"] [data-captcha-input]');
+    if (input) input.value = '';
+    loadCaptcha(mode);
+  }
+
+  function humanReady(mode) {
+    var purpose = HUMAN_PURPOSE[mode];
+    if (!purpose) return true;
+    if (humanTickets[purpose]) return true;
+    var nodes = captchaNodes(mode);
+    var ch = humanChallenges[mode];
+    if (ch && ch.unsupported) return true;
+    if (!ch || ch.loading || !ch.id) {
+      setMsg('人机验证加载中，请稍候');
+      return false;
+    }
+    if (ch.error) {
+      setMsg('人机验证加载失败，请点击图片重试');
+      return false;
+    }
+    var answer = nodes && nodes.input ? nodes.input.value.trim() : '';
+    if (!answer) {
+      setMsg('请先完成人机验证，输入图中的字符');
+      if (nodes && nodes.input) nodes.input.focus();
+      return false;
+    }
+    if (answer.length !== 5) {
+      setMsg('请输入图中 5 位字符');
+      if (nodes && nodes.input) nodes.input.focus();
+      return false;
+    }
+    return true;
+  }
+
+  function humanPayload(mode, payload) {
+    var purpose = HUMAN_PURPOSE[mode];
+    var body = payload || {};
+    if (humanTickets[purpose]) {
+      body.humanTicket = humanTickets[purpose];
+      return body;
+    }
+    var ch = humanChallenges[mode];
+    if (ch && ch.unsupported) return body;
+    var nodes = captchaNodes(mode);
+    body.captchaId = ch ? ch.id : '';
+    body.captchaAnswer = nodes && nodes.input ? nodes.input.value.trim() : '';
+    return body;
   }
 
   var AUTH_HEAD = {
@@ -978,6 +1234,7 @@
     for (var j = 0; j < panes.length; j++) {
       panes[j].hidden = panes[j].dataset.pane !== mode;
     }
+    if (HUMAN_PURPOSE[mode]) loadCaptcha(mode);
     setMsg('');
     var first = document.querySelector('[data-pane="' + mode + '"] input');
     if (first) setTimeout(function () { first.focus(); }, 30);
@@ -999,11 +1256,14 @@
     var u = val('lUser').trim();
     var p = val('lPass');
     if (!u || !p) { setMsg('请输入用户名和密码'); return; }
+    if (!humanReady('pwd')) return;
     var btn = document.getElementById('lBtn');
     busy(btn, true, '登录中…');
-    return api('/login', 'POST', { username: u, password: p, app: 'console' }).then(function (j) {
+    return api('/login', 'POST', humanPayload('pwd', { username: u, password: p, app: 'console' })).then(function (j) {
       finishLogin(j);
     }, function (e) {
+      /* 服务端只要人机闸门放行过一次就会消费题 / 票：任何失败（含进入 2FA）后都换新题。 */
+      humanAfterFailure('pwd');
       if (e.code === '2FA_REQUIRED' && e.data && e.data.ticket) {
         enter2FA(e.data.ticket, e.data.maskedEmail);
       } else {
@@ -1073,13 +1333,18 @@
   function sendCode(kind) {
     var em = val(CODE_EMAIL[kind]).trim();
     if (!em) { setMsg('请先填写邮箱'); return; }
+    var pane = HUMAN_SEND_PANE[kind] || 'reg';
+    if (!humanReady(pane)) return;
     var btn = document.getElementById(CODE_BTN[kind]);
     busy(btn, true, '发送中…');
-    return api('/auth/send-code', 'POST', { email: em, type: kind }).then(function (j) {
+    return api('/auth/send-code', 'POST', humanPayload(pane, { email: em, type: kind })).then(function (j) {
+      /* 发码成功 = 服务端确认了这次人机验证：签发短时票据给随后的登录 / 注册 / 重置。 */
+      setHumanTicket(kind, j.data && j.data.humanTicket);
       setMsg(j.message || '验证码已发送', true);
       countdown(btn, '发送验证码');
     }, function (e) {
       setMsg(e.message);
+      humanAfterFailure(pane);
       busy(btn, false, '发送验证码');
     });
   }
@@ -1088,12 +1353,14 @@
     var em = val('lEmail').trim();
     var c = val('lCode').trim();
     if (!em || !c) { setMsg('请输入邮箱和验证码'); return; }
+    if (!humanReady('email')) return;
     var btn = document.getElementById('eBtn');
     busy(btn, true, '登录中…');
-    return api('/auth/code-login', 'POST', { email: em, code: c, app: 'console' }).then(function (j) {
+    return api('/auth/code-login', 'POST', humanPayload('email', { email: em, code: c, app: 'console' })).then(function (j) {
       finishLogin(j);
     }, function (e) {
       setMsg(e.message);
+      humanAfterFailure('email');
     }).then(function () {
       busy(btn, false, '邮箱登录');
     });
@@ -1125,17 +1392,19 @@
       setMsg('请单独同意个人信息出境后再注册');
       return;
     }
+    if (!humanReady('reg')) return;
 
     var btn = document.getElementById('rBtn');
     busy(btn, true, '注册中…');
-    return api('/auth/code-register', 'POST', {
+    return api('/auth/code-register', 'POST', humanPayload('reg', {
       username: u, password: p, email: em, code: c,
       agree: true, legalVersion: LEGAL_VERSION, crossBorderConsent: true
-    }).then(function (j) {
+    })).then(function (j) {
       /* 服务端注册成功即签发 token，必须存下来 —— 丢掉的话接下来的 /profile 会 401。 */
       finishLogin(j);
     }, function (e) {
       setMsg(e.message);
+      humanAfterFailure('reg');
     }).then(function () {
       busy(btn, false, '创建账户');
     });
@@ -1151,18 +1420,21 @@
     if (!p) { setMsg('请输入新密码'); return; }
     if (p.length < 6) { setMsg('密码至少 6 个字符'); return; }
     if (p !== p2) { setMsg('两次输入的密码不一致'); return; }
+    if (!humanReady('forgot')) return;
 
     var btn = document.getElementById('fBtn');
     busy(btn, true, '提交中…');
-    return api('/auth/reset-password', 'POST', { email: em, code: c, newPassword: p }).then(function (j) {
+    return api('/auth/reset-password', 'POST', humanPayload('forgot', { email: em, code: c, newPassword: p })).then(function (j) {
       ['fCode', 'fPass', 'fPass2'].forEach(function (id) {
         var n = document.getElementById(id);
         if (n) n.value = '';
       });
+      clearHumanTicket('reset');
       setMsg(j.message || '密码已重置，请用新密码登录', true);
       setTimeout(function () { switchMode('pwd'); }, 1200);
     }, function (e) {
       setMsg(e.message);
+      humanAfterFailure('forgot');
     }).then(function () {
       busy(btn, false, '重置密码');
     });
@@ -1200,6 +1472,17 @@
   /** 退出 / 登录过期后重置表单：密码框清空、回到密码页、清掉上一次的报错。 */
   function resetAuth() {
     tfaTicket = '';
+    /* 人机验证状态一并清空：退出后回到登录页要重新取题。 */
+    humanTickets.login = '';
+    humanTickets.register = '';
+    humanTickets.reset = '';
+    for (var hi = 0; hi < HUMAN_PANES.length; hi++) {
+      var hmode = HUMAN_PANES[hi];
+      humanSeq[hmode]++;
+      humanChallenges[hmode] = null;
+      var hinput = document.querySelector('[data-captcha-slot="' + hmode + '"] [data-captcha-input]');
+      if (hinput) hinput.value = '';
+    }
     ['lPass', 'lCode', 'rPass', 'rPass2', 'rCode', 'fCode', 'fPass', 'fPass2', 'tCode'].forEach(function (id) {
       var n = document.getElementById(id);
       if (n) n.value = '';
@@ -1215,6 +1498,8 @@
   }
 
   function initAuth() {
+    /* 注入四个人机验证格子；首个题目在 showLoginView → resetAuth → switchMode('pwd') 时取。 */
+    initCaptcha();
     /* 回车提交：只在登录页、且当前可见的那个 pane 上生效。 */
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Enter') return;
@@ -1238,6 +1523,14 @@
   act('auth.register', function () { doRegister(); });
   act('auth.reset', function () { resetPassword(); });
   act('auth.sendCode', function (b) { sendCode(b.dataset.kind); });
+  act('auth.captchaRefresh', function (b) {
+    /* 图片与「换一张」都带 data-act；题目按格子（data-captcha=mode）区分。 */
+    var root = b && b.closest ? b.closest('.captcha') : null;
+    var mode = root ? root.getAttribute('data-captcha') : '';
+    if (!mode || HUMAN_PURPOSE[mode] == null) return;
+    if (humanTickets[HUMAN_PURPOSE[mode]]) return;
+    loadCaptcha(mode);
+  });
   act('auth.resend2fa', function () { resend2FA(); });
   act('auth.verify2fa', function () { verify2FA(); });
   act('auth.back2fa', function () { back2FA(); });
@@ -2353,6 +2646,15 @@
       if (tgIn) tgIn.classList.toggle('on', d.internal_stage === '1');
       var tgCu = document.getElementById('tgCloudUpdate');
       if (tgCu) tgCu.classList.toggle('on', d.cloud_update_enabled !== '0');
+      /* Beta 通道（2026-12-17）：默认开启；关闭后所有客户端只拿到正式版。 */
+      var tgBp = document.getElementById('tgBetaPush');
+      if (tgBp) tgBp.classList.toggle('on', d.beta_push_enabled !== '0');
+      var tgBf = document.getElementById('tgBetaForce');
+      if (tgBf) tgBf.classList.toggle('on', d.beta_force_update === '1');
+      setVal('betaVer', d.beta_version || '');
+      setVal('betaDate', d.beta_build_date || '');
+      setVal('betaUrl', d.beta_download_url || '');
+      setVal('betaNote', d.beta_changelog || '');
     }, function (e) {
       toast(e.message, 'err');
     });
@@ -2406,6 +2708,32 @@
       /* 订阅开关卡片已随订阅体系移除（2026-12-05）：
          免费版下没有「强制订阅」与「试用天数」可配，
          保留只会让管理员以为还能切回付费模式。 */
+
+      '<div class="mt-16">' + card({
+        title: '云端更新 · Beta 通道',
+        desc: '正式版客户端默认只检查正式版；用户必须在设置里勾选「接收 Beta 测试版更新推送」后，才会请求 Beta 通道。关闭下方总开关可随时暂停 Beta 推送。',
+        body:
+          switchRow('开启 Beta 推送', '总开关。关闭后即使客户端勾选接收 Beta，也只会返回正式版。',
+            true, 'ops.toggle', 'data-key="beta_push_enabled" id="tgBetaPush"') +
+          '<div class="hr"></div>' +
+          '<div class="grid-2 mt-12">' +
+            '<div class="field"><label for="betaVer">Beta 版本号</label>' +
+              '<input class="input mono" id="betaVer" placeholder="如 1.0.0-beta-20261217">' +
+              '<div class="hint">留空表示当前没有可推送的测试版。</div></div>' +
+            '<div class="field"><label for="betaDate">发布日期</label>' +
+              '<input class="input mono" id="betaDate" placeholder="如 2026-12-17"></div>' +
+            '<div class="field"><label for="betaUrl">Beta 安装包地址</label>' +
+              '<input class="input mono" id="betaUrl" placeholder="https://.../KunClient-Beta.exe">' +
+              '<div class="hint">需已在服务端 /assets 白名单中，且扩展名以 .exe 结尾。</div></div>' +
+            '<div class="field"><label>强制更新</label>' +
+              switchRow('Beta 强制更新', '仅对已勾选接收 Beta 的客户端生效。', false, 'ops.toggle',
+                'data-key="beta_force_update" id="tgBetaForce"') + '</div>' +
+          '</div>' +
+          '<div class="field"><label for="betaNote">Beta 更新日志</label>' +
+            '<textarea class="textarea" id="betaNote" maxlength="2000" style="min-height:78px" ' +
+              'placeholder="这一版 Beta 改了什么（纯文本，支持换行）"></textarea></div>' +
+          '<button class="btn solid" data-act="ops.saveBeta">保存 Beta 配置</button>'
+      }) + '</div>' +
 
       '<div class="mt-16">' + card({
         title: '公告设置',
@@ -2466,6 +2794,22 @@
     }, function (e) { toast(e.message, 'err'); });
   });
 
+  act('ops.saveBeta', function (btn) {
+    var val = function (id) { var n = document.getElementById(id); return n ? String(n.value || '').trim() : ''; };
+    var ver = val('betaVer');
+    var url = val('betaUrl');
+    if (url && !/^https?:\/\//i.test(url)) { toast('Beta 安装包地址需以 http(s):// 开头', 'err'); return; }
+    busy(btn, true, '保存中…');
+    return saveSetting({
+      beta_version: ver,
+      beta_build_date: val('betaDate'),
+      beta_download_url: url,
+      beta_changelog: val('betaNote')
+    }, ver ? 'Beta 配置已保存：' + ver : 'Beta 配置已保存（当前不推送测试版）')
+      .catch(function (e) { toast(e.message, 'err'); })
+      .then(function () { busy(btn, false, '保存 Beta 配置'); });
+  });
+
   act('ops.saveAnn', function (btn) {
     var n = document.getElementById('annText');
     busy(btn, true, '保存中…');
@@ -2503,6 +2847,63 @@
     return seen
       ? '<span class="badge"><span class="dot"></span>离线</span>'
       : '<span class="muted">—</span>';
+  }
+
+  /* 2026-12-30：管理用户列表/弹窗直接展示订阅时长（/api/v2/users 的 u.subscription 对所有管理员下发）。 */
+  var USER_SUB_SRC = {
+    order: '在线支付', afdian: '爱发电', redeem: '兑换码', admin: '管理员开通',
+    trial: '免费试用', legacy: '历史会员', key: '卡密激活'
+  };
+  function userSubDay(t) {
+    var s = String(t || '');
+    return s.length >= 10 ? s.slice(0, 10) : s;
+  }
+  function userSubTip(u) {
+    var s = u.subscription;
+    if (!s) return '未订阅';
+    var tip = (s.planName || s.planCode || '订阅') + (s.permanent ? ' · 永久' : (Number(s.daysLeft) > 0 ? ' · 剩余 ' + Number(s.daysLeft) + ' 天' : ' · 已到期'));
+    if (s.periodStart && s.periodEnd) tip += '\n' + userSubDay(s.periodStart) + ' 至 ' + userSubDay(s.periodEnd);
+    if (s.source) tip += '\n来源：' + (USER_SUB_SRC[s.source] || s.source);
+    return tip;
+  }
+  function userSubBadge(u) {
+    if (u.role === 'admin' || u.role === 'developer') return '<span class="badge info">免订阅</span>';
+    var s = u.subscription;
+    if (!s) return '<span class="muted">未订阅</span>';
+    if (s.permanent) return '<span class="badge ok">永久</span>';
+    var days = Number(s.daysLeft) || 0;
+    if (days > 0) {
+      return '<span class="badge ' + (s.status === 'trialing' ? 'info' : 'ok') + '">' +
+        (s.status === 'trialing' ? '试用 ' : '') + '剩余 ' + days + ' 天</span>';
+    }
+    return '<span class="badge bad">已到期</span>';
+  }
+  function userSubCell(u) {
+    if (u.role === 'admin' || u.role === 'developer') return userSubBadge(u);
+    var s = u.subscription;
+    if (!s) return userSubBadge(u);
+    var plan = esc(s.planName || s.planCode || '订阅');
+    var sub = '';
+    if (s.permanent) sub = plan + ' · 永久有效';
+    else if (s.periodEnd) sub = plan + (Number(s.daysLeft) > 0 ? ' · 至 ' : ' · ') + userSubDay(s.periodEnd) + (Number(s.daysLeft) > 0 ? '' : ' 到期');
+    return '<div title="' + esc(userSubTip(u)) + '" style="cursor:help">' +
+      '<div>' + userSubBadge(u) + '</div>' +
+      (sub ? '<div class="muted" style="font-size:11px;white-space:normal">' + sub + '</div>' : '') +
+      '</div>';
+  }
+  function userSubBrief(u) {
+    if (u.role === 'admin' || u.role === 'developer') return '<b>免订阅</b>（管理员 / 开发者账号）';
+    var s = u.subscription;
+    if (!s) return '<b>未订阅</b>';
+    var name = esc(s.planName || s.planCode || '订阅');
+    var src = s.source && s.source !== 'trial' ? ' · 来源：' + esc(USER_SUB_SRC[s.source] || s.source) : '';
+    if (s.permanent) return '<b>永久订阅</b> · ' + name + src;
+    var days = Number(s.daysLeft) || 0;
+    if (days > 0) {
+      var span = (s.periodStart && s.periodEnd) ? '（' + userSubDay(s.periodStart) + ' 至 ' + userSubDay(s.periodEnd) + '）' : '';
+      return '<b>剩余 ' + days + ' 天</b> · ' + name + (s.status === 'trialing' ? '（试用中）' : '') + span + src;
+    }
+    return '<b>已到期</b> · ' + name + ' · ' + userSubDay(s.periodEnd) + src;
   }
 
   function renderUsers() {
@@ -2543,6 +2944,7 @@
     var dev = myRank() >= 3;
     box.innerHTML = '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
       '<th style="width:60px">ID</th><th>用户名</th><th>邮箱</th><th style="width:110px">角色</th>' +
+      '<th style="width:160px">订阅时长</th>' +
       '<th style="width:150px">状态</th>' +
       '<th style="width:80px">在线</th><th style="width:130px">最近登录</th><th style="width:310px"></th>' +
       '</tr></thead><tbody>' +
@@ -2553,16 +2955,20 @@
           esc(ROLE_LABEL[u.role] || '普通用户') + '</span>' + (ro ? ' <span class="badge">只读</span>' : '');
         var unban = (u.banActive && u.banKind !== 'manual' && myRank() >= 3)
           ? '<button class="btn sm" data-act="au.unban" data-id="' + Number(u.id) + '">解封</button>' : '';
-        /* 「改时间」（订阅到期日）按钮已随订阅体系移除（2026-12-05）。 */
+        /* 开发者（rank 3）：直接管理该用户的订阅时间（增减天数 / 指定到期日 / 永久 / 撤销）。 */
+        var subBtn = dev
+          ? '<button class="btn sm" data-act="au.sub" data-id="' + Number(u.id) + '">' + icon('clock', 12) + '订阅</button>' : '';
         return '<tr>' +
           '<td class="mono muted">#' + Number(u.id) + '</td>' +
           '<td class="strong">' + esc(u.username) + '</td>' +
           '<td class="muted">' + esc(u.email || '—') + '</td>' +
           '<td>' + roleBadge + '</td>' +
+          '<td>' + userSubCell(u) + '</td>' +
           '<td>' + statusCell(u) + '</td>' +
           '<td>' + onlineCell(u) + '</td>' +
           '<td class="muted nowrap">' + esc(fmtDate(u.last_login)) + '</td>' +
           '<td><div class="cell-actions">' +
+            subBtn +
             '<button class="btn sm ghost"' + lock + ' data-act="au.manage" data-id="' + Number(u.id) + '">管理</button>' +
             unban +
             '<button class="btn sm danger"' + lock + ' data-act="au.kick" data-id="' + Number(u.id) + '">下线</button>' +
@@ -2598,6 +3004,7 @@
           '</b> · 状态 <b>' + (u.status === 'active' ? '正常' : '禁用') + '</b> · 注册 ' +
           esc(fmtDate(u.created_at)) + '</div>' +
         '<div class="cur">最近登录 ' + esc(fmtDate(u.last_login)) + '</div>' +
+        '<div class="cur">订阅：' + userSubBrief(u) + '</div>' +
       '</div>' +
       '<div class="sec"><div class="t">基本信息</div>' +
         '<div class="cur" style="margin-bottom:8px">当前用户名 <b>' + esc(u.username) + '</b> · 邮箱 <b>' +
@@ -2610,6 +3017,10 @@
         '<div class="row nowrap">' +
           '<select class="select" id="muRole">' +
             optHtml('user', '角色：普通用户', u.role) +
+            /* 订阅用户只能由订阅状态自动授予：当前是订阅用户时展示为选中项（提示来源），
+               不提供给其他角色手动选择；订阅失效/撤销后服务端会自动回落为普通用户。 */
+            (u.role === 'subscriber'
+              ? optHtml('subscriber', '角色：订阅用户（随订阅自动授予）', u.role) : '') +
             '<option value="admin" data-min-rank="3"' + (u.role === 'admin' ? ' selected' : '') +
               '>角色：管理员</option>' +
             '<option value="developer" data-min-rank="3"' + (u.role === 'developer' ? ' selected' : '') +
@@ -2801,14 +3212,14 @@
   var FLASH_RUST_NOTE =
     '<div class="callout" style="margin-bottom:16px">' +
       icon('dot', 14) +
-      '<span><b>仅 Rust 客户端上报。</b>刷机记录由 Rust 版客户端在每次刷机 / 擦除后自动上传；' +
-      'C++ 版客户端不上报，因此这里只包含 Rust 客户端产生的记录。</span>' +
+      '<span><b>仅 Rust 客户端上报。</b>客户端每次功能操作后自动上传记录；关闭客户端时还会自动上传完整操作日志，' +
+      '点「日志」即可查看详细过程。C++ 版客户端不上报，因此这里只包含 Rust 客户端产生的记录。</span>' +
     '</div>';
 
   /// 把一个记录数组渲染成表格 HTML（管理员页与用户页共用）。
   function flashTableHtml(rows, total) {
     if (!rows.length) {
-      return empty('暂无刷机记录', 'Rust 客户端每次刷机 / 擦除后会自动上报一条，这里会同步显示。', 'activity');
+      return empty('暂无刷机记录', '客户端每次功能操作后会自动上报一条，关闭工具时也会上传完整日志，这里会同步显示。', 'activity');
     }
     return '<div class="tbl-wrap"><table class="tbl compact"><thead><tr>' +
       '<th style="width:150px">时间</th><th>动作</th>' +
@@ -2827,7 +3238,11 @@
             (brief ? '<div class="muted" style="font-size:11px">' + esc(brief) + '</div>' : '') +
           '</td>' +
           '<td class="mono">' + esc(r.device || '—') + '</td>' +
-          '<td><span class="badge ' + (ok ? 'ok' : 'bad') + '">' + (ok ? '成功' : '失败') + '</span></td>' +
+          '<td><span class="badge ' + (ok ? 'ok' : 'bad') + '">' + (ok ? '成功' : '失败') + '</span>' +
+            (Number(r.has_log) === 1
+              ? ' <button class="btn sm ghost" data-act="fl.log" data-id="' + Number(r.id) + '">日志</button>'
+              : '') +
+          '</td>' +
           '<td class="muted nowrap">' + esc(dur) + '</td>' +
           '</tr>';
       }).join('') + '</tbody></table></div>' +
@@ -2854,13 +3269,64 @@
     box.innerHTML = loading();
     return api('/client/flash-records?limit=200').then(function (j) {
       var d = j.data || {};
-      box.innerHTML = flashTableHtml(d.items || [], d.total || 0);
+      state.myFlashRecords = d.items || [];
+      box.innerHTML = flashTableHtml(state.myFlashRecords, d.total || 0);
     }, function (e) {
       box.innerHTML = empty('加载失败', e.message, 'alert');
     });
   }
 
   act('fl.refresh', function () { loadMyFlashRecords(); });
+
+  /* 用户查看自己某条记录的详细信息 + 完整操作日志（2026-12-22）。 */
+  act('fl.log', function (elx) {
+    var id = Number(elx.getAttribute('data-id'));
+    if (!Number.isFinite(id) || id <= 0) return;
+    var row = (state.myFlashRecords || []).filter(function (r) { return Number(r.id) === Number(id); })[0] || {};
+    var m = openModal({ title: '操作日志 #' + id, width: 'wide', body: loading() });
+    api('/client/flash-records/' + id + '/log').then(function (j) {
+      var log = String((j.data && j.data.log) || '');
+      var ok = Number(row.success) === 1;
+      var ms = Number(row.duration_ms || 0);
+      var dur = ms >= 1000 ? (ms / 1000).toFixed(1) + 's' : (ms ? ms + 'ms' : '—');
+      var kv = [
+        ['动作', row.operation || ('记录 #' + id)],
+        ['时间', fmtDate(row.created_at)],
+        ['结果', ok ? '成功' : '失败'],
+        ['耗时', dur],
+        ['设备', row.device || '—'],
+        ['固件/资料目录', row.package || '—'],
+        ['分区/LUN', row.partitions || '—'],
+        ['客户端版本', row.app_version || '—']
+      ];
+      m.body.innerHTML =
+        '<dl class="kv">' + kv.map(function (p) {
+          return '<dt>' + esc(p[0]) + '</dt><dd>' + esc(p[1]) + '</dd>';
+        }).join('') + '</dl>' +
+        (row.message
+          ? '<div class="sec"><div class="t">结果说明</div><div class="item-b">' + esc(row.message) + '</div></div>'
+          : '') +
+        '<div class="sec"><div class="t">完整操作日志</div>' +
+          '<pre class="code-block" style="max-height:68vh;white-space:pre-wrap">' +
+            esc(log || '这条记录没有附带日志。') + '</pre></div>';
+    }, function (e) {
+      m.body.innerHTML = empty('加载失败', e.message, 'alert');
+    });
+  });
+
+  // 查看某条刷机记录随附的整份操作日志。
+  act('af.log', function (elx) {
+    var id = Number(elx.getAttribute('data-id'));
+    if (!Number.isFinite(id) || id <= 0) return;
+    var m = openModal({ title: '操作日志 #' + id, width: 'wide', body: loading() });
+    api('/admin/flash-records/' + id + '/log').then(function (j) {
+      var log = String((j.data && j.data.log) || '');
+      m.body.innerHTML = '<pre class="code-block" style="max-height:68vh;white-space:pre-wrap">' +
+        esc(log || '这条记录没有附带日志。') + '</pre>';
+    }, function (e) {
+      m.body.innerHTML = empty('加载失败', e.message, 'alert');
+    });
+  });
 
   /* ── 刷机记录（管理）：所有账号的操作回溯 ────────────────────────────── */
 
@@ -2934,7 +3400,7 @@
       var rows = j.data || [];
       // 管理员表格多「账号」一列，其余与用户页一致
       if (!rows.length) {
-        box.innerHTML = empty('暂无刷机记录', 'Rust 客户端每次刷机 / 擦除后会自动上报一条，这里会同步显示。', 'activity');
+        box.innerHTML = empty('暂无刷机记录', '客户端每次功能操作后会自动上报一条，关闭工具时也会上传完整日志，这里会同步显示。', 'activity');
         return;
       }
       box.innerHTML = '<div class="tbl-wrap"><table class="tbl compact"><thead><tr>' +
@@ -2956,7 +3422,11 @@
               (brief ? '<div class="muted" style="font-size:11px">' + esc(brief) + '</div>' : '') +
             '</td>' +
             '<td class="mono">' + esc(r.device || '—') + '</td>' +
-            '<td><span class="badge ' + (ok ? 'ok' : 'bad') + '">' + (ok ? '成功' : '失败') + '</span></td>' +
+            '<td><span class="badge ' + (ok ? 'ok' : 'bad') + '">' + (ok ? '成功' : '失败') + '</span>' +
+              (Number(r.has_log) === 1
+                ? ' <button class="btn sm ghost" data-act="af.log" data-id="' + Number(r.id) + '">日志</button>'
+                : '') +
+            '</td>' +
             '<td class="muted nowrap">' + esc(dur) + '</td>' +
             '</tr>';
         }).join('') + '</tbody></table></div>' +
@@ -2973,6 +3443,7 @@
     var roleSel = admin
       ? '<select class="select" id="usrRoleSel" data-change="au.filter" style="width:130px">' +
           '<option value="">全部角色</option><option value="user">普通用户</option>' +
+          '<option value="subscriber">订阅用户</option>' +
           '<option value="admin">管理员</option><option value="developer">开发者</option></select>'
       : '';
 
@@ -3038,6 +3509,10 @@
   });
   act('au.add', function () { openAddUser(); });
   act('au.manage', function (b) { openUserModal(b.dataset.id); });
+  act('au.sub', function (b) {
+    var u = USERS.filter(function (x) { return Number(x.id) === Number(b.dataset.id); })[0];
+    devSubOpen(u ? u.id : b.dataset.id, u ? u.username : ('#' + b.dataset.id));
+  });
 
   act('au.kick', function (b) {
     var u = USERS.filter(function (x) { return Number(x.id) === Number(b.dataset.id); })[0];
@@ -3272,6 +3747,31 @@
 
   var logModalApi = null;
 
+  function syncClientLogSelection() {
+    var boxes = document.querySelectorAll('#clientLogs .cl-chk');
+    var checked = 0;
+    for (var i = 0; i < boxes.length; i++) {
+      if (boxes[i].checked) checked++;
+      var item = boxes[i].closest('.cl-item');
+      if (item) item.classList.toggle('is-selected', boxes[i].checked);
+    }
+    var all = document.getElementById('clAll');
+    if (all) {
+      all.checked = boxes.length > 0 && checked === boxes.length;
+      all.indeterminate = checked > 0 && checked < boxes.length;
+      all.disabled = boxes.length === 0;
+    }
+    var label = document.getElementById('clSelCount');
+    if (label) label.textContent = checked
+      ? '已选 ' + checked + ' 份'
+      : '可勾选多份后一次删除';
+    var del = document.getElementById('clDelSel');
+    if (del) {
+      del.disabled = checked === 0;
+      del.textContent = checked ? '删除所选（' + checked + '）' : '删除所选';
+    }
+  }
+
   function renderClientLogs() {
     var box = document.getElementById('clientLogs');
     if (!box) return;
@@ -3279,7 +3779,7 @@
     var q = (searchEl ? searchEl.value : '').trim().toLowerCase();
     var list = (state.clientLogs || []).filter(function (r) {
       if (!q) return true;
-      return ((r.username || '') + ' ' + (r.build || '') + ' ' + (r.note || '') + ' ' + (r.ip || ''))
+      return ((r.username || '') + ' ' + (r.build || '') + ' ' + (r.note || '') + ' ' + (r.ip || '') + ' ' + (r.analysis_summary || ''))
         .toLowerCase().indexOf(q) >= 0;
     });
     var count = document.getElementById('clCount');
@@ -3293,9 +3793,21 @@
         (state.clientLogs || []).length ? '没有符合筛选条件的日志' : '还没有用户上传日志', '', 'file');
       return;
     }
-    box.innerHTML = list.map(function (r) {
-      return '<div class="item">' +
-        '<div class="item-h"><b>#' + Number(r.id) + ' ' + esc(r.username || '—') + '</b>' +
+    var bulk =
+      '<div class="cl-bulk">' +
+        '<label class="cl-pickall"><input type="checkbox" id="clAll" data-change="sec.logPickAll">' +
+          ' 全选当前列表（' + list.length + '）</label>' +
+        '<span class="small muted" id="clSelCount">可勾选多份后一次删除</span>' +
+        '<span class="sp"></span>' +
+        '<button class="btn sm danger" id="clDelSel" data-act="sec.logDelSelected" disabled>删除所选</button>' +
+      '</div>';
+    box.innerHTML = bulk + list.map(function (r) {
+      var id = Number(r.id);
+      return '<div class="item cl-item">' +
+        '<div class="item-h"><label class="cl-pick" title="选择日志 #' + id + '">' +
+            '<input type="checkbox" class="cl-chk" data-id="' + id +
+              '" data-change="sec.logPick" aria-label="选择日志 #' + id + '"></label>' +
+          '<b>#' + id + ' ' + esc(r.username || '—') + '</b>' +
           (r.status === 'new' ? '<span class="badge info">NEW</span>' : '') +
           '<span class="badge">' + esc(r.build || '未知版本') + '</span>' +
           '<span class="small muted">' + fmtSize(r.size) + '</span>' +
@@ -3303,6 +3815,17 @@
         (r.note
           ? '<div class="item-b">' + esc(r.note) + '</div>'
           : '<div class="item-b muted">（用户未填写问题描述）</div>') +
+        (function () {
+          var lv = r.analysis_level || '';
+          var c = lv === 'error' ? '#ef4444' : lv === 'warn' ? '#f59e0b' : lv === 'ok' ? '#16a34a' : '#64748b';
+          if (!r.analysis_summary) {
+            return '<div class="item-b small muted">🧠 智能分析：打开「查看」时自动生成</div>';
+          }
+          return '<div class="item-b" style="background:' + c + '12;border-left:3px solid ' + c +
+            ';padding:6px 10px;border-radius:6px;margin-top:6px">' +
+            '<b style="color:' + c + ';font-size:12px">🧠 智能分析</b> ' +
+            '<span class="small">' + esc(r.analysis_summary) + '</span></div>';
+        })() +
         '<div class="item-foot">来源 IP ' + esc(r.ip || '—') + '</div>' +
         '<div class="item-actions">' +
           '<button class="btn sm" data-act="sec.logView" data-id="' + Number(r.id) + '">查看</button>' +
@@ -3311,6 +3834,7 @@
         '</div>' +
       '</div>';
     }).join('');
+    syncClientLogSelection();
   }
 
   function loadClientLogs() {
@@ -3318,7 +3842,7 @@
     var box = document.getElementById('clientLogs');
     if (!box) return Promise.resolve();
     box.innerHTML = loading();
-    return api('/admin/client-logs?limit=200').then(function (j) {
+    return api('/admin/client-logs?limit=500').then(function (j) {
       state.clientLogs = j.data || [];
       state.retention = j.retentionDays || 30;
       var ret = document.getElementById('clRetention');
@@ -3329,12 +3853,76 @@
     });
   }
 
+  /* 2026-12-31 日志「智能分析」面板：服务端 analyzeClientLog 的结构化诊断结果。 */
+  function renderClientLogAnalysis(a) {
+    if (!a) {
+      return '<div class="sec"><div class="t">🧠 智能分析</div>' +
+        '<div class="muted small">这份日志暂未生成分析（文件可能为空或损坏）。</div></div>';
+    }
+    var sev = a.severity || 'ok';
+    var color = sev === 'error' ? '#ef4444' : sev === 'warn' ? '#f59e0b' : '#16a34a';
+    var bg = sev === 'error' ? 'rgba(239,68,68,.06)' : sev === 'warn' ? 'rgba(245,158,11,.07)' : 'rgba(34,197,94,.07)';
+    var label = sev === 'error' ? '发现错误' : sev === 'warn' ? '发现警告' : '未见明显错误';
+    var st = a.stats || {};
+    var chips = [
+      (st.files || 0) + ' 个文件',
+      (st.lines || 0) + ' 行',
+      (st.sessions || 0) + ' 段会话',
+      'ERROR ' + (st.errors || 0),
+      'WARN ' + (st.warns || 0),
+      st.durationText ? '跨度 ' + st.durationText : '',
+      st.firstTime ? (st.firstTime + ' ~ ' + st.lastTime) : ''
+    ].filter(Boolean);
+    var issues = (a.issues || []);
+    var issuesHtml = issues.length ? issues.map(function (it) {
+      var ic = it.severity === 'error' ? '#ef4444' : '#f59e0b';
+      return '<div style="border:1px solid ' + ic + '44;border-radius:10px;padding:10px 12px;margin-bottom:8px;background:#fff">' +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+          '<span style="background:' + ic + ';color:#fff;border-radius:6px;padding:1px 7px;font-size:11px;font-weight:700">' +
+            (it.severity === 'error' ? 'ERROR' : 'WARN') + '</span>' +
+          '<b>' + esc(it.title) + '</b>' +
+          '<span class="badge">× ' + Number(it.count || 0) + '</span>' +
+          (it.lastTime ? '<span class="small muted">最近：' + esc(String(it.lastTime).replace('T', ' ')) + '</span>' : '') +
+          (it.known ? '' : '<span class="badge warn">未归入已知类型</span>') +
+        '</div>' +
+        '<div class="small" style="margin-top:6px;font-family:ui-monospace,Consolas,monospace;background:#f8fafc;border-radius:6px;padding:6px 8px;white-space:pre-wrap;word-break:break-all">' + esc(it.sample || '') + '</div>' +
+        '<div class="small" style="margin-top:6px;line-height:1.65;color:#334155">💡 ' + esc(it.advice || '') + '</div>' +
+      '</div>';
+    }).join('') : '<div class="small" style="color:#16a34a">✅ 没有聚类到错误或警告。</div>';
+    var tl = (a.timeline || []);
+    var tlHtml = tl.length ? '<div style="margin-top:4px">' + tl.map(function (t) {
+      var lv = String(t.level || 'INFO').toUpperCase();
+      var lc = lv === 'ERROR' ? '#ef4444' : lv === 'WARN' ? '#f59e0b' : lv === 'OK' ? '#16a34a' : lv === 'SESSION' ? '#6366f1' : '#64748b';
+      return '<div class="small" style="display:flex;gap:8px;padding:2px 0;border-bottom:1px dashed #e2e8f0">' +
+        '<span class="muted" style="white-space:nowrap;font-family:ui-monospace,Consolas,monospace;flex:0 0 auto">' +
+          esc(t.time ? String(t.time).replace('T', ' ').slice(5, 19) : '—') + '</span>' +
+        '<span style="color:' + lc + ';font-weight:700;flex:0 0 56px">' + esc(lv) + '</span>' +
+        '<span style="word-break:break-all">' + esc(t.text || '') + '</span></div>';
+    }).join('') + '</div>' : '<div class="small muted">未捕获到关键事件。</div>';
+    var dev = (a.device || []);
+    var devHtml = dev.length ? '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">' + dev.map(function (d) {
+      return '<span class="badge" style="font-weight:500;padding:3px 8px"><span class="muted">' + esc(d.label) + '：</span>' + esc(d.value) + '</span>';
+    }).join('') + '</div>' : '';
+    return '<div class="sec" style="border:1px solid ' + color + '55;background:' + bg + ';border-radius:14px;padding:14px 16px">' +
+      '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+        '<span style="background:' + color + ';color:#fff;border-radius:999px;padding:3px 12px;font-weight:700;font-size:12px">🧠 智能分析 · ' + label + '</span>' +
+        '<span class="small muted">规则 ' + esc((a.meta && a.meta.ruleVersion) || '-') + '</span>' +
+      '</div>' +
+      '<div style="font-size:15px;font-weight:700;margin:9px 0 5px;line-height:1.55">' + esc(a.headline || '') + '</div>' +
+      '<div class="small muted" style="line-height:1.9">' + chips.map(function (c) { return '<span style="margin-right:10px">' + esc(c) + '</span>'; }).join('') + '</div>' +
+      '<div style="margin-top:12px"><div style="font-weight:600;font-size:13px;margin-bottom:6px">🔍 问题归类与排查建议（' + issues.length + ' 类）</div>' + issuesHtml + '</div>' +
+      '<div style="margin-top:12px"><div style="font-weight:600;font-size:13px;margin-bottom:4px">🕒 关键时刻（最后 ' + tl.length + ' 条）</div>' + tlHtml + '</div>' +
+      (devHtml ? '<div style="margin-top:12px"><div style="font-weight:600;font-size:13px">📟 设备与环境线索</div>' + devHtml + '</div>' : '') +
+    '</div>';
+  }
+
   function viewClientLog(id) {
     var m = openModal({ title: '日志详情 #' + id, width: 'wide', body: loading() });
     logModalApi = m;
     return api('/admin/client-logs/' + id).then(function (j) {
       var d = j.data || {};
       var meta = d.meta || {};
+      var analysisHtml = renderClientLogAnalysis(d.analysis);
       var kv = [
         ['上传账号', (d.username || '—') + (meta.loggedIn === false ? '（未登录）' : '')],
         ['客户端版本', d.build || meta.clientVersion || '—'],
@@ -3347,6 +3935,7 @@
       ];
       var files = d.files || [];
       m.body.innerHTML =
+        analysisHtml +
         '<div class="sec"><div class="t">上传信息</div><dl class="kv">' +
           kv.map(function (p) {
             return '<dt>' + esc(p[0]) + '</dt><dd>' + esc(p[1]) + '</dd>';
@@ -3357,10 +3946,13 @@
           : '') +
         '<div class="sec"><div class="t">日志文件（' + files.length + '）</div>' +
           (files.length ? files.map(function (f) {
+            /* 2026-12-22：展示完整日志（不再限 260px 高，也不在服务端按 512KB 当二进制隐藏），
+               预区域改为 68vh 内部滚动，管理员能直接从头看到尾；需要归档仍可下载原始包。 */
+            var lineCount = f.binary ? 0 : String(f.text || '').split('\n').length;
             return '<div style="margin-bottom:10px">' +
               '<div class="small muted" style="margin-bottom:4px">' + esc(f.name) + ' · ' + fmtSize(f.size) +
-                (f.binary ? ' · <b>二进制 / 超大内容，请下载查看</b>' : '') + '</div>' +
-              (f.binary ? '' : '<pre class="code-block" style="max-height:260px">' +
+                (f.binary ? ' · <b>二进制内容，请下载查看</b>' : ' · 共 ' + lineCount + ' 行（完整内容）') + '</div>' +
+              (f.binary ? '' : '<pre class="code-block" style="max-height:68vh">' +
                 esc(f.text || '（空）') + '</pre>') +
             '</div>';
           }).join('') : '<div class="muted small">没有可预览的文件。</div>') +
@@ -3368,9 +3960,19 @@
         '<div class="row"><button class="btn" data-act="sec.logDownload" data-id="' + Number(id) +
           '">下载原始包</button>' +
           '<button class="btn danger" data-act="sec.logDel" data-id="' + Number(id) + '">删除这份日志</button></div>';
-      /* 打开详情即已读（服务端把 new 置 viewed）→ 本地也同步，NEW 徽标立刻消失。 */
+      /* 打开详情即已读（服务端把 new 置 viewed）→ 本地也同步，NEW 徽标立刻消失；
+         同时把详情返回的智能分析摘要回填列表，旧日志不用再次打开也能看到摘要。 */
       var row = (state.clientLogs || []).filter(function (r) { return Number(r.id) === Number(id); })[0];
-      if (row && row.status === 'new') { row.status = 'viewed'; renderClientLogs(); }
+      if (row) {
+        var changed = false;
+        if (row.status === 'new') { row.status = 'viewed'; changed = true; }
+        if (d.analysis && d.analysis.summary) {
+          row.analysis_summary = d.analysis.summary;
+          row.analysis_level = d.analysis.severity || '';
+          changed = true;
+        }
+        if (changed) renderClientLogs();
+      }
     }, function (e) {
       m.body.innerHTML = empty('加载失败', e.message, 'alert');
     });
@@ -3459,8 +4061,10 @@
           }) + '</div>' +
           '<div class="mt-16">' + card({
             title: '客户端日志上传 <span class="badge warn" style="margin-left:6px">仅开发者</span>',
-            desc: '用户在客户端「设置 → 诊断与日志」主动上传的日志包。内容 = 最近几天的日志 + 版本/系统环境 + ' +
-              '上传者账号；<b>不采集密码、设备序列号等敏感信息</b>。',
+            desc: '用户在客户端「设置 → 诊断与日志」主动上传的日志包。内容 = 日志 + 版本/系统环境 + ' +
+              '上传者账号；<b>不采集密码、设备序列号等敏感信息</b>。同一账号再次上传会自动<b>归并到同一份日志包</b>' +
+              '（同名文件覆盖、新文件追加），列表里一个账号只保留一条；上传后自动<b>智能分析</b>：' +
+              '错误聚类、关键操作轨迹、设备线索与排查建议，列表直接显示摘要，点「查看」看完整诊断。',
             body:
               '<div class="toolbar">' +
                 '<label class="small muted">保留天数</label>' +
@@ -3659,8 +4263,41 @@
   act('sec.envSearch', function () { renderEnvReports(); });
   act('sec.logsReload', function () { loadClientLogs(); });
   act('sec.logSearch', function () { renderClientLogs(); });
+  act('sec.logPick', function () { syncClientLogSelection(); });
+  act('sec.logPickAll', function (b) {
+    var boxes = document.querySelectorAll('#clientLogs .cl-chk');
+    for (var i = 0; i < boxes.length; i++) boxes[i].checked = !!b.checked;
+    syncClientLogSelection();
+  });
   act('sec.logView', function (b) { viewClientLog(b.dataset.id); });
   act('sec.logDownload', function (b) { downloadClientLog(b.dataset.id); });
+
+  act('sec.logDelSelected', function (b) {
+    var boxes = document.querySelectorAll('#clientLogs .cl-chk:checked');
+    var ids = [];
+    for (var i = 0; i < boxes.length; i++) {
+      var id = Number(boxes[i].dataset.id);
+      if (Number.isInteger(id) && id > 0 && ids.indexOf(id) < 0) ids.push(id);
+    }
+    if (!ids.length) { toast('请先勾选要删除的日志', 'err'); return; }
+    return confirmDialog({
+      title: '批量删除客户端日志',
+      message: '确定删除选中的 ' + ids.length + ' 份日志？\n\n对应的日志文件与记录会一起删掉，不可恢复。',
+      okText: '删除 ' + ids.length + ' 份',
+      danger: true
+    }).then(function (ok) {
+      if (!ok) return;
+      busy(b, true, '删除中…');
+      return api('/admin/client-logs/batch-delete', 'POST', { ids: ids }).then(function (j) {
+        toast(j.message || ('已删除 ' + ids.length + ' 份日志'), 'ok');
+        return loadClientLogs();
+      }, function (e) {
+        toast(e.message, 'err');
+      }).then(function () {
+        busy(b, false, '删除所选');
+      });
+    });
+  });
 
   act('sec.logDel', function (b) {
     return confirmDialog({
@@ -4284,8 +4921,1123 @@
     return loadSecurity();
   }
 
+  /* ══════════════════════════════════════════════════════════════════════
+     订阅管理（2026-12-18 恢复订阅制）
+     · 爱发电付款：备注写了用户名 → webhook 直接开通；没写 → 进「待认领」
+     · 待认领支持绑定到账号 / 作废；绑定后会记住这个爱发电账号，下次自动开通
+     · 手动开通：线下转账、补偿、测试账号用
+     ══════════════════════════════════════════════════════════════════════ */
+  var SUB_STATE = { stats: null, afdian: [], unclaimed: 0, orders: [], total: 0, redeemCodes: [], redeemTotal: 0 };
+
+  function subMoney(cents) {
+    var c = Number(cents) || 0;
+    return '￥' + (c % 100 === 0 ? String(c / 100) : (c / 100).toFixed(2));
+  }
+
+  function subStatCard(label, value, hint) {
+    return '<div class="panel" style="padding:14px 16px">' +
+      '<div class="muted" style="font-size:12px">' + esc(label) + '</div>' +
+      '<div style="font-size:22px;font-weight:700;margin:4px 0">' + esc(value) + '</div>' +
+      (hint ? '<div class="muted" style="font-size:11px">' + esc(hint) + '</div>' : '') + '</div>';
+  }
+
+  function subStatsHtml(s) {
+    if (!s) return loading();
+    return '<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px">' +
+      subStatCard('有效订阅', String(s.activeSubscriptions || 0), '含试用 ' + (s.trialSubscriptions || 0) + ' 个') +
+      subStatCard('7 天内到期', String(s.subscriptionsExpiring7d || 0), '可提醒续费') +
+      subStatCard('近 30 天收入', subMoney(s.subscriptionRevenue30dCents), '累计 ' + subMoney(s.subscriptionRevenueTotalCents)) +
+      subStatCard('待认领订单', String(SUB_STATE.unclaimed || 0), '已付款但没对上账号') +
+      '</div>';
+  }
+
+  function devSystemHtml(s) {
+    if (!s) return loading();
+    var on = !!s.subscriptionEnforced;
+    var cfgOn = s.systemEnabled !== false;
+    var badge = on ? '<span class="badge ok">已启用</span>' : '<span class="badge warn">已停用</span>';
+    var text = on
+      ? '当前已启用订阅系统：未开通或已到期的账号会被锁定设备与刷机功能。'
+      : '当前已停用订阅系统：所有账号无需订阅即可使用全部功能，新订单与试用也已暂停。';
+    var btn = '<button class="btn ' + (on ? 'danger' : 'solid') + '" data-act="devsys.toggle"' +
+      (cfgOn ? '' : ' disabled') + '>' + (on ? '停用订阅系统' : '启用订阅系统') + '</button>';
+    return card({
+      title: '开发者 · 订阅系统开关',
+      desc: '控制全站是否启用订阅系统，仅开发者可见和操作；改动立即生效并记入审计日志。',
+      body: '<div class="row nowrap" style="align-items:center;gap:10px">' + badge +
+          '<div class="cur" style="flex:1;min-width:0">' + esc(text) + '</div>' + btn +
+        '</div>' +
+        (cfgOn ? '' : '<div class="hint" style="margin-top:8px">服务端配置 subscription.enabled 已关闭，需要在配置中开启后才能启用。</div>')
+    });
+  }
+
+  function subAfdianHtml(rows) {
+    if (!rows.length) {
+      return empty('没有待认领订单',
+        '用户在爱发电付款后，备注里写了用户名就会直接开通，不会出现在这里。没写的才需要手动绑定。', 'crown');
+    }
+    var rowsHtml = rows.map(function (r) {
+        var no = esc(r.outTradeNo);
+        var ds = r.deliveryStatus || '';
+        var dsText = ds === 'sent' ? '已私信买家' : ds === 'unconfigured' ? '未配私信 Token（可复制发买家）' : ds === 'failed' ? '私信失败' : ds === 'pending' ? '待发送（点重发私信）' : '';
+        var cs = r.redeemCodeStatus || '';
+        var csBadge = cs === 'used' ? ' <span class="badge ok">已使用</span>'
+          : cs === 'disabled' ? ' <span class="badge bad">已失效</span>' : '';
+        var canResend = cs !== 'used' && cs !== 'disabled';
+        var codeCell = r.redeemCode
+          ? '<div class="mono" style="font-size:11px">' + esc(r.redeemCode) + csBadge + '</div>' +
+            (dsText ? '<div class="muted" style="font-size:11px">' + esc(dsText) + '</div>' : '') +
+            (canResend ? '<button class="btn sm ghost" style="margin-top:4px" data-act="sub.resendCode" data-no="' + no + '">重发私信</button>' : '')
+          : '<span class="muted">—</span>';
+        return '<tr>' +
+          '<td class="mono">' + no + '</td>' +
+          '<td>' + esc(subMoney(r.amountCents)) + '</td>' +
+          '<td class="muted">' + esc(r.remark || '—') + '</td>' +
+          '<td class="muted nowrap">' + esc(fmtDate(r.createdAt)) + '</td>' +
+          '<td>' + codeCell + '</td>' +
+          '<td><div class="row nowrap">' +
+            '<input class="input" id="subBind_' + no + '" placeholder="用户名" style="max-width:130px">' +
+            '<button class="btn sm solid" data-act="sub.bind" data-no="' + no + '">绑定</button>' +
+          '</div></td>' +
+          '<td><button class="btn sm ghost" data-act="sub.reject" data-no="' + no + '">作废</button></td>' +
+          '</tr>';
+      }).join('');
+    return '<div class="tbl-wrap"><table class="tbl"><thead><tr>' +
+      '<th style="width:190px">爱发电订单号</th><th style="width:90px">金额</th>' +
+      '<th style="width:170px">付款备注</th><th style="width:140px">付款时间</th>' +
+      '<th style="width:210px">自动补发兑换码</th>' +
+      '<th style="width:250px">绑定到账号</th><th style="width:70px"></th>' +
+      '</tr></thead><tbody>' + rowsHtml + '</tbody></table></div>';
+  }
+
+  function subOrderStatus(s) {
+    if (s === 'paid') return '<span class="badge ok">已支付</span>';
+    if (s === 'pending') return '<span class="badge">待支付</span>';
+    if (s === 'closed') return '<span class="badge">已关闭</span>';
+    if (s === 'refunded') return '<span class="badge bad">已退款</span>';
+    return '<span class="badge">' + esc(s || '—') + '</span>';
+  }
+
+  function subOrdersHtml(rows) {
+    if (!rows.length) return empty('还没有订单', '客户端下单或爱发电付款后会自动出现。', 'crown');
+    return '<div class="tbl-wrap"><table class="tbl compact"><thead><tr>' +
+      '<th style="width:190px">订单号</th><th style="width:120px">用户</th>' +
+      '<th style="width:100px">套餐</th><th style="width:80px">金额</th>' +
+      '<th style="width:80px">状态</th><th style="width:80px">渠道</th>' +
+      '<th style="width:140px">时间</th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        return '<tr>' +
+          '<td class="mono">' + esc(r.orderNo || '—') + '</td>' +
+          '<td>' + esc(r.username || ('#' + (r.userId || ''))) + '</td>' +
+          '<td>' + esc(r.planName || r.planCode || '—') + '</td>' +
+          '<td>' + esc(subMoney(r.amountCents)) + '</td>' +
+          '<td>' + subOrderStatus(r.status) + '</td>' +
+          '<td class="muted">' + esc(SUB_PROVIDER_LABEL[String(r.provider || '').toLowerCase()] || r.provider || '—') + '</td>' +
+          '<td class="muted nowrap">' + esc(fmtDate(r.paidAt || r.createdAt)) + '</td>' +
+          '</tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
+  function subCodeStatusBadge(s) {
+    if (s === 'active') return '<span class="badge ok">有效</span>';
+    if (s === 'used') return '<span class="badge">已使用</span>';
+    if (s === 'disabled') return '<span class="badge bad">已失效</span>';
+    return '<span class="badge">' + esc(s || '—') + '</span>';
+  }
+
+  /* 2026-12-30：兑换码列表 —— 展示使用人 / 绑定订单号 / 状态（自动补发码失效后显示「已失效」）。 */
+  function subRedeemCodesHtml(rows) {
+    if (!rows.length) return empty('还没有兑换码', '爱发电订单自动补发、或后台生成的兑换码会显示在这里。', 'crown');
+    return '<div class="tbl-wrap"><table class="tbl compact"><thead><tr>' +
+      '<th style="width:110px">兑换码</th><th style="width:130px">套餐 / 时长</th>' +
+      '<th style="width:80px">状态</th><th style="width:140px">使用人</th>' +
+      '<th style="width:200px">绑定订单号</th><th>备注 / 创建时间</th><th style="width:70px"></th>' +
+      '</tr></thead><tbody>' +
+      rows.map(function (r) {
+        var plan = esc(r.planName || r.planCode || '—') + (r.durationDays ? ' · ' + Number(r.durationDays) + ' 天' : '');
+        var who = r.usedBy
+          ? (esc(r.usedByUsername || ('#' + r.usedBy)) + ' <span class="muted">#' + Number(r.usedBy) + '</span>')
+          : '<span class="muted">—</span>';
+        var orderNo = r.usedOrderNo || r.orderNo || '';
+        var orderCell = orderNo
+          ? '<span class="mono" style="font-size:11px;cursor:pointer" title="' + esc(orderNo) + '（点击复制）" data-act="sub.copyText" data-text="' + esc(orderNo) + '">' +
+            esc(orderNo.length > 20 ? orderNo.slice(0, 10) + '…' + orderNo.slice(-6) : orderNo) + '</span>'
+          : '<span class="muted">—</span>';
+        var usedAt = r.usedAt ? '<div class="muted" style="font-size:11px">使用 ' + esc(fmtDate(r.usedAt)) + '</div>' : '';
+        var toggle = r.status === 'active'
+          ? '<button class="btn sm ghost" data-act="sub.codeToggle" data-id="' + Number(r.id) + '" data-status="disabled">停用</button>'
+          : (r.status === 'disabled'
+            ? '<button class="btn sm ghost" data-act="sub.codeToggle" data-id="' + Number(r.id) + '" data-status="active">启用</button>'
+            : '');
+        return '<tr>' +
+          '<td class="mono" style="font-size:11px">' + esc(r.codePrefix || ('#' + r.id)) + '…</td>' +
+          '<td>' + plan + '</td>' +
+          '<td>' + subCodeStatusBadge(r.status) + '</td>' +
+          '<td>' + who + usedAt + '</td>' +
+          '<td>' + orderCell + '</td>' +
+          '<td class="muted" style="font-size:11px">' + esc(r.note || '') + '<div>' + esc(fmtDate(r.createdAt)) + '</div></td>' +
+          '<td>' + toggle + '</td>' +
+          '</tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
+  var SUB_CODE_MODAL = null;
+
+  function subCodeGenOpen() {
+    if (SUB_CODE_MODAL) { SUB_CODE_MODAL.close(); SUB_CODE_MODAL = null; }
+    var m = openModal({
+      title: '生成兑换码',
+      body: '<div class="field"><label for="scPlan">套餐</label>' +
+          '<select class="select" id="scPlan">' +
+            '<option value="monthly">月度订阅（30 天）</option>' +
+            '<option value="yearly">年度订阅（365 天）</option>' +
+            '<option value="__custom">自定义天数</option>' +
+          '</select></div>' +
+        '<div class="field"><label for="scDays">天数</label>' +
+          '<input class="input" id="scDays" type="number" min="1" max="36500" placeholder="留空按套餐天数；自定义时必填">' +
+          '<div class="hint">兑换后从当前到期日往后叠加，不会覆盖剩余时间。</div></div>' +
+        '<div class="field"><label for="scCount">生成数量</label>' +
+          '<input class="input" id="scCount" type="number" min="1" max="100" value="1"></div>' +
+        '<div class="field"><label for="scNote">备注</label>' +
+          '<input class="input" id="scNote" maxlength="200" placeholder="可选，如：活动赠送 / 补偿"></div>',
+      footer: '<div class="sp"></div><button class="btn" data-close>取消</button>' +
+        '<button class="btn solid" data-act="sub.codeGenOk">' + icon('plus', 13) + '生成</button>'
+    });
+    SUB_CODE_MODAL = m;
+    m.footer.querySelector('[data-close]').addEventListener('click', function () { m.close(); SUB_CODE_MODAL = null; });
+    return m;
+  }
+
+  act('sub.codeGen', function () { subCodeGenOpen(); });
+
+  act('sub.codeGenOk', function (btn) {
+    var planEl = document.getElementById('scPlan');
+    var planCode = planEl ? planEl.value : 'monthly';
+    var daysEl = document.getElementById('scDays');
+    var days = parseInt((daysEl && daysEl.value) || '', 10);
+    var countEl = document.getElementById('scCount');
+    var count = parseInt((countEl && countEl.value) || '1', 10);
+    var noteEl = document.getElementById('scNote');
+    var note = noteEl ? noteEl.value.trim() : '';
+    var body = { count: (isFinite(count) && count > 0) ? Math.min(100, count) : 1, note: note };
+    if (planCode === '__custom') planCode = '';
+    if (planCode) body.planCode = planCode;
+    if (isFinite(days) && days > 0) body.durationDays = days;
+    if (!body.planCode && !body.durationDays) { toast('请选择套餐或填写自定义天数', 'warn'); return; }
+    busy(btn, true, '生成中…');
+    return api('/admin/subscription/redeem-codes', 'POST', body).then(function (j) {
+      var codes = (j.data && j.data.codes) || [];
+      var text = codes.map(function (c) { return c.code; }).join('\n');
+      if (SUB_CODE_MODAL) { SUB_CODE_MODAL.close(); SUB_CODE_MODAL = null; }
+      openModal({
+        title: '已生成 ' + codes.length + ' 个兑换码',
+        body: '<div class="hint" style="margin-bottom:8px">明文只显示这一次，请立即复制保存（列表中只展示前缀）。</div>' +
+          '<textarea class="textarea" id="scResult" readonly style="min-height:140px;font-family:ui-monospace,Consolas,monospace">' + esc(text) + '</textarea>',
+        footer: '<div class="sp"></div><button class="btn solid" data-copy>复制全部</button><button class="btn" data-close>关闭</button>',
+        onMount: function (h) {
+          h.footer.querySelector('[data-close]').addEventListener('click', function () { h.close(); });
+          h.footer.querySelector('[data-copy]').addEventListener('click', function () { copyText(text, '已复制 ' + codes.length + ' 个兑换码'); });
+        }
+      });
+      toast(j.message || '已生成兑换码', 'ok');
+      loadSubscriptions();
+    }, function (e) { toast(e.message, 'err'); }).then(function () { busy(btn, false); });
+  });
+
+  act('sub.copyText', function (b) { copyText(b.dataset.text || '', '已复制订单号'); });
+
+  function subGrantForm() {
+    return '<div class="grid-2">' +
+      '<div class="field"><label for="subGrantUser">账号</label>' +
+        '<input class="input" id="subGrantUser" placeholder="用户名"></div>' +
+      '<div class="field"><label for="subGrantPlan">套餐</label>' +
+        '<select class="select" id="subGrantPlan">' +
+          '<option value="monthly">月度订阅（30 天）</option>' +
+          '<option value="yearly">年度订阅（365 天）</option>' +
+        '</select></div>' +
+      '<div class="field"><label for="subGrantDays">自定义天数</label>' +
+        '<input class="input" id="subGrantDays" placeholder="留空按套餐天数">' +
+        '<div class="hint">续费是叠加的：从当前到期日往后加，不会覆盖剩余时间。</div></div>' +
+      '<div class="field"><label for="subGrantNote">备注</label>' +
+        '<input class="input" id="subGrantNote" placeholder="如「微信转账补偿」"></div>' +
+      '</div>' +
+      '<button class="btn solid" data-act="sub.grant">' + icon('plus', 13) + '开通 / 续费</button>';
+  }
+
+  function adminSubscriptionsRender() {
+    var devTools = myRank() >= 3
+      ? '<div class="mt-16">' + card({
+          title: '开发者 · 修改用户订阅时间',
+          desc: '输入用户 ID 或用户名，可自由增减订阅天数、设为指定到期日、设为永久或撤销订阅；改动都会记入审计日志。',
+          body:
+            '<div class="row nowrap" style="max-width:540px">' +
+              '<input class="input" id="devSubRef" placeholder="用户 ID 或用户名" autocomplete="off">' +
+              '<button class="btn solid" data-act="devsub.open" style="flex:0 0 auto">' + icon('clock', 13) + '打开管理</button>' +
+            '</div>'
+        }) + '</div>'
+      : '';
+    var devSystem = myRank() >= 3
+      ? '<div class="mt-16" id="devSystem">' + loading() + '</div>'
+      : '';
+    el.inner.innerHTML =
+      pageHead({
+        title: '订阅',
+        sub: '订阅到期后客户端会锁定设备与刷机功能（登录、日志、更新、设置仍可用）。爱发电付款备注写用户名可自动开通。',
+        actions: '<button class="btn sm ghost" data-act="sub.refresh">' + icon('refresh', 13) + '刷新</button>'
+      }) +
+      '<div id="subStats">' + loading() + '</div>' +
+      devSystem +
+      devTools +
+      '<div class="mt-16">' + card({
+        title: '待认领的爱发电订单',
+        desc: '用户付款时没写备注、或备注里的用户名不存在，就会落到这里：系统会自动生成兑换码并私信买家，核对后也可以手动绑定账号。',
+        flush: true,
+        body: '<div style="padding:10px 16px;border-bottom:1px solid rgba(255,255,255,.06);display:flex;gap:8px;align-items:center;justify-content:space-between">' +
+            '<span class="muted" style="font-size:12px">Webhook 掉单时点这里，主动向爱发电拉取最近订单补入账（后台每 3 分钟也会自动同步）</span>' +
+            '<button class="btn sm ghost nowrap" data-act="sub.syncAfdian">' + icon('refresh', 13) + '同步爱发电订单</button>' +
+          '</div>' +
+          '<div id="subAf">' + loading() + '</div>'
+      }) + '</div>' +
+      '<div class="mt-16">' + card({
+        title: '手动开通 / 续费',
+        desc: '线下转账、补偿、测试账号用。会记一条 source=admin 的订阅与审计事件。',
+        body: subGrantForm()
+      }) + '</div>' +
+      '<div class="mt-16">' + card({
+        title: '兑换码',
+        desc: '最近 30 个兑换码。用户兑换后自动绑定使用人与订单号（爱发电补发码绑定爱发电订单号；普通码生成一笔 0 元兑换订单）。订单已开通或作废时，该订单自动补发的兑换码会标记为已失效。',
+        flush: true,
+        body: '<div style="padding:10px 16px;border-bottom:1px solid rgba(255,255,255,.06);display:flex;gap:8px;align-items:center;justify-content:space-between">' +
+            '<span class="muted" style="font-size:12px">兑换码明文只在生成时显示一次；点击订单号可复制</span>' +
+            '<button class="btn sm solid nowrap" data-act="sub.codeGen">' + icon('plus', 13) + '生成兑换码</button>' +
+          '</div>' +
+          '<div id="subCodes">' + loading() + '</div>'
+      }) + '</div>' +
+      '<div class="mt-16">' + card({
+        title: '最近订单',
+        desc: '客户端下单与爱发电实付订单都在这里，按时间倒序。',
+        flush: true,
+        body: '<div id="subOrders">' + loading() + '</div>'
+      }) + '</div>';
+
+    loadSubscriptions();
+  }
+
+  function loadSubscriptions() {
+    api('/admin/subscription/stats').then(function (j) {
+      SUB_STATE.stats = j.data;
+      var n = document.getElementById('subStats');
+      if (n) n.innerHTML = subStatsHtml(j.data);
+      var ds = document.getElementById('devSystem');
+      if (ds) ds.innerHTML = devSystemHtml(j.data);
+    }, function (e) { toast(e.message, 'err'); });
+
+    api('/admin/subscription/afdian-orders?status=unclaimed').then(function (j) {
+      SUB_STATE.afdian = j.data || [];
+      SUB_STATE.unclaimed = (j.meta && j.meta.unclaimed) || SUB_STATE.afdian.length;
+      var n = document.getElementById('subAf');
+      if (n) n.innerHTML = subAfdianHtml(SUB_STATE.afdian);
+      var s = document.getElementById('subStats');
+      if (s && SUB_STATE.stats) s.innerHTML = subStatsHtml(SUB_STATE.stats);
+    }, function (e) { toast(e.message, 'err'); });
+
+    api('/admin/subscription/orders?limit=30').then(function (j) {
+      var d = j.data || {};
+      SUB_STATE.orders = d.orders || [];
+      SUB_STATE.total = d.total || 0;
+      var n = document.getElementById('subOrders');
+      if (n) n.innerHTML = subOrdersHtml(SUB_STATE.orders) +
+        (SUB_STATE.total > SUB_STATE.orders.length
+          ? '<div style="padding:10px 16px" class="muted">共 ' + esc(String(SUB_STATE.total)) + ' 条，显示最近 ' + SUB_STATE.orders.length + ' 条</div>'
+          : '');
+    }, function (e) { toast(e.message, 'err'); });
+
+    api('/admin/subscription/redeem-codes?limit=30').then(function (j) {
+      var d = j.data || {};
+      SUB_STATE.redeemCodes = d.codes || [];
+      SUB_STATE.redeemTotal = d.total || 0;
+      var n = document.getElementById('subCodes');
+      if (n) n.innerHTML = subRedeemCodesHtml(SUB_STATE.redeemCodes) +
+        (SUB_STATE.redeemTotal > SUB_STATE.redeemCodes.length
+          ? '<div style="padding:10px 16px" class="muted">共 ' + esc(String(SUB_STATE.redeemTotal)) + ' 条，显示最近 ' + SUB_STATE.redeemCodes.length + ' 条</div>'
+          : '');
+    }, function (e) { toast(e.message, 'err'); });
+  }
+
+  act('sub.refresh', function () { loadSubscriptions(); });
+
+  // 2026-12-29：主动同步爱发电最近订单（Webhook 掉单兜底；后台每 3 分钟也会自动跑一次）。
+  act('sub.syncAfdian', function (b) {
+    busy(b, true, '同步中…');
+    return api('/admin/subscription/afdian-orders/sync', 'POST', {})
+      .then(function (j) {
+        toast(j.message || '已同步', 'ok');
+        loadSubscriptions();
+      }, function (e) { toast(e.message, 'err'); })
+      .then(function () { busy(b, false); });
+  });
+
+  act('devsys.toggle', function (btn) {
+    var s = SUB_STATE.stats || {};
+    var on = !!s.subscriptionEnforced;
+    var next = !on;
+    return confirmDialog({
+      title: next ? '启用订阅系统' : '停用订阅系统',
+      message: next
+        ? '启用后，未开通或已过期的账号会立刻被锁定设备与刷机功能。\n\n确定启用订阅系统？'
+        : '停用后，所有账号都无需订阅即可使用全部设备与刷机功能，新订单与试用也会暂停。\n\n确定停用订阅系统？',
+      okText: next ? '启用' : '停用',
+      danger: !next
+    }).then(function (ok) {
+      if (!ok) return;
+      busy(btn, true, '处理中…');
+      return api('/admin/subscription/system', 'POST', { enabled: next }).then(function (j) {
+        toast(j.message || (next ? '订阅系统已启用' : '订阅系统已停用'), 'ok');
+        loadSubscriptions();
+      }, function (e) {
+        toast(e.message, 'err');
+      }).then(function () { busy(btn, false); });
+    });
+  });
+
+  act('sub.codeToggle', function (b) {
+    var id = Number(b.dataset.id) || 0;
+    var next = b.dataset.status === 'active' ? 'active' : 'disabled';
+    if (!id) return;
+    busy(b, true);
+    return api('/admin/subscription/redeem-codes/' + id, 'PUT', { status: next })
+      .then(function (j) {
+        toast(j.message || '已更新', 'ok');
+        loadSubscriptions();
+      }, function (e) { toast(e.message, 'err'); })
+      .then(function () { busy(b, false); });
+  });
+
+  act('sub.bind', function (b) {
+    var no = b.dataset.no;
+    var input = document.getElementById('subBind_' + no);
+    var name = input ? input.value.trim() : '';
+    if (!name) { toast('请先填要绑定的用户名', 'warn'); return; }
+    return api('/admin/subscription/afdian-orders/' + encodeURIComponent(no) + '/bind', 'POST', { username: name })
+      .then(function (j) {
+        toast(j.message || '已绑定并开通', 'ok');
+        loadSubscriptions();
+      }, function (e) { toast(e.message, 'err'); });
+  });
+
+  act('sub.reject', function (b) {
+    var no = b.dataset.no;
+    return confirmDialog({
+      title: '作废订单',
+      message: '把爱发电订单 ' + no + ' 标记为无效？\n\n不会自动收回已经开通的订阅；该订单自动补发的兑换码会立即失效。',
+      okText: '作废',
+      danger: true
+    }).then(function (ok) {
+      if (!ok) return;
+      return api('/admin/subscription/afdian-orders/' + encodeURIComponent(no) + '/reject', 'POST', {})
+        .then(function (j) { toast(j.message || '已作废', 'ok'); loadSubscriptions(); },
+          function (e) { toast(e.message, 'err'); });
+    });
+  });
+
+  // 2026-12-29：重发「自动补发兑换码」的爱发电私信（买家说没收到、或后来才配好 API Token 时用）。
+  act('sub.resendCode', function (b) {
+    var no = b.dataset.no;
+    busy(b, true);
+    return api('/admin/subscription/afdian-orders/' + encodeURIComponent(no) + '/resend-code', 'POST', {})
+      .then(function (j) {
+        toast(j.message || '已处理', j.success ? 'ok' : 'warn');
+        loadSubscriptions();
+      }, function (e) { toast(e.message, 'err'); })
+      .then(function () { busy(b, false); });
+  });
+
+  act('sub.grant', function () {
+    var username = ((document.getElementById('subGrantUser') || {}).value || '').trim();
+    var planCode = ((document.getElementById('subGrantPlan') || {}).value || '').trim();
+    var days = parseInt(((document.getElementById('subGrantDays') || {}).value || '').trim(), 10);
+    var note = ((document.getElementById('subGrantNote') || {}).value || '').trim();
+    if (!username) { toast('请填用户名', 'warn'); return; }
+    var body = { username: username, planCode: planCode, note: note };
+    if (isFinite(days) && days > 0) body.days = days;
+    return confirmDialog({
+      title: '开通订阅',
+      message: '给「' + username + '」开通 ' + planCode + (body.days ? '（' + body.days + ' 天）' : '') + '？\n\n续费会从当前到期日往后叠加。',
+      okText: '开通'
+    }).then(function (ok) {
+      if (!ok) return;
+      return api('/admin/subscription/grant', 'POST', body).then(function (j) {
+        toast(j.message || '已开通', 'ok');
+        loadSubscriptions();
+      }, function (e) { toast(e.message, 'err'); });
+    });
+  });
+
+  /* ══════════════════════════════════════════════════════════════════════
+     开发者 · 管理用户订阅时间（2026-12-19）
+     · 仅开发者（rank 3）可用：查询任意用户的订阅详情，自由设置到期时间
+     · 对接：GET /admin/subscription/user、POST /admin/subscription/set-period、/revoke
+     ══════════════════════════════════════════════════════════════════════ */
+  var DEVSUB = { ref: '', user: null, data: null };
+  var devSubModal = null;
+
+  function devSubLocalInput(d) {
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
+      'T' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
+  function devSubHtml(d) {
+    if (!d) return empty('加载失败', '', 'alert');
+    var u = d.user || {};
+    var sub = d.subscription || null;
+    var live = !!(d.licensed && sub && (sub.permanent || Number(sub.daysLeft) > 0));
+    var badgeKind = '';
+    var badgeText = '';
+    var line = '';
+    if (d.isStaff) {
+      badgeKind = 'info';
+      badgeText = '管理员账号';
+      line = '管理员 / 开发者账号免订阅，全部功能默认可用。';
+    } else if (!d.enforced) {
+      badgeKind = 'warn';
+      badgeText = '订阅校验已关闭';
+      line = '当前全局关闭了订阅校验，所有账号都可以直接使用。';
+    } else if (live) {
+      var trialing = sub.status === 'trialing';
+      badgeKind = trialing ? 'info' : 'ok';
+      badgeText = trialing ? '试用中' : '订阅有效';
+      line = (sub.planName ? esc(sub.planName) + ' · ' : '') +
+        (sub.permanent
+          ? '永久有效'
+          : '到期时间 ' + esc(fmtDate(sub.periodEnd)) + '（剩余 ' + Number(sub.daysLeft) + ' 天）') +
+        ((sub.source && sub.source !== 'trial') ? ' · 来源：' + esc(usubSourceLabel(sub.source)) : '');
+    } else if (sub) {
+      badgeKind = 'bad';
+      badgeText = '已到期';
+      line = (sub.planName ? esc(sub.planName) + ' · ' : '') +
+        '到期时间 ' + esc(fmtDate(sub.periodEnd)) +
+        ((sub.source && sub.source !== 'trial') ? ' · 来源：' + esc(usubSourceLabel(sub.source)) : '');
+    } else {
+      badgeKind = '';
+      badgeText = '未开通';
+      line = '该用户还没有任何订阅记录，可以直接在下方开通。';
+    }
+    var trial = d.trial || {};
+    var af = d.afdian || {};
+    return '<div class="sec"><div class="t">当前订阅状态</div>' +
+        '<div class="cur" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+          '<span class="badge ' + badgeKind + '">' + esc(badgeText) + '</span><span>' + line + '</span>' +
+        '</div>' +
+        '<div class="cur muted" style="margin-top:6px;font-size:11.5px">' +
+          '用户 #' + Number(u.id) + ' ' + esc(u.username || '') +
+          ' · 试用：' + (trial.used ? '已领取' : (trial.enabled ? '未领取（' + Number(trial.days) + ' 天）' : '未开启')) +
+          (af.nickname ? ' · 爱发电昵称：' + esc(af.nickname) : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="sec"><div class="t">调整到期时间</div>' +
+        '<div class="row nowrap" style="margin-bottom:12px">' +
+          '<span class="small muted nowrap">备注</span>' +
+          '<input class="input" id="devSubNote" maxlength="200" placeholder="可选，写入订阅审计事件（如：补偿 / 测试 / 活动赠送）">' +
+        '</div>' +
+        '<div class="grid-2">' +
+          '<div><div class="cur" style="margin-bottom:6px"><b>增加天数</b>：在当前到期日上叠加</div>' +
+            '<div class="row nowrap">' +
+              '<input class="input" id="devSubAddDays" type="number" min="1" max="36500" placeholder="如 30">' +
+              '<button class="btn solid" data-act="devsub.addDays" style="flex:0 0 auto">增加</button>' +
+            '</div></div>' +
+          '<div><div class="cur" style="margin-bottom:6px"><b>设为从现在起 N 天</b>：覆盖，可缩短</div>' +
+            '<div class="row nowrap">' +
+              '<input class="input" id="devSubSetDays" type="number" min="1" max="36500" placeholder="如 7">' +
+              '<button class="btn" data-act="devsub.setDays" style="flex:0 0 auto">设为</button>' +
+            '</div></div>' +
+        '</div>' +
+        '<div class="grid-2 mt-12">' +
+          '<div><div class="cur" style="margin-bottom:6px"><b>设为指定到期日</b>：按本地时间</div>' +
+            '<div class="row nowrap">' +
+              '<input class="input" id="devSubEnd" type="datetime-local">' +
+              '<button class="btn" data-act="devsub.setEnd" style="flex:0 0 auto">设置</button>' +
+            '</div></div>' +
+          '<div><div class="cur" style="margin-bottom:6px"><b>永久 / 撤销</b></div>' +
+            '<div class="row nowrap">' +
+              '<button class="btn" data-act="devsub.permanent">设为永久</button>' +
+              '<button class="btn danger" data-act="devsub.revoke"' + (d.licensed ? '' : ' disabled') + '>撤销当前订阅</button>' +
+            '</div></div>' +
+        '</div>' +
+        '<div class="hint" style="margin-top:10px">直接改到期日是无条件覆盖（与正常续费叠加不同）；撤销会立刻收回设备与刷机功能；如需立刻过期，用撤销。</div>' +
+      '</div>';
+  }
+
+  function devSubLoad() {
+    var box = document.getElementById('devSubBox');
+    if (box) box.innerHTML = loading();
+    return api('/admin/subscription/user?ref=' + encodeURIComponent(DEVSUB.ref)).then(function (j) {
+      DEVSUB.data = j.data || null;
+      DEVSUB.user = (j.data && j.data.user) || null;
+      var n = document.getElementById('devSubBox');
+      if (n) n.innerHTML = devSubHtml(DEVSUB.data);
+      if (devSubModal && DEVSUB.user && DEVSUB.user.username) {
+        var t = devSubModal.el.querySelector('.modal-h .t');
+        if (t) t.textContent = '订阅时间 · ' + DEVSUB.user.username;
+      }
+      var dt = document.getElementById('devSubEnd');
+      if (dt && !dt.value) {
+        var sub = DEVSUB.data && DEVSUB.data.subscription;
+        var base = sub && sub.periodEnd ? new Date(sub.periodEnd) : null;
+        if (!base || isNaN(base.getTime()) || base.getTime() < Date.now()) {
+          base = new Date(Date.now() + 30 * 86400000);
+        }
+        dt.value = devSubLocalInput(base);
+      }
+    }, function (e) {
+      var n = document.getElementById('devSubBox');
+      if (n) n.innerHTML = empty('加载失败', e.message, 'alert');
+      toast(e.message, 'err');
+    });
+  }
+
+  function devSubOpen(ref, name) {
+    if (myRank() < 3) { toast('只有开发者可以修改用户的订阅时间', 'err'); return; }
+    var v = String(ref == null ? '' : ref).trim();
+    if (!v) { toast('请输入用户 ID 或用户名', 'warn'); return; }
+    DEVSUB.ref = v;
+    DEVSUB.user = null;
+    DEVSUB.data = null;
+    if (devSubModal) { devSubModal.close(); devSubModal = null; }
+    var m = openModal({
+      title: '订阅时间 · ' + (name || v),
+      width: 'wide',
+      body: '<div id="devSubBox">' + loading() + '</div>',
+      footer: '<span class="small muted">仅开发者可用 · 改动会记入订阅审计事件</span>' +
+        '<div class="sp"></div><button class="btn" data-close>关闭</button>'
+    });
+    devSubModal = m;
+    m.footer.querySelector('[data-close]').addEventListener('click', function () { m.close(); });
+    devSubLoad();
+    return m;
+  }
+
+  function devSubNote() {
+    var el = document.getElementById('devSubNote');
+    return el ? el.value.trim() : '';
+  }
+
+  function devSubAfter(j) {
+    toast((j && j.message) || '已更新', 'ok');
+    devSubLoad();
+    if (document.getElementById('subStats')) loadSubscriptions();
+  }
+
+  act('devsub.open', function () {
+    devSubOpen(((document.getElementById('devSubRef') || {}).value || '').trim());
+  });
+
+  act('devsub.addDays', function (btn) {
+    var n = parseInt(((document.getElementById('devSubAddDays') || {}).value || '').trim(), 10);
+    if (!isFinite(n) || n <= 0) { toast('请输入要增加的天数', 'warn'); return; }
+    busy(btn, true, '处理中…');
+    return api('/admin/subscription/set-period', 'POST', { ref: DEVSUB.ref, addDays: n, note: devSubNote() })
+      .then(devSubAfter, function (e) { toast(e.message, 'err'); })
+      .then(function () { busy(btn, false); });
+  });
+
+  act('devsub.setDays', function (btn) {
+    var n = parseInt(((document.getElementById('devSubSetDays') || {}).value || '').trim(), 10);
+    if (!isFinite(n) || n <= 0) { toast('请输入要设为的天数', 'warn'); return; }
+    busy(btn, true, '处理中…');
+    return api('/admin/subscription/set-period', 'POST', { ref: DEVSUB.ref, setDays: n, note: devSubNote() })
+      .then(devSubAfter, function (e) { toast(e.message, 'err'); })
+      .then(function () { busy(btn, false); });
+  });
+
+  act('devsub.setEnd', function (btn) {
+    var raw = ((document.getElementById('devSubEnd') || {}).value || '').trim();
+    if (!raw) { toast('请选择到期时间', 'warn'); return; }
+    var d = new Date(raw);
+    if (isNaN(d.getTime())) { toast('到期时间格式不正确', 'err'); return; }
+    if (d.getTime() <= Date.now()) { toast('到期日必须晚于现在；要立刻过期请用「撤销当前订阅」', 'warn'); return; }
+    busy(btn, true, '处理中…');
+    return api('/admin/subscription/set-period', 'POST', { ref: DEVSUB.ref, periodEnd: d.toISOString(), note: devSubNote() })
+      .then(devSubAfter, function (e) { toast(e.message, 'err'); })
+      .then(function () { busy(btn, false); });
+  });
+
+  act('devsub.permanent', function (btn) {
+    var name = (DEVSUB.user && DEVSUB.user.username) || DEVSUB.ref;
+    return confirmDialog({
+      title: '设为永久订阅',
+      message: '把「' + name + '」的订阅设为永久有效？\n\n到期日会写成 9999-12-31，之后不会自动到期。',
+      okText: '设为永久'
+    }).then(function (ok) {
+      if (!ok) return;
+      busy(btn, true, '处理中…');
+      return api('/admin/subscription/set-period', 'POST', { ref: DEVSUB.ref, permanent: true, note: devSubNote() })
+        .then(devSubAfter, function (e) { toast(e.message, 'err'); })
+        .then(function () { busy(btn, false); });
+    });
+  });
+
+  act('devsub.revoke', function (btn) {
+    var name = (DEVSUB.user && DEVSUB.user.username) || DEVSUB.ref;
+    var uid = (DEVSUB.user && DEVSUB.user.id) || DEVSUB.ref;
+    return confirmDialog({
+      title: '撤销订阅',
+      message: '撤销「' + name + '」的当前订阅？\n\n撤销后设备与刷机功能会立刻锁定（登录、日志、更新、设置仍可用）。',
+      okText: '撤销订阅',
+      danger: true
+    }).then(function (ok) {
+      if (!ok) return;
+      busy(btn, true, '处理中…');
+      return api('/admin/subscription/revoke', 'POST', { userId: uid, reason: devSubNote() || '开发者撤销' })
+        .then(devSubAfter, function (e) { toast(e.message, 'err'); })
+        .then(function () { busy(btn, false); });
+    });
+  });
+
+  /* ══════════════════════════════════════════════════════════════════════
+     我的订阅（2026-12-19）
+     · 普通用户的订阅界面：状态卡 / 套餐 / 爱发电绑定与认领 / 兑换码 / 我的订单
+     · 接口走 /api/subscription/*（服务端内部重写到 /api/v2/subscription/*）
+     ══════════════════════════════════════════════════════════════════════ */
+  var USUB = { ent: null, plans: null, meta: null, link: null, orders: null };
+  var USUB_SOURCE = {
+    afdian: '爱发电',
+    order: '在线支付',
+    redeem: '兑换码',
+    trial: '免费试用',
+    admin: '管理员开通',
+    legacy: '历史会员',
+    key: '卡密激活'
+  };
+
+  function usubSourceLabel(s) {
+    var k = String(s || '').toLowerCase();
+    return USUB_SOURCE[k] || (s ? String(s) : '');
+  }
+
+  function usubProviderLabel(p) {
+    var k = String(p || '').toLowerCase();
+    if (k === 'epay') return '在线支付';
+    if (k === 'afdian') return '爱发电';
+    if (k === 'sandbox') return '沙箱';
+    if (k === 'wechat') return '微信';
+    if (k === 'alipay') return '支付宝';
+    if (k === 'redeem') return '兑换码';
+    return p ? String(p) : '—';
+  }
+  var SUB_PROVIDER_LABEL = { epay: '在线支付', afdian: '爱发电', sandbox: '沙箱', wechat: '微信', alipay: '支付宝', admin: '管理员', redeem: '兑换码' };
+
+  function usubStatusHtml(ent) {
+    if (!ent) return loading();
+    var sub = ent.subscription || null;
+    var trial = ent.trial || {};
+    var live = !!(ent.licensed && sub && (sub.permanent || Number(sub.daysLeft) > 0));
+    var badgeKind = '';
+    var badgeText = '';
+    var title = '';
+    var meta = '';
+    var note = '';
+    var side = '';
+    var actions = '';
+    var cls = '';
+
+    if (ent.isStaff) {
+      badgeKind = 'info';
+      badgeText = '管理员账号';
+      title = '免订阅，全部功能可用';
+      meta = '管理员与开发者账号自动拥有全部权限，无需开通订阅。';
+      side = '<div class="sub-big"><b>∞</b><span>免订阅</span></div>';
+    } else if (!ent.enforced) {
+      badgeKind = 'warn';
+      badgeText = '订阅校验已关闭';
+      title = '当前全部功能开放使用';
+      meta = '作者已临时关闭订阅校验，所有账号都可以直接使用设备与刷机功能。';
+      side = '<div class="sub-big muted"><b>—</b><span>无需订阅</span></div>';
+    } else if (live) {
+      var trialing = sub.status === 'trialing';
+      cls = ' on';
+      badgeKind = trialing ? 'info' : 'ok';
+      badgeText = trialing ? '试用中' : '订阅有效';
+      title = esc(sub.planName || (trialing ? '免费试用' : '订阅'));
+      var srcSuffix = (sub.source && sub.source !== 'trial') ? ' · ' + esc(usubSourceLabel(sub.source)) : '';
+      if (sub.permanent) {
+        meta = '永久有效' + srcSuffix;
+        side = '<div class="sub-big"><b>永久</b><span>有效期</span></div>';
+      } else {
+        meta = '有效期至 ' + esc(fmtDate(sub.periodEnd)) + srcSuffix;
+        side = '<div class="sub-big"><b>' + Number(sub.daysLeft) + '</b><span>剩余天数</span></div>';
+        if (Number(sub.daysLeft) <= 7) note = '订阅即将到期，续费后到期时间会自动叠加。';
+      }
+    } else if (sub) {
+      cls = ' bad';
+      badgeKind = 'bad';
+      badgeText = '已到期';
+      title = '订阅已到期';
+      meta = (sub.planName ? esc(sub.planName) + ' · ' : '') +
+        '到期时间 ' + esc(fmtDate(sub.periodEnd)) +
+        ((sub.source && sub.source !== 'trial') ? ' · ' + esc(usubSourceLabel(sub.source)) : '');
+      side = '<div class="sub-big muted"><b>0</b><span>剩余天数</span></div>';
+      note = esc(ent.reason || '续费后即可恢复设备与刷机功能，剩余数据不受影响。');
+    } else {
+      badgeKind = '';
+      badgeText = '未开通';
+      title = '还没有开通订阅';
+      meta = esc(ent.reason || '设备与刷机功能需要订阅后使用。');
+      side = '<div class="sub-big muted"><b>0</b><span>剩余天数</span></div>';
+    }
+
+    if (!ent.isStaff && ent.enforced && trial.enabled && trial.eligible) {
+      actions += '<button class="btn solid" data-act="usub.trial">领取 ' + esc(String(trial.days)) + ' 天免费试用</button>';
+      if (!note) note = '每个账号可领取一次免费试用，试用到期后恢复正常订阅校验。';
+    }
+
+    return '<div class="sub-hero' + cls + '">' +
+      '<div class="sub-hero-main">' +
+        '<span class="badge ' + badgeKind + '">' + esc(badgeText) + '</span>' +
+        '<div class="sub-title">' + title + '</div>' +
+        (meta ? '<div class="sub-meta">' + meta + '</div>' : '') +
+        (note ? '<div class="sub-note">' + note + '</div>' : '') +
+        (actions ? '<div class="sub-actions">' + actions + '</div>' : '') +
+      '</div>' +
+      '<div class="sub-hero-side">' + side + '</div>' +
+    '</div>';
+  }
+
+  function usubPlansHtml(plans, meta) {
+    if (!plans) return loading();
+    if (meta && meta.enforced === false) {
+      return '<div class="hint">订阅系统当前已停用，所有功能免费开放，无需购买套餐。</div>';
+    }
+    if (!plans.length) return empty('暂无可购套餐', '作者还没有上架套餐，请稍后再来看看。', 'crown');
+    var afUrl = (meta && meta.afdianUrl) || '';
+    var pm = (meta && meta.paymentMethods) || {};
+    var epayOn = !!pm.epay;
+    return '<div class="plan-grid">' + plans.map(function (p) {
+      var days = Number(p.durationDays) || 0;
+      var isYear = days >= 300;
+      var tag = p.badge || (isYear ? '推荐' : '');
+      var subLine = esc(days + ' 天，到期前可续费叠加');
+      if (days >= 60 && Number(p.priceCents) > 0) {
+        var perMonth = Math.round(Number(p.priceCents) / (days / 30));
+        subLine = esc(days + ' 天，平均每月 ' + subMoney(perMonth));
+      }
+      var planAfUrl = p.afdianUrl || afUrl;
+      var btn = '';
+      if (planAfUrl) {
+        btn += '<a class="btn solid wide" style="text-decoration:none" href="' + esc(planAfUrl) +
+          '" target="_blank" rel="noopener">去爱发电开通（推荐）' + icon('external', 12) + '</a>';
+      }
+      if (epayOn) {
+        btn += '<button class="btn' + (planAfUrl ? ' ghost' : ' solid') + ' wide"' +
+          (planAfUrl ? ' style="margin-top:8px"' : '') +
+          ' data-act="usub.buy" data-plan="' + esc(p.code || '') + '">在线支付（支付宝 / 微信）</button>';
+      }
+      if (!btn) btn = '<button class="btn wide" disabled>支付通道暂未开放</button>';
+      return '<div class="plan-card' + (tag ? ' rec' : '') + '">' +
+        '<div class="plan-top" style="min-height:20px">' + (tag ? '<span class="badge">' + esc(tag) + '</span>' : '') + '</div>' +
+        '<div class="plan-name">' + esc(p.name || p.code || '订阅') + '</div>' +
+        '<div class="plan-price"><b>' + esc(subMoney(p.priceCents)) + '</b><span>/ ' + esc(String(days)) + ' 天</span></div>' +
+        '<div class="plan-sub">' + subLine + '</div>' +
+        '<ul class="plan-feats">' +
+          '<li>' + icon('check', 14) + '<span>解锁全部设备与刷机功能</span></li>' +
+          '<li>' + icon('check', 14) + '<span>续费自动叠加，不浪费剩余时间</span></li>' +
+          '<li>' + icon('check', 14) + '<span>登录、更新、日志与设置始终可用</span></li>' +
+        '</ul>' +
+        '<div style="margin:12px 0 6px;padding:9px 10px;border-radius:8px;background:#dc2626;color:#fff;font-size:14px;font-weight:900;text-align:center;letter-spacing:.5px;box-shadow:0 3px 10px rgba(220,38,38,.35)">⚠ 虚拟商品 · 不退不换</div>' +
+        btn +
+      '</div>';
+    }).join('') + '</div>';
+  }
+
+  function usubBindHtml() {
+    var lk = USUB.link;
+    if (!lk) return loading();
+    var nick = lk.nickname || '';
+    var hasLinked = !!lk.afdianUserId;
+    return '<div class="set-row">' +
+        '<div style="flex:1;min-width:0">' +
+          '<div class="t">爱发电昵称</div>' +
+          '<div class="d">' +
+            (nick ? '已绑定：<b>' + esc(nick) + '</b>' : '还没有绑定爱发电昵称') +
+            (hasLinked ? ' · 已关联爱发电账号' : '') +
+          '</div>' +
+        '</div>' +
+        (nick ? '<span class="badge ok">已绑定</span>' : '<span class="badge">未绑定</span>') +
+      '</div>' +
+      '<div class="row nowrap mt-12">' +
+        '<input class="input" id="usubNick" maxlength="32" placeholder="' +
+          (nick ? '输入新的爱发电昵称可改绑' : '填写你的爱发电昵称') + '">' +
+        '<button class="btn solid" data-act="usub.bindNick" style="flex:0 0 auto">' + (nick ? '改绑' : '绑定') + '</button>' +
+        (nick ? '<button class="btn ghost" data-act="usub.unbindNick" style="flex:0 0 auto">解除</button>' : '') +
+      '</div>' +
+      '<div class="hint" style="margin-top:8px">绑定后，在爱发电付款时留言写这个昵称会自动到账；之后用同一爱发电账号付款，不写留言也会自动开通。</div>' +
+      '<hr class="hr">' +
+      '<div class="set-row" style="border-bottom:0;padding-bottom:0">' +
+        '<div style="flex:1;min-width:0">' +
+          '<div class="t">凭订单号认领</div>' +
+          '<div class="d">已经付款但没到账？把爱发电订单号粘进来，立即开通到当前账号。</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="row nowrap mt-8">' +
+        '<input class="input" id="usubClaimNo" placeholder="爱发电订单号">' +
+        '<button class="btn" data-act="usub.claim" style="flex:0 0 auto">认领订单</button>' +
+      '</div>';
+  }
+
+  function usubOrdersHtml(rows) {
+    if (!rows) return loading();
+    if (!rows.length) return empty('还没有订单', '在爱发电付款或客户端下单后，订单会出现在这里。', 'crown');
+    return '<div class="tbl-wrap"><table class="tbl compact"><thead><tr>' +
+      '<th style="width:220px">订单号</th><th style="width:110px">套餐</th><th style="width:80px">金额</th>' +
+      '<th style="width:80px">状态</th><th style="width:80px">渠道</th><th style="width:140px">时间</th>' +
+      '</tr></thead><tbody>' +
+      rows.map(function (r) {
+        var st = ORDER_STATUS[r.status] || [r.status || '—', ''];
+        return '<tr>' +
+          '<td class="mono">' + esc(r.orderNo || '—') + '</td>' +
+          '<td>' + esc(r.planName || r.planCode || '—') + '</td>' +
+          '<td>' + esc(subMoney(r.amountCents)) + '</td>' +
+          '<td><span class="badge ' + st[1] + '">' + esc(st[0]) + '</span></td>' +
+          '<td class="muted">' + esc(usubProviderLabel(r.provider)) + '</td>' +
+          '<td class="muted nowrap">' + esc(fmtDate(r.paidAt || r.createdAt)) + '</td>' +
+        '</tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+
+  function loadUsubMe() {
+    return api('/subscription/me').then(function (j) {
+      USUB.ent = j.data || null;
+      var n = document.getElementById('usubHero');
+      if (n) n.innerHTML = usubStatusHtml(USUB.ent);
+    }, function (e) {
+      var n = document.getElementById('usubHero');
+      if (n) n.innerHTML = empty('订阅状态加载失败', e.message, 'alert');
+      toast(e.message, 'err');
+    });
+  }
+
+  function loadUsubPlans() {
+    return api('/subscription/plans').then(function (j) {
+      USUB.plans = j.data || [];
+      USUB.meta = j.meta || {};
+      var n = document.getElementById('usubPlans');
+      if (n) n.innerHTML = usubPlansHtml(USUB.plans, USUB.meta);
+    }, function (e) {
+      var n = document.getElementById('usubPlans');
+      if (n) n.innerHTML = empty('套餐加载失败', e.message, 'alert');
+      toast(e.message, 'err');
+    });
+  }
+
+  function loadUsubLink() {
+    return api('/subscription/afdian/link').then(function (j) {
+      USUB.link = j.data || { nickname: '', afdianUserId: '' };
+      var n = document.getElementById('usubBind');
+      if (n) n.innerHTML = usubBindHtml();
+    }, function (e) {
+      var n = document.getElementById('usubBind');
+      if (n) n.innerHTML = empty('加载失败', e.message, 'alert');
+    });
+  }
+
+  function loadUsubOrders() {
+    return api('/subscription/orders?limit=20').then(function (j) {
+      USUB.orders = j.data || [];
+      var n = document.getElementById('usubOrders');
+      if (n) n.innerHTML = usubOrdersHtml(USUB.orders);
+    }, function (e) {
+      var n = document.getElementById('usubOrders');
+      if (n) n.innerHTML = empty('订单加载失败', e.message, 'alert');
+    });
+  }
+
+  function loadUserSubscription() {
+    return Promise.all([loadUsubMe(), loadUsubPlans(), loadUsubLink(), loadUsubOrders()]);
+  }
+
+  function refreshUsubAll() {
+    loadUsubMe();
+    loadUsubPlans();
+    loadUsubLink();
+    loadUsubOrders();
+  }
+
+  function userSubscriptionRender() {
+    var uname = (state.me && state.me.username) || '';
+    el.inner.innerHTML =
+      pageHead({
+        title: '我的订阅',
+        sub: '订阅后可使用全部设备与刷机功能；到期后设备与刷机功能会锁定，登录、刷机记录、更新与设置仍可用。',
+        actions: '<button class="btn sm ghost" data-act="usub.refresh">' + icon('refresh', 13) + '刷新</button>'
+      }) +
+      '<div id="usubVoidNotice" style="margin-bottom:18px;padding:18px 22px;border-radius:14px;border:3px solid #ff4d4f;background:linear-gradient(90deg,#b91c1c 0%,#dc2626 55%,#ea580c 100%);color:#fff;font-size:19px;font-weight:900;line-height:1.65;display:flex;gap:12px;align-items:center;box-shadow:0 10px 30px rgba(220,38,38,.45);letter-spacing:.3px">' +
+        '<span style="flex:0 0 auto;font-size:34px;line-height:1">⚠</span>' +
+        '<span><span style="display:inline-block;background:#fff;color:#b91c1c;padding:2px 10px;border-radius:6px;font-size:19px;font-weight:900;margin-right:8px;white-space:nowrap">虚拟商品 · 不退不换</span>订阅属于虚拟商品，支付成功即自动开通，<u>一经售出/开通后不支持退款、退换</u>，请确认账号、套餐和金额后再付款。</span>' +
+      '</div>' +
+      '<div id="usubHero">' + loading() + '</div>' +
+      '<div class="mt-16">' + card({
+        title: '选择套餐',
+        desc: '主推「去爱发电开通」：爱发电付款时留言填写用户名可自动到账、自动开通。支付宝 / 微信在线支付作为第二通道保留。续费从当前到期日往后叠加。',
+        body: '<div id="usubPlans">' + loading() + '</div>',
+        footer: uname
+          ? '<span>爱发电付款留言填你的用户名：<b class="mono">' + esc(uname) + '</b></span>' +
+            '<span class="sp"></span>' +
+            '<button class="btn sm ghost" data-act="usub.copyUser">' + icon('copy', 12) + '复制用户名</button>'
+          : ''
+      }) + '</div>' +
+      '<div class="split mt-16">' +
+        '<div>' + card({
+          title: '爱发电自动到账',
+          desc: '绑定爱发电昵称，或凭爱发电订单号认领已付款订单。',
+          body: '<div id="usubBind">' + loading() + '</div>'
+        }) + '</div>' +
+        '<div>' + card({
+          title: '兑换码',
+          desc: '输入兑换码立即兑换；已有订阅时天数自动叠加。',
+          body:
+            '<div class="row nowrap">' +
+              '<input class="input" id="usubRedeemCode" placeholder="输入兑换码" autocomplete="off">' +
+              '<button class="btn solid" data-act="usub.redeem" style="flex:0 0 auto">兑换</button>' +
+            '</div>' +
+            '<div class="hint" style="margin-top:8px">兑换码不区分大小写，兑换成功后立即生效、不可撤销。</div>',
+          footer: '<span class="muted">还没有兑换码？在上方选择套餐即可开通。</span>'
+        }) + '</div>' +
+      '</div>' +
+      '<div class="mt-16">' + card({
+        title: '我的订单',
+        desc: '最近 20 条订单记录。',
+        flush: true,
+        body: '<div id="usubOrders">' + loading() + '</div>'
+      }) + '</div>';
+
+    loadUserSubscription();
+  }
+
+  act('usub.refresh', function () { refreshUsubAll(); });
+
+  act('usub.copyUser', function () {
+    var uname = (state.me && state.me.username) || '';
+    if (uname) copyText(uname, '已复制用户名：' + uname);
+  });
+
+  act('usub.trial', function (btn) {
+    return confirmDialog({
+      title: '领取免费试用',
+      message: '确认领取免费试用？\n\n每个账号仅可领取一次，试用到期后设备与刷机功能会再次锁定。',
+      okText: '领取'
+    }).then(function (ok) {
+      if (!ok) return;
+      busy(btn, true, '领取中…');
+      return api('/subscription/trial', 'POST', {}).then(function (j) {
+        toast(j.message || '已开通试用', 'ok');
+        refreshUsubAll();
+      }, function (e) {
+        toast(e.message, 'err');
+      }).then(function () { busy(btn, false); });
+    });
+  });
+
+  // 在线支付（果仔支付 / 易支付）：虚拟商品不退不换二次确认 → 创建订单 → 打开支付页完成支付宝/微信付款 → 轮询订单自动到账
+  act('usub.buy', function (btn) {
+    var plan = btn.getAttribute('data-plan') || '';
+    if (!plan) return;
+    var pl = (USUB.plans || []).filter(function (x) { return x.code === plan; })[0] || {};
+    var planLabel = (pl.name || plan) + (pl.priceCents ? '（' + subMoney(pl.priceCents) + '）' : '');
+    return confirmDialog({
+      title: '⚠ 虚拟商品 · 不退不换',
+      message: '订阅属于虚拟商品，支付成功后立即自动开通，开通后不支持退款、退换。\n\n即将购买：' + planLabel + '\n请确认账号、套餐与金额无误后再继续付款。',
+      okText: '已了解，继续支付',
+      danger: true
+    }).then(function (ok) {
+      if (!ok) return;
+      var w = window.open('about:blank', '_blank');
+      busy(btn, true, '正在创建订单…');
+      return api('/subscription/orders', 'POST', { planCode: plan, provider: 'epay' }).then(function (j) {
+        var d = (j && j.data) || {};
+        if (!d.payUrl) throw new Error((j && j.message) || '下单失败：未返回支付链接');
+        if (w && !w.closed) { w.location.href = d.payUrl; } else { window.location.href = d.payUrl; }
+        toast('订单已创建，请在新打开的页面完成支付', 'ok');
+        var orderId = d.id;
+        var tries = 0;
+        var timer = setInterval(function () {
+          tries++;
+          if (tries > 60) { clearInterval(timer); return; }
+          api('/subscription/orders/' + encodeURIComponent(orderId)).then(function (r) {
+            if (r && r.data && r.data.status === 'paid') {
+              clearInterval(timer);
+              toast('支付成功，订阅已自动开通', 'ok');
+              refreshUsubAll();
+            }
+          }, function () {});
+        }, 3000);
+      }, function (e) {
+        if (w && !w.closed) { try { w.close(); } catch (_) {} }
+        toast(e.message || '下单失败', 'err');
+      }).then(function () { busy(btn, false); });
+    });
+  });
+
+  act('usub.bindNick', function (btn) {
+    var input = document.getElementById('usubNick');
+    var v = input ? input.value.trim() : '';
+    if (!v) { toast('请先填写你的爱发电昵称', 'warn'); return; }
+    busy(btn, true, '保存中…');
+    return api('/subscription/afdian/link', 'POST', { nickname: v }).then(function (j) {
+      toast(j.message || '已绑定', 'ok');
+      refreshUsubAll();
+    }, function (e) {
+      toast(e.message, 'err');
+    }).then(function () { busy(btn, false); });
+  });
+
+  act('usub.unbindNick', function () {
+    return confirmDialog({
+      title: '解除绑定',
+      message: '解除后，爱发电付款留言写昵称将不再自动匹配到你的账号。',
+      okText: '解除',
+      danger: true
+    }).then(function (ok) {
+      if (!ok) return;
+      return api('/subscription/afdian/link', 'POST', { nickname: '' }).then(function (j) {
+        toast(j.message || '已解除绑定', 'ok');
+        refreshUsubAll();
+      }, function (e) {
+        toast(e.message, 'err');
+      });
+    });
+  });
+
+  act('usub.claim', function (btn) {
+    var input = document.getElementById('usubClaimNo');
+    var v = input ? input.value.trim() : '';
+    if (!v) { toast('请先填写爱发电订单号', 'warn'); return; }
+    busy(btn, true, '认领中…');
+    return api('/subscription/afdian/claim', 'POST', { orderNo: v }).then(function (j) {
+      toast(j.message || '认领成功', 'ok');
+      if (input) input.value = '';
+      refreshUsubAll();
+    }, function (e) {
+      toast(e.message, 'err');
+    }).then(function () { busy(btn, false); });
+  });
+
+  act('usub.redeem', function (btn) {
+    var input = document.getElementById('usubRedeemCode');
+    var v = input ? input.value.trim() : '';
+    if (!v) { toast('请先输入兑换码', 'warn'); return; }
+    busy(btn, true, '兑换中…');
+    return api('/subscription/redeem', 'POST', { code: v }).then(function (j) {
+      toast(j.message || '兑换成功', 'ok');
+      if (input) input.value = '';
+      refreshUsubAll();
+    }, function (e) {
+      toast(e.message, 'err');
+    }).then(function () { busy(btn, false); });
+  });
+
   ROUTES = {
     overview: { label: '概览', group: '工作台', rank: 0, render: overviewRender },
+    subscription: { label: '订阅', group: '工作台', rank: 0, render: userSubscriptionRender },
     flash: { label: '刷机记录', group: '工作台', rank: 0, render: flashRender },
     keys: { label: '密钥', group: '工作台', rank: 0, render: keysRender },
     feedback: { label: '反馈', group: '工作台', rank: 0, render: feedbackRender },
@@ -4293,6 +6045,7 @@
     'account/prefs': { label: '偏好', group: '账号', rank: 0, render: prefsRender },
     'account/security': { label: '登录与安全', group: '账号', rank: 0, render: securityRender },
     'admin/ops': { label: '运营', group: '管理', rank: 2, render: opsRender },
+    'admin/subscriptions': { label: '订阅', group: '管理', rank: 2, render: adminSubscriptionsRender },
     'admin/flash': { label: '刷机记录', group: '管理', rank: 2, render: adminFlashRender },
     'admin/users': { label: '用户', group: '管理', rank: 2, render: adminUsersRender },
     'admin/security': { label: '安全', group: '管理', rank: 2, render: adminSecurityRender },

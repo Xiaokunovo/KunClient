@@ -138,7 +138,7 @@ AndroidToolsPage::~AndroidToolsPage() = default;
 void AndroidToolsPage::buildUi()
 {
     auto* outer = new QVBoxLayout(this);
-    outer->setContentsMargins(16, 12, 16, 10);
+    outer->setContentsMargins(12, 8, 12, 8);
     outer->setSpacing(16);
 
     m_notify = new NotificationBar(this);

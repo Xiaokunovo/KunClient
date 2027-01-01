@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::db::get_setting;
 use crate::state::AppState;
-use crate::util::{effective_vip_level, vip_level_label};
+use crate::util::vip_level_label;
 
 pub const FEATURE_CATALOG: &[(&str, &str, &str)] = &[
     ("edl.write", "写入指定分区", "刷写与擦除"),
@@ -341,45 +341,6 @@ pub fn vip_days_of(user: &Value) -> i64 {
 /// 计算授权信息 → 委托订阅内核
 pub fn entitlement_of(state: &AppState, user: &Value) -> Value {
     crate::subscription::entitlement_of(state, user)
-}
-
-/// 环境检测：添加会员天数（负数为扣减）—— 实际实现委托 subscription::activate 不需要，
-/// 这里保留 add_vip_days 供 key-login 等旧路径使用（直接写 vip_expire_at）。
-pub fn add_vip_days(state: &Arc<AppState>, user_id: i64, days: i64) -> Option<String> {
-    if days == 0 {
-        return None;
-    }
-    let u = state
-        .db
-        .query_one("SELECT vip_expire_at FROM users WHERE id = ?", vec![user_id.into()])
-        .ok()
-        .flatten()?;
-    let now = chrono::Utc::now();
-    let mut base = now;
-    if let Some(cur_raw) = u.get("vip_expire_at").and_then(|v| v.as_str()) {
-        if let Some(cur) = crate::util::to_date(cur_raw) {
-            if cur > now {
-                base = cur;
-            }
-        }
-    }
-    let next = base + chrono::Duration::milliseconds(days * crate::util::DAY_MS);
-    let iso = crate::util::safe_expire_iso(next)?;
-    let _ = state.db.run("UPDATE users SET vip_expire_at = ? WHERE id = ?", vec![iso.clone().into(), user_id.into()]);
-    Some(iso)
-}
-
-/// 新用户试用天数（vip_trial_days 设置，默认 0 = 不赠送）
-pub fn apply_trial_days(state: &Arc<AppState>, user: &Value) {
-    let days = get_setting(&state.db, "vip_trial_days", "0").trim().parse::<i64>().unwrap_or(0);
-    if days <= 0 {
-        return;
-    }
-    let uid = user.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-    if let Some(iso) = add_vip_days(state, uid, days) {
-        let uname = user.get("username").and_then(|v| v.as_str()).unwrap_or("");
-        eprintln!("[注册] 已为新用户 {} 赠送 {} 天会员试用（到期 {}）", uname, days, iso.chars().take(10).collect::<String>());
-    }
 }
 
 /// 付费模式（2026-10-20 下线，恒 false）

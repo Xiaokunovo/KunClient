@@ -69,7 +69,7 @@ void CommandConsolePage::showEvent(QShowEvent* event)
 void CommandConsolePage::buildUi()
 {
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setContentsMargins(12, 8, 12, 8);
     layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);

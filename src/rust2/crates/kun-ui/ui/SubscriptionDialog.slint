@@ -1,0 +1,324 @@
+// 订阅窗口（2026-12-18 订阅制）
+//
+// 一个窗口解决五件事：
+//   ① 看当前状态（未登录 / 未订阅 / 订阅中 / 到期日 / 剩余天数）
+//   ② 去爱发电开通（月度 / 年度）—— 留言写用户名或已绑定的爱发电昵称可自动到账
+//   ③ 绑定 / 改绑 / 解除「爱发电昵称」（买家留言里写的通常是爱发电昵称）
+//   ④ 已经付过但没自动开通：填爱发电订单号认领
+//   ⑤ 兑换码（备用开通方式）
+//
+// 所有文案都来自 Rust 侧真实读数，这里不写死任何「已开通」字样。
+import { Theme } from "theme/theme.slint";
+import { ActionBridge } from "action.slint";
+import { BackendBridge } from "state.slint";
+import { AccentButton, GhostButton, TextField } from "widgets/buttons.slint";
+
+export component SubscriptionDialog inherits Rectangle {
+    in-out property <string> order-no: "";
+    in-out property <string> redeem-code: "";
+    in-out property <string> afdian-nick-input: "";
+
+    callback close();
+
+    background: Theme.surface;
+    border-radius: Theme.r-xl;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    clip: true;
+
+    // 拦掉落在空白处的点击，避免点到后面的主界面
+    TouchArea { width: 100%; height: 100%; }
+
+    function status-color() -> color {
+        if (!BackendBridge.sub-logged-in) { return Theme.text-muted; }
+        // 状态文案由 Rust 统一生成：「订阅至 …」「试用 · 剩 N 天」「免订阅」都算正常。
+        if (BackendBridge.sub-status.starts-with("订阅至")
+            || BackendBridge.sub-status.starts-with("试用")
+            || BackendBridge.sub-status == "订阅中"
+            || BackendBridge.sub-status == "免订阅") { return Theme.success; }
+        if (BackendBridge.sub-status == "订阅校验已关闭"
+            || BackendBridge.sub-status.starts-with("检查")) { return Theme.text-muted; }
+        return Theme.danger;
+    }
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 10px;
+
+        // ── 标题 ──
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: "订阅";
+                font-size: 17px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                width: status-text.preferred-width + 18px;
+                height: 20px;
+                border-radius: Theme.r-pill;
+                background: Theme.accent-subtle;
+                status-text := Text {
+                    x: 9px;
+                    text: BackendBridge.sub-status;
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: root.status-color();
+                    vertical-alignment: center;
+                    height: 100%;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            GhostButton {
+                text: "关闭";
+                tone: "muted";
+                clicked => { root.close(); }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.card-border; }
+
+        // ── 当前状态 ──
+        Rectangle {
+            height: 74px;
+            border-radius: Theme.r-lg;
+            background: Theme.surface-alt;
+            border-width: 1px;
+            border-color: Theme.card-border;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 14px;
+                VerticalLayout {
+                    spacing: 3px;
+                    Text {
+                        text: BackendBridge.sub-detail == "" ? "设备与刷机功能需要订阅后使用" : BackendBridge.sub-detail;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: BackendBridge.sub-expiry == "" ? "打开订阅窗口可查看套餐" : BackendBridge.sub-expiry;
+                        font-size: 11px;
+                        color: Theme.text-muted;
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: end;
+                    Text {
+                        text: BackendBridge.sub-days;
+                        font-size: 15px;
+                        font-weight: 700;
+                        color: root.status-color();
+                        horizontal-alignment: right;
+                    }
+                    Text {
+                        text: BackendBridge.sub-logged-in ? BackendBridge.username-text : "未登录";
+                        font-size: 10px;
+                        color: Theme.text-faint;
+                        horizontal-alignment: right;
+                    }
+                }
+            }
+        }
+
+        // ── 套餐 ──
+        Text {
+            text: "选择套餐（去爱发电付款；留言写你的用户名或已绑定的爱发电昵称会自动到账）";
+            font-size: 11px;
+            color: Theme.text-muted;
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            height: 96px;
+
+            // 月度
+            Rectangle {
+                border-radius: Theme.r-lg;
+                border-width: 1px;
+                border-color: Theme.card-border;
+                background: Theme.card-bg;
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text { text: "月度订阅"; font-size: 12px; font-weight: 600; color: Theme.text; }
+                        Text { text: BackendBridge.sub-monthly-text; font-size: 16px; font-weight: 700; color: Theme.accent; }
+                        Text { text: "30 天，到期前可续费叠加"; font-size: 10px; color: Theme.text-faint; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    AccentButton {
+                        text: "去开通";
+                        width: 84px;
+                        height: 30px;
+                        enabled: BackendBridge.sub-logged-in && !BackendBridge.sub-busy;
+                        clicked => { ActionBridge.sub-buy("monthly"); }
+                    }
+                }
+            }
+
+            // 年度
+            Rectangle {
+                border-radius: Theme.r-lg;
+                border-width: 1px;
+                border-color: Theme.accent;
+                background: Theme.accent-subtle;
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        spacing: 2px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text { text: "年度订阅"; font-size: 12px; font-weight: 600; color: Theme.text; }
+                            Text { text: "推荐"; font-size: 10px; color: Theme.accent; }
+                        }
+                        Text { text: BackendBridge.sub-yearly-text; font-size: 16px; font-weight: 700; color: Theme.accent; }
+                        Text { text: "365 天，平均每月更划算"; font-size: 10px; color: Theme.text-faint; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    AccentButton {
+                        text: "去开通";
+                        width: 84px;
+                        height: 30px;
+                        enabled: BackendBridge.sub-logged-in && !BackendBridge.sub-busy;
+                        clicked => { ActionBridge.sub-buy("yearly"); }
+                    }
+                }
+            }
+        }
+
+        // ── 爱发电昵称绑定：买家在爱发电付款留言里写的通常是「爱发电昵称」，
+        //    不是 KunClient 用户名。绑上之后，留言里写这个昵称就会自动开通。 ──
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "爱发电";
+                width: 46px;
+                font-size: 11px;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+            TextField {
+                text <=> root.afdian-nick-input;
+                placeholder: BackendBridge.sub-afdian-nick == ""
+                    ? "填你的爱发电昵称（付款留言写它即可自动到账）"
+                    : "已绑定「" + BackendBridge.sub-afdian-nick + "」，可填新的改绑";
+                box-height: 30px;
+                enabled: BackendBridge.sub-logged-in && !BackendBridge.sub-busy;
+            }
+            GhostButton {
+                text: BackendBridge.sub-afdian-nick == "" ? "绑定" : "改绑";
+                tone: "accent";
+                width: 64px;
+                enabled: BackendBridge.sub-logged-in && !BackendBridge.sub-busy && root.afdian-nick-input != "";
+                clicked => {
+                    ActionBridge.sub-bind-afdian(root.afdian-nick-input);
+                    root.afdian-nick-input = "";
+                }
+            }
+            if BackendBridge.sub-afdian-nick != "" : GhostButton {
+                text: "解除";
+                tone: "muted";
+                width: 56px;
+                enabled: BackendBridge.sub-logged-in && !BackendBridge.sub-busy;
+                clicked => { ActionBridge.sub-bind-afdian(""); }
+            }
+        }
+
+        // ── 已付款但没到账：订单号认领 ──
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "已付款";
+                width: 46px;
+                font-size: 11px;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+            TextField {
+                text <=> root.order-no;
+                placeholder: "填爱发电订单号（在爱发电「我的订单」里复制）";
+                box-height: 30px;
+                enabled: BackendBridge.sub-logged-in && !BackendBridge.sub-busy;
+            }
+            GhostButton {
+                text: "认领";
+                width: 64px;
+                enabled: BackendBridge.sub-logged-in && !BackendBridge.sub-busy && root.order-no != "";
+                clicked => {
+                    ActionBridge.sub-claim(root.order-no);
+                    root.order-no = "";
+                }
+            }
+        }
+
+        // ── 兑换码 ──
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "兑换码";
+                width: 46px;
+                font-size: 11px;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+            TextField {
+                text <=> root.redeem-code;
+                placeholder: "KS-XXXX-XXXX-XXXX-XXXX";
+                box-height: 30px;
+                enabled: BackendBridge.sub-logged-in && !BackendBridge.sub-busy;
+            }
+            GhostButton {
+                text: "兑换";
+                width: 64px;
+                enabled: BackendBridge.sub-logged-in && !BackendBridge.sub-busy && root.redeem-code != "";
+                clicked => {
+                    ActionBridge.sub-redeem(root.redeem-code);
+                    root.redeem-code = "";
+                }
+            }
+        }
+
+        // ── 提示 ──
+        Text {
+            text: BackendBridge.sub-msg;
+            font-size: 11px;
+            color: BackendBridge.sub-msg-error ? Theme.danger : Theme.success;
+            wrap: word-wrap;
+            visible: BackendBridge.sub-msg != "";
+        }
+        Rectangle { vertical-stretch: 1; }
+
+        Rectangle { height: 1px; background: Theme.card-border; }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: BackendBridge.sub-busy ? "处理中…" : "付款后 1 分钟内自动开通；没到账可用订单号认领";
+                font-size: 10px;
+                color: Theme.text-faint;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            GhostButton {
+                text: "打开爱发电";
+                tone: "accent";
+                clicked => { ActionBridge.sub-open-afdian(); }
+            }
+            GhostButton {
+                text: "刷新状态";
+                enabled: !BackendBridge.sub-busy;
+                clicked => { ActionBridge.sub-refresh(); }
+            }
+        }
+    }
+}

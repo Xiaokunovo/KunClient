@@ -17,44 +17,103 @@ export component CheckGlyph inherits Path {
     fill: transparent;
 }
 
-// ── 卡片容器：liquid-refine content 层（近实色 + 16px 圆角 + 柔阴影）────────
+// ── 旋转弧（刷写中）：对齐参考实现 TableRowStatusCell 的旋转圈（QPainter drawArc）──
+// animation-tick() 是 Slint 的连续时钟（有绑定消费它时才会持续重绘）：
+// 0.72 圈的弧线每 900ms 转一圈，用来标示「这一行正在刷写」。
+export component SpinGlyph inherits Path {
+    in property <length> glyph-size: 12px;
+    in property <color> glyph-color: #ffffff;
+    in property <duration> period: 900ms;
+
+    width: root.glyph-size;
+    height: root.glyph-size;
+    viewbox-width: 100.0;
+    viewbox-height: 100.0;
+    stroke: root.glyph-color;
+    stroke-width: 1.5px;
+    stroke-line-cap: round;
+    fill: transparent;
+
+    // 0..1：弧线起点（0 = 12 点方向，顺时针递增）
+    private property <float> start: mod(animation-tick(), root.period) / root.period;
+    private property <float> span: 0.72;
+    private property <float> r: 40.0;
+
+    MoveTo {
+        x: 50.0 - root.r * sin(-root.start * 360deg);
+        y: 50.0 - root.r * cos(-root.start * 360deg);
+    }
+    ArcTo {
+        radius-x: root.r;
+        radius-y: root.r;
+        x: 50.0 - root.r * sin(-(root.start + root.span) * 360deg);
+        y: 50.0 - root.r * cos(-(root.start + root.span) * 360deg);
+        sweep: true;
+        large-arc: root.span > 0.5;
+    }
+}
+
+// ── 叉号（失败）：和 CheckGlyph 一样走矢量，不依赖字体里的 ✗ 字符 ──
+export component CrossGlyph inherits Path {
+    in property <length> glyph-size: 10px;
+    in property <color> glyph-color: #ffffff;
+
+    width: root.glyph-size;
+    height: root.glyph-size;
+    viewbox-width: 10.0;
+    viewbox-height: 10.0;
+    commands: "M 2.2 2.2 L 7.8 7.8 M 7.8 2.2 L 2.2 7.8";
+    stroke: root.glyph-color;
+    stroke-width: 1.6px;
+    stroke-line-cap: round;
+    fill: transparent;
+}
+
+// ── 分区面板：浅色块 + 12px 圆角，无描边 ────────────────────────────────
+//
+// KunGrid 与 3.2.0 的差别就在这里：旧版是「白卡 + 1px 边框」，
+// 新版是「纸面上的一块浅色区」，层次只靠底色深浅，不画框。
+// 标题左侧有一道 2×12 的强调色竖线，作为全站统一的区块标识。
 export component Card inherits Rectangle {
     in property <string> title;
     in property <string> subtitle;
     in property <string> trailing;
     in property <bool> header: title != "";
-    background: Theme.card-solid;
-    border-color: Theme.line-strong-liquid;
-    border-width: 1px;
+    background: Theme.surface-alt;
+    border-width: 0;
     border-radius: Theme.r-lg;
-    drop-shadow-color: Theme.shadow;
-    drop-shadow-blur: 20px;
-    drop-shadow-offset-y: 6px;
 
     VerticalLayout {
-        padding: 16px;
-        spacing: 12px;
+        padding: 12px;
+        spacing: 10px;
 
         if root.header : HorizontalLayout {
             spacing: 8px;
+            Rectangle {
+                width: 2px;
+                height: 12px;
+                border-radius: 1px;
+                background: Theme.accent;
+                y: (parent.height - self.height) / 2;
+            }
             VerticalLayout {
-                spacing: 2px;
+                spacing: 1px;
                 Text {
                     text: root.title;
-                    font-size: 15px;
+                    font-size: Theme.fs-head;
                     font-weight: 700;
                     color: Theme.text;
                 }
                 if root.subtitle != "" : Text {
                     text: root.subtitle;
-                    font-size: 11px;
+                    font-size: Theme.fs-micro;
                     color: Theme.text-faint;
                 }
             }
             Rectangle { horizontal-stretch: 1; }
             if root.trailing != "" : Text {
                 text: root.trailing;
-                font-size: 11px;
+                font-size: Theme.fs-small;
                 color: Theme.text-faint;
                 vertical-alignment: center;
             }
@@ -80,23 +139,24 @@ export component Pill {
         tone == "warn" ? Theme.warning-bg :
         tone == "danger" ? Theme.danger-bg : Theme.hover;
 
-    height: 24px;
+    height: 22px;
     Rectangle {
         background: root.bg;
-        border-radius: Theme.r-pill;
+        border-radius: Theme.r-sm;
         HorizontalLayout {
-            padding-left: 9px;
-            padding-right: 9px;
+            padding-left: 8px;
+            padding-right: 8px;
             spacing: 5px;
-            cross-axis-alignment: CrossAxisAlignment.center;
+            cross-axis-alignment: center;
             Rectangle {
-                width: 6px; height: 6px;
-                border-radius: 4px;
+                width: 5px;
+                height: 5px;
+                border-radius: 2px;
                 background: root.fg;
             }
             Text {
                 text: root.label;
-                font-size: 11px;
+                font-size: Theme.fs-micro;
                 color: root.fg;
                 vertical-alignment: center;
             }
@@ -117,25 +177,26 @@ export component StatTile {
         tone == "danger" ? Theme.danger : Theme.text;
 
     Rectangle {
-        background: Theme.card-solid;
-        border-color: Theme.line-liquid;
-        border-width: 1px;
-        border-radius: Theme.r-md;
+        // KunGrid：统计块不再描边，用纸色浮在浅色分区上；数字走等宽大字号
+        background: Theme.sheet;
+        border-width: 0;
+        border-radius: Theme.r-lg;
         VerticalLayout {
             padding: 12px;
-            spacing: 4px;
+            spacing: 2px;
             Text {
                 text: root.title;
-                font-size: 11px;
+                font-size: Theme.fs-micro;
                 color: Theme.text-faint;
             }
             HorizontalLayout {
                 spacing: 3px;
-                alignment: LayoutAlignment.start;
+                alignment: start;
                 Text {
                     text: root.value;
-                    font-size: 26px;
+                    font-size: 24px;
                     font-weight: 700;
+                    font-family: Theme.mono-font-family;
                     color: root.value-color;
                 }
                 if root.unit != "" : Text {
@@ -161,14 +222,14 @@ export component ToolProgressBar {
             horizontal-stretch: 1;
             height: 8px;
             background: Theme.track;
-            border-radius: Theme.r-pill;
+            border-radius: Theme.r-sm;
             clip: true;
             Rectangle {
                 height: 8px;
                 width: parent.width * clamp(root.progress, 0.0, 1.0);
                 x: 0;
                 background: root.progress >= 1.0 ? Theme.success : Theme.accent;
-                border-radius: Theme.r-pill;
+                border-radius: Theme.r-sm;
                 animate width { duration: 120ms; }
             }
         }
@@ -246,10 +307,14 @@ export component CheckRow {
             }
             if root.show-action : Rectangle {
                 width: 62px;
+                height: 100%;
                 Text {
                     text: root.action-label;
+                    width: 100%;
+                    height: 100%;
                     font-size: 11px;
                     color: Theme.btn-text;
+                    horizontal-alignment: center;
                     vertical-alignment: center;
                 }
                 TouchArea {
@@ -280,6 +345,75 @@ export component InfoCell {
             font-weight: 600;
             color: Theme.text;
             overflow: elide;
+        }
+    }
+}
+
+// ── 细滚动条：ListView 自己不带滚动条 ──────────────────────────────────────
+//
+// 用法：紧贴 ListView 右侧放一条，`viewport` 传 ListView 自身。
+// 只在内容真的超出时才显示，避免短列表旁边挂一条没用的灰线。
+// 拖动条可直接拖动（比滚轮更符合桌面习惯），轨道点击不做（容易被误触）。
+//
+// 🔴 `content-y` 的值域是**负数到 0**（Slint Flickable 用
+//    `p.y.max(h - ch).min(0)` 约束）：0 = 顶部，`viewport-height - content-height`
+//    （负数）= 底部。所以所有换算都要按负数来，不能用 `content-height - viewport-height`。
+export component ThinScrollBar {
+    in property <length> content-height: 0px;
+    in property <length> viewport-height: 0px;
+    in-out property <length> content-y: 0px;
+
+    width: 8px;
+    // 内容不超过视口时整条隐藏
+    visible: root.content-height > root.viewport-height + 1px;
+    property <bool> draggable: root.content-height > root.viewport-height;
+    // 可滚动距离（正数）：内容高度 - 视口高度
+    property <length> scrollable: Math.max(0px, root.content-height - root.viewport-height);
+    // 滑块长度：至少 24px，否则短内容下小到抓不住
+    property <length> thumb-len: Math.max(
+        24px,
+        root.viewport-height * (root.viewport-height / Math.max(1px, root.content-height))
+    );
+    property <length> travel: root.viewport-height - self.thumb-len;
+    // 0 = 顶部，1 = 底部。content-y 是负数，除以 -scrollable 得到 0..1。
+    property <float> ratio: root.travel > 0px && root.scrollable > 0px
+        ? clamp(root.content-y / (0px - root.scrollable), 0.0, 1.0)
+        : 0.0;
+
+    Rectangle {
+        x: 2px;
+        width: 4px;
+        height: parent.thumb-len;
+        y: root.travel * root.ratio;
+        border-radius: 2px;
+        background: thumb-touch.has-hover || thumb-touch.pressed ? Theme.text-muted : Theme.line-strong-liquid;
+        animate background { duration: 100ms; }
+        thumb-touch := TouchArea {
+            mouse-cursor: pointer;
+            // 拖动起点：记录按下时的 content-y 与鼠标位置。
+            // 🔴 必须存起点再按总位移算，不能每次 `content-y + 本次增量` ——
+            //    moved 给的是累计位置，那样会重复累加、拖一下就飞到底。
+            property <length> drag-start-y: 0px;
+            property <length> drag-start-mouse: 0px;
+            pointer-event(ev) => {
+                if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                    self.drag-start-y = root.content-y;
+                    self.drag-start-mouse = self.mouse-y;
+                }
+            }
+            moved => {
+                if (self.pressed && root.travel > 0px && root.scrollable > 0px) {
+                    // thumb 行程 ↔ 内容行程 的换算比
+                    let per-px = root.scrollable / root.travel;
+                    // 鼠标向下 → 内容向上（content-y 更负）
+                    let delta = (self.mouse-y - self.drag-start-mouse) * per-px;
+                    root.content-y = clamp(
+                        self.drag-start-y - delta,
+                        0px - root.scrollable,
+                        0px
+                    );
+                }
+            }
         }
     }
 }

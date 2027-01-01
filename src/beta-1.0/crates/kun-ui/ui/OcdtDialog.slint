@@ -1,0 +1,192 @@
+// 生成 OCDT 参数窗口（对应 C++ 版的 OCDT 生成对话框）
+//
+// 用户自己选：平台 / 机型代号 / 项目号 / 配置变体 / 可选 OSIG 备份镜像；
+// 点「选择保存位置并生成」后再弹系统保存框，默认文件名 ocdt_<项目号>_<平台>.img。
+import { Theme } from "theme/theme.slint";
+import { ActionBridge } from "action.slint";
+import { BackendBridge } from "state.slint";
+import { AccentButton, GhostButton, SectionLabel, SelectChip, TextField } from "widgets/buttons.slint";
+
+export component OcdtDialog inherits Rectangle {
+    in-out property <string> platform: "8mb";
+    in-out property <string> variant: "auto";
+    in-out property <string> model-code: "";
+    in-out property <string> project-id: "";
+    property <string> osig-path: BackendBridge.ocdt-osig-path;
+
+    callback close();
+
+    background: Theme.surface;
+    border-radius: Theme.r-lg;
+    border-width: 1px;
+    border-color: Theme.card-border;
+    clip: true;
+
+    // 拦掉落在空白处的点击，避免点到后面的主界面
+    TouchArea { width: 100%; height: 100%; }
+
+    function submit() {
+        let osig = BackendBridge.ocdt-osig-path;
+        let cmd = "ocdt generate --platform " + root.platform
+            + " --variant " + root.variant
+            + " --model \"" + root.model-code + "\""
+            + " --project \"" + root.project-id + "\""
+            + (osig == "" ? "" : " --osig \"" + osig + "\"");
+        ActionBridge.run(cmd, "OCDT");
+        root.close();
+    }
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+
+        // ── 标题 ──
+        HorizontalLayout {
+            spacing: 10px;
+            Text {
+                text: "生成 OCDT 文件";
+                font-size: 16px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: "参数由你选择";
+                font-size: 10px;
+                color: Theme.text-faint;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle { height: 1px; background: Theme.card-border; }
+
+        // ── 平台 ──
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            SectionLabel { text: "平台"; alignment: left; width: 68px; }
+            HorizontalLayout {
+                spacing: 6px;
+                SelectChip { label: "8MB 联发科"; active: root.platform == "8mb"; clicked => { root.platform = "8mb"; } }
+                SelectChip { label: "128KB 高通"; active: root.platform == "128kb"; clicked => { root.platform = "128kb"; } }
+                Rectangle { horizontal-stretch: 1; }
+            }
+        }
+
+        // ── 机型代号 ──
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            SectionLabel { text: "机型代号"; alignment: left; width: 68px; }
+            TextField {
+                text <=> root.model-code;
+                placeholder: "例如 PDEM10 / PGZ110 / RMX3461（可留空）";
+                horizontal-stretch: 1;
+            }
+        }
+
+        // ── 项目号 ──
+        HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: center;
+            SectionLabel { text: "项目号"; alignment: left; width: 68px; }
+            TextField {
+                text <=> root.project-id;
+                placeholder: "1 ~ 65535；内置机型代号可留空自动带出";
+                horizontal-stretch: 1;
+            }
+        }
+
+        // ── 配置变体 ──
+        SectionLabel { text: "配置变体"; alignment: left; }
+        HorizontalLayout {
+            spacing: 6px;
+            SelectChip { label: "自动（按机型）"; active: root.variant == "auto"; clicked => { root.variant = "auto"; } }
+            SelectChip { label: "标准"; active: root.variant == "standard"; clicked => { root.variant = "standard"; } }
+            SelectChip { label: "0x02 标记填充"; active: root.variant == "fill02"; clicked => { root.variant = "fill02"; } }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            SelectChip { label: "geyixue 密钥填充"; active: root.variant == "geyixue_fill"; clicked => { root.variant = "geyixue_fill"; } }
+            SelectChip { label: "固定配置库（PGZ110 / RMX3461）"; active: root.variant == "mixed_projid"; clicked => { root.variant = "mixed_projid"; } }
+            Rectangle { horizontal-stretch: 1; }
+        }
+
+        // ── OSIG 备份镜像（可选）──
+        SectionLabel { text: "OSIG 备份镜像（可选）"; alignment: left; }
+        HorizontalLayout {
+            spacing: 6px;
+            Rectangle {
+                horizontal-stretch: 1;
+                height: 30px;
+                border-radius: Theme.r-sm;
+                border-width: 1px;
+                border-color: Theme.input-border;
+                background: Theme.input-bg;
+                Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: 100%;
+                    text: root.osig-path == "" ? "未选择（旧款联发科 8MB 镜像需要）" : root.osig-path;
+                    font-size: 11px;
+                    color: root.osig-path == "" ? Theme.text-faint : Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            GhostButton {
+                width: 64px;
+                text: "选择…";
+                tone: "muted";
+                clicked => { ActionBridge.run("ocdt pick-osig", "OCDT"); }
+            }
+            if root.osig-path != "" : GhostButton {
+                width: 48px;
+                text: "清除";
+                tone: "muted";
+                clicked => { ActionBridge.run("ocdt clear-osig", "OCDT"); }
+            }
+        }
+
+        Text {
+            text: "填写内置机型代号（如 PDEM10、PGZ110、RMX3461）可自动带出项目号与推荐变体；项目号范围 1 ~ 65535。";
+            font-size: 10px;
+            color: Theme.text-faint;
+            wrap: word-wrap;
+        }
+        Text {
+            text: "点击生成后会弹出保存位置选择，默认文件名为 ocdt_<项目号>_<平台>.img。";
+            font-size: 10px;
+            color: Theme.text-faint;
+            wrap: word-wrap;
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        // ── 底栏 ──
+        Rectangle { height: 1px; background: Theme.card-border; }
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                text: "平台 / 机型 / 项目号 / 变体都可以自己改";
+                font-size: 10px;
+                color: Theme.text-faint;
+                overflow: elide;
+            }
+            GhostButton {
+                width: 72px;
+                text: "取消";
+                tone: "muted";
+                clicked => { root.close(); }
+            }
+            AccentButton {
+                width: 152px;
+                text: "选择保存位置并生成";
+                clicked => { root.submit(); }
+            }
+        }
+    }
+}

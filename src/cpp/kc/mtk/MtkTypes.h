@@ -126,6 +126,7 @@ constexpr int kBromHandshakeLen = 4;
 
 /// BROM 单条命令字（mtkclient Preloader.Cmd）。
 enum BromCmd : uint8_t {
+    kCmdRead16A2         = 0xA2,  // READ16_A2（IoT 模式识别）
     kCmdRead16           = 0xD0,
     kCmdRead32           = 0xD1,
     kCmdWrite16          = 0xD2,
@@ -137,6 +138,10 @@ enum BromCmd : uint8_t {
     kCmdGetTargetConfig  = 0xD8,
     kCmdSendEnvPrepare   = 0xD9,
     kCmdBromRegisterAccess = 0xDA,
+    kCmdGetMeId          = 0xE1,  // GET_ME_ID（长度前缀 + LE 状态）
+    kCmdSla              = 0xE3,  // SLA challenge/response
+    kCmdGetSocId         = 0xE7,  // GET_SOC_ID（同上）
+    kCmdGetPlCap         = 0xFB,  // GET_PL_CAP（2×BE u32）
     kCmdJumpDa64         = 0xDE,
     kCmdGetHwSwVer       = 0xFC,  // GET_HW_SW_VER
     kCmdGetHwCode        = 0xFD,  // GET_HW_CODE（识别芯片，读 4 字节 → 两个 u16 大端）
@@ -196,6 +201,7 @@ enum class XCmd : uint32_t {
     SetResetKey = 0x020004,
     SetHostInfo = 0x020005,
     SetMetaBootMode = 0x020006,
+    SetRemoteSecPolicy = 0x02000B,  ///< 上传 DA SLA 签名（mtkclient SET_REMOTE_SEC_POLICY）
 
     GetEmmcInfo = 0x040001,
     GetNandInfo = 0x040002,

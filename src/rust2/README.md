@@ -27,7 +27,7 @@
 ```powershell
 $env:PATH = 'E:\msys64\mingw64\bin;' + "$env:USERPROFILE\.cargo\bin;" + $env:PATH
 cd src\rust2
-cargo test --workspace        # 全量测试（332 项）
+cargo test --workspace        # 全量测试（472 项）
 cargo build -p kun-cli --release   # 无头刷写 CLI（含 serial）
 cargo build -p kun-ui --release    # Slint 桌面壳（需与 kunclient-cli.exe 同目录）
 cargo build --release -p kun-server  # 服务端独立二进制
@@ -71,19 +71,22 @@ UI 只解析它的 NDJSON 事件并实时写操作日志。发布时必须两个
 - ✅ 客户端 `HttpUpdateSource`：清单拉取（信封解包）→ 8 段 Range 并发下载（`UreqRangeFetcher` 支持自定义头）→ `safe_update_file_name` 防路径穿越/脚本注入。
 - ✅ 修复真实缺陷：`download_and_verify` 原先重建清单时丢失 `sig`，真实验签必然失败；现在 `ReleaseInfo` 携带原始签名，`P256Verifier` 可验过 **sign-update.mjs 产出的 DER 签名**（新增互操作测试）。
 - ✅ **端到端测试** `tests/update_http_e2e.rs`：内存 HTTP 服务器下发签名清单 + 支持 Range 的包，验证「清单 → 分段下载 → SHA-256 + ECDSA P-256 → 包落盘」；篡改包被删除且不安装。
-- ✅ UI 接线：关于页/设置页「一键更新并安装」（后台线程），设置页「上传日志」「环境上报」，云端驱动页「固件目录」；`api firmware` 可直接查看服务端固件目录（失败回落内置官方入口）。
+- ✅ UI 接线：关于页/设置页「一键更新并安装」（后台线程），设置页「上传日志」「环境检测」「立即上报」，云端驱动页「固件目录」；`api firmware` 可直接查看服务端固件目录（失败回落内置官方入口）。
 - ✅ 运行时资源云端下载：`platform-tools` / `scrcpy` 从服务端 meta + 分段下载 + SHA-256 校验 + 安全解压原子安装；投屏弹窗与云端驱动页均有按钮（见 `CLOUD-SETUP.md`）。
 - ✅ 验签公钥通过 `KUN_UPDATE_PUBLIC_KEY_BASE64` / `KUN_UPDATE_PUBLIC_KEY_FILE` 注入；不配置则失败关闭。GitHub Actions 在 secret 配置后可自动签名，私钥不进仓库。
-- ✅ 环境上报修正为与服务端一致的非挑战/签名口径（nonce + HMAC + puzzle answer），默认 `KUN_ENV_REPORT≠1` 时零网络、零采集。
+- ✅ 环境检测系统（2026-12-26，移植自 C++ `EnvReportService`）：进程名整名匹配（抓包 30 项 / 逆向 17 项）、系统代理注册表（仅抓包进程在跑时才判 `proxy_intercept`）、Root 证书 Subject/Issuer 特征词；匿名上报走 `challenge-anon` → puzzle → HMAC → `anonymous`。默认不检测不上报，仅设置页显式同意（`env_check_enabled`，或开发覆盖 `KUN_ENV_REPORT=1`）后启动 3 秒首检 + 每 10 分钟复检；环境干净/仅弱信号不发请求。
 
 ## 当前状态（2026-11-21，历史快照）
 
-> 版本定位：**1.0.0 beta（测试版本 / TEST BUILD）**。UI 为占位预览（未做视觉对齐），各页面内部读数为本地 mock，**未调用 adb/fastboot、未接真机**；不得用于生产刷写。版本包见 `dist/KunClient-Rust-1.0.0-beta-20261121.zip`。
+> 版本定位：**4.0.0（正式版桌面壳）**。2026-12-18 起界面换成 **KunGrid** 设计基座
+> （冷石墨画布 + 单张大纸 + 深色终端块 + 56px 文字页签，详见 [`docs/kungrid.md`](docs/kungrid.md)），
+> 与 3.2.0（Qt）的「白卡片 + 1px 描边」不是同一套视觉。设置页新增「接收 Beta 测试版更新」开关，
+> 更新检查按 `channel=beta|stable` 分流。
 
 - ✅ Sahara/Firehose/OPPO VIP/擦除哨兵 完整移植并通过 **内存假设备单测**（46 项）
 - ✅ `kun-storage` 全部解析器（43 项测试）—— GPT/LunCapacity/sparse/payload/rawprogram/super/OCDT/sysver
 - ✅ `kun-app`：配置/加密/ApiClient/Entitlement + 登录态、订阅服务与闸门、云端目录、8 段断点下载、诊断历史/统计/诊断包/刷前备份/成就/黄历/日志上报、更新包双层校验与安装脚本与总控编排、隐私安全的环境上报契约与最小环境采集、核心工具集与外围工具纯逻辑（**60 项 lib 测试 + 9 项集成测试**）
-- ✅ `kun-cli edl flash --dry-run`：发现 → 解析 → 计划，真机路径已接线（serial 默认启用，6 项黑盒测试）
+- ✅ `kun-cli edl flash --dry-run`：发现 → 解析 → 计划，真机路径已接线（serial 默认启用，11 项黑盒测试）
 - ✅ 官网全部页面 + 资产 + 19 项测试
 - ✅ MTK BROM/DA 全栈（100 项测试）；Slint UI 19 页面；顶栏版本、状态栏订阅读数/设备状态已接真实后端（kun-app 登录态 + 订阅权益），设备读数仍明确标注为本地预览
 - ✅ 服务端 axum：12 项测试（health/登录/JWT/订阅 401/限流/体积上限/404）+ release 构建 + 独立进程 health 200
@@ -104,6 +107,25 @@ UI 只解析它的 NDJSON 事件并实时写操作日志。发布时必须两个
 - ✉️ **邮件规则调整（2026-11-21，已上线）**：① 发版群发改为**默认关闭、仅手动触发**——移除启动时的自动群发调用，管理员仍可通过 `/api/v2/admin/push-update` 主动推送（实测重启后 `last_notified_version` 未变、无群发日志）；② 登录通知改为**只在异地/新 IP 时发**——发邮件前查最近 90 天 `login_logs`，同 IP 已登录过则跳过（SQL 排除本次刚写入的记录，4 个登录入口统一生效）。
 - ⬜ 线上写链路仍需在真实流量下持续观察（登录/验证码/下单/支付回调）；发布流水线自动化与签名私钥接入未做
 - ✅ **EDL 真机回归（2026-11-28）**：TB-J607F（COM3 / 9008）跑通 19 项只读 + 破坏性用例，含整包 75 条目刷写 + fixgpt + 开机验证。发现的 5 项缺陷（大分区 `sens-read` 卡死 Firehose、跨 LUN 发现缺失 ×2、`chip-info --resume` 身份字段空白、Sahara 失败提示不可操作）**已全部修复并真机复验**，435 项测试全绿；详见 [`docs/real-hardware-regression-20261128.md`](../../docs/real-hardware-regression-20261128.md)
-- ⬜ 剩余诚实缺口：MTK / VIP 真机回归、`tools` 中依赖真实 adb/fastboot 执行的编排、EdlWorker 编排级流程、UI 各页面内部 mock 读数；线上写链路（登录/支付）待真实流量观察（见 `PORTING.md`）
+- ⬜ 剩余诚实缺口（2026-12-12 更新）：**MTK / VIP 真机回归**、`PostRebootWatch`（重启后判定设备是否真回来，依赖 USB 枚举）、快捷指令里的真实刷写链路上真机、ADB 读 GPT 的 root 路径、线上写链路（登录/支付）待真实流量观察。
+  ~~`tools` 中依赖真实 adb/fastboot 执行的编排、EdlWorker 编排级流程、UI 各页面内部 mock 读数~~ —— **这三项已在 2026-12-12 收口**（新增 `kun-app::{adb_gpt, fastboot_fallback, flash_session, achievement_wall, host_os, shortcut_exec}`，清掉 UI 里 10 处假路径 / 假包名 / 假邮箱 / 假机型 / 假版本 / 假成就），详见 [`PORTING.md`](PORTING.md) 的「2026-12-12」章节。
+
+## 2026-12-03：审计缺口收口（闸门 / 历史 / 预检 / 文件选择 / 发布包）
+
+上一轮审计列出的「实现完整但没接线」全部补上，475 项测试全绿（原 462）。
+
+| 缺口 | 之前 | 现在 |
+|---|---|---|
+| **订阅闸门** | `SubscriptionGate` 有实现、**全仓零调用点**，免费用户能用全部功能 | UI 11 处破坏性入口 + CLI `edl`/`mtk` 破坏性子命令全部过闸；登录同步快照、登出清理、启动读缓存预热；`LICENSE_REQUIRED` / exit 3 对齐 C++ headless |
+| **刷机历史** | `diag::FlashHistory` 从不写盘，菜单「刷机记录」只跳内存日志 | 每次 EDL 动作结束自动落 `flash-history.jsonl`；日志页新增真实「刷机记录」卡片（刷新/导出 CSV/清空，清空需二次确认且自动先备份） |
+| **`tools_extra`** | 整模块零调用方 | 固件三层预检接进「预检计划」与「写入分区」前（0 字节/关键镜像缺失/摘要不符直接拦下）；快捷指令接进 UI（`shortcut list/run/save`，失败即中止） |
+| **假文件选择器** | `FilePickerDialog` 列出写死的假路径（`D:\roms\aurora_3.0.9_ota\...`） | 换成 Windows 原生对话框（`sys pick-file` / `sys pick-dir`）；5 个页面的假默认路径全部清空 |
+| **发布包缺静态资源** | 手工打的 zip 只有 exe+DLL+`assets/`，`/console/` `/admin/` 404 | 新增 `tools/package-release.ps1`：自动收集 console/admin/website/assets + PE 导入表递归解析 DLL 依赖 + 11 项自检（缺文件直接 fail），已接进 CI |
+
+新增 CLI 能力：`history list|export|clear|append`（`clear` 必须 `--yes`）。
+
+验证：`cargo test --workspace` **475 passed / 0 failed / 1 ignored**；发布包用最小 PATH 实测 `kun-ui.exe` 弹窗、`kun-server.exe` 的 `/console/` `/console/console.css` `/console/console.js` `/admin/` `/` 全部 200。
+
+> ⚠️ 仍待真机：MTK / VIP 回归、快捷指令里的真实刷写链路（当前逐步落到已实现的 CLI 动作上，但未上真机）。
 
 > 历史 Rust 栈（`../rust/`）已冻结存档，本工作区不引用、不继承它的任何代码。

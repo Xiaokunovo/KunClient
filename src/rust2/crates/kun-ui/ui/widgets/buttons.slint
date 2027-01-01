@@ -1,27 +1,35 @@
 import { Theme } from "../theme/theme.slint";
 
 // ── 主按钮：只有非危险的主操作才是实心地强调色 ──────────────────────────────
-// 危险操作按客户端红线「无实心红按钮」，只染字与描边（liquid-refine §2.3）。
+// 危险操作按客户端红线「无实心红按钮」，只染字与描边。
+//
+// 三态反馈：hover 变亮 / pressed 压暗并下沉 1px / disabled 变灰。
+// 桌面工具里「按下去没反应」最容易让人怀疑没点中，所以按下必须有可见变化。
 export component AccentButton {
     in property <string> text;
     in property <bool> enabled: true;
     in property <bool> danger: false;
     callback clicked();
 
-    height: 36px;
-    min-width: 88px;
+    height: 28px;
+    min-width: 76px;
     Rectangle {
         border-radius: Theme.r-md;
         border-width: root.danger ? 1px : 0;
         border-color: Theme.danger;
         background: !root.enabled ? Theme.track
-            : root.danger ? (danger-touch.has-hover ? Theme.danger-bg : Theme.quiet-fill)
+            : root.danger ? (danger-touch.pressed ? Theme.danger-bg
+                : danger-touch.has-hover ? Theme.danger-bg : Theme.quiet-fill)
+            : touch.pressed ? Theme.accent-pressed
             : touch.has-hover ? Theme.accent-hover : Theme.accent;
         animate background { duration: 140ms; }
+        // 按下时文字下沉 1px，和实色变暗一起构成「按下去了」的触感。
         Text {
             text: root.text;
-            font-size: 13px;
-            font-weight: 700;
+            width: 100%;
+            font-size: 12px;
+            font-weight: 600;
+            y: (parent.height - self.height) / 2 + (touch.pressed || danger-touch.pressed ? 1px : 0px);
             color: !root.enabled ? Theme.text-disabled
                 : root.danger ? Theme.danger : Theme.accent-text;
             horizontal-alignment: center;
@@ -47,20 +55,24 @@ export component GhostButton {
     in property <string> tone: "accent"; // accent | danger | muted
     callback clicked();
 
-    height: 36px;
-    min-width: 72px;
+    height: 28px;
+    min-width: 64px;
     Rectangle {
         border-radius: Theme.r-md;
-        border-width: 1px;
-        border-color: root.tone == "danger" ? Theme.danger : Theme.line-strong-liquid;
-        background: touch.has-hover && root.enabled
-            ? (root.tone == "danger" ? Theme.danger-bg : Theme.quiet-hover)
-            : Theme.quiet-fill;
+        // KunGrid 的次级操作不画框：浅底 + 悬停加深，危险项只染字和淡红底。
+        // 3.2.0 那种「1px 描边 + 透明底」留给表格内的行内按钮，不再用在这里。
+        border-width: 0;
+        background: !root.enabled ? Theme.surface-alt
+            : touch.pressed ? (root.tone == "danger" ? Theme.danger-bg : Theme.press)
+            : touch.has-hover ? (root.tone == "danger" ? Theme.danger-bg : Theme.quiet-hover)
+            : (root.tone == "danger" ? Theme.danger-bg : Theme.quiet-fill);
         animate background { duration: 140ms; }
         Text {
             text: root.text;
-            font-size: 13px;
+            width: 100%;
+            font-size: 12px;
             font-weight: 500;
+            y: (parent.height - self.height) / 2 + (touch.pressed ? 1px : 0px);
             color: !root.enabled ? Theme.text-disabled
                 : root.tone == "danger" ? Theme.danger
                 : root.tone == "muted" ? Theme.text-muted : Theme.btn-text;
@@ -80,7 +92,7 @@ export component TextField {
     in-out property <string> text;
     in property <string> placeholder;
     in property <bool> enabled: true;
-    in property <length> box-height: 34px;
+    in property <length> box-height: 30px;
     in property <length> box-radius: Theme.r-md;
     // 前置图标：0=无 1=用户 2=锁（登录窗使用，避免外层再套边框造成双框）
     in property <int> icon-kind: 0;
@@ -111,13 +123,13 @@ export component TextField {
                     height: 16px;
                     // 用户：头 + 肩
                     if root.icon-kind == 1 : Rectangle {
-                        Rectangle { x: 4.5px; y: 1px; width: 7px; height: 7px; border-radius: 4px; background: Theme.accent; }
-                        Rectangle { x: 2px; y: 9px; width: 12px; height: 6px; border-radius: 3px; background: Theme.accent; }
+                        Rectangle { x: 4.5px; y: 1px; width: 7px; height: 7px; border-radius: 3px; background: Theme.text-muted; }
+                        Rectangle { x: 2px; y: 9px; width: 12px; height: 6px; border-radius: 2px; background: Theme.text-muted; }
                     }
                     // 锁：锁体 + 锁梁
                     if root.icon-kind == 2 : Rectangle {
-                        Rectangle { x: 3px; y: 7px; width: 10px; height: 8px; border-radius: 2px; background: Theme.accent; }
-                        Rectangle { x: 4px; y: 1px; width: 8px; height: 8px; border-radius: 4px; border-width: 2px; border-color: Theme.accent; background: transparent; }
+                        Rectangle { x: 3px; y: 7px; width: 10px; height: 8px; border-radius: 1px; background: Theme.text-muted; }
+                        Rectangle { x: 4px; y: 1px; width: 8px; height: 8px; border-radius: 3px; border-width: 2px; border-color: Theme.text-muted; background: transparent; }
                     }
                 }
                 Rectangle { vertical-stretch: 1; }
@@ -143,6 +155,7 @@ export component TextField {
             x: root.icon-kind == 0 ? 11px : 34px;
             vertical-alignment: center;
             width: root.icon-kind == 0 ? parent.width - 22px : parent.width - 45px;
+            height: 100%;
             overflow: elide;
         }
     }
@@ -154,16 +167,22 @@ export component SelectChip {
     in property <bool> active: false;
     callback clicked();
 
-    height: 34px;
-    min-width: 88px;
+    height: 28px;
+    min-width: 76px;
     Rectangle {
         border-radius: Theme.r-md;
-        border-width: 1px;
-        border-color: root.active ? Theme.accent : Theme.line-strong-liquid;
+        // KunGrid：分段选择不画框 —— 未选中是浅底，选中是主题色淡底 + 主题色字。
+        // 只有「当前项」才有 1px 主题色内描边，用来和同排的其他项区分。
+        border-width: root.active ? 1px : 0px;
+        border-color: Theme.accent;
         background: root.active ? Theme.accent-subtle : Theme.quiet-fill;
+        animate background { duration: 120ms; }
         HorizontalLayout {
+            width: 100%;
+            height: 100%;
             padding-left: 14px;
             padding-right: 14px;
+            cross-axis-alignment: center;
             Text {
                 text: root.label;
                 font-size: 12px;
@@ -182,13 +201,17 @@ export component SelectChip {
 // ── 小节标题（卡片外的分组说明）────────────────────────────────────────────
 export component SectionLabel {
     in property <string> text;
+    /// 分组标题默认左对齐；设置页显式传 left，避免文字在整行里居中。
+    in property <TextHorizontalAlignment> alignment: left;
     height: 20px;
     Text {
+        width: 100%;
+        height: 100%;
         text: root.text;
         font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 0.5px;
-        color: Theme.text-faint;
+        font-weight: 600;
+        color: Theme.text-muted;
+        horizontal-alignment: root.alignment;
         vertical-alignment: center;
     }
 }

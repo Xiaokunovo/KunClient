@@ -21,6 +21,7 @@ namespace kc::crypto {
 
 enum class HashAlgo {
     Md5,     ///< 16 字节摘要，仅用于核对既有 .md5 校验文件
+    Sha1,    ///< 20 字节摘要，MTK DA1/DA2 hash（V5 老 DA 用 SHA-1）
     Sha256,  ///< 32 字节摘要，默认推荐
 };
 

@@ -8,7 +8,15 @@ use crate::releases::{count as release_count, latest};
 /* ──────────────────────── 站点常量 ──────────────────────── */
 
 /// GitHub 仓库（源码 + 发行版）
-pub const GITHUB_URL: &str = "https://github.com/Xiaokunovo/KunClientV1.0.0";
+///
+/// 🔴 必须与仓库真实 remote 一致，且与 LICENSE 的许可证一致：
+/// 客户端是 **GPL-3.0-only**，不是 MIT。旧值 `KunClientV1.0.0` 既指向不存在的
+/// 仓库、又写着 MIT，属于分发页的实质性错误（GPLv3 §6 要求提供可用的源码地址）。
+pub const GITHUB_URL: &str = "https://github.com/Xiaokunovo/KunClient";
+/// Gitee 镜像：GitHub 不可达时用户仍能取得源码（GPLv3 §6 的实质要求）。
+pub const GITEE_URL: &str = "https://gitee.com/Xiaokunovoawa/kun-client";
+/// 旧官网与控制台使用的官方 QQ 群号（用户可在 QQ 内搜索）。
+pub const DOWNLOAD_GROUP_NUMBER: &str = "1131208040";
 /// 控制台（与原站一致：同源相对路径；独立部署时由反向代理托管 /console/）
 pub const CONSOLE_URL: &str = "/console/";
 pub const ADMIN_URL: &str = "/admin/";
@@ -17,10 +25,16 @@ pub const ADMIN_EMAIL: &str = "2089449185@qq.com";
 pub const SITE_YEAR: &str = env!("SITE_YEAR");
 pub const CSS_URL: &str = concat!("/assets/site.", env!("CSS_HASH"), ".css");
 
-/// 页脚「订阅制 + 免责」口径（与原站保持一致，法务文本不擅自改写）
-const FOOTER_NOTE: &str = "本工具采用订阅制模式，订阅后即可使用全部功能，仅限对本人合法拥有、或已获得所有者明确授权的设备使用，\
-严禁用于来历不明、遗失或被盗的设备，严禁用于绕开设备的防盗与账号保护机制。刷机存在风险，\
-可能导致数据丢失或设备无法开机，请在操作前备份重要数据并自行承担相应后果。";
+/// 页脚「免费 + 免责」口径。
+///
+/// 🔴 2026-12-05：产品已改为全部功能免费（见仓库根 CHANGELOG「免费版」一节、
+///    服务端 `subscription.enabled = false`、客户端闸门只校验登录态）。
+///    旧文案写的是「采用订阅制模式，订阅后即可使用全部功能」，与实际相反 ——
+///    对外宣称收费而实际免费虽不损害用户，但属于虚假陈述，且与已发布的
+///    CHANGELOG 冲突，必须改。
+const FOOTER_NOTE: &str = "本工具全部功能免费开放，只需注册并登录账号即可使用，仅限对本人合法拥有、\
+或已获得所有者明确授权的设备使用，严禁用于来历不明、遗失或被盗的设备，严禁用于绕开设备的防盗与账号保护机制。\
+刷机存在风险，可能导致数据丢失或设备无法开机，请在操作前备份重要数据并自行承担相应后果。";
 
 /* ──────────────────────── 小工具 ──────────────────────── */
 
@@ -228,7 +242,7 @@ fn footer_html() -> String {
       <p class="footer-note">
         {note}
         详见<a href="/legal/disclaimer">《免责声明》</a>、<a href="/legal/terms">《用户协议》</a>与<a href="/legal/privacy">《隐私政策》</a>。
-        KunClient 客户端源码以 <strong>MIT 协议</strong>开源（见 <a href="{github}" rel="noreferrer">GitHub 仓库</a>）。
+        KunClient 客户端源码以 <strong>GPL-3.0</strong> 协议开源（<a href="{github}" rel="noreferrer">GitHub</a> · <a href="{gitee}" rel="noreferrer">Gitee 镜像</a>）。
       </p>
       <p class="footer-copy">© {year} KunClient · v{version}</p>
     </div>
@@ -243,6 +257,7 @@ fn footer_html() -> String {
         email = ADMIN_EMAIL,
         note = FOOTER_NOTE,
         github = GITHUB_URL,
+        gitee = GITEE_URL,
         year = SITE_YEAR,
     )
 }

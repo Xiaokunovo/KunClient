@@ -1,0 +1,358 @@
+import { Theme } from "../theme/theme.slint";
+import { NewYearPlum } from "newyear.slint";
+
+// ── 矢量对勾：不依赖字体里的 ✓ 字符（部分字体/语言会显示成方框）────────────
+export component CheckGlyph inherits Path {
+    in property <length> glyph-size: 9px;
+    in property <color> glyph-color: #ffffff;
+
+    width: root.glyph-size;
+    height: root.glyph-size;
+    viewbox-width: 10.0;
+    viewbox-height: 10.0;
+    commands: "M 1.6 5.1 L 4.0 7.5 L 8.5 2.1";
+    stroke: root.glyph-color;
+    stroke-width: 1.7px;
+    stroke-line-cap: round;
+    stroke-line-join: round;
+    fill: transparent;
+}
+
+// ── 卡片容器：实色面板 + 1px 描边 + 8px 圆角，无投影 ──────────────────────
+export component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <string> trailing;
+    in property <bool> header: title != "";
+    background: Theme.surface;
+    border-color: Theme.card-border;
+    border-width: 1px;
+    border-radius: Theme.r-lg;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 10px;
+
+        if root.header : HorizontalLayout {
+            spacing: 8px;
+            cross-axis-alignment: CrossAxisAlignment.center;
+            if Theme.newyear : NewYearPlum { size: 12px; horizontal-stretch: 0; }
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: root.title;
+                    font-size: 14px;
+                    font-weight: 700;
+                    color: Theme.newyear ? Theme.fest-red-text : Theme.text;
+                }
+                if root.subtitle != "" : Text {
+                    text: root.subtitle;
+                    font-size: 11px;
+                    color: Theme.text-faint;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            if root.trailing != "" : Text {
+                text: root.trailing;
+                font-size: 11px;
+                color: Theme.text-faint;
+                vertical-alignment: center;
+            }
+        }
+
+        @children
+    }
+}
+
+// ── 状态药丸（ok / info / warn / danger / muted）───────────────────────────
+export component Pill {
+    in property <string> label;
+    in property <string> tone: "muted"; // ok | info | warn | danger | muted
+
+    private property <color> fg:
+        tone == "ok" ? Theme.success :
+        tone == "info" ? Theme.accent-2 :
+        tone == "warn" ? Theme.warning :
+        tone == "danger" ? Theme.danger : Theme.text-faint;
+    private property <color> bg:
+        tone == "ok" ? Theme.success-bg :
+        tone == "info" ? Theme.info-bg :
+        tone == "warn" ? Theme.warning-bg :
+        tone == "danger" ? Theme.danger-bg : Theme.hover;
+
+    height: 22px;
+    Rectangle {
+        background: root.bg;
+        border-radius: Theme.r-sm;
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 5px;
+            cross-axis-alignment: CrossAxisAlignment.center;
+            Rectangle {
+                width: 6px; height: 6px;
+                border-radius: 2px;
+                background: root.fg;
+            }
+            Text {
+                text: root.label;
+                font-size: 11px;
+                color: root.fg;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// ── 读数砖：大数字 + 标题（DeviceHome 2×2 四块 / 批量队列统计）───────────
+export component StatTile {
+    in property <string> title;
+    in property <string> value;
+    in property <string> unit;
+    in property <string> tone: "default"; // default | ok | warn | danger
+
+    private property <color> value-color:
+        tone == "ok" ? Theme.success :
+        tone == "warn" ? Theme.warning :
+        tone == "danger" ? Theme.danger : Theme.text;
+
+    Rectangle {
+        background: Theme.surface;
+        border-color: Theme.card-border;
+        border-width: 1px;
+        border-radius: Theme.r-md;
+        VerticalLayout {
+            padding: 12px;
+            spacing: 4px;
+            Text {
+                text: root.title;
+                font-size: 11px;
+                color: Theme.text-faint;
+            }
+            HorizontalLayout {
+                spacing: 3px;
+                alignment: LayoutAlignment.start;
+                Text {
+                    text: root.value;
+                    font-size: 22px;
+                    font-weight: 700;
+                    color: root.value-color;
+                }
+                if root.unit != "" : Text {
+                    text: root.unit;
+                    font-size: 11px;
+                    color: Theme.text-faint;
+                    vertical-alignment: bottom;
+                }
+            }
+        }
+    }
+}
+
+// ── 进度条（Track + accent 填充）───────────────────────────────────────────
+export component ToolProgressBar {
+    in property <float> progress: 0.0; // 0.0 ~ 1.0
+    in property <bool> show-percent: true;
+
+    height: 20px;
+    HorizontalLayout {
+        spacing: 8px;
+        Rectangle {
+            horizontal-stretch: 1;
+            height: 8px;
+            background: Theme.track;
+            border-radius: Theme.r-sm;
+            clip: true;
+            Rectangle {
+                height: 8px;
+                width: parent.width * clamp(root.progress, 0.0, 1.0);
+                x: 0;
+                background: root.progress >= 1.0 ? Theme.success : Theme.accent;
+                border-radius: Theme.r-sm;
+                animate width { duration: 120ms; }
+            }
+        }
+        if root.show-percent : Text {
+            text: Math.round(clamp(root.progress, 0.0, 1.0) * 100) + "%";
+            font-size: 11px;
+            color: Theme.text-muted;
+            font-weight: 600;
+            vertical-alignment: center;
+            min-width: 36px;
+        }
+    }
+}
+
+// ── 勾选行：分区列表用（整行可点）─────────────────────────────────────────
+export component CheckRow {
+    in-out property <bool> checked: false;
+    in property <bool> enabled: true;
+    in property <string> label;
+    in property <string> detail;
+    in property <string> size;
+    in property <string> action-label: "选镜像";
+    in property <bool> show-action: true;
+    callback action();
+
+    height: 34px;
+    Rectangle {
+        background: touch.has-hover && root.enabled ? Theme.quiet-hover : transparent;
+        border-radius: Theme.r-md;
+        opacity: root.enabled ? 1.0 : 0.45;
+        touch := TouchArea {
+            enabled: root.enabled;
+            clicked => { root.checked = !root.checked; }
+        }
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 6px;
+            spacing: 8px;
+            cross-axis-alignment: CrossAxisAlignment.center;
+            Rectangle {
+                width: 17px; height: 17px;
+                border-radius: 4px;
+                border-width: 1.5px;
+                border-color: root.checked ? Theme.accent : Theme.input-border;
+                background: root.checked ? Theme.accent : transparent;
+                if root.checked : CheckGlyph {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    glyph-size: 11px;
+                    glyph-color: Theme.accent-text;
+                }
+            }
+            Text {
+                text: root.label;
+                font-size: 12px;
+                font-weight: 600;
+                color: Theme.text;
+                vertical-alignment: center;
+                min-width: 96px;
+            }
+            if root.size != "" : Text {
+                text: root.size;
+                font-size: 11px;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+                width: 78px;
+            }
+            Text {
+                text: root.detail;
+                font-size: 11px;
+                color: Theme.text-faint;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if root.show-action : Rectangle {
+                width: 62px;
+                height: 100%;
+                Text {
+                    text: root.action-label;
+                    width: 100%;
+                    height: 100%;
+                    font-size: 11px;
+                    color: Theme.btn-text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    enabled: root.enabled;
+                    mouse-cursor: pointer;
+                    clicked => root.action();
+                }
+            }
+        }
+    }
+}
+
+// ── 键值读数网格单元格 ─────────────────────────────────────────────────────
+export component InfoCell {
+    in property <string> key;
+    in property <string> value;
+
+    VerticalLayout {
+        spacing: 1px;
+        Text {
+            text: root.key;
+            font-size: 10px;
+            color: Theme.text-faint;
+        }
+        Text {
+            text: root.value;
+            font-size: 11px;
+            font-weight: 600;
+            color: Theme.text;
+            overflow: elide;
+        }
+    }
+}
+
+// ── 细滚动条：ListView 自己不带滚动条 ──────────────────────────────────────
+//
+// 用法：紧贴 ListView 右侧放一条，`viewport` 传 ListView 自身。
+// 只在内容真的超出时才显示，避免短列表旁边挂一条没用的灰线。
+// 拖动条可直接拖动（比滚轮更符合桌面习惯），轨道点击不做（容易被误触）。
+//
+// 🔴 `content-y` 的值域是**负数到 0**（Slint Flickable 用
+//    `p.y.max(h - ch).min(0)` 约束）：0 = 顶部，`viewport-height - content-height`
+//    （负数）= 底部。所以所有换算都要按负数来，不能用 `content-height - viewport-height`。
+export component ThinScrollBar {
+    in property <length> content-height: 0px;
+    in property <length> viewport-height: 0px;
+    in-out property <length> content-y: 0px;
+
+    width: 8px;
+    // 内容不超过视口时整条隐藏
+    visible: root.content-height > root.viewport-height + 1px;
+    property <bool> draggable: root.content-height > root.viewport-height;
+    // 可滚动距离（正数）：内容高度 - 视口高度
+    property <length> scrollable: Math.max(0px, root.content-height - root.viewport-height);
+    // 滑块长度：至少 24px，否则短内容下小到抓不住
+    property <length> thumb-len: Math.max(
+        24px,
+        root.viewport-height * (root.viewport-height / Math.max(1px, root.content-height))
+    );
+    property <length> travel: root.viewport-height - self.thumb-len;
+    // 0 = 顶部，1 = 底部。content-y 是负数，除以 -scrollable 得到 0..1。
+    property <float> ratio: root.travel > 0px && root.scrollable > 0px
+        ? clamp(root.content-y / (0px - root.scrollable), 0.0, 1.0)
+        : 0.0;
+
+    Rectangle {
+        x: 2px;
+        width: 4px;
+        height: parent.thumb-len;
+        y: root.travel * root.ratio;
+        border-radius: 2px;
+        background: thumb-touch.has-hover || thumb-touch.pressed ? Theme.text-muted : Theme.line-strong-liquid;
+        animate background { duration: 100ms; }
+        thumb-touch := TouchArea {
+            mouse-cursor: pointer;
+            // 拖动起点：记录按下时的 content-y 与鼠标位置。
+            // 🔴 必须存起点再按总位移算，不能每次 `content-y + 本次增量` ——
+            //    moved 给的是累计位置，那样会重复累加、拖一下就飞到底。
+            property <length> drag-start-y: 0px;
+            property <length> drag-start-mouse: 0px;
+            pointer-event(ev) => {
+                if (ev.button == PointerEventButton.left && ev.kind == PointerEventKind.down) {
+                    self.drag-start-y = root.content-y;
+                    self.drag-start-mouse = self.mouse-y;
+                }
+            }
+            moved => {
+                if (self.pressed && root.travel > 0px && root.scrollable > 0px) {
+                    // thumb 行程 ↔ 内容行程 的换算比
+                    let per-px = root.scrollable / root.travel;
+                    // 鼠标向下 → 内容向上（content-y 更负）
+                    let delta = (self.mouse-y - self.drag-start-mouse) * per-px;
+                    root.content-y = clamp(
+                        self.drag-start-y - delta,
+                        0px - root.scrollable,
+                        0px
+                    );
+                }
+            }
+        }
+    }
+}

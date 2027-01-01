@@ -4,11 +4,24 @@ export global ActionBridge {
     callback run(string, string);
     in-out property <string> status: "空闲";
     in-out property <string> output: "";
-    in-out property <float> progress: 0; // 0.0~1.0
+    /// **小进度条**：当前步骤（单个分区刷写/擦除）的进度 0.0~1.0。
+    in-out property <float> progress: 0;
+    /// 小进度条上方文字：当前分区名 + 百分比（如「system 62%」）。
+    in-out property <string> progress-text: "";
+    /// **大进度条**：整个任务（所有分区）的总进度 0.0~1.0。
+    ///
+    /// 🔴 2026-12-13 用户反馈「现在的进度条很奇怪」：原来只有一条，
+    ///    分区级进度刷到 100% 就归零，用户看不出「刷到第几个分区了」。
+    ///    两个进度条分工明确：小=当前分区，大=整个任务。
+    in-out property <float> total-progress: 0;
+    /// 大进度条旁边的文字（如「3 / 12 分区」）。
+    in-out property <string> total-progress-text: "";
     /// 有可停止的长任务在跑（底部「停止」按钮据此启用）
     in-out property <bool> cancelable: false;
     /// 请求停止当前长任务
     callback stop();
+    /// 复制全部日志到剪贴板（日志区改成结构化列表后仍保留复制能力）
+    callback copy-log();
     /// 直接打开一个命令行（辅助功能用），cwd 为空表示用户主目录
     callback open-console(string, string);
     /// 打开独立的投屏弹窗（ADB / OTG 鼠标 / 纯 OTG）
@@ -19,4 +32,24 @@ export global ActionBridge {
     callback select-all-partitions(bool);
     /// 双击某行 → 选该分区的镜像
     callback pick-partition-image(int);
+    /// 展开/收起某个 LUN 分组
+    callback toggle-lun-group(int);
+
+    // ── 订阅（2026-12-18 订阅制）────────────────────────────────────────
+    /// 刷新权益（GET /subscription/me）
+    callback sub-refresh();
+    /// 购买套餐：plan-code = "monthly" / "yearly"
+    callback sub-buy(string);
+    /// 用爱发电订单号认领
+    callback sub-claim(string);
+    /// 兑换码
+    callback sub-redeem(string);
+    /// 打开爱发电产品页（默认浏览器）
+    callback sub-open-afdian();
+    /// 绑定 / 改绑 / 解除爱发电昵称（传空串 = 解除）
+    callback sub-bind-afdian(string);
+    /// 关闭订阅窗口
+    callback sub-close();
+    /// 去登录 / 打开登录窗
+    callback sub-login();
 }

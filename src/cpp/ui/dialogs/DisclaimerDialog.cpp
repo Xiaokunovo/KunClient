@@ -74,12 +74,11 @@ const LegalSection kSections[] = {
       "<li>环境检测（见「六、环境检测（默认关闭）」）只有在您主动开启时才会运行。</li>"
       "</ul>" },
 
-    { "五、账号与订阅",
+    { "五、账号与授权",
       "<ul style='margin:0; padding-left:18px;'>"
-      "<li>本工具部分功能采用订阅制（月度 / 年度），未订阅账号将无法使用全部功能；具体价格、"
-      "天数、续订与退订规则以官网订阅说明及「设置 › 账号」页面为准，账号的开通 / 注销及退订"
-      "申请在官网或联系客服处理。</li>"
-      "<li>订阅不可转让、不可赠送、不可兑换；不通过任何第三方渠道出售授权。</li>"
+      "<li>本工具为<b>免费版</b>：登录账号后即可使用全部功能，不存在订阅、付费墙、试用期限或"
+      "功能等级差异。</li>"
+      "<li>账号用于标识登录身份、保存设置与异常登录风控；账号的注销申请在官网控制台或联系客服处理。</li>"
       "<li>开发者可依据条款对违规账号采取限制（如短时间封禁），详见官网用户协议。</li>"
       "</ul>" },
 
@@ -96,7 +95,8 @@ const LegalSection kSections[] = {
 
     { "七、注销与未成年人",
       "<ul style='margin:0; padding-left:18px;'>"
-      "<li>您可随时联系我们查询、更正、删除个人信息或申请注销账号，我们将在核验后依法处理。</li>"
+      "<li>您可随时联系我们查询、更正、删除个人信息；注销账号请在<b>官网控制台「账号 › 资料 › 注销账号」</b>"
+      "自助办理，客户端不设注销入口。注销后该账号的数据将从数据库直接删除，且不可恢复。</li>"
       "<li>本工具面向成年人。未满 18 周岁请在监护人陪同下使用；未满 14 周岁须由监护人代为同意。</li>"
       "</ul>" },
 
@@ -147,7 +147,7 @@ DisclaimerDialog::DisclaimerDialog(bool enforce, QWidget* parent)
     title->setObjectName(QStringLiteral("legalTitle"));
     titleCol->addWidget(title);
     auto* subtitle = new QLabel(
-        QStringLiteral("使用本工具前，请先读完下面这六节。它们决定你能用它做什么、"
+        QStringLiteral("使用本工具前，请先读完下面这些章节。它们决定你能用它做什么、"
                        "不能做什么，以及我们怎么处理你的数据。"),
         header);
     subtitle->setObjectName(QStringLiteral("legalSubtitle"));
@@ -178,8 +178,8 @@ DisclaimerDialog::DisclaimerDialog(bool enforce, QWidget* parent)
             "可能构成犯罪，责任由你本人承担。</p>"
             "<p style='margin:0 0 7px 0'><b>数据最小化</b> —— 只收集账号运行必需的信息，"
             "不读取、不上传你的照片、通讯录、固件与分区镜像。</p>"
-            "<p style='margin:0 0 7px 0'><b>功能订阅制</b> —— 部分功能需订阅后使用，"
-            "订阅续期、退订与价格以官网说明为准。</p>"
+            "<p style='margin:0 0 7px 0'><b>全部功能免费</b> —— 登录账号后即可使用全部功能，"
+            "无需订阅、付费或兑换。</p>"
             "<p style='margin:0'><b>刷机有风险</b> —— 变砖、数据丢失、失去保修均有可能，"
             "操作前请务必备份。</p>"));
     summaryLayout->addWidget(summaryText);
@@ -224,7 +224,7 @@ DisclaimerDialog::DisclaimerDialog(bool enforce, QWidget* parent)
     }
 
     auto* versionNote = new QLabel(
-        QStringLiteral("条款版本 v%1 · 更新日期 2026-11-16 · 可在「设置 › 关于」随时重新查看")
+        QStringLiteral("条款版本 v%1 · 更新日期 2026-12-04 · 可在「设置 › 关于」随时重新查看")
             .arg(LegalVersion),
         host);
     versionNote->setObjectName(QStringLiteral("dialogFooter"));

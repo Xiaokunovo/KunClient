@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 use slint::{ComponentHandle, Weak};
 
-use crate::{edl_bridge, AppWindow, WorkLogLine};
+use crate::{edl_bridge, AppWindow, LogStore};
 
 /// 校验过的缓存会话：后续动作带 `--resume` 复用同一台设备的 Firehose。
 #[derive(Debug, Clone)]
@@ -65,7 +65,7 @@ impl EdlState {
 #[derive(Clone)]
 pub struct UiSink {
     pub window: Weak<AppWindow>,
-    pub lines: Arc<Mutex<Vec<WorkLogLine>>>,
+    pub(crate) lines: LogStore,
 }
 
 impl UiSink {
@@ -98,23 +98,91 @@ pub fn handle_event(sink: &UiSink, event: &Value, device_sink: bool) -> bool {
     let message = data.get("message").and_then(Value::as_str).unwrap_or("");
     match kind {
         "log" => {
-            if !message.is_empty() {
-                sink.log(&format!("  {message}"), 2);
+            // 协议层原始输出：先过噪声，再翻成人话（术语表见 crate::plain_text）。
+            if !message.is_empty() && !is_noisy_cli_log(message) {
+                sink.log(&crate::plain_text::humanize(message), 0);
             }
             false
         }
         "progress" => {
             let done = data.get("done").and_then(Value::as_u64).unwrap_or(0);
             let total = data.get("total").and_then(Value::as_u64).unwrap_or(0);
+            let label = data.get("label").and_then(Value::as_str).unwrap_or("").to_string();
             if total > 0 {
-                let ratio = done as f32 / total as f32;
-                sink.set_info(move |app| app.global::<crate::ActionBridge>().set_progress(ratio));
+                let ratio = (done as f32 / total as f32).clamp(0.0, 1.0);
+                let pct = (ratio * 100.0).round() as i32;
+                let text = if label.is_empty() {
+                    format!("{pct}%")
+                } else {
+                    format!("{label} {pct}%")
+                };
+                sink.set_info(move |app| {
+                    let g = app.global::<crate::ActionBridge>();
+                    g.set_progress(ratio);
+                    g.set_progress_text(text.into());
+                });
+                // 行内进度：MTK 刷写时把百分比写到「刷写中」的那一行（按整数百分比节流）
+                crate::partition_status::on_progress(sink, pct);
+            }
+            false
+        }
+        // MTK 刷写：行级状态（分区表「状态」列 + 自动滚动到正在刷写的那一行）。
+        // 事件：{"type":"mtkRowStatus","data":{"row":0,"name":"boot_a","status":"running"}}
+        // 状态推进：等待中(开始前铺) → 刷写中(旋转弧+百分比) → 完成(✓) / 失败(✗)
+        "mtkRowStatus" => {
+            let name = str_field(data, "name");
+            let state = match data.get("status").and_then(Value::as_str).unwrap_or("") {
+                "running" => crate::partition_status::RUNNING,
+                "ok" => crate::partition_status::OK,
+                "fail" => crate::partition_status::FAIL,
+                _ => crate::partition_status::NONE,
+            };
+            if !name.is_empty() && state != crate::partition_status::NONE {
+                sink.set_info(move |app| {
+                    crate::partition_status::apply_state(app, &name, state);
+                });
+            }
+            false
+        }
+        // 总任务进度（大进度条）：done 个分区完成 + 当前分区 fraction
+        "totalProgress" => {
+            let done = data.get("done").and_then(Value::as_u64).unwrap_or(0);
+            let total = data.get("total").and_then(Value::as_u64).unwrap_or(0);
+            let fraction = data.get("fraction").and_then(Value::as_f64).unwrap_or(0.0).clamp(0.0, 1.0);
+            let label = data.get("label").and_then(Value::as_str).unwrap_or("").to_string();
+            if total > 0 {
+                let ratio = ((done as f64 + fraction) / total as f64).clamp(0.0, 1.0) as f32;
+                let text = if done >= total {
+                    format!("完成 · {total} 个分区")
+                } else if !label.is_empty() && fraction > 0.0 {
+                    format!("{done} / {total} 分区 · 正在 {label}")
+                } else if !label.is_empty() {
+                    format!("{done} / {total} 分区 · 准备 {label}")
+                } else {
+                    format!("{done} / {total} 分区")
+                };
+                // 进入新分区（fraction=0）时小进度条归零，避免还停在上一个分区的 100%
+                let reset_small = fraction <= 0.0 && !label.is_empty();
+                let small_text = format!("{label} 0%");
+                sink.set_info(move |app| {
+                    let g = app.global::<crate::ActionBridge>();
+                    g.set_total_progress(ratio);
+                    g.set_total_progress_text(text.into());
+                    if reset_small {
+                        g.set_progress(0.0);
+                        g.set_progress_text(small_text.into());
+                    }
+                });
             }
             false
         }
         "error" => {
             let text = if message.is_empty() { "未知错误".to_string() } else { message.to_string() };
-            sink.log(&format!("  ✗ {text}"), 3);
+            // 错误同样走术语翻译 + 原因归纳：用户最需要看懂的就是「为什么失败」。
+            // 底层会给出「打开 COM1 失败：参数错误。」这种带串口名的原文，
+            // 归纳后变成「串口打不开，请换一个端口或检查驱动」这类可操作的提示。
+            let reason = crate::plain_text::failure_reason(&text);
+            sink.log(&format!("  ✗ {reason}"), 3);
             true
         }
         "device" if device_sink => {
@@ -152,24 +220,27 @@ pub fn handle_event(sink: &UiSink, event: &Value, device_sink: bool) -> bool {
             let parts = data.get("partitions").and_then(Value::as_array).cloned().unwrap_or_default();
             let lun = data.get("lun").and_then(Value::as_u64).unwrap_or(0) as u32;
             let sector = data.get("sectorSize").and_then(Value::as_u64).unwrap_or(4096);
-            let count = crate::apply_gpt_partitions(lun, sector, &parts);
-            sink.log(&format!("  已读到 {count} 个分区（LUN {lun}），分区表已更新"), 1);
+            let count = crate::apply_gpt_partitions(lun, sector, &parts, Some(&sink.window));
+            // 🔴 逐 LUN 不再各写一行：CLI 读完所有 LUN 后会给一句汇总
+            //    「分区 LUN0-6：共 70 个分区」/「分区无数据」。这里再报一遍
+            //    会让日志出现 7+1 行重复，用户反而看不清到底读到了什么。
+            //    只在**一个分区都没读到**时留一句提示，其余交给汇总行。
+            if count == 0 {
+                sink.log(&format!("分区 LUN{lun}：无数据"), 2);
+            }
             false
         }
         "result" if device_sink => {
-            let lun0 = data.get("lun0Bytes").and_then(Value::as_u64);
-            let vendor = str_field(data, "storageVendor");
-            let product = str_field(data, "storageProduct");
-            let chip = str_field(data, "chipSerial");
-            if lun0.is_some() || !vendor.is_empty() || !chip.is_empty() {
+            let (lun0, storage_model, chip) = result_device_readings(data);
+            if lun0.is_some() || !storage_model.is_empty() || !chip.is_empty() {
                 sink.set_info(move |app| {
                     let g = app.global::<crate::DeviceBridge>();
                     if let Some(bytes) = lun0 {
                         // C++ 这个格子叫「用户区大小」
                         g.set_user_area(human_bytes(bytes).into());
                     }
-                    if !vendor.is_empty() || !product.is_empty() {
-                        g.set_storage_model(format!("{vendor} {product}").trim().to_string().into());
+                    if !storage_model.is_empty() {
+                        g.set_storage_model(storage_model.into());
                     }
                     if !chip.is_empty() {
                         g.set_cpu_id(chip.into());
@@ -186,6 +257,78 @@ pub fn handle_event(sink: &UiSink, event: &Value, device_sink: bool) -> bool {
         }
         _ => false,
     }
+}
+
+/// 从 `result` 事件里提取设备读数，返回 `(lun0 字节数, 存储型号显示串, 芯片序列号)`。
+///
+/// 同时兼容两种字段命名：
+/// - `storage-info`：`storageVendor` / `storageProduct`（存储型号 = 厂商 + 型号）；
+/// - `chip-info`（字库牌子）：`vendor` / `product` / `brandTitle`（型号列优先显示
+///   MiUfsProbe 同口径的「字库牌子」标题，如「三星 Samsung」）。
+fn result_device_readings(data: &Value) -> (Option<u64>, String, String) {
+    let lun0 = data.get("lun0Bytes").and_then(Value::as_u64);
+    let storage_vendor = str_field(data, "storageVendor");
+    let vendor = if storage_vendor.is_empty() { str_field(data, "vendor") } else { storage_vendor };
+    let storage_product = str_field(data, "storageProduct");
+    let product = if storage_product.is_empty() { str_field(data, "product") } else { storage_product };
+    let brand_title = str_field(data, "brandTitle");
+    let model = if !brand_title.is_empty() {
+        brand_title
+    } else {
+        format!("{vendor} {product}").trim().to_string()
+    };
+    let chip = str_field(data, "chipSerial");
+    (lun0, model, chip)
+}
+
+/// CLI 里纯协议噪声（握手/配置细节），写进日志只会把关键结果淹掉。
+///
+/// 判据尽量「按内容」而不是「按精确字符串」：协议层的措辞会随固件版本漂移，
+/// 写死原文的过滤很快就会失效，噪声重新涌回日志（2026-12 用户反馈「日志太乱」）。
+fn is_noisy_cli_log(msg: &str) -> bool {
+    let m = msg.trim_start().to_ascii_lowercase();
+    if m.is_empty() {
+        return true;
+    }
+    // ① Firehose 的 INFO / NAK 流水账：真正的结果会以「已读/已写/失败」形式另行上报。
+    if m.starts_with("firehose: info:")
+        || m.starts_with("firehose: warn: nak")
+        || m.starts_with("firehose: debug:")
+    {
+        return true;
+    }
+    // ② 协商细节：payload / 支持的函数列表 / ZLP 之类，用户不关心。
+    if m.contains("supported functions")
+        || m.contains("maxpayloadsize")
+        || m.contains("zlpaware")
+        || m.contains("sector size:")
+        || m.contains("raw sector")
+    {
+        return true;
+    }
+    // ③ Sahara 握手与唤醒的逐步过程（最终成败会另行上报）。
+    if m.starts_with("sahara 唤醒")
+        || m.contains("等待 sahara hello")
+        || m.contains("skipping 0 leading bytes")
+        || m.contains("hello 重同步")
+        || m.contains("发送 hello response")
+        || m.contains("进入命令模式读取设备信息")
+    {
+        return true;
+    }
+    // ④ 串口重试流水账：失败会以「打开 COMx 失败」终态上报一次；
+    //    中间那几行「第 n/m 次…ms 后重试」纯属噪声。
+    if m.contains("次）") && m.contains("后重试") {
+        return true;
+    }
+    // ⑤ 每次 EDL 动作都会打印的固定脚手架。
+    if m.starts_with("开始执行（后台线程）")
+        || m.starts_with("等待 firehose 就绪")
+        || m.contains("打开端口 com")
+    {
+        return true;
+    }
+    false
 }
 
 /// CLI 的 Sahara 握手失败事件：设备仍停在上一次会话的 Firehose 模式，
@@ -272,9 +415,12 @@ pub fn assemble_args(
     let programmer_used = explicit_programmer.unwrap_or_else(|| programmer.to_string());
 
     let mut out = vec![sub.to_string(), "--port".into(), port_used.clone()];
-    if needs_programmer(sub) && !programmer_used.is_empty() {
-        out.push("--programmer".into());
-        out.push(programmer_used.clone());
+    if needs_programmer(sub) {
+        if !programmer_used.is_empty() {
+            out.push("--programmer".into());
+            out.push(programmer_used.clone());
+        }
+        // --resume 不依赖 programmer：设备已在 Firehose 时，CLI 可以不带引导直接接管。
         if resume {
             out.push("--resume".into());
         }
@@ -312,6 +458,7 @@ pub fn run_edl_args(
     };
 
     // 2) 引导：显式 → 会话缓存 → 资料目录里找。
+    //    找不到也继续：设备可能已被其他工具引导到 Firehose，CLI 会先探测并直接接管。
     let mut programmer = peek_flag(&args, "--programmer")
         .or_else(|| cached.as_ref().map(|s| s.programmer.clone()))
         .unwrap_or_default();
@@ -319,17 +466,20 @@ pub fn run_edl_args(
         if let Some(dir) = peek_flag(&args, "--package") {
             programmer = find_programmer(&dir).unwrap_or_default();
             if programmer.is_empty() {
-                let msg = format!("在 {dir} 里没找到引导（qsahara_device_programmer.xml / firehose .elf / .melf / .mbn）");
-                sink.log(&format!("{label}：{msg}"), 3);
-                return (false, msg);
+                sink.log(
+                    &format!("{label}：{dir} 里没找到引导，先检测设备是否已在 Firehose"),
+                    2,
+                );
+            } else {
+                sink.log(&format!("  从资料目录自动发现引导：{programmer}"), 2);
             }
-            sink.log(&format!("  从资料目录自动发现引导：{programmer}"), 2);
         }
     }
     if needs_programmer(sub) && programmer.is_empty() {
-        let msg = "未找到 firehose 引导文件：请先在左侧「资料目录」选一个含引导的固件目录".to_string();
-        sink.log(&format!("{label}：{msg}"), 3);
-        return (false, msg);
+        sink.log(
+            &format!("{label}：未指定引导，先检测设备是否已在 Firehose（Sahara 模式下会提示选择引导）"),
+            2,
+        );
     }
 
     // `--resume` 只在「这条 Firehose 会话确实已经建立过」时才加。
@@ -341,7 +491,7 @@ pub fn run_edl_args(
     sink.set_status(&format!("{label}：执行中…"));
     let mut failed = false;
     let mut sahara_failed = false;
-    let mut attempt = |cli_args: &[String], failed: &mut bool, sahara_failed: &mut bool| {
+    let attempt = |cli_args: &[String], failed: &mut bool, sahara_failed: &mut bool| {
         *failed = false;
         *sahara_failed = false;
         edl_bridge::spawn_cli_events(cli_args, cancel, |event| {
@@ -457,10 +607,17 @@ pub fn spawn(
     let sink_thread = sink.clone();
     let label = label.to_string();
     let sub = sub.to_string();
-    sink.log(&format!("[{label}] 开始 · {}{}", sub, if args.is_empty() { String::new() } else { format!(" {}", args.join(" ")) }), 2);
+    // 只说「正在做什么」，不把 `read-gpt --all-luns --lun 0` 这种命令行抖给用户：
+    // 参数（--all-luns / --lun）对他没有意义，只会让日志更像给开发看的。
+    // 完整命令行仍在「导出日志 → 诊断包」里可查。
+    sink.log(&format!("正在{label}"), 0);
     sink.set_info(|app| {
         let bridge = app.global::<crate::ActionBridge>();
         bridge.set_progress(0.0);
+        bridge.set_progress_text("".into());
+        // 新任务开始：大进度条归零（上一个任务的「N / N 分区」不能残留）。
+        bridge.set_total_progress(0.0);
+        bridge.set_total_progress_text("".into());
         bridge.set_cancelable(true);
     });
 
@@ -469,14 +626,48 @@ pub fn spawn(
         let (ok, status) = run_edl_args(&sink_thread, &label, &sub, args, &cancel_thread);
         let elapsed = started.elapsed();
         let level = if ok { 1 } else { 3 };
-        sink_thread.log(&format!("[{label}] {status}（{:.1}s）", elapsed.as_secs_f32()), level);
+        // 成功：只写动作名（OKAY 标记已说明结果），不再附带「（12.3s）」——
+        //       耗时是给开发看的，用户只关心成没成。
+        // 失败：写动作名 + 一句原因，不把带内部标签的整串 status 抖出去。
+        let text = if ok {
+            label.clone()
+        } else {
+            // 去掉与行首动作名重复的部分：status 常常自带「读取分区表：失败」，
+            // 拼上 label 就变成「读取分区表：读取分区表：失败」。
+            let reason = crate::plain_text::failure_reason(&status);
+            let extra = crate::plain_text::dedupe_label(&label, &reason);
+            if extra.is_empty() { label.clone() } else { format!("{label}：{extra}") }
+        };
+        sink_thread.log(&text, level);
         sink_thread.set_info(move |app| {
             let bridge = app.global::<crate::ActionBridge>();
             bridge.set_cancelable(false);
+            let had_total = !bridge.get_total_progress_text().is_empty() || bridge.get_total_progress() > 0.0;
             if ok {
                 bridge.set_progress(1.0);
+                bridge.set_progress_text("完成".into());
+                if had_total {
+                    let prev = bridge.get_total_progress_text().to_string();
+                    bridge.set_total_progress(1.0);
+                    let text = if prev.is_empty() || prev.starts_with("完成") {
+                        "完成".to_string()
+                    } else {
+                        format!("完成 · {prev}")
+                    };
+                    bridge.set_total_progress_text(text.into());
+                }
+            } else {
+                let prev = bridge.get_progress_text().to_string();
+                bridge.set_progress_text(if prev.is_empty() { "已中止".to_string() } else { format!("已中止 · {prev}") }.into());
+                if had_total {
+                    let prev_total = bridge.get_total_progress_text().to_string();
+                    bridge.set_total_progress_text(format!("已中止 · {prev_total}").into());
+                }
             }
         });
+        // 刷机历史落盘（`diag::FlashHistory`，JSONL，最新在前，上限 500 条）。
+        // 只记真正动设备的动作；只读/查询类不污染历史。
+        record_history(&label, &sub, ok, &status, elapsed);
     });
 
     if let Ok(mut guard) = state.running.lock() {
@@ -491,6 +682,97 @@ pub fn spawn(
         *guard = Some(EdlRun { handle: Some(handle) });
     }
     Ok(())
+}
+
+/// 哪些 EDL 子命令要记进刷机历史（真正动设备的动作）。
+fn records_history(sub: &str) -> bool {
+    matches!(
+        sub,
+        "flash"
+            | "erase-part"
+            | "format-disk"
+            | "erase-lun"
+            | "write-gpt"
+            | "clear-bcb"
+            | "factory-reset"
+            | "oem-unlock"
+            | "reboot-to"
+            | "baseband-backup"
+            | "sens-write"
+            | "wo"
+            | "e"
+    )
+}
+
+/// 把一次 EDL 动作写进 `flash-history.jsonl`（失败也不影响主流程）。
+fn record_history(label: &str, sub: &str, ok: bool, status: &str, elapsed: std::time::Duration) {
+    if !records_history(sub) {
+        return;
+    }
+    let ctx = crate::ctx();
+    let device = if ctx.port.is_empty() || ctx.port == "串口" {
+        String::new()
+    } else {
+        ctx.port.clone()
+    };
+    let record = kun_app::diag::FlashRecord {
+        time_ms: kun_app::billing_service::unix_now_ms(),
+        operation: label.to_string(),
+        device: device.clone(),
+        package: ctx.dir.clone(),
+        partitions: ctx.lun.to_string(),
+        success: ok,
+        message: status.to_string(),
+        duration_ms: elapsed.as_millis() as i64,
+    };
+    let _ = kun_app::diag::FlashHistory::new().append(record.clone());
+    // 同步上报服务器，供用户自己在后台回溯「这台机器什么时候刷过什么」。
+    // 放在后台线程里发，不阻塞刷机流程；失败也不提示（网络问题不该打断用户）。
+    report_flash_record(record);
+}
+
+/// 把一条非 EDL 操作的上报入口暴露给 main.rs（Fastboot / MTK 用）。
+pub(crate) fn report_flash_record_public(record: kun_app::diag::FlashRecord) {
+    report_flash_record(record);
+}
+
+/// 把一条刷机记录上报到服务器（后台线程，静默失败）。
+///
+/// 设计取舍：
+///   · **不弹任何错误**：上报失败不影响用户刷机，只在日志里留一行debug；
+///   · 未登录时也发（匿名记录，服务器记 IP），这样「没登录就刷了」也能回溯；
+///   · 用 `spawn` 异步，因为上报要发 HTTP，不能卡住 UI。
+fn report_flash_record(record: kun_app::diag::FlashRecord) {
+    std::thread::spawn(move || {
+        let base = kun_app::config::client_config::server_url();
+        let body = serde_json::json!({
+            "operation": record.operation,
+            "device": record.device,
+            "package": record.package,
+            "partitions": record.partitions,
+            "success": record.success,
+            "message": record.message,
+            "durationMs": record.duration_ms,
+            "timeMs": record.time_ms,
+            "appVersion": env!("CARGO_PKG_VERSION"),
+            // 2026-12-16 用户要求「刷机记录要上传整个日志」：
+            // 带上当前会话的整份操作日志，管理员在刷机记录里能直接回溯每一步。
+            "log": crate::session_log_text(),
+            // 🔴 刷机记录只支持 Rust 客户端上报（服务端是硬闸门，缺这个字段会 400 拒收）。
+            //    写死在这里而不是用编译期 cfg：服务端只认这一个字符串，
+            //    客户端改错了会被服务端拒掉，而不是静默混进 Rust 的记录里。
+            "clientKind": "rust",
+        });
+        let mut client = kun_app::net::ApiClient::new(&base);
+        // 有 token 就带上，服务器据此把记录归到这个账号名下。
+        // 未登录时也发（匿名记录），这样「没登录就刷了」同样可回溯。
+        let session = kun_app::auth::AuthSession::new();
+        if session.is_logged_in() {
+            client.set_auth_token(session.current_token());
+        }
+        // 失败静默：刷机记录上报不该成为用户的负担。
+        let _ = client.post_json("/api/v2/client/flash-records", body.to_string().as_bytes());
+    });
 }
 
 /// 取消当前 EDL 任务：置位标志后，读输出那一侧会 taskkill 掉 CLI 子进程。
@@ -545,6 +827,68 @@ mod tests {
 
         let again = assemble_args("read-gpt", "COM3", "prog.elf", true, vec![]);
         assert!(again.args.iter().any(|a| a == "--resume"), "会话已建立后才带 --resume");
+    }
+
+    #[test]
+    fn firehose_reuse_does_not_require_programmer() {
+        // 设备已被其他工具引导到 Firehose：没有引导文件也应能直接读分区表。
+        let first = assemble_args("read-gpt", "COM3", "", false, vec![]);
+        assert!(!first.args.iter().any(|a| a == "--programmer"));
+        assert!(!first.args.iter().any(|a| a == "--resume"));
+
+        // 进程内会话已建立但引导路径为空时，--resume 仍必须保留。
+        let resumed = assemble_args("read-gpt", "COM3", "", true, vec![]);
+        assert!(resumed.args.iter().any(|a| a == "--resume"));
+        assert!(!resumed.args.iter().any(|a| a == "--programmer"));
+    }
+
+    #[test]
+    fn noisy_cli_logs_are_filtered() {
+        assert!(is_noisy_cli_log("Firehose: INFO: erase"));
+        assert!(is_noisy_cli_log("Firehose: WARN: NAK: 0x1"));
+        assert!(is_noisy_cli_log("supported functions: 15"));
+        assert!(is_noisy_cli_log("MaxPayloadSizeToTargetInBytes sent by host 8388608"));
+        assert!(!is_noisy_cli_log("LUN0 容量 123371257856 字节"));
+        assert!(!is_noisy_cli_log("RAW 读取完: 139264 字节, 10.2 MiB/s"));
+    }
+
+    #[test]
+    fn result_readings_accept_storage_info_and_chip_info_shapes() {
+        // storage-info 的字段命名
+        let storage = serde_json::json!({
+            "storageType": "ufs",
+            "storageVendor": "MICRON",
+            "storageProduct": "MT256AV",
+            "chipSerial": "1234",
+            "lun0Bytes": 274877906944u64,
+        });
+        let (lun0, model, chip) = result_device_readings(&storage);
+        assert_eq!(lun0, Some(274877906944));
+        assert_eq!(model, "MICRON MT256AV");
+        assert_eq!(chip, "1234");
+
+        // chip-info（字库牌子）的字段命名：型号列显示 brandTitle
+        let chip_info = serde_json::json!({
+            "vendor": "SAMSUNG",
+            "type": "ufs",
+            "product": "KLUDG4UHDB-B2D1",
+            "chipSerial": "5678",
+            "rawLine": "Firehose: INFO: ufs: SAMSUNG ...",
+            "brandTitle": "三星 Samsung",
+            "lun0Bytes": 137438953472u64,
+            "note": "",
+        });
+        let (lun0, model, chip) = result_device_readings(&chip_info);
+        assert_eq!(lun0, Some(137438953472));
+        assert_eq!(model, "三星 Samsung");
+        assert_eq!(chip, "5678");
+
+        // 两套字段都没有时不应编造型号
+        let empty = serde_json::json!({ "note": "无" });
+        let (lun0, model, chip) = result_device_readings(&empty);
+        assert_eq!(lun0, None);
+        assert!(model.is_empty());
+        assert!(chip.is_empty());
     }
 
     #[test]

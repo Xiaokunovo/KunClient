@@ -21,8 +21,10 @@ ureq = { version = "3", default-features = true }
 url = "2"
 p256 = "0.13"
 hex = "0.4"
+# 小米 OTA 查询（miotaV3）的 AES-128-CBC：复用工作区锁内版本（与 kun-storage/ofp.rs 同源）
+aes = "0.8"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Registry"] }
 
 [dev-dependencies]
 tempfile = "3"

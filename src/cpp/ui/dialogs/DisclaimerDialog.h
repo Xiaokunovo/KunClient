@@ -23,10 +23,11 @@ class DisclaimerDialog : public AnimatedDialog {
 
 public:
     /// 当前条款文本版本。改动免责/协议/隐私内容就要 +1。
-    /// v7（2026-11-16）：补订阅制条款、环境检测（默认关闭，需用户显式同意）两个实质条款。
+    /// v8（2026-12-04）：订阅制改为免费版，账号条款不再描述付费/权益限制。
     /// 🔴 这是「四份拷贝」之一，改了 DisclaimerDialog::LegalVersion 也要同步：
-    ///    server.js 的 LEGAL_VERSION、LoginDialog 注册上报的 legalVersion、官网用户协议版本号。
-    static constexpr int LegalVersion = 7;
+    ///    server.js 的 LEGAL_VERSION、console.js 的 LEGAL_VERSION、官网用户协议版本号。
+    ///    LoginDialog 直接引用本常量，无需单独改。
+    static constexpr int LegalVersion = 8;
 
     explicit DisclaimerDialog(bool enforce = true, QWidget* parent = nullptr);
 

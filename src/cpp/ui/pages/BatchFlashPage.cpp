@@ -42,7 +42,7 @@ BatchFlashPage::BatchFlashPage(QWidget* parent) : BasePage(parent)
     //   · 队列是主内容卡，汇总改成 4 个 StatTile 读数砖；
     //   · 执行日志粘底，队列空时给 EmptyState 式引导（TableEmptyHint 文案）。
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(16, 12, 16, 10);
+    root->setContentsMargins(12, 8, 12, 8);
     root->setSpacing(16);
 
     m_notify = new NotificationBar(this);

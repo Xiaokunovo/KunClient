@@ -178,7 +178,7 @@ export component BatchFlashPage {
     }
 
     Rectangle {
-        background: Theme.bg;
+        background: transparent;
 
         Flickable {
             width: 100%;
@@ -188,7 +188,7 @@ export component BatchFlashPage {
 
             col := HorizontalLayout {
                 width: parent.width;
-                padding: 14px;
+                padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px;
                 spacing: 12px;
 
                 // ───────── 左列：队列控制 ─────────

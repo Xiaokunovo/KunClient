@@ -1,0 +1,269 @@
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { Card, Pill, ToolProgressBar, CheckRow } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, TextField, SectionLabel } from "../widgets/buttons.slint";
+import { LogPanel } from "../widgets/panels.slint";
+
+// Fastboot 刷写页：所有动作经 ActionBridge 派发真实 fastboot 命令；写/擦/格式化/解锁/上锁需二次确认
+export component FastbootFlashPage {
+    callback navigate(string);
+
+    in-out property <string> rom-dir: "";
+    in-out property <string> devices-output: "（尚未扫描）";
+    in-out property <string> info-output: "（尚未读取）";
+    in-out property <string> log:
+        "[fastboot] 就绪：所有操作经 ActionBridge 派发真实 fastboot 命令\n" +
+        "[fastboot] 请填写固件目录并扫描设备；写/擦/格式化/解锁为危险操作，请备份数据\n";
+    in-out property <string> status: "空闲";
+    in-out property <string> pending: "";
+    in-out property <float> progress: 0.0;
+
+    in-out property <bool> sel-boot: true;
+    in-out property <bool> sel-init-boot: true;
+    in-out property <bool> sel-vendor-boot: false;
+    in-out property <bool> sel-dtbo: true;
+    in-out property <bool> sel-recovery: false;
+    in-out property <bool> sel-system: true;
+    in-out property <bool> sel-custom: false;
+    in-out property <string> custom-part: "";
+
+    // 镜像路径由「按目录匹配填充」根据上面填写的固件目录推导，不是写死的假路径
+    in-out property <string> img-boot: "";
+    in-out property <string> img-init-boot: "";
+    in-out property <string> img-vendor-boot: "";
+    in-out property <string> img-dtbo: "";
+    in-out property <string> img-recovery: "";
+    in-out property <string> img-system: "";
+    in-out property <string> img-custom: "";
+
+    private property <int> selected-count:
+        (root.sel-boot ? 1 : 0) + (root.sel-init-boot ? 1 : 0) + (root.sel-vendor-boot ? 1 : 0) +
+        (root.sel-dtbo ? 1 : 0) + (root.sel-recovery ? 1 : 0) + (root.sel-system ? 1 : 0) +
+        (root.sel-custom ? 1 : 0);
+
+    function do-run(cmd: string, label: string) {
+        root.pending = "";
+        root.progress = 0.0;
+        root.status = label + "：执行中…";
+        root.log += "[fastboot] $ " + cmd + "\n";
+        ActionBridge.run(cmd, "FastbootFlash");
+        root.status = ActionBridge.status;
+        root.log += "[fastboot] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+        root.progress = 1.0;
+    }
+
+    function confirm-danger(label: string) -> bool {
+        if (root.pending != label) {
+            root.pending = label;
+            root.status = "再次点击确认：" + label + "（危险操作请备份数据）";
+            root.log += "[fastboot] " + root.status + "\n";
+            return false;
+        }
+        root.pending = "";
+        return true;
+    }
+
+    function open-dir(path: string) {
+        root.do-run("sys open-dir \"" + (path == "" ? "." : path) + "\"", "打开目录");
+    }
+
+    function img-path(name: string) -> string {
+        return root.rom-dir + "\\" + name;
+    }
+
+    function fill-from-dir() {
+        root.img-boot = root.img-path("boot.img");
+        root.img-init-boot = root.img-path("init_boot.img");
+        root.img-vendor-boot = root.img-path("vendor_boot.img");
+        root.img-dtbo = root.img-path("dtbo.img");
+        root.img-recovery = root.img-path("recovery.img");
+        root.img-system = root.img-path("system.img");
+        root.img-custom = root.img-path("super.img");
+        root.log += "[fastboot] 镜像路径已按目录推导：" + root.rom-dir + "（请确认文件真实存在）\n";
+    }
+
+    function scan-devices() {
+        root.do-run("fastboot devices", "扫描设备");
+        root.devices-output = ActionBridge.output == "" ? "（无设备）" : ActionBridge.output;
+    }
+
+    function read-info() {
+        root.do-run("fastboot getvar all", "读取分区表");
+        root.info-output = ActionBridge.output == "" ? "（无输出）" : ActionBridge.output;
+    }
+
+    function flash-part(part: string, image: string) {
+        if (image == "") {
+            // 校验失败必须清 pending，否则下一次单击会绕过二次确认
+            root.pending = "";
+            root.log += "[fastboot] ✗ " + part + " 未指定镜像路径（先「按目录匹配填充」）\n";
+            return;
+        }
+        // 分区名与镜像路径都加双引号，含空格的目录路径才不会拆成多个参数
+        root.do-run("fastboot flash \"" + part + "\" \"" + image + "\"", "写入 " + part);
+    }
+
+    function start-write() {
+        if (!root.confirm-danger("写入选中")) { return; }
+        if (root.selected-count == 0) {
+            root.pending = "";
+            root.status = "未勾选任何分区";
+            root.log += "[fastboot] ✗ " + root.status + "\n";
+            return;
+        }
+        if (root.sel-boot) { root.flash-part("boot", root.img-boot); }
+        if (root.sel-init-boot) { root.flash-part("init_boot", root.img-init-boot); }
+        if (root.sel-vendor-boot) { root.flash-part("vendor_boot", root.img-vendor-boot); }
+        if (root.sel-dtbo) { root.flash-part("dtbo", root.img-dtbo); }
+        if (root.sel-recovery) { root.flash-part("recovery", root.img-recovery); }
+        if (root.sel-system) { root.flash-part("system", root.img-system); }
+        if (root.sel-custom && root.custom-part != "") { root.flash-part(root.custom-part, root.img-custom); }
+    }
+
+    function start-erase() {
+        if (!root.confirm-danger("擦除分区")) { return; }
+        if (root.selected-count == 0) {
+            root.pending = "";
+            root.status = "未勾选任何分区";
+            root.log += "[fastboot] ✗ " + root.status + "\n";
+            return;
+        }
+        if (root.sel-boot) { root.do-run("fastboot erase \"boot\"", "擦除 boot"); }
+        if (root.sel-init-boot) { root.do-run("fastboot erase \"init_boot\"", "擦除 init_boot"); }
+        if (root.sel-vendor-boot) { root.do-run("fastboot erase \"vendor_boot\"", "擦除 vendor_boot"); }
+        if (root.sel-dtbo) { root.do-run("fastboot erase \"dtbo\"", "擦除 dtbo"); }
+        if (root.sel-recovery) { root.do-run("fastboot erase \"recovery\"", "擦除 recovery"); }
+        if (root.sel-system) { root.do-run("fastboot erase \"system\"", "擦除 system"); }
+        if (root.sel-custom && root.custom-part != "") { root.do-run("fastboot erase \"" + root.custom-part + "\"", "擦除 " + root.custom-part); }
+    }
+
+    Rectangle {
+        background: transparent;
+
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width;
+            content-height: col.preferred-height;
+
+            col := HorizontalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 12px;
+
+                // ───────── 左列：设备卡 ─────────
+                Card {
+                    width: 380px;
+                    title: "设备";
+                    subtitle: "Bootloader 模式：真实 fastboot 命令";
+                    trailing: "单设备架构";
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Pill { label: "FASTBOOT"; tone: "info"; }
+                        Pill { label: "真实命令"; tone: "ok"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text { text: "危险操作请备份数据"; font-size: 10px; color: Theme.log-warning; vertical-alignment: center; }
+                    }
+
+                    SectionLabel { text: "在线设备（fastboot devices 真实输出）"; }
+                    GhostButton { text: "扫描设备"; horizontal-stretch: 1; clicked => root.scan-devices(); }
+                    Rectangle {
+                        min-height: 56px;
+                        background: Theme.surface-alt;
+                        border-color: Theme.border-subtle;
+                        border-width: 1px;
+                        border-radius: 8px;
+                        Text { x: 8px; y: 8px; width: parent.width - 16px; text: root.devices-output; font-size: 10px; font-family: Theme.mono-font-family; color: Theme.text; wrap: word-wrap; }
+                    }
+
+                    SectionLabel { text: "设备读数（fastboot getvar all 真实输出）"; }
+                    GhostButton { text: "读取分区表 / 读数"; tone: "muted"; horizontal-stretch: 1; clicked => root.read-info(); }
+                    Rectangle {
+                        min-height: 72px;
+                        background: Theme.surface-alt;
+                        border-color: Theme.border-subtle;
+                        border-width: 1px;
+                        border-radius: 8px;
+                        Text { x: 8px; y: 8px; width: parent.width - 16px; text: root.info-output; font-size: 10px; font-family: Theme.mono-font-family; color: Theme.text; wrap: word-wrap; }
+                    }
+
+                    SectionLabel { text: "固件目录"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.rom-dir; placeholder: "固件目录（含 <分区>.img）…"; horizontal-stretch: 1; }
+                        GhostButton { text: "打开目录"; clicked => { root.open-dir(root.rom-dir); } }
+                    }
+                    GhostButton { text: "按目录匹配填充镜像路径"; tone: "muted"; horizontal-stretch: 1; clicked => root.fill-from-dir(); }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    GhostButton { text: "可视刷写 ›"; horizontal-stretch: 1; clicked => root.navigate("VisualFlash"); }
+                }
+
+                // ───────── 右列：分区卡 + 进度/日志 ─────────
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+
+                    Card {
+                        title: "分区刷写";
+                        trailing: "fastboot flash <分区> <镜像>";
+                        CheckRow { checked <=> root.sel-boot; label: "boot"; detail: root.img-boot; show-action: false; }
+                        CheckRow { checked <=> root.sel-init-boot; label: "init_boot"; detail: root.img-init-boot; show-action: false; }
+                        CheckRow { checked <=> root.sel-vendor-boot; label: "vendor_boot"; detail: root.img-vendor-boot; show-action: false; }
+                        CheckRow { checked <=> root.sel-dtbo; label: "dtbo"; detail: root.img-dtbo; show-action: false; }
+                        CheckRow { checked <=> root.sel-recovery; label: "recovery"; detail: root.img-recovery; show-action: false; }
+                        CheckRow { checked <=> root.sel-system; label: "system"; detail: root.img-system; show-action: false; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            CheckRow { checked <=> root.sel-custom; label: "custom"; detail: root.img-custom; horizontal-stretch: 1; show-action: false; }
+                        }
+                        TextField { text <=> root.custom-part; placeholder: "custom 行分区名（如 super / dsp / cust）…"; }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            AccentButton {
+                                text: root.pending == "写入选中" ? "再次点击确认写入…" : "写入选中";
+                                horizontal-stretch: 1;
+                                clicked => root.start-write();
+                            }
+                            GhostButton {
+                                text: root.pending == "擦除分区" ? "再次点击确认擦除…" : "擦除选中";
+                                tone: "danger";
+                                horizontal-stretch: 1;
+                                clicked => root.start-erase();
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: root.pending == "格式化数据" ? "再次点击确认格式化…" : "格式化数据 (-w)"; tone: "danger"; horizontal-stretch: 1;
+                                clicked => { if (root.confirm-danger("格式化数据")) { root.do-run("fastboot -w", "格式化数据"); } } }
+                            GhostButton { text: root.pending == "解锁 BL" ? "再次点击确认解锁…" : "解锁 BL"; tone: "danger"; horizontal-stretch: 1;
+                                clicked => { if (root.confirm-danger("解锁 BL")) { root.do-run("fastboot flashing unlock", "解锁 BL"); } } }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: root.pending == "OEM 解锁" ? "再次点击确认 OEM 解锁…" : "OEM 解锁"; tone: "danger"; horizontal-stretch: 1;
+                                clicked => { if (root.confirm-danger("OEM 解锁")) { root.do-run("fastboot oem unlock", "OEM 解锁"); } } }
+                            GhostButton { text: root.pending == "上锁 BL" ? "再次点击确认上锁…" : "上锁 BL"; tone: "danger"; horizontal-stretch: 1;
+                                clicked => { if (root.confirm-danger("上锁 BL")) { root.do-run("fastboot flashing lock", "上锁 BL"); } } }
+                        }
+                    }
+
+                    Card {
+                        title: "执行状态 / 日志";
+                        trailing: root.status;
+                        ToolProgressBar { progress: root.progress; }
+                        Text { text: "进度条仅表示命令已返回，真实结果见下方日志（ActionBridge.status / output）"; font-size: 10px; color: Theme.text-faint; }
+                        LogPanel {
+                            panel-height: 170px;
+                            title: "fastboot 日志";
+                            text <=> root.log;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

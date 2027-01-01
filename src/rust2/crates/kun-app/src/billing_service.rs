@@ -1,9 +1,10 @@
 //! 订阅闸门 / 订阅服务 / 会员兼容层 —— 移植自 `kc/billing/{SubscriptionGate,SubscriptionService}.cpp`
 //! 与 `kc/auth/MembershipService.cpp`。
 //!
-//! · Gate：worker 线程只读快照，未登录一律拒绝，ensure() 记录一条 UI 可轮询的拦截；
+//! · Gate（2026-12-18 恢复订阅制）：worker 线程只读快照；未登录拦「请先登录」，
+//!   已登录但订阅到期拦「订阅已到期」—— 设备与刷机功能全部锁在闸门后；
 //! · Service：缓存 → 闸门预热 → 服务端刷新（entitlement / plans / orders / 下单 / 兑换 / 试用）；
-//! · `KC_SKIP_LICENSE=1` 是 CI/排障总开关，只认精确值 "1"。
+//! · `KC_SKIP_LICENSE=1` 是排障开关（CI / 本地联调用，正常发行版不要设）。
 //!
 //! 缓存为 `KC1.` + base64(fixed-key XOR(JSON))，同 login.dat 口径——**混淆不是加密**。
 //! 网络通过 [`BillingTransport`] 注入，测试用内存假传输，不需要真实服务器。
@@ -21,10 +22,7 @@ const CACHE_MAGIC: &str = "KC1.";
 const CACHE_XOR_KEY: &[u8] = b"KunClient-subscription-cache-obfuscation-key";
 
 pub fn unix_now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    crate::time_util::unix_now_ms()
 }
 
 fn xor_in_place(data: &mut [u8]) {
@@ -47,11 +45,11 @@ pub fn deobfuscate_cache(text: &str) -> Option<Vec<u8>> {
 }
 
 fn str_field(v: &Value, key: &str) -> String {
-    v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+    crate::json_util::str_field(v, key)
 }
 
 fn first_nonempty(a: String, b: String) -> String {
-    if a.is_empty() { b } else { a }
+    crate::json_util::first_nonempty(a, b)
 }
 
 // ───────────────────── SubscriptionGate ─────────────────────
@@ -89,6 +87,8 @@ impl SubscriptionGate {
         let mut s = self.inner.lock().unwrap();
         s.entitlement = entitlement.advanced_clock(unix_now_ms());
         s.logged_in = logged_in;
+        // 只有「登录 + 权益有效」才清掉拦截提示：
+        // 否则用户点了「去开通」回来，未生效的旧提示会被下一轮 sync 重新贴出来。
         if logged_in && s.entitlement.active_at(unix_now_ms()) {
             s.notice = None;
         }
@@ -100,15 +100,12 @@ impl SubscriptionGate {
     }
 
     pub fn is_active(&self) -> bool {
-        let mut s = self.inner.lock().unwrap();
+        let s = self.inner.lock().unwrap();
         if !s.logged_in {
             return false;
         }
         let now = unix_now_ms();
-        let advanced = s.entitlement.advanced_clock(now);
-        let active = advanced.active_at(now);
-        s.entitlement.last_seen_local_ms = advanced.last_seen_local_ms;
-        active
+        s.entitlement.advanced_clock(now).active_at(now)
     }
 
     pub fn logged_in(&self) -> bool {
@@ -123,30 +120,35 @@ impl SubscriptionGate {
         s.entitlement.clone()
     }
 
-    /// 功能闸门：可用返回 true；不可用记录一条 notice 并返回 false。
+    /// 功能闸门：未登录 → 提示登录；已登录但订阅无效 → 提示订阅；
+    /// 两者都记一条 notice 并返回 false（UI 消费后弹订阅窗 / 登录窗）。
     pub fn ensure(&self, module: &str, action: &str) -> bool {
-        if skip_license() {
+        if license_skipped() {
             return true;
         }
         let mut s = self.inner.lock().unwrap();
-        let active = if s.logged_in { s.entitlement.active_at(unix_now_ms()) } else { false };
-        if active {
+        if !s.logged_in {
+            s.notice = Some(BlockedNotice {
+                module: if module.is_empty() { action.to_string() } else { module.to_string() },
+                reason: "请先登录后再使用该功能".to_string(),
+                logged_out: true,
+            });
+            return false;
+        }
+        let now = unix_now_ms();
+        let e = s.entitlement.advanced_clock(now);
+        s.entitlement.last_seen_local_ms = e.last_seen_local_ms;
+        if e.active_at(now) {
             return true;
         }
-        let reason = if !s.logged_in {
-            "尚未登录".to_string()
-        } else {
-            let e = &s.entitlement;
-            if !e.licensed {
-                if e.reason.is_empty() { "当前账号无可用订阅".to_string() } else { e.reason.clone() }
-            } else {
-                format!("订阅状态：{}", e.status_label())
-            }
-        };
         s.notice = Some(BlockedNotice {
             module: if module.is_empty() { action.to_string() } else { module.to_string() },
-            reason,
-            logged_out: !s.logged_in,
+            reason: if e.reason.trim().is_empty() {
+                "订阅已到期，续费后继续使用".to_string()
+            } else {
+                e.reason.clone()
+            },
+            logged_out: false,
         });
         false
     }
@@ -156,18 +158,169 @@ impl SubscriptionGate {
     }
 }
 
-fn skip_license() -> bool {
-    std::env::var("KC_SKIP_LICENSE").map(|v| v == "1").unwrap_or(false)
+/// CI / 排障总开关（与 C++ `qgetenv("KC_SKIP_LICENSE")` 同口径：
+/// 只认精确 `1` 或大小写不敏感的 `true`，其它值一律照常校验）。
+pub fn license_skipped() -> bool {
+    match std::env::var("KC_SKIP_LICENSE") {
+        Ok(v) => {
+            let v = v.trim();
+            v == "1" || v.eq_ignore_ascii_case("true")
+        }
+        Err(_) => false,
+    }
+}
+
+/// 用登录响应里下发的 `entitlement` 立即同步闸门（不等网络刷新那几秒被误拦）。
+pub fn sync_gate_from_entitlement(entitlement_value: &Value, logged_in: bool) {
+    let e = Entitlement::from_json(entitlement_value, unix_now_ms());
+    default_gate().sync(&e, logged_in);
+}
+
+/// 启动时只读本地 `subscription.dat` 缓存预热闸门（不发网络）。
+///
+/// 与 C++ `SubscriptionService::primeGateFromCache()` 对应：进程刚起来、还没登录时，
+/// 靠上次落盘的权益快照决定放行，避免必须联网才能用。
+pub fn prime_gate_from_cache(logged_in: bool) -> bool {
+    let path = crate::config::paths::combine("subscription.dat");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        default_gate().sync(&Entitlement::default(), logged_in);
+        return false;
+    };
+    let Some(plain) = deobfuscate_cache(&text) else {
+        default_gate().sync(&Entitlement::default(), logged_in);
+        return false;
+    };
+    let Ok(doc) = serde_json::from_slice::<Value>(&plain) else {
+        default_gate().sync(&Entitlement::default(), logged_in);
+        return false;
+    };
+    let e = Entitlement::from_cache_json(&doc);
+    default_gate().sync(&e, logged_in);
+    true
+}
+
+/// 把当前权益快照写进本地缓存（登录/刷新成功后调用）。
+pub fn persist_entitlement_cache(entitlement_value: &Value) {
+    let e = Entitlement::from_json(entitlement_value, unix_now_ms());
+    let path = crate::config::paths::combine("subscription.dat");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let plain = serde_json::to_vec(&e.to_cache_json()).unwrap_or_default();
+    let tmp = path.with_extension("dat.tmp");
+    if std::fs::write(&tmp, obfuscate_cache(&plain).as_bytes()).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+/// 登出：清闸门 + 删缓存（与 C++ `clearForLogout` 一致）。
+pub fn clear_gate_for_logout() {
+    default_gate().clear();
+    let _ = std::fs::remove_file(crate::config::paths::combine("subscription.dat"));
+}
+
+/// UI 侧取「待提示的拦截记录」：命中一次就消费掉，避免反复弹窗。
+pub fn take_blocked_notice() -> Option<BlockedNotice> {
+    default_gate().take_blocked_notice()
+}
+
+/// 当前闸门快照（用于状态栏展示真实订阅状态，而不是把用户名当会员等级）。
+pub fn gate_snapshot() -> Entitlement {
+    default_gate().snapshot()
+}
+
+pub fn gate_is_active() -> bool {
+    default_gate().is_active()
 }
 
 /// MembershipService 兼容层：worker 线程调用，不发网络、不碰 UI。
 pub struct MembershipService;
 
+/// 当前登录用户的角色（全局，登录/登出时更新）。
+///
+/// 以前 `set_user` 直接丢弃 role 参数，导致客户端根本不知道用户是不是管理员，
+/// 「按角色控制功能」无从谈起。现在单独存一份，供 `permissions` 判定使用。
+static CURRENT_ROLE: std::sync::RwLock<crate::permissions::Role> =
+    std::sync::RwLock::new(crate::permissions::Role::Unknown);
+
+/// 读取当前角色（拿不到锁时按最保守的 Unknown 处理）。
+pub fn current_role() -> crate::permissions::Role {
+    CURRENT_ROLE.read().map(|r| *r).unwrap_or(crate::permissions::Role::Unknown)
+}
+
+/// 角色缓存文件：重启后不必等一次网络请求才知道自己是不是管理员。
+fn role_cache_path() -> std::path::PathBuf {
+    crate::config::paths::combine("account-role.json")
+}
+
+/// 登录成功后把角色落盘（供下次启动恢复）。
+pub fn persist_role(role: crate::permissions::Role) {
+    let value = match role {
+        crate::permissions::Role::Developer => "developer",
+        crate::permissions::Role::Admin => "admin",
+        crate::permissions::Role::User => "user",
+        // 不落盘 Unknown —— 没登录就不该有记录。
+        crate::permissions::Role::Unknown => return,
+    };
+    let doc = serde_json::json!({ "role": value });
+    let path = role_cache_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, doc.to_string());
+}
+
+/// 启动时从缓存恢复角色。`logged_in=false` 时直接清空，不给任何特权。
+pub fn prime_role_from_cache(logged_in: bool) {
+    if !logged_in {
+        clear_role_cache();
+        return;
+    }
+    let parsed = std::fs::read_to_string(role_cache_path())
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|v| v.get("role").and_then(|r| r.as_str()).map(str::to_string))
+        .map(|r| crate::permissions::Role::parse(&r))
+        .unwrap_or(crate::permissions::Role::Unknown);
+    if let Ok(mut guard) = CURRENT_ROLE.write() {
+        *guard = parsed;
+    }
+}
+
+/// 清除角色缓存（登出时调用）。
+pub fn clear_role_cache() {
+    let _ = std::fs::remove_file(role_cache_path());
+    if let Ok(mut guard) = CURRENT_ROLE.write() {
+        *guard = crate::permissions::Role::Unknown;
+    }
+}
+
+/// 判定一个功能当前是否可用。`logged_in` 由闸门状态决定。
+pub fn check_feature(feature: crate::permissions::Feature) -> crate::permissions::Verdict {
+    let logged_in = default_gate().logged_in();
+    crate::permissions::check(current_role(), logged_in, feature)
+}
+
 impl MembershipService {
     pub fn user_name() -> String {
         String::new() // 订阅体系下账号信息归 AuthSession，保留旧签名的空实现
     }
-    pub fn set_user(_username: &str, _role: &str, _signature: &str) {}
+
+    /// 记录当前登录用户与角色。空 role 视为 Unknown（不升级权限）。
+    pub fn set_user(_username: &str, role: &str, _signature: &str) {
+        let parsed = crate::permissions::Role::parse(role);
+        if let Ok(mut guard) = CURRENT_ROLE.write() {
+            *guard = parsed;
+        }
+        // 落盘供下次启动恢复；Unknown 不写（见 persist_role）。
+        persist_role(parsed);
+    }
+
+    /// 登出时清空角色 —— 否则上一个用户的管理员权限会留给下一个人。
+    pub fn clear_user() {
+        clear_role_cache();
+    }
+
     pub fn ensure_allowed(module: &str, action: &str) -> bool {
         default_gate().ensure(module, action)
     }
@@ -492,6 +645,41 @@ mod tests {
         assert!(gate.take_blocked_notice().is_none());
         gate.clear();
         assert!(!gate.is_active());
+    }
+
+    #[test]
+    fn gate_denies_expired_subscription_with_reason() {
+        let gate = SubscriptionGate::new();
+        // 已过期：period_end 在 73 小时宽限之外 → 必须拦，且理由可读。
+        let expired = Entitlement {
+            licensed: true,
+            enforced: true,
+            status: "active".to_string(),
+            reason: "订阅已到期，续费后继续使用".to_string(),
+            period_end_ms: unix_now_ms() - 100 * 3_600_000,
+            server_now_ms: unix_now_ms(),
+            last_seen_local_ms: unix_now_ms(),
+            ..Default::default()
+        };
+        gate.sync(&expired, true);
+        assert!(!gate.is_active());
+        assert!(!gate.ensure("EDL", "写入分区"));
+        let notice = gate.take_blocked_notice().unwrap();
+        assert!(!notice.logged_out);
+        assert!(notice.reason.contains("到期"));
+    }
+
+    #[test]
+    fn gate_allows_when_enforcement_rolled_back() {
+        let gate = SubscriptionGate::new();
+        // 服务端紧急回滚：licensed=true 且 enforced=false → 放行。
+        let rolled_back = Entitlement {
+            licensed: true,
+            enforced: false,
+            ..Default::default()
+        };
+        gate.sync(&rolled_back, true);
+        assert!(gate.ensure("EDL", "写入分区"));
     }
 
     #[test]

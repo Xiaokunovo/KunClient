@@ -1,0 +1,19 @@
+[package]
+name = "kun-edl"
+description = "KunClient Rust 重写：Qualcomm EDL 协议（Sahara + Firehose）+ 设备身份识别"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kun-core = { path = "../kun-core" }
+kun-storage = { path = "../kun-storage" }
+# 仅用于 storage_info / lun_size JSON 解析（Firehose getstorageinfo 响应）。
+# 协议帧本身一律手写解析，不引入 XML/序列化框架依赖协议正确性。
+serde_json = "1"
+# 真机串口后端（M2 启用）：cargo build --features serial
+serialport = { version = "4", optional = true }
+
+[features]
+default = []
+serial = ["dep:serialport"]

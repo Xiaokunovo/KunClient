@@ -69,6 +69,10 @@ public:
     bool patch(quint32 sectorSize, quint64 byteOffset, quint32 lun,
                quint64 sizeInBytes, const QString& startSector,
                const QString& value, QString* error);
+    /// 修复 GPT（主备同步 + CRC 重算）。lun >= 0 时只修该 LUN；lun < 0 时按
+    /// 参考实现的多策略回退：先试 4 种 lun=all 变体，再逐 LUN × grow 组合。
+    /// 任何一次 ACK 即视为成功；全部失败返回 false（非致命，调用方只记日志）。
+    bool fixGpt(int lun, bool growLastPartition, QString* error);
     bool setBootableStorageDrive(quint32 value, QString* error);
     /// Power 命令是 fire-and-close：设备常常在命令被接受后立刻拆 USB，ACK 到不了
     /// 主机。因此「写入成功但没收到最终 ACK」按已提交处理并返回 true，同时用

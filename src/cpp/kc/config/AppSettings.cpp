@@ -143,6 +143,10 @@ AppSettings AppSettings::load()
                 }
                 str({"accentColor", "AccentColor"}, s.accentColor);
                 str({"fontFilePath", "FontFilePath"}, s.fontFilePath);
+                {
+                    const QJsonValue v = r.get({"receiveBetaUpdates", "ReceiveBetaUpdates"});
+                    if (v.isBool()) s.receiveBetaUpdates = v.toBool();
+                }
                 str({"glassPreset", "GlassPreset"}, s.glassPreset);
                 dbl({"glassTint", "GlassTint"}, s.glassTint);
                 dbl({"glassFrost", "GlassFrost"}, s.glassFrost);
@@ -266,6 +270,7 @@ void AppSettings::save() const
     o["islandLiteMotion"] = islandLiteMotion;
     o["accentColor"] = accentColor;
     o["fontFilePath"] = fontFilePath;
+    o["receiveBetaUpdates"] = receiveBetaUpdates;
     o["glassPreset"] = glassPreset;
     o["glassTint"] = glassTint;
     o["glassFrost"] = glassFrost;

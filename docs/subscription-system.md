@@ -1,8 +1,11 @@
-# KunClient 订阅系统 —— 设计、接口与运维手册
+# KunClient 订阅系统 —— 设计、接口与运维手册（历史文档）
 
-> 状态：已实现（2026-11-10）。服务端复用 `_archive/server`，客户端改动在 `src/cpp`。
-> 本文件是数据模型、API 契约、支付流程、部署与回滚的唯一口径；与
-> `src/cpp/`、`_archive/server/subscription.js` 的实现必须一致。
+> 🔴 **已停用（2026-12-04）**：项目已改为**免费版**。账号登录与 JWT 校验照常保留，
+> 但订阅/试用/支付/卡密不再参与权益裁决：服务端 `entitlementOf()` 恒返回
+> `licensed=true, enforced=false`，客户端闸门只检查是否已登录。
+> 本文以下内容仅作为历史数据模型与旧 API 契约的参考，不应再作为现行产品口径或部署依据。
+>
+> 历史状态：已实现（2026-11-10）。服务端复用 `_archive/server`，客户端改动在 `src/cpp`。
 
 ## 1. 产品规则
 
@@ -333,6 +336,78 @@ node tools/deploy-subscription.js --rollback  # 回滚到最近一次 *.bak-*
 - 控制台：`/console/` 200，`views/subscription.js`、`views/admin/subscriptions.js` 均 200；
 - 客户端：`--sig-check` 返回业务 400（签名已通过），订阅操作窗显示「试用中 / 到期 2026-11-18 / ￥28 / ￥128」。
 
+### 10.7 2026-12-29：爱发电「兑换码核销」订单 & 无法自动开通时自动补发兑换码
+
+**问题**：用爱发电「兑换码」核销的订单，webhook 里的 `total_amount` 恒为 `"0.00"`
+（爱发电官方口径：*真实付款金额，如有兑换码，则为 0.00*），订单原价在
+`show_amount`（如 `"38.00"`）与 `sku_detail[0].price`，`redeem_id` 非空。
+旧逻辑只看 `total_amount` → 38 元订单被记成 0 元：金额校验不通过、不自动开通，
+控制台「待认领」显示 ¥0.00，用户看到「订单不匹配 / 付款 38 显示 0」。
+另外，客户端先下单（`S…`）再去爱发电付款时，webhook 带不回 `custom_order_id`，
+原订单一直 pending；没写备注又认不到账号的订单只能干等人工绑定。
+
+**修复（server/subscription.js）**：
+- `afdianOrderValue(order)` 统一订单价值口径：实付 > 0 用 `total_amount`；
+  实付 0 且 `redeem_id` 非空 → 用 `show_amount`（缺省 `sku_detail[0].price`）。
+  自动开通的金额校验、套餐选择、`afdian_paid_orders.amount_cents`、
+  `subscription_orders.amount_cents` 全部用它（订单显示 ¥38.00，不再是 ¥0.00）。
+- 认人顺序增加：未绑定/备注没命中时，再用爱发电订单里的买家昵称 `order.user_name`
+  （= 平台用户名/邮箱，或用户绑定过的爱发电昵称）匹配（`resolved.via='afdian_name'`）。
+- 已认出账号且该用户有一笔**同档位 pending 爱发电订单**（`S…`）→ 直接把原订单
+  `markOrderPaid` 并把金额改成实付/面值，不再另开 `AFD-…` 新单（订单对得上）。
+- 启动迁移：`afdian_paid_orders` 补列 `redeem_code_id / redeem_code /
+  delivery_status / delivery_error`；并把「amount_cents=0 且 unclaimed」的旧订单
+  按 `raw` 里的原始 payload 重算补成原价（只补未认领，不碰已认领/已作废）。
+
+**无法自动开通（认不到账号）→ 自动补发兑换码并私信买家**：
+1. `afdianEnsureFallbackCode()` 按订单价值选套餐、生成一次性兑换码
+   （`redeem_codes`，`max_uses=1`，备注 `爱发电订单 <单号> 自动补发兑换码`）；
+2. 调爱发电开放 API `POST /api/open/send-msg` 私信买家（`recipient = order.user_id`），
+   内容含订单号、套餐、天数、金额、兑换码与兑换入口；
+   凭据来自 `config.local.json` 的 `payment.afdian.apiUserId / apiToken`
+   （或环境变量 `PAYMENT_AFDIAN_API_USER_ID / PAYMENT_AFDIAN_API_TOKEN`，`apiBase` 默认 `https://afdian.com`）；
+   没配 Token 时 `delivery_status=unconfigured`，兑换码照样生成并显示在控制台可复制；
+3. `delivery_status`：`sent` / `unconfigured` / `failed`（`delivery_error` 记原因）；
+4. 同一订单重复推送复用已生成的兑换码，不会重复发码；
+5. 买家在客户端「兑换码」兑换成功 → 顺带把那笔爱发电订单置为 `claimed`
+   （`afdianSettleByRedeemCode`）；「凭订单号认领」/ 管理员「绑定」遇到已有补发码时
+   直接核销该码（`consumeRedeemCode`），不会双发；管理员另选套餐绑定时旧码自动停用；
+6. 控制台「待认领」列表新增「自动补发兑换码」列（码 + 发送状态 + 「重发私信」按钮，
+   接口 `POST /api/v2/admin/subscription/afdian-orders/:no/resend-code`）。
+
+E2E：`_archive/server/tools/test-subscription.js` 阶段 18 / 18b 覆盖
+（兑换码订单 0 元支付 → 记录 38 元并补发码 + 假爱发电 API 验签收私信 → 兑换后订单变已认领；
+S… 原订单匹配改金额为 38；买家昵称=用户名自动认人；未配 Token 时凭订单号认领核销补发码）。
+
+### 10.8 2026-12-29（续）：没自动到账一律走兑换码 + 自动对账补单
+
+原则：**能自动开通就自动开通；任何原因没自动开通，都必须自动给用户兑换码（并私信），不能让人干等。**
+
+- **全路径兜底**：`afdianFallbackOrUnclaimed()` 成为唯一兜底入口，以下情况都会落到
+  「待认领 + 自动生成/复用兑换码 + 私信买家」：
+  ① 认不到账号；② 原订单金额对不上（但实付够另一个套餐价，如下错档位）；
+  ③ `afdianGrantTo` 开通失败或抛异常；④ `afdianHandleNotifyVerified` 处理过程任何异常（最外层 try/catch）。
+  兑换码仍要过 `afdianFallbackPlan` 门槛（订单价值 ≥ 套餐标价，防 0.01 元白嫖）。
+- **防重发 / 防双发**：`afdianEnsureFallbackCode` 对已 `sent` 的订单默认不再发私信
+  （爱发电重复推送、定时对账都不会骚扰买家），只有管理端「重发私信」传 `force:true` 才重发；
+  之前补发过码的订单后来认出账号 → 直接核销**同一个码**并置 `claimed`，不重复开通。
+  管理员已 `rejected` 的订单重复推送不再复活。
+- **私信自动重试**：`afdian_paid_orders.delivery_attempts`（启动 ALTER 补列），后台每 5 分钟
+  重试 `pending / failed / 后来才配 Token 的 unconfigured` 且次数 < 8 的补发码私信。
+- **自动对账补单（防 Webhook 掉单）**：后台每 3 分钟用爱发电开放 API
+  `POST /api/open/query-order` 拉最近 3 天订单，已支付（status=2）但没入库的按同一套逻辑补入账/补发码；
+  纯打赏（无方案标题/商品）跳过，`claimed / rejected` 跳过，已发过码的只在能认出账号时补核销。
+  管理端 `POST /api/v2/admin/subscription/afdian-orders/sync`，控制台「待认领」卡片右上
+  「同步爱发电订单」按钮可手动触发（返回 `{checked, processed, skipped}`）。
+  后台任务可用环境变量 `SUBSCRIPTION_AFDIAN_JOBS=0` 关闭；启动 25 秒后跑首轮。
+- **生产凭据**：`config.local.json` 的 `payment.afdian.apiUserId / apiToken` 已配置，
+  实测 `ping` 返回 `ec=200 pong`、`send-msg` 发送成功；Token 只存服务器（文件 600），不入仓库。
+- **运维注意**：服务端用 sql.js（整库在内存，`saveDb()` 整文件覆盖）。**不要在服务运行时用
+  sqlite3 CLI 直接改库**（会被内存里的旧状态覆盖回去）；要么走 API，要么改完立刻 `pm2 restart`。
+
+E2E 新增：重复推送不重发私信；`query-order` 掉单 → 管理端同步接口补入账 38 元 + 自动发码 + 私信成功；
+重复同步幂等（阶段 18 共 209 PASS；其余 16 项 FAIL 为既有试用/站点链接用例，与本次无关）。
+
 ## 11. 客户端订阅形态（2026-11 改版）
 
 用户要求：**删掉订阅页**，把剩余时间放到**右下角并实时更新**，免订阅（管理员 / 开发者）不再显示倒计时。
@@ -369,3 +444,40 @@ KunClient.exe --dump-ui shell
 # 订阅操作窗内容（续费/兑换/订单是否还在）
 KunClient.exe --subscription-dialog --dump-ui shell
 ```
+
+## 12. 果仔支付 / 彩虹易支付 V1（MD5）接入（2026-12-29）
+
+收款平台：`https://pay.lnnwxhn.cn`（果仔支付，彩虹易支付 V1 MD5 体系）。商户 `pid=1004` 与 MD5 密钥只写生产 `config.local.json` 的 `payment.epay`，不入仓库。
+
+### 12.1 配置
+
+```json
+"epay": {
+  "enabled": true,
+  "baseUrl": "https://pay.lnnwxhn.cn",
+  "pid": "1004",
+  "key": "<商户 MD5 密钥，仅 config.local.json>",
+  "channels": ["alipay", "wxpay"],
+  "notifyUrl": "",
+  "returnUrl": ""
+}
+```
+
+`config.js` 已内置 `payment.epay` 默认值并做深合并；支持环境变量 `PAYMENT_EPAY_ENABLED / PAYMENT_EPAY_BASE_URL / PAYMENT_EPAY_PID / PAYMENT_EPAY_KEY`（测试/临时切换用）。`notifyUrl` / `returnUrl` 留空分别为 `{publicUrl}/api/v2/payment/epay/notify` 与 `{publicUrl}/pay/epay/return`。
+
+### 12.2 流程
+
+1. 用户控制台「我的订阅」点套餐卡片「立即支付（支付宝 / 微信）」→ `POST /api/v2/subscription/orders {planCode, provider:"epay"}`（未指定 provider 时 `defaultProvider()` 优先 epay）。
+2. 打开 `payUrl = {publicUrl}/pay/{token}`：支付页渲染支付宝 / 微信两个按钮，链接为签名后的 `{base}/submit.php?pid=&type=&out_trade_no=&notify_url=&return_url=&name=&money=&sign=&sign_type=MD5`。
+3. 付款完成后：果仔支付异步 GET 通知 `/api/v2/payment/epay/notify` → 验签（MD5，参数去 sign/sign_type/空值按 key ASCII 排序拼 a=b&c 接密钥）→ 校验 pid/trade_status=TRADE_SUCCESS/金额分毫一致 → `markOrderPaid(order,'epay',trade_no)`；成功回纯文本 `success`，其他回 `fail`。重复通知幂等；已关闭但实付的订单会先复活为 pending 再开通。
+4. 回跳页 `/pay/epay/return` 不信任 URL 参数：若订单仍非 paid 会主动 `api.php?act=order&pid=&key=&out_trade_no=` 查单，确认已支付且金额一致就补入账。
+5. 后台任务（`SUBSCRIPTION_EPAY_JOBS=0` 可关）：启动 20s 后及每 2 分钟对最近 24h 的 `epay` pending/closed 订单查单补入账（掉通知兜底）。
+6. 支付页 JS 每 3 秒轮询 `GET /api/v2/pay/:token/status`，订单 paid 后自动刷新。控制台 `usub.buy` 也会轮询订单状态并自动刷新订阅页。
+7. 爱发电保持 enabled 作为备用通道（旧链接/兜底兑换码逻辑不变）；控制台套餐卡片同时保留「去爱发电开通」。
+
+### 12.3 代码位置
+
+- `_archive/server/subscription.js`：`epayCfg/epayEnabled/epaySign/epayVerify/epaySubmitUrl/epayQueryOrder/epayApplyQueryPaid/epayHandleNotify/epayReconcileOrders`；路由 `/api/v2/payment/epay/notify`（GET/POST）、`/pay/epay/return`、`/api/v2/pay/:token/status`；`renderPayPage` 增加 epay 按钮与轮询。
+- `_archive/server/console/console.js`：套餐卡片「立即支付（支付宝 / 微信）」按钮 `data-act="usub.buy"`；渠道显示「在线支付」。
+- 部署脚本：`tmp/deploy-subscription-redeem-fix.js`；配置脚本：`tmp/apply-epay-config.js`（写入 `payment.epay`，备份 config.local.json，重启并探测 `/api.php?act=order` 返回 code=-1 验证密钥有效）。
+- 测试：`tools/test-subscription.js` 阶段 18c（phase4d），覆盖率收银台链接参数+签名、坏签名/金额不符/非成功状态拒单、正确通知开通、重复通知幂等、回跳查单补单、查单金额不符防白嫖、未知订单 fail（33 项全 PASS；整体 242 PASS / 16 既有 FAIL）。

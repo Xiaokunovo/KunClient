@@ -35,6 +35,7 @@ public:
     explicit DigestSession(HashAlgo algo)
     {
         LPCWSTR algId = (algo == HashAlgo::Md5) ? BCRYPT_MD5_ALGORITHM
+                      : (algo == HashAlgo::Sha1) ? BCRYPT_SHA1_ALGORITHM
                                                 : BCRYPT_SHA256_ALGORITHM;
         if (BCryptOpenAlgorithmProvider(&m_alg.h, algId, nullptr, 0) != 0) return;
 
@@ -95,12 +96,14 @@ private:
 
 QString hashAlgoName(HashAlgo algo)
 {
-    return algo == HashAlgo::Md5 ? QStringLiteral("md5") : QStringLiteral("sha256");
+    return algo == HashAlgo::Md5 ? QStringLiteral("md5")
+         : algo == HashAlgo::Sha1 ? QStringLiteral("sha1")
+                                  : QStringLiteral("sha256");
 }
 
 int hashAlgoLength(HashAlgo algo)
 {
-    return algo == HashAlgo::Md5 ? 16 : 32;
+    return algo == HashAlgo::Md5 ? 16 : algo == HashAlgo::Sha1 ? 20 : 32;
 }
 
 QByteArray hashBytes(const QByteArray& data, HashAlgo algo)

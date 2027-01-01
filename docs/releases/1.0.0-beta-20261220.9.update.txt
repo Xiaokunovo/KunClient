@@ -1,0 +1,11 @@
+KunClient 测试版 v1.0.0-beta-20261220.9 更新说明
+
+1. 「ADB / Fastboot 直连」命令行窗口中文乱码修好了
+   · 之前窗口显示成「KunClient: ADB / Fastboot 鐩磋繛 @ C:\Users\Administrator」、
+     提示行变成「宸插姩鍏?adb 涓?fastboot 璺緞…」。
+   · 原因：命令行脚本是 UTF-8 写的，cmd 默认按系统代码页（中文 Windows = GBK）读批处理，
+     中文全被按 GBK 解错了。现在脚本开头先切到 UTF-8 代码页（chcp 65001）再显示标题和提示，
+     窗口标题与提示语都正常显示中文。
+
+2. 沿用 20.8：应用内更新替换完成后直接删除旧版本 .bak 备份
+   · 更新成功后目录里只留新版 exe；复制失败时仍用 .bak 回滚到原版本。

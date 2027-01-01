@@ -46,7 +46,7 @@ function get(url) {
   if (sample) {
     const dl = await get(`${BASE}/api/loaders/firehose/file?name=${encodeURIComponent(sample.name)}`);
     const md5 = crypto.createHash('md5').update(dl.body).digest('hex');
-    const localPath = path.join(__dirname, '..', 'server', 'assets', 'loaders', 'firehose',
+    const localPath = path.join(require('./paths').serverDir(), 'assets', 'loaders', 'firehose',
       ...sample.name.split('/'));
     let verdict = '（本地无该文件，无法比对）';
     if (fs.existsSync(localPath)) {

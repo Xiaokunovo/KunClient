@@ -1,19 +1,17 @@
-//! 订阅系统内核（2026-11），subscription.js 的移植。
-//! 常量/盐值与 Node 逐字一致：FOREVER_DAYS=36500、FOREVER_END_ISO=9999-12-31、
-//! PERMANENT_PLAN_CODE='forever'、CODE_ALPHABET 去 0/O/1/I、FALLBACK_PLANS 月2800/年12800。
-//! 永久套餐 active=0 + saleable=0：后台可选、前台不发售。
-//! 金额按套餐价由服务端计算，绝不信任客户端。
-
-use std::sync::Arc;
-
-use rsa::pkcs1v15::Pkcs1v15Sign;
-use rsa::pkcs8::DecodePublicKey;
-use rsa::RsaPublicKey;
-use sha2::Sha256;
+//! 账号权益内核（原订阅系统，2026-11 移植；2026-12 改为免费版）。
+//!
+//! 🔴 2026-12-05 精简：订阅 / 订单 / 支付 / 兑换码 / 爱发电 webhook 全部移除。
+//!    现在这里只剩三件事：
+//!      · `init_schema` / `seed_plans` / `migrate_legacy` —— 旧库结构兼容，
+//!        保证存量数据库仍能启动（表结构留着，但没有代码再写它们）；
+//!      · `entitlement_of` —— 权益裁决，免费版恒放行；
+//!      · `stats_summary` —— 管理端统计（已不含订单金额）。
+//!
+//! 历史实现见 git 历史（`subscription_api.rs` 已整体删除）。
 
 use crate::db::{get_setting, Db, Param};
 use crate::state::AppState;
-use crate::util::{now_iso, to_date, iso_or_null, DAY_MS, FOREVER_DAYS, is_vip_active, is_vip_forever, days_left_of, effective_vip_level, vip_level_label};
+use crate::util::{now_iso, to_date, iso_or_null, DAY_MS, FOREVER_DAYS, vip_level_label};
 
 pub const ORDER_TTL_DEFAULT_MIN: i64 = 15;
 pub const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -52,9 +50,6 @@ pub fn clamp(n: i64, min: i64, max: i64) -> i64 {
 
 fn q1(db: &Db, sql: &str, params: Vec<Param>) -> Option<serde_json::Value> {
     db.query_one(sql, params).ok().flatten()
-}
-fn all(db: &Db, sql: &str, params: Vec<Param>) -> Vec<serde_json::Value> {
-    db.query_all(sql, params).unwrap_or_default()
 }
 
 // ─────────────────────────── 配置 ───────────────────────────
@@ -170,162 +165,6 @@ pub fn tool_expire_reached(state: &AppState) -> bool {
     }
 }
 
-// ─────────────────────────── Afdian Webhook ───────────────────────────
-
-/// 爱发电签名串：out_trade_no + user_id + plan_id + total_amount 直接拼接
-pub fn afdian_verify_sign(state: &AppState, order: &serde_json::Value, sign: &str) -> bool {
-    let pub_key = afdian_webhook_public_key(state);
-    let sig = sign.trim();
-    if pub_key.is_empty() || sig.is_empty() {
-        return false;
-    }
-    let part = |k: &str| {
-        order.get(k)
-            .map(|v| match v {
-                serde_json::Value::String(s) => s.clone(),
-                other => other.to_string(),
-            })
-            .unwrap_or_default()
-    };
-    let sign_str = format!("{}{}{}{}", part("out_trade_no"), part("user_id"), part("plan_id"), part("total_amount"));
-    let sig_bytes = match base64::Engine::decode(&base64::engine::general_purpose::STANDARD, sig.as_bytes()) {
-        Ok(b) => b,
-        Err(_) => return false,
-    };
-    let key = match RsaPublicKey::from_public_key_pem(pub_key.trim()) {
-        Ok(k) => k,
-        Err(e) => {
-            eprintln!("[爱发电] webhookPublicKey 解析失败: {}", e);
-            return false;
-        }
-    };
-    use rsa::signature::Verifier;
-    key.verify(Pkcs1v15Sign::new::<Sha256>(), sign_str.as_bytes(), &sig_bytes).is_ok()
-}
-
-/// "28.00" → 分；格式非法返回 None
-pub fn yuan_to_cents(v: &str) -> Option<i64> {
-    let s = v.trim();
-    let re = regex::Regex::new(r"^\d+(\.\d{1,2})?$").unwrap();
-    if !re.is_match(s) {
-        return None;
-    }
-    let mut it = s.splitn(2, '.');
-    let yuan: i64 = it.next()?.parse().ok()?;
-    let frac = it.next().unwrap_or("");
-    let frac2 = format!("{:0<2}", &frac[..frac.len().min(2)]);
-    let cents: i64 = frac2.parse().ok()?;
-    Some(yuan * 100 + cents)
-}
-
-fn afdian_find_pending_order(
-    db: &Db,
-    txn: &str,
-    custom_order_id: &str,
-) -> Option<serde_json::Value> {
-    let t = txn.trim();
-    let c = custom_order_id.trim();
-    if t.is_empty() && c.is_empty() {
-        return None;
-    }
-    for key in [t, c].into_iter().filter(|k| !k.is_empty()) {
-        let rows = all(
-            db,
-            "SELECT * FROM subscription_orders WHERE status = 'pending' AND (provider_txn = ? OR order_no = ?) LIMIT 5",
-            vec![key.into(), key.into()],
-        );
-        for r in rows {
-            let pt = r.get("provider_txn").and_then(|v| v.as_str()).unwrap_or("");
-            let no = r.get("order_no").and_then(|v| v.as_str()).unwrap_or("");
-            if pt == key || no == key {
-                return Some(r);
-            }
-        }
-    }
-    let rs = all(
-        db,
-        "SELECT * FROM subscription_orders WHERE status = 'pending' AND provider = 'afdian'",
-        vec![],
-    );
-    for r in rs {
-        let meta_str = r.get("meta").and_then(|v| v.as_str()).unwrap_or("{}");
-        let meta: serde_json::Value = serde_json::from_str(meta_str).unwrap_or(serde_json::json!({}));
-        let m = &meta["custom_order_id"];
-        let m = m.as_str().unwrap_or("");
-        if (!c.is_empty() && m == c) || (!t.is_empty() && m == t) {
-            return Some(r);
-        }
-    }
-    None
-}
-
-pub struct AfdianResult {
-    pub ec: i64,
-    pub em: String,
-    pub activated: bool,
-}
-
-pub fn afdian_handle_notify(state: &Arc<AppState>, body: &serde_json::Value) -> AfdianResult {
-    let data = body.get("data").filter(|v| v.is_object());
-    let order = data
-        .and_then(|d| d.get("order"))
-        .or_else(|| body.get("order"))
-        .unwrap_or(body);
-    let type_ok = match data {
-        Some(d) => d.get("type").and_then(|v| v.as_str()).unwrap_or("") == "order",
-        None => body.get("type").and_then(|v| v.as_str()).unwrap_or("order") == "order",
-    };
-    let status = order.get("status").and_then(|v| v.as_i64()).unwrap_or(0);
-    if !type_ok || status != 2 {
-        // 非交易成功：当作已确认，避免平台重复推送
-        return AfdianResult { ec: 200, em: "ok".into(), activated: false };
-    }
-    let sign = data
-        .and_then(|d| d.get("sign"))
-        .or_else(|| body.get("sign"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let pub_key = afdian_webhook_public_key(state);
-    if !pub_key.is_empty() && !afdian_verify_sign(state, order, &sign) {
-        return AfdianResult { ec: 400005, em: "sign validation failed".into(), activated: false };
-    }
-    let txn = order
-        .get("out_trade_no")
-        .or_else(|| order.get("custom_order_id"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    let custom_order_id = order.get("custom_order_id").and_then(|v| v.as_str()).unwrap_or("");
-    let row = afdian_find_pending_order(&state.db, &txn, custom_order_id);
-    let mut activated = false;
-    if let Some(row) = row {
-        let expected_cents = row.get("amount_cents").and_then(|v| v.as_i64()).map(|n| n.max(0)).unwrap_or(0);
-        let paid_cents = order.get("total_amount").and_then(|v| v.as_str()).and_then(yuan_to_cents);
-        if paid_cents.map(|p| p < expected_cents).unwrap_or(true) {
-            eprintln!(
-                "[爱发电] Webhook 金额不足，未自动开通：orderNo={} expected={} paid={} txn={}",
-                row.get("order_no").and_then(|v| v.as_str()).unwrap_or("-"),
-                expected_cents,
-                order.get("total_amount").and_then(|v| v.as_str()).unwrap_or(""),
-                txn
-            );
-            return AfdianResult { ec: 200, em: "amount mismatch".into(), activated: false };
-        }
-        let txn_owned = txn.clone();
-    let txn_used = if txn_owned.is_empty() {
-        format!("AFD-{}", row.get("order_no").and_then(|v| v.as_str()).unwrap_or(""))
-    } else {
-        txn_owned
-    };
-    mark_order_paid(state, &row, "afdian", Some(&txn_used), None);
-        activated = true;
-    }
-    AfdianResult { ec: 200, em: "ok".into(), activated }
-}
-
-// ─────────────────────────── 建表 / 种子 / 迁移 ───────────────────────────
-
 pub fn init_schema(state: &AppState) -> rusqlite::Result<()> {
     state.db.exec_batch(
         r#"
@@ -392,6 +231,15 @@ CREATE TABLE IF NOT EXISTS redeem_codes (
 );
 CREATE INDEX IF NOT EXISTS idx_redeem_status ON redeem_codes(status, created_at);
 CREATE INDEX IF NOT EXISTS idx_redeem_used_by ON redeem_codes(used_by);
+-- 每个账号对同一张卡密只能兑换一次；max_uses 仍控制这张卡密总共能被多少人使用。
+CREATE TABLE IF NOT EXISTS redeem_code_uses (
+    code_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL,
+    uses INTEGER NOT NULL DEFAULT 1,
+    last_used_at TEXT,
+    PRIMARY KEY (code_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_redeem_uses_user ON redeem_code_uses(user_id);
 CREATE TABLE IF NOT EXISTS subscription_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL DEFAULT 0,
@@ -408,88 +256,25 @@ CREATE INDEX IF NOT EXISTS idx_sub_events_user ON subscription_events(user_id, i
     Ok(())
 }
 
-pub fn seed_plans(state: &AppState) {
-    let configured: Vec<&crate::config::PlanSeed> = state.config.subscription.plans.iter().collect();
-    let seeds: Vec<(&str, &str, i64, i64, i64, i64)> = if configured.is_empty() {
-        FALLBACK_PLANS
-            .iter()
-            .map(|(c, n, p, d, _, s)| (*c, *n, *p, *d, 0, *s))
-            .collect()
-    } else {
-        configured
-            .iter()
-            .map(|p| (p.code.as_str(), p.name.as_str(), p.price_cents, p.duration_days, p.sort, if p.active == Some(false) { 0 } else { 1 }))
-            .collect()
-    };
-    for (code, name, price, days, sort, active) in seeds {
-        let code = code.trim().to_lowercase();
-        let code_re = regex::Regex::new(r"^[a-z0-9_-]{2,32}$").unwrap();
-        if !code_re.is_match(&code) {
-            eprintln!("[订阅] 套餐 code 非法，已跳过: {:?}", code);
-            continue;
-        }
-        let badge = configured
-            .iter()
-            .find(|p| p.code.trim().to_lowercase() == code)
-            .map(|p| p.badge.clone())
-            .unwrap_or_default();
-        let _ = state.db.run(
-            "INSERT OR IGNORE INTO subscription_plans (code, name, price_cents, duration_days, badge, sort, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            vec![
-                code.as_str().into(),
-                name.into(),
-                price.max(0).into(),
-                clamp(days, 1, 36500).into(),
-                badge.into(),
-                sort.into(),
-                active.into(),
-                now_iso().into(),
-            ],
-        );
-    }
-    // 兜底两个标准套餐
-    for (code, name, price, days, _badge, sort) in FALLBACK_PLANS {
-        let _ = state.db.run(
-            "INSERT OR IGNORE INTO subscription_plans (code, name, price_cents, duration_days, badge, sort, active, saleable, created_at) VALUES (?, ?, ?, ?, '', ?, 1, 1, ?)",
-            vec![code.into(), name.into(), price.into(), days.into(), sort.into(), now_iso().into()],
-        );
-    }
-    // 永久套餐：只补不覆盖；active=0 saleable=0（后台可选、前台不发售）
-    let _ = state.db.run(
-        "INSERT OR IGNORE INTO subscription_plans (code, name, price_cents, duration_days, badge, sort, active, saleable, created_at) VALUES (?, '永久订阅', 0, ?, '', 999, 0, 0, ?)",
-        vec![PERMANENT_PLAN_CODE.into(), FOREVER_DAYS.into(), now_iso().into()],
-    );
+/// 套餐种子：**已停用**（2026-12-05）。
+///
+/// 订阅体系移除后，`subscription_plans` 表不再有任何读方（`plans_list` 路由
+/// 已随 `subscription_api.rs` 一并删除），继续写入套餐只会让旧库里残留
+/// ￥28/￥128 这类价格数据，反而成为误导来源。
+///
+/// 函数保留为空实现：`bootstrap.rs` 仍会调用它，删掉调用点会让启动流程的
+/// 步骤编号与日志错位；留一个明确的空函数更清楚。
+pub fn seed_plans(_state: &AppState) {
+    // 免费版：不写任何套餐。
 }
 
-pub fn migrate_legacy(state: &AppState) -> usize {
-    let mut migrated = 0;
-    let users = all(
-        &state.db,
-        "SELECT id, username, vip_expire_at FROM users WHERE vip_expire_at IS NOT NULL AND vip_expire_at <> ''",
-        vec![],
-    );
-    for u in users {
-        let vip = u.get("vip_expire_at").and_then(|v| v.as_str()).unwrap_or("");
-        if !is_vip_active(Some(vip)) {
-            continue;
-        }
-        let uid = u.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-        if active_sub_row(state, uid).is_some() {
-            continue;
-        }
-        let Some(end) = to_date(vip) else { continue };
-        let end = end.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-        let _ = state.db.run(
-            "INSERT INTO subscriptions (user_id, plan_code, status, period_start, period_end, auto_renew, source, source_id, note, created_at, updated_at) VALUES (?, 'legacy', 'active', ?, ?, 0, 'legacy', NULL, ?, ?, ?)",
-            vec![uid.into(), now_iso().into(), end.into(), "迁移自旧 VIP 到期时间".into(), now_iso().into(), now_iso().into()],
-        );
-        add_event(&state.db, uid, None, "legacy_migrate", &serde_json::json!({ "vipExpireAt": vip }));
-        migrated += 1;
-    }
-    if migrated > 0 {
-        eprintln!("[订阅] 已迁移 {} 个历史 VIP 账号为订阅（source=legacy）", migrated);
-    }
-    migrated
+/// 旧 VIP 账号迁移：**已停用**（2026-12-05）。
+///
+/// 以前会把 `users.vip_expire_at` 里仍有效的旧会员写成 `subscriptions` 行。
+/// 免费版下没有「会员」概念，迁移只会在旧库里制造无人读取的订阅记录，
+/// 所以直接返回 0。旧 VIP 字段本身不动（管理端可能还要展示历史）。
+pub fn migrate_legacy(_state: &AppState) -> usize {
+    0
 }
 
 // ─────────────────────────── 订阅状态读取 ───────────────────────────
@@ -759,220 +544,55 @@ pub fn load_entitlement_user(state: &AppState, user: &serde_json::Value) -> serd
     .unwrap_or_else(|| user.clone())
 }
 
+/// 权益裁决（免费版）。
+///
+/// 🔴 2026-12-05：订阅/试用/计费体系已整体移除，本函数只剩两件事：
+///    ① 回报登录用户的基础身份（role / isStaff / isAdmin）；
+///    ② 恒放行 `licensed = true`（登录与封禁由认证中间件负责）。
+///
+/// **接口形状必须保持**：老客户端仍会读 `subscription` / `trial` / `isVip` /
+/// `vipExpireAt` 这些字段。直接删字段会让老版本解析失败或显示异常，
+/// 所以全部保留但统一给「免费版」语义（无订阅、无试用、非 VIP）。
 pub fn entitlement_of(state: &AppState, user: &serde_json::Value) -> serde_json::Value {
     let u = load_entitlement_user(state, user);
     let server_time = now_iso();
-    let enforced = subscription_enforced(state);
     let role = u.get("role").and_then(|v| v.as_str()).unwrap_or("user").to_string();
     let staff = crate::util::is_staff(&role);
-    let uid = u.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-    let active = if uid > 0 { active_sub_row(state, uid) } else { None };
-    let live = active.clone().or_else(|| if uid > 0 { latest_live_sub_row(state, uid) } else { None });
-    let vip_expire = u.get("vip_expire_at").and_then(|v| v.as_str()).unwrap_or("");
-    let legacy_vip_active = is_vip_active(Some(vip_expire));
-    let legacy_plan = live.is_none() && legacy_vip_active;
-    let has_paid_access = active.is_some() || legacy_plan;
-    let had_any = live.is_some() || legacy_vip_active;
-    let tool_expire = get_setting(&state.db, "tool_expire", "");
-
-    let (licensed, reason): (bool, String) = if !enforced {
-        (true, String::new())
-    } else if staff {
-        (true, String::new())
-    } else if has_paid_access {
-        (true, String::new())
-    } else if tool_expire_reached(state) {
-        (false, "工具授权已到期，请联系管理员续期".to_string())
-    } else {
-        (
-            false,
-            if had_any {
-                "订阅已到期，请续费后使用工具".to_string()
-            } else {
-                "需要开通订阅后才能使用工具".to_string()
-            },
-        )
-    };
-
-    let subscription = match &live {
-        Some(row) => Some(sub_json(state, row)),
-        None => {
-            if legacy_plan {
-                Some(serde_json::json!({
-                    "status": "active",
-                    "planCode": "legacy",
-                    "planName": source_plan_name("legacy").unwrap_or("历史会员迁移"),
-                    "periodStart": serde_json::Value::Null,
-                    "periodEnd": iso_or_null(vip_expire),
-                    "daysLeft": days_left_of(Some(vip_expire)),
-                    "source": "legacy",
-                    "autoRenew": false,
-                }))
-            } else {
-                None
-            }
-        }
-    };
-
-    let t_enabled = trial_enabled(state);
-    let t_days = trial_days(state);
-    let t_used = u.get("trial_used_at").and_then(|v| v.as_str()).map(|s| !s.is_empty()).unwrap_or(false);
-    let trial_eligible = t_enabled
-        && !t_used
-        && !has_paid_access
-        && !staff
-        && !(uid > 0 && ever_paid_subscription(state, uid));
-
-    // 旧字段兼容
-    let vip_expire_at = live
-        .as_ref()
-        .map(|row| row.get("period_end").and_then(|v| v.as_str()).and_then(iso_or_null))
-        .unwrap_or_else(|| if legacy_plan { iso_or_null(vip_expire) } else { None });
-    let vip_days = match &live {
-        Some(row) => sub_json(state, row)["daysLeft"].as_i64().unwrap_or(0),
-        None => days_left_of(if legacy_plan { Some(vip_expire) } else { None }),
-    };
-    let vip_level_raw = u.get("vip_level").and_then(|v| v.as_str()).unwrap_or("normal");
-    let eff_level = effective_vip_level(Some(vip_level_raw), Some(vip_expire));
-    let vip_level = if has_paid_access && eff_level == "normal" {
-        "vip".to_string()
-    } else if has_paid_access {
-        eff_level.to_string()
-    } else {
-        "normal".to_string()
-    };
 
     serde_json::json!({
-        "licensed": licensed,
-        "reason": reason,
-        "enforced": enforced,
+        // 恒放行：免费版没有功能付费墙。
+        "licensed": true,
+        "reason": "",
+        "enforced": false,
         "serverTime": server_time,
-        "subscription": subscription,
-        "trial": { "enabled": t_enabled, "days": t_days, "eligible": trial_eligible, "used": t_used },
+
+        // 无订阅：字段保留给老客户端，值为空。
+        "subscription": serde_json::Value::Null,
+        "trial": {
+            "enabled": false,
+            "days": 0,
+            "eligible": false,
+            "used": true,
+        },
+
         "isStaff": staff,
+        // 历史会员字段：保留形状，统一为「非会员」。
         "legacy": {
-            "vipExpireAt": u.get("vip_expire_at").cloned().unwrap_or(serde_json::Value::Null),
-            "vipLevel": eff_level,
-            "vipDaysLeft": days_left_of(Some(vip_expire)),
+            "vipExpireAt": serde_json::Value::Null,
+            "vipLevel": "normal",
+            "vipDaysLeft": 0,
         },
         "paidMode": false,
         "vipRequired": false,
-        "toolExpire": tool_expire,
-        "isVip": has_paid_access,
-        "vipExpireAt": vip_expire_at,
-        "vipDaysLeft": vip_days,
-        "vipLevel": vip_level,
-        "vipLevelLabel": vip_level_label(&vip_level),
-        "vipPermanent": is_vip_forever(vip_expire_at.as_deref()),
+        "toolExpire": "",
+        "isVip": false,
+        "vipExpireAt": serde_json::Value::Null,
+        "vipDaysLeft": 0,
+        "vipLevel": "normal",
+        "vipLevelLabel": vip_level_label("normal"),
+        "vipPermanent": false,
         "role": role,
         "isAdmin": staff,
-    })
-}
-
-// ─────────────────────────── 订单 / 支付 ───────────────────────────
-
-pub fn new_order_no() -> String {
-    let d = chrono::Utc::now();
-    format!(
-        "S{:04}{:02}{:02}{:02}{:02}{:02}{}",
-        d.format("%Y"),
-        d.format("%m"),
-        d.format("%d"),
-        d.format("%H"),
-        d.format("%M"),
-        d.format("%S"),
-        crate::util::random_hex(4).to_uppercase()
-    )
-}
-
-pub fn order_public(state: &AppState, row: &serde_json::Value) -> serde_json::Value {
-    serde_json::json!({
-        "id": row.get("id"),
-        "orderNo": row.get("order_no"),
-        "planCode": row.get("plan_code"),
-        "planName": plan_name_of(state, row.get("plan_code").and_then(|v| v.as_str()).unwrap_or("")),
-        "amountCents": row.get("amount_cents").and_then(|v| v.as_i64()).unwrap_or(0),
-        "currency": row.get("currency").and_then(|v| v.as_str()).unwrap_or("CNY"),
-        "status": row.get("status"),
-        "provider": row.get("provider").and_then(|v| v.as_str()).unwrap_or(""),
-        "createdAt": iso_or_null(row.get("created_at").and_then(|v| v.as_str()).unwrap_or("")),
-        "paidAt": iso_or_null(row.get("paid_at").and_then(|v| v.as_str()).unwrap_or("")),
-        "closedAt": iso_or_null(row.get("closed_at").and_then(|v| v.as_str()).unwrap_or("")),
-        "expiresAt": iso_or_null(row.get("pay_token_expires_at").and_then(|v| v.as_str()).unwrap_or("")),
-    })
-}
-
-pub fn close_expired_orders(state: &AppState) {
-    let _ = state.db.run(
-        "UPDATE subscription_orders SET status = 'closed', closed_at = ? WHERE status = 'pending' AND pay_token_expires_at IS NOT NULL AND datetime(pay_token_expires_at) < datetime('now')",
-        vec![now_iso().into()],
-    );
-}
-
-pub fn order_by_token(state: &AppState, token: &str) -> Option<serde_json::Value> {
-    q1(
-        &state.db,
-        "SELECT * FROM subscription_orders WHERE pay_token = ?",
-        vec![token.into()],
-    )
-}
-
-/// 支付成功后的唯一落库路径。幂等：仅 status='pending' 的行会被写成 'paid'。
-pub fn mark_order_paid(
-    state: &AppState,
-    order: &serde_json::Value,
-    provider: &str,
-    txn: Option<&str>,
-    actor_id: Option<i64>,
-) -> serde_json::Value {
-    let ts = now_iso();
-    let meta_str = order.get("meta").and_then(|v| v.as_str()).unwrap_or("{}");
-    let meta: serde_json::Value = serde_json::from_str(meta_str).unwrap_or(serde_json::json!({}));
-    let plan_code = order.get("plan_code").and_then(|v| v.as_str()).unwrap_or("");
-    let plan = plan_row(state, plan_code);
-    let meta_days = to_int(&meta["durationDays"], plan.as_ref().map(|p| p.get("duration_days").and_then(|v| v.as_i64()).unwrap_or(30)).unwrap_or(30));
-    let days = clamp(meta_days, 0, FOREVER_DAYS);
-    let order_id = order.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-    let _ = state.db.run(
-        "UPDATE subscription_orders SET status = 'paid', provider = ?, provider_txn = ?, paid_at = ? WHERE id = ? AND status = 'pending'",
-        vec![provider.into(), txn.map(|s| s.to_string()).into(), ts.into(), order_id.into()],
-    );
-    let fresh = q1(&state.db, "SELECT * FROM subscription_orders WHERE id = ?", vec![order_id.into()]);
-    let fresh = match fresh {
-        Some(f) if f.get("status").and_then(|v| v.as_str()) == Some("paid") => f,
-        other => return serde_json::json!({ "order": other, "activation": null }),
-    };
-    let user_id = order.get("user_id").and_then(|v| v.as_i64()).unwrap_or(0);
-    let order_no = order.get("order_no").and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let (subscription, days_granted, _permanent) = activate(
-        state,
-        user_id,
-        &ActivateOpts {
-            days,
-            plan_code: Some(plan_code.to_string()),
-            source: Some("order".to_string()),
-            source_id: Some(order_id),
-            actor_id,
-            event_kind: Some("order_paid".to_string()),
-            note: Some(format!("订单 {} 支付成功（{}）", order_no, provider)),
-            ..Default::default()
-        },
-    );
-    add_event(
-        &state.db,
-        user_id,
-        None,
-        "order_paid",
-        &serde_json::json!({
-            "orderId": order_id,
-            "orderNo": order_no,
-            "amountCents": order.get("amount_cents").and_then(|v| v.as_i64()).unwrap_or(0),
-            "provider": provider,
-        }),
-    );
-    serde_json::json!({
-        "order": fresh,
-        "activation": { "subscription": subscription, "days": days_granted },
     })
 }
 

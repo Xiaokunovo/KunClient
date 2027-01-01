@@ -37,6 +37,7 @@
 
 #include <QApplication>
 #include <QColor>
+#include <QGuiApplication>
 #include <QDateTime>
 #include <QDialog>
 #include <QDir>
@@ -178,6 +179,13 @@ int main(int argc, char** argv)
 
     g_bootMs = QDateTime::currentMSecsSinceEpoch();
     bootMark("process start");
+
+    // 高 DPI：Windows 125% / 150% / 175% 缩放下保留小数缩放系数。
+    // 若按整数取整，1280 的逻辑窗口在 125% 屏上会掉到 1024 实际像素，
+    // 控件间距／字体跟着缩水，表现为「窗口尺寸不对、按钮挤在一起」。
+    // 必须在 QApplication 构造前设置，构造后无效。
+    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(
+        Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
 
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("KunClient"));

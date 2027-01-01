@@ -80,6 +80,8 @@ pub struct DeveloperSeed {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+// 字段名就是 config.local.json / Node 版的 JSON 键（camelCase），不能改成 snake_case。
+#[allow(non_snake_case)]
 pub struct MailOauth2 {
     #[serde(default)]
     pub clientId: String,
@@ -108,6 +110,8 @@ impl Default for MailOauth2 {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+// 字段名同 config.local.json（camelCase），保留原样。
+#[allow(non_snake_case)]
 pub struct MailConfig {
     #[serde(default)]
     pub enabled: bool,
@@ -162,22 +166,23 @@ fn default_mail_mode() -> String {
     "smtp".to_string()
 }
 
+// 免费版（2026-12）：订阅/试用默认关闭，登录账号即可使用全部功能。
 #[derive(Debug, Clone, Deserialize)]
 pub struct SubscriptionConfig {
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub enabled: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub enforced: bool,
     #[serde(default = "default_trial_days")]
     pub trial_days: i64,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub trial_enabled: bool,
     #[serde(default = "default_plans")]
     pub plans: Vec<PlanSeed>,
 }
 impl Default for SubscriptionConfig {
     fn default() -> Self {
-        Self { enabled: true, enforced: true, trial_days: 7, trial_enabled: true, plans: default_plans() }
+        Self { enabled: false, enforced: false, trial_days: 7, trial_enabled: false, plans: default_plans() }
     }
 }
 fn default_trial_days() -> i64 {
@@ -185,6 +190,7 @@ fn default_trial_days() -> i64 {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[allow(non_snake_case)]
 pub struct WechatConfig {
     #[serde(default)]
     pub enabled: bool,
@@ -197,6 +203,7 @@ pub struct WechatConfig {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[allow(non_snake_case)]
 pub struct AlipayConfig {
     #[serde(default)]
     pub enabled: bool,
@@ -207,6 +214,7 @@ pub struct AlipayConfig {
 }
 
 #[derive(Debug, Clone, Deserialize, Default)]
+#[allow(non_snake_case)]
 pub struct AfdianConfig {
     #[serde(default)]
     pub enabled: bool,

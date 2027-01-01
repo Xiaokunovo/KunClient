@@ -226,9 +226,10 @@ pub fn prune_client_logs(state: &Arc<AppState>, reason: &str) {
         .collect();
     let mut orphans = 0i64;
     if let Ok(rd) = std::fs::read_dir(dir) {
+        // 正则只编译一次：循环里每轮 new 一次纯属浪费（清理任务会被定期调用）。
+        let re = regex::Regex::new(r"^client-log-\d+\.json$").unwrap();
         for entry in rd.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            let re = regex::Regex::new(r"^client-log-\d+\.json$").unwrap();
             if !re.is_match(&name) || known.contains(&name) {
                 continue;
             }

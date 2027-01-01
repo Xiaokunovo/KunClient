@@ -12,10 +12,10 @@
 namespace kc::ui {
 namespace {
 
-/// 卡片/区块的统一内边距。产品风：内容四周 20px，卡片间距由页面布局给（16~20px）。
-constexpr int kCardPadH = 14;
-constexpr int kCardPadTop = 10;
-constexpr int kCardPadBottom = 12;
+/// 卡片/区块的统一内边距。紧凑产品风（2026-12）：内容四周 12px，顶部 8px、底部 10px。
+constexpr int kCardPadH = 12;
+constexpr int kCardPadTop = 8;
+constexpr int kCardPadBottom = 10;
 
 QLabel* makeLabel(const QString& text, const char* objectName, QWidget* parent)
 {
@@ -79,7 +79,7 @@ Card::Card(const QString& title, QWidget* parent) : QFrame(parent)
 
     m_outer = new QVBoxLayout(this);
     m_outer->setContentsMargins(kCardPadH, kCardPadTop, kCardPadH, kCardPadBottom);
-    m_outer->setSpacing(12);
+    m_outer->setSpacing(8);
 
     // 标题行：标题 + 副标题在左，动作区在右。标题为空时整行不建（纯容器卡）。
     if (!title.isEmpty()) {
@@ -113,7 +113,7 @@ Card::Card(const QString& title, QWidget* parent) : QFrame(parent)
     m_body = new QWidget(this);
     auto* bodyLay = new QVBoxLayout(m_body);
     bodyLay->setContentsMargins(0, 0, 0, 0);
-    bodyLay->setSpacing(10);
+    bodyLay->setSpacing(7);
     m_outer->addWidget(m_body, 1);
 }
 
@@ -197,7 +197,7 @@ FieldRow::FieldRow(const QString& label, QWidget* control, QWidget* parent) : QW
     setObjectName(QStringLiteral("fieldRow"));
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(12);
+    row->setSpacing(10);
 
     auto* key = makeLabel(label, "fieldLabel", this);
     key->setMinimumWidth(kDefaultLabelWidth);

@@ -9,14 +9,12 @@
 //!   头部为 `X-Sig-Sid/Ts/Nonce` + `X-Sig`（base64 HMAC-SHA256）。
 //! 时钟偏差：握手响应带 serverTime，之后签名都按 `now + skew` 发送（"SIG_EXPIRED" 主因）。
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use kun_core::{Error, Result};
 use serde_json::Value;
 
 use crate::crypto::{aes_gcm_decrypt, aes_gcm_encrypt, hkdf_sha256, sha256_hex};
 
-const KUNCLIENT_USER_AGENT: &str = "KunClient/3.1.7";
+const KUNCLIENT_USER_AGENT: &str = concat!("KunClient/", env!("CARGO_PKG_VERSION"));
 const TIMEOUT_SECONDS: u64 = 30;
 const MAX_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -374,10 +372,7 @@ fn agent() -> &'static ureq::Agent {
 }
 
 fn unix_now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    crate::time_util::unix_now_ms_u64()
 }
 
 fn make_nonce() -> String {

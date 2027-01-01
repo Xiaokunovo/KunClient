@@ -1,0 +1,17 @@
+<!-- 更新日志页（/changelog）· 数据源 docs/releases/（构建期读目录嵌入，见 build.rs 与 README）
+     动态插值区：版本号 / 最新发布日期 / 版本总数 / 全部版本列表 -->
+<section class="sec" style="padding-top:48px">
+  <div class="wrap">
+    <div class="ver-head rv">
+      <div>
+        <span class="eyebrow"><i>log</i>更新日志</span>
+        <h1 class="h-section">更新日志</h1>
+        <p class="lede" style="margin-top:10px">最新版本 <strong class="mono">v{{LATEST_VERSION}}</strong>（{{LATEST_DATE}}）· 共 {{RELEASE_COUNT}} 个版本　·　数据源：仓库内 <code>docs/releases/</code> 目录</p>
+      </div>
+      <span class="ver-count">从 2.0.3 到 {{LATEST_VERSION}}</span>
+    </div>
+
+    <div class="ver-list">
+{{ENTRIES}}    </div>
+  </div>
+</section>

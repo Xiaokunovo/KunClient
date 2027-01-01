@@ -1,17 +1,17 @@
 // KunClient 1.0.0 beta · Slint 桌面壳
-// 主窗口 = EDL 工作台（对齐 C++ MainWindow 排布）+ 顶部下拉菜单；
-// 菜单项进入 C++ 版已移植的各功能页。
+// 主窗口 = EDL 工作台（对齐 C++ MainWindow 排布）+ 顶部菜单；
+// 菜单项进入已移植的各功能页。
 import { Theme } from "theme/theme.slint";
 import { FlashBus, BackendBridge, DeviceBridge, PartitionBridge, LogBus } from "state.slint";
 import { ActionBridge } from "action.slint";
 import { LoginWindow } from "LoginWindow.slint";
 import { MirrorDialog } from "MirrorDialog.slint";
 import { FdlDialog } from "FdlDialog.slint";
+import { AuthDialog } from "AuthDialog.slint";
+import { SettingsDialog } from "SettingsDialog.slint";
 import { Workbench } from "Workbench.slint";
-import { GlassPlate, GlassPill } from "widgets/glass.slint";
+import { AppTopBar, PageHeader, PageMeta } from "Shell.slint";
 
-import { AboutPage } from "pages/AboutPage.slint";
-import { AccountPage } from "pages/AccountPage.slint";
 import { AndroidToolsPage } from "pages/AndroidToolsPage.slint";
 import { AppManagerPage } from "pages/AppManagerPage.slint";
 import { BatchFlashPage } from "pages/BatchFlashPage.slint";
@@ -23,33 +23,35 @@ import { FastbootFlashPage } from "pages/FastbootFlashPage.slint";
 import { FeedbackPage } from "pages/FeedbackPage.slint";
 import { FileTransferPage } from "pages/FileTransferPage.slint";
 import { LogsPage } from "pages/LogsPage.slint";
-import { MtkFlashPage } from "pages/MtkFlashPage.slint";
 import { OnePlusFlashPage } from "pages/OnePlusFlashPage.slint";
 import { PayloadPage } from "pages/PayloadPage.slint";
 import { RecoveryFlashPage } from "pages/RecoveryFlashPage.slint";
 import { RootSuPage } from "pages/RootSuPage.slint";
 import { ScreenMirrorPage } from "pages/ScreenMirrorPage.slint";
-import { SettingsPage } from "pages/SettingsPage.slint";
 import { VisualFlashPage } from "pages/VisualFlashPage.slint";
 import { XiaomiFastbootPage } from "pages/XiaomiFastbootPage.slint";
 
-export { BackendBridge, DeviceBridge, PartitionBridge, LogBus } from "state.slint";
+export { BackendBridge, DeviceBridge, PartitionBridge, LogBus, MtkBridge, MtkPartitionRow } from "state.slint";
 export { ActionBridge } from "action.slint";
+// Theme 也要导出：Rust 侧启动时按 settings.json 恢复深/浅色，
+// 只 import 不 export 的话 Rust 拿不到这个 global。
+export { Theme } from "theme/theme.slint";
 export { LoginWindow } from "LoginWindow.slint";
 export { MirrorDialog } from "MirrorDialog.slint";
 export { FdlDialog } from "FdlDialog.slint";
+export { AuthDialog } from "AuthDialog.slint";
+// SettingsDialog 是主窗内覆盖层（Rectangle），不导出：Slint 只给 Window 生成代码。
 
 export component AppWindow inherits Window {
-    title: "KunClient 测试版 · Ver 1.0.0 beta";
+    title: "KunClient · Ver " + BackendBridge.version-text + (BackendBridge.signature-text == "" || BackendBridge.signature-text == "（该用户未设置签名）" ? "" : " · 个性签名：" + BackendBridge.signature-text);
     icon: @image-url("assets/logo.png");
-    // 尺寸对齐图 3（TMXF 那种紧凑窗口）：外框约 934x616，内容区约 920x590。
-    // 之前的 1180x740 太大，占了半个屏幕还显得空。
-    preferred-width: 920px;
-    preferred-height: 590px;
-    min-width: 880px;
-    min-height: 560px;
-    // liquid-refine：壁纸只作为最底层氛围，正文由 plane / card 承载。
-    background: Theme.wallpaper-bottom;
+    // 正式版尺寸与 3.2.0 一致：默认 1200×760，窄到 1040×600 仍可用
+    preferred-width: 1200px;
+    preferred-height: 760px;
+    min-width: 1040px;
+    min-height: 600px;
+    // 扁平工具窗：窗口底色就是页面底色，不再有壁纸渐变和漂浮容器
+    background: Theme.bg;
     default-font-family: Theme.font-family;
     default-font-size: 12px;
 
@@ -64,105 +66,170 @@ export component AppWindow inherits Window {
     callback clear-logs();
     callback export-logs();
     callback export-diag();
-    callback refresh-profile();
-    callback logout();
+    /// 打开 VIP 签名选择弹窗（设置弹窗「打开授权」触发）
+    callback open-vip();
+    /// 打开设置弹窗（主窗口内覆盖层，共享 Theme/ActionBridge）
+    callback open-settings();
+    /// 设置 → 外观 → 主题色 → 自定义…（Windows 取色器）
+    callback pick-custom-accent();
+    callback refresh-history();
+    /// 拉取云端刷机记录
+    callback remote-history();
+    /// 顶栏主题按钮：深浅色互换并落盘
+    callback toggle-theme();
+    /// 顶栏设备胶囊：重新检测 adb / fastboot
+    callback refresh-device();
     /// 工作台参数同步给 Rust（菜单动作要按同一份目录/模式/LUN 执行）
-    callback sync-ctx(string, string, string, string, int, bool, bool, bool);
+    callback sync-ctx(string, string, string, string, int, bool, bool, bool, bool);
 
     in-out property <string> dir;
     in-out property <string> current-page: "";
+    /// 工作台当前模式 / 端口由根组件持有：Rust 侧扫到 MTK 端口后可回填选中的
+    /// COM 口，顶栏「MTK 刷机」也能直接切到 MTK 模式（此前 Workbench 被显隐
+    /// 销毁重建，模式每次都退回 EDL）。
+    in-out property <string> wb-mode: "EDL";
+    in-out property <string> wb-port: "串口";
 
-    // 壁纸层：低对比渐变 + 两团柔光，只负责氛围，不承载任何文字。
+    // 设置覆盖层：弹窗不再是独立 Window，避免 Slint global 按组件实例隔离
+    in-out property <bool> settings-open: false;
+    in-out property <string> settings-status: "";
+    in-out property <string> settings-baud: "921600";
+    in-out property <bool> settings-compat-mode: false;
+    in-out property <bool> settings-post-verify: true;
+    in-out property <bool> settings-env-check: false;
+    /// 云端更新：是否接收 Beta 推送
+    in-out property <bool> settings-beta-updates: false;
+
     Rectangle {
         width: 100%;
         height: 100%;
-        background: @linear-gradient(155deg, Theme.wallpaper-top 0%, Theme.wallpaper-bottom 100%);
-
-        Rectangle {
-            x: -150px; y: -180px; width: 560px; height: 560px;
-            border-radius: 280px; background: Theme.wallpaper-glow-a; opacity: 0.5;
-        }
-        Rectangle {
-            x: parent.width - 290px; y: parent.height - 350px; width: 540px; height: 540px;
-            border-radius: 270px; background: Theme.wallpaper-glow-b; opacity: 0.4;
-        }
+        background: Theme.bg;
 
         VerticalLayout {
-            width: 100%;
-            height: 100%;
             spacing: 0;
 
-        // 工作台：悬浮在壁纸上，四周留呼吸边距
-        if root.current-page == "" : VerticalLayout {
-            vertical-stretch: 1;
-            padding: 10px;
-            Workbench {
-                width: 100%;
-                height: 100%;
-                dir <=> root.dir;
-                show-login => { root.show-login(); }
-                choose-dir => { root.choose-dir(); }
-                auto-select-xml => { root.auto-select-xml(); }
-                choose-programmer => { root.choose-programmer(); }
-                choose-mtk-file(kind) => { root.choose-mtk-file(kind); }
-                navigate(k) => { root.current-page = k; root.navigate(k); }
-                sync-ctx(d, m, s, p, lun, prot, keep, reboot) => {
-                    root.sync-ctx(d, m, s, p, lun, prot, keep, reboot);
+            // ── 56px 工作区条（全页面常驻）────────────────────────────
+            AppTopBar {
+                height: 56px;
+                page-key: root.current-page;
+                signature: BackendBridge.signature-text == "（该用户未设置签名）" ? "" : BackendBridge.signature-text;
+                dark: Theme.dark;
+                navigate(k) => {
+                    if (k == "MTK") { root.wb-mode = "MTK"; root.current-page = ""; root.navigate(""); }
+                    else { root.current-page = k; root.navigate(k); }
+                }
+                open-settings => { root.open-settings(); }
+                toggle-theme => { root.toggle-theme(); }
+                refresh => { root.refresh-device(); }
+            }
+
+            // ── 内容区：画布上的一张「纸」，页面内容都落在纸上 ──────────
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.canvas;
+
+                Rectangle {
+                    x: 12px;
+                    y: 10px;
+                    width: parent.width - 24px;
+                    height: parent.height - 22px;
+                    background: Theme.sheet;
+                    border-radius: Theme.r-xl;
+                    clip: true;
+
+                VerticalLayout {
+                    spacing: 0;
+
+                    // 功能页抬头（18px 标题 + 说明）；工作台自己带页头
+                    if root.current-page != "" : PageHeader {
+                        title: PageMeta.title(root.current-page);
+                        hint: PageMeta.hint(root.current-page);
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: transparent;
+
+                // 工作台：四周留白由 Workbench 内部负责
+                if root.current-page == "" : Workbench {
+                    width: 100%;
+                    height: 100%;
+                    dir <=> root.dir;
+                    mode <=> root.wb-mode;
+                    port <=> root.wb-port;
+                    show-login => { root.show-login(); }
+                    choose-dir => { root.choose-dir(); }
+                    auto-select-xml => { root.auto-select-xml(); }
+                    choose-programmer => { root.choose-programmer(); }
+                    choose-mtk-file(kind) => { root.choose-mtk-file(kind); }
+                    navigate(k) => { root.current-page = k; root.navigate(k); }
+                    open-settings => { root.open-settings(); }
+                    sync-ctx(d, m, s, p, lun, prot, keep, reboot, xml) => {
+                        root.sync-ctx(d, m, s, p, lun, prot, keep, reboot, xml);
+                    }
+                }
+
+                // 功能页：不再自绘标题栏，导航与面包屑都在顶栏
+                if root.current-page == "DeviceHome" : DeviceHomePage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } }
+                if root.current-page == "AndroidTools" : AndroidToolsPage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } open-mirror => { ActionBridge.show-mirror(); } }
+                if root.current-page == "ScreenMirror" : ScreenMirrorPage { width: 100%; height: 100%; }
+                if root.current-page == "CommandConsole" : CommandConsolePage { width: 100%; height: 100%; }
+                if root.current-page == "FileTransfer" : FileTransferPage { width: 100%; height: 100%; }
+                if root.current-page == "AppManager" : AppManagerPage { width: 100%; height: 100%; }
+                if root.current-page == "EdlFlash" : EdlFlashPage { width: 100%; height: 100%; }
+                if root.current-page == "FastbootFlash" : FastbootFlashPage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } }
+                if root.current-page == "RecoveryFlash" : RecoveryFlashPage { width: 100%; height: 100%; }
+                if root.current-page == "VisualFlash" : VisualFlashPage { width: 100%; height: 100%; }
+                if root.current-page == "BatchFlash" : BatchFlashPage { width: 100%; height: 100%; }
+                if root.current-page == "RootSu" : RootSuPage { width: 100%; height: 100%; }
+                if root.current-page == "CloudDriver" : CloudDriverPage { width: 100%; height: 100%; }
+                if root.current-page == "Payload" : PayloadPage { width: 100%; height: 100%; }
+                if root.current-page == "Logs" : LogsPage { width: 100%; height: 100%; clear-logs => { root.clear-logs(); } export-logs => { root.export-logs(); } export-diag => { root.export-diag(); } refresh-history => { root.refresh-history(); } remote-history => { root.remote-history(); } }
+                if root.current-page == "Feedback" : FeedbackPage { width: 100%; height: 100%; }
+                if root.current-page == "OnePlusFlash" : OnePlusFlashPage { width: 100%; height: 100%; }
+                if root.current-page == "XiaomiFastboot" : XiaomiFastbootPage { width: 100%; height: 100%; }
+                }
+                }
                 }
             }
         }
 
-        // 页面态：玻璃返回胶囊浮在壁纸上，标题不再挂白底横条
-        if root.current-page != "" : Rectangle {
-            height: 46px;
-            background: transparent;
-            HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 14px;
-                spacing: 12px;
-                GlassPill { text: "← 工作台"; clicked => { root.current-page = ""; } }
-                Text { text: root.current-page; font-size: 15px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
-                Rectangle { horizontal-stretch: 1; }
-            }
-        }
+        // 应用内文件选择器已移除：选择资料/引导直接调 Windows 系统对话框
+        // （见 main.rs 的 open_pick_dialog）。系统框自带最近位置、快速访问、
+        // 地址栏、网络位置，用户也熟悉；自绘版永远做不全还多一处 bug 来源。
 
-        // 页面承载面：近实色 plane，文字永远不会压在壁纸上
-        if root.current-page != "" : VerticalLayout {
-            vertical-stretch: 1;
-            padding-left: 10px;
-            padding-right: 10px;
-            padding-bottom: 10px;
-            GlassPlate {
-                solid: true;
-                radius: Theme.r-lg;
-                clip: true;
+        // ── 设置覆盖层 ────────────────────────────────────────────────
+        // 必须放在主窗组件树内：Slint 的 global 是「每个组件实例一份」，
+        // 独立 Window 里的 Theme/ActionBridge 改不到主界面。
+        if root.settings-open : Rectangle {
+            width: 100%;
+            height: 100%;
+            background: #00000055;
+
+            scrim := TouchArea {
                 width: 100%;
-                vertical-stretch: 1;
+                height: 100%;
+                clicked => { root.settings-open = false; }
+            }
 
-            if root.current-page == "DeviceHome" : DeviceHomePage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } }
-            if root.current-page == "AndroidTools" : AndroidToolsPage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } open-mirror => { ActionBridge.show-mirror(); } }
-            if root.current-page == "ScreenMirror" : ScreenMirrorPage { width: 100%; height: 100%; }
-            if root.current-page == "CommandConsole" : CommandConsolePage { width: 100%; height: 100%; }
-            if root.current-page == "FileTransfer" : FileTransferPage { width: 100%; height: 100%; }
-            if root.current-page == "AppManager" : AppManagerPage { width: 100%; height: 100%; }
-            if root.current-page == "EdlFlash" : EdlFlashPage { width: 100%; height: 100%; }
-            if root.current-page == "FastbootFlash" : FastbootFlashPage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } }
-            if root.current-page == "MtkFlash" : MtkFlashPage { width: 100%; height: 100%; }
-            if root.current-page == "RecoveryFlash" : RecoveryFlashPage { width: 100%; height: 100%; }
-            if root.current-page == "VisualFlash" : VisualFlashPage { width: 100%; height: 100%; }
-            if root.current-page == "BatchFlash" : BatchFlashPage { width: 100%; height: 100%; }
-            if root.current-page == "RootSu" : RootSuPage { width: 100%; height: 100%; }
-            if root.current-page == "CloudDriver" : CloudDriverPage { width: 100%; height: 100%; }
-            if root.current-page == "Payload" : PayloadPage { width: 100%; height: 100%; }
-            if root.current-page == "Logs" : LogsPage { width: 100%; height: 100%; clear-logs => { root.clear-logs(); } export-logs => { root.export-logs(); } export-diag => { root.export-diag(); } }
-            if root.current-page == "Feedback" : FeedbackPage { width: 100%; height: 100%; }
-            if root.current-page == "Settings" : SettingsPage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } export-diag => { root.export-diag(); } logout => { root.logout(); } }
-            if root.current-page == "Account" : AccountPage { width: 100%; height: 100%; refresh-profile => { root.refresh-profile(); } logout => { root.logout(); } }
-            if root.current-page == "About" : AboutPage { width: 100%; height: 100%; }
-            if root.current-page == "OnePlusFlash" : OnePlusFlashPage { width: 100%; height: 100%; }
-            if root.current-page == "XiaomiFastboot" : XiaomiFastbootPage { width: 100%; height: 100%; }
+            SettingsDialog {
+                width: parent.width > 804px ? 780px : parent.width - 24px;
+                height: parent.height > 592px ? 568px : parent.height - 24px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+
+                baud <=> root.settings-baud;
+                compat-mode <=> root.settings-compat-mode;
+                post-verify <=> root.settings-post-verify;
+                env-check <=> root.settings-env-check;
+                beta-updates <=> root.settings-beta-updates;
+                status-text <=> root.settings-status;
+
+                close-dialog => { root.settings-open = false; }
+                pick-custom-accent => { root.pick-custom-accent(); }
+                export-diag => { root.export-diag(); }
+                open-vip => { root.open-vip(); }
             }
         }
-        } // 内层 VerticalLayout
-    } // 壁纸层
+    }
 }

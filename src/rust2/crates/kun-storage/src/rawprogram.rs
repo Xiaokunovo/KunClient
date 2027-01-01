@@ -133,9 +133,7 @@ fn resolve_image(xml_path: &str, filename: &str) -> String {
 }
 
 fn canonical_string(path: &Path) -> String {
-    fs::canonicalize(path)
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|_| path.to_string_lossy().into_owned())
+    crate::util::canonical_string(path)
 }
 
 fn saturating_add_max(total: u64, add: u64) -> u64 {

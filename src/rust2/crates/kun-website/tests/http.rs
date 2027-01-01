@@ -1,4 +1,4 @@
-//! 集成测试：内联请求（tower::ServiceExt::oneshot）验证全部路由。
+﻿//! 集成测试：内联请求（tower::ServiceExt::oneshot）验证全部路由。
 
 use std::collections::HashMap;
 
@@ -57,17 +57,30 @@ async fn home_ok() {
     assert_html_ok(status, &ct, &body, &[
         "<title>KunClient - 高通 / 联发科刷机工具</title>",
         "把设备",
+        "href=\"/download\" class=\"btn btn-primary btn-lg\"",
         "EDL",
         "FASTBOOT",
         "MTK BROM",
         "https://kunawa.cn",
         "Gitee",
         "GitHub",
-        "MIT",
+        // 许可证：仓库 LICENSE 是 GPL-3.0-only，首页不许再写 MIT。
+        "GPL-3.0",
         "免责声明",
         "仅限对本人合法拥有",
-        "v3.1.7",
+        &format!("v{}", latest_release_version()),
     ]);
+    assert!(
+        !body.contains("MIT"),
+        "首页仍出现「MIT」—— 与实际许可证 GPL-3.0 不符"
+    );
+    // 免费模式：首页不许再宣传订阅/收费（与实际 subscription.enabled=false 冲突）。
+    for banned in ["￥28", "￥128", "订阅方案", "需要订阅"] {
+        assert!(
+            !body.contains(banned),
+            "首页仍出现「{banned}」—— 产品已改为全部功能免费"
+        );
+    }
 }
 
 #[tokio::test]
@@ -79,10 +92,32 @@ async fn download_ok() {
         "下载 KunClient",
         "kunawa.cn",
         "gitee.com/Xiaokunovoawa/kun-client",
-        "github.com/Xiaokunovo/KunClientV1.0.0",
-        "KunClient-Setup-",
-        "MIT",
+        // 🔴 必须与仓库真实 remote 一致：旧断言写死了不存在的
+        //    `KunClientV1.0.0`，于是「地址错了」这件事被测试固化了整整一段时间。
+        "github.com/Xiaokunovo/KunClient",
+        "官方 QQ 群文件",
+        "1131208040",
+        "href=\"https://github.com/Xiaokunovo/KunClient/releases\"",
+        "href=\"#qq-download\"",
+        "id=\"qq-download\"",
+        // 🔴 许可证必须是 GPL-3.0（仓库 LICENSE 是 GPL-3.0-only）。
+        //    旧断言写的是 "MIT"，同样是错值被测试固化。
+        "GPL-3.0",
     ]);
+    // 反向断言：页面里不许再出现错误的许可证与仓库名。
+    for banned in ["MIT", "KunClientV1.0.0"] {
+        assert!(
+            !body.contains(banned),
+            "下载页仍出现「{banned}」—— 与实际许可证/仓库地址不符"
+        );
+    }
+    // 免费模式：下载页不许再宣传订阅制。
+    for banned in ["订阅制", "￥28", "￥128"] {
+        assert!(
+            !body.contains(banned),
+            "下载页仍出现「{banned}」—— 产品已改为全部功能免费"
+        );
+    }
     assert_eq!(cc, "no-cache");
 }
 
@@ -92,11 +127,12 @@ async fn download_mentions_recent_versions_and_count() {
     let body = body_string(&b);
     assert!(body.contains("最近发布的版本"));
     assert!(body.contains("个版本"));
-    assert!(body.contains("v3.1.7"));
+    assert!(body.contains(&format!("v{}", latest_release_version())));
 }
 
 #[tokio::test]
 async fn changelog_ok() {
+    let latest = latest_release_version();
     let (status, ct, body) = {
         let (s, c, _cc, b) = get("/changelog").await;
         (s, c, body_string(&b))
@@ -105,14 +141,18 @@ async fn changelog_ok() {
         "<title>更新日志 - KunClient</title>",
         "更新日志",
         "docs/releases/",
-        "v3.1.7",
+        &format!("v{latest}"),
         "2.0.3", // 最老的版本也在列表里
-        "id=\"v3.1.7\"",
+        &format!("id=\"v{latest}\""),
     ]);
 }
 
-/// 从 docs/releases 目录实算唯一版本数（与 build.rs 的口径一致）
-fn releases_dir_unique_versions() -> usize {    use std::path::Path;
+/// 从 docs/releases 目录实算版本集合（与 build.rs 的口径一致）。
+///
+/// 测试里不写死最新版本号：每次发版都要改测试是噪声，而且会掩盖真正的回归
+/// （`home_ok` 曾因写死 `v3.1.7` 在 3.1.8 发版后失败）。这里直接读目录。
+fn releases_dir_versions() -> Vec<String> {
+    use std::path::Path;
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../docs/releases");
     let rd = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("读取 {} 失败: {e}", dir.display()));
     let mut versions = std::collections::HashSet::new();
@@ -127,7 +167,21 @@ fn releases_dir_unique_versions() -> usize {    use std::path::Path;
             }
         }
     }
-    versions.len()
+    let mut out: Vec<String> = versions.into_iter().collect();
+    out.sort_by_key(|v| {
+        let mut p = v.split('.').map(|s| s.parse::<u32>().unwrap_or(0));
+        [p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0)]
+    });
+    out
+}
+
+/// 最新版本（目录里最大的那个）
+fn latest_release_version() -> String {
+    releases_dir_versions().pop().expect("docs/releases 里应至少有一个版本")
+}
+
+fn releases_dir_unique_versions() -> usize {
+    releases_dir_versions().len()
 }
 
 #[tokio::test]
@@ -146,7 +200,18 @@ async fn changelog_matches_releases_dir() {
 async fn changelog_contains_every_release() {
     let (_s, _ct, _cc, b) = get("/changelog").await;
     let body = body_string(&b);
-    for v in ["2.0.3", "2.1.4", "2.2.0", "2.3.5", "2.4.0", "3.0.0", "3.1.0", "3.1.7"] {
+    // 抽查最老的一批固定版本 + 目录里的最新版本（最新版不写死，避免发版即挂）
+    let mut expected = vec![
+        "2.0.3".to_string(),
+        "2.1.4".to_string(),
+        "2.2.0".to_string(),
+        "2.3.5".to_string(),
+        "2.4.0".to_string(),
+        "3.0.0".to_string(),
+        "3.1.0".to_string(),
+    ];
+    expected.push(latest_release_version());
+    for v in &expected {
         assert!(body.contains(&format!("id=\"v{v}\"")), "缺少版本条目 v{v}");
     }
 }
@@ -161,13 +226,24 @@ async fn legal_terms_ok() {
         "<title>用户协议 - KunClient</title>",
         "用户协议",
         "第二百八十五条",
-        "订阅制",
+        // 🔴 产品已改为全部功能免费（见 CHANGELOG「免费版」、服务端
+        //    subscription.enabled=false）。旧断言写的是「订阅制」，那是错值。
+        "全部功能免费开放",
         "/legal/privacy",
         "/legal/disclaimer",
         // 自助注销只在官网控制台提供，客户端不加入口
         "注销账号",
         "客户端不提供注销入口",
     ]);
+    // 反向断言：协议里不许再出现**收费口径**。
+    // 注意「不设会员等级」「不订阅」这类否定表述是合法的，不能一并禁掉，
+    // 所以只禁具体价格与「需要订阅」这种正面承诺。
+    for banned in ["订阅制", "￥28", "￥128", "需要订阅后才可使用"] {
+        assert!(
+            !body.contains(banned),
+            "用户协议仍出现「{banned}」—— 与实际免费模式不符"
+        );
+    }
 }
 
 #[tokio::test]
@@ -205,7 +281,14 @@ async fn legal_disclaimer_ok() {
 
 #[tokio::test]
 async fn legacy_legal_paths_redirect() {
-    for (from, to) in [("/terms", "/legal/terms"), ("/privacy", "/legal/privacy"), ("/disclaimer", "/legal/disclaimer")] {
+    for (from, to) in [
+        ("/terms", "/legal/terms"),
+        ("/terms/", "/legal/terms"),
+        ("/privacy", "/legal/privacy"),
+        ("/privacy/", "/legal/privacy"),
+        ("/disclaimer", "/legal/disclaimer"),
+        ("/disclaimer/", "/legal/disclaimer"),
+    ] {
         let req = Request::builder().method("GET").uri(from).body(Body::empty()).unwrap();
         let resp = app().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::PERMANENT_REDIRECT, "{from} 应 308");

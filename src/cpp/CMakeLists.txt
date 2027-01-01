@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.24)
 #  工具链：MSYS2 MinGW64 GCC 16.x + Qt6 (系统级安装于 mingw64/)
 # ─────────────────────────────────────────────────────────────────────────────
 
-project(KunClient VERSION 3.1.8 LANGUAGES CXX)
+project(KunClient VERSION 4.1.0 LANGUAGES CXX)
 
 # ── KC_FORCE_STATIC_DEPS：单文件构建开关 ─────────────────────────────────────
 #  让 find_library 优先选静态 .a（否则 MinGW 默认先命中 .dll.a 导入库，
@@ -198,7 +198,7 @@ set(MTK_PROTO_SOURCES
     # 一样是"只认字节流"的一层。消费方是 MtkDeviceSession（DEVICE 层）。
     kc/mtk/MtkUsbTransport.h        kc/mtk/MtkUsbTransport.cpp
     kc/mtk/MtkDaFile.h              kc/mtk/MtkDaFile.cpp
-    # DA1/DA2 哈希定位/重算 + DA2 安全补丁（mtkclient C# 栈移植，纯字节处理）
+    # 合规占位空壳（原 DA1/DA2 安全补丁实现已于 2027-01-01 移除；仅维持调用点）
     kc/mtk/MtkDaPatch.h             kc/mtk/MtkDaPatch.cpp
     # BROM SLA 协议（密钥由调用方注入，不在仓库中捆绑任何厂商密钥）
     kc/mtk/MtkSla.h                 kc/mtk/MtkSla.cpp
@@ -305,6 +305,8 @@ set(KC_CORE_SOURCES
     kc/tools/ShortcutModel.h        kc/tools/ShortcutModel.cpp
     # XML → GPT 自动绑定匹配器（纯逻辑，只依赖 QtCore + std::function）
     kc/tools/XmlAutoBind.h          kc/tools/XmlAutoBind.cpp
+    # 小米线刷脚本：动态发现 flash_all*.bat + 自动清除检测代码（只留刷写命令）
+    kc/tools/XiaomiFlashScript.h    kc/tools/XiaomiFlashScript.cpp
     kc/tools/PlatformToolsManager.h kc/tools/PlatformToolsManager.cpp
     kc/tools/ResourcePack.h        kc/tools/ResourcePack.cpp
     # 「引导未上报分区大小」补偿链：换二进制 / 加 --force 逐个重试
@@ -1452,6 +1454,22 @@ if(BUILD_TESTING)
         target_compile_options(kc-firmware-precheck-tests PRIVATE -Wall -Wextra -Wpedantic)
     endif()
     add_test(NAME firmware-precheck-tests COMMAND kc-firmware-precheck-tests)
+
+    # 小米线刷脚本单测（2026-12）：flash_all*.bat 动态发现 / 档位中文名，
+    # 脚本清洗（机型校验 / 防回滚 / crclist / 失败中止 → 全部去掉，只留刷写命令），
+    # set_active 切换槽位与 reboot 自动重启必须保留。
+    add_executable(kc-xiaomi-script-tests
+        tests/XiaomiFlashScriptTest.cpp
+        kc/tools/XiaomiFlashScript.cpp
+    )
+    target_include_directories(kc-xiaomi-script-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(kc-xiaomi-script-tests PRIVATE Qt6::Core)
+    if(MSVC)
+        target_compile_options(kc-xiaomi-script-tests PRIVATE /W4 /permissive- /utf-8)
+    else()
+        target_compile_options(kc-xiaomi-script-tests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    add_test(NAME xiaomi-script-tests COMMAND kc-xiaomi-script-tests)
 
     # ═════════════════════════════════════════════════════════════════════════
     #  安装器 payload / 命令行单测（2026-11-07）

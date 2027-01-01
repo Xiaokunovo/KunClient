@@ -47,12 +47,13 @@ python tools/check-package-deps.py `
 | `selftest-api.js` | 在临时端口(3123) + 临时数据库上拉起 server.js，验证「用户密钥自助管理 / 密钥登录 / 用户 ID 权限 / 问题反馈」共 28 项断言，结束后自动清理临时文件，不影响正式数据库 |
 | `selftest-content.js` | 在临时端口(3124) + 临时数据库上验证「已下架的云端 ROM / 模块接口确实返回 404」+「官网对外口径开关 site_stage」 |
 | `selftest-modules.js` | 在临时端口(3125) + 临时数据库上验证增值模块配置：默认归属（无幽灵 key）/ 控制台保存 features / 陌生 key 丢弃 / 跨模块重复先到先得 / 显式空数组 = 空模块 / includedLevels 不受影响 |
+| `selftest-human-check.js` | 官网人机检测（2026-12-27）：lib/humanCheck.js 状态机单元测试（一次性 / 时效 / IP·用途绑定 / 票据 / PNG 结构）+ 临时端口(3137)上验证「官网通道登录 / 注册 / 发码 / 找回全部要过图形人机验证，原生签名客户端不受影响」共 42 项断言。依赖 express/sql.js：优先 `KUN_SELFTEST_DEPS` → `_archive/server/node_modules` → `tmp/captcha-deps/node_modules` |
 | `check-server.js` | 静态检查 server.js：语法、全局函数是否都有定义、关键辅助函数、静态目录是否存在 |
 | `check-console.js` | 静态检查控制台（v6 多文件结构）：16 个 ES 模块的语法、import/export 对账、`$('id')` 引用、`data-act` 动作注册、emoji 残留、旧色残留、关键功能标记 |
 | `check-modules-drift.js` | 防漂移：server.js 的功能目录 + 默认模块归属 ⇄ website/src/lib/data.ts 的 FEATURE_HINTS + MODULES 回落卡片，逐项比对（改分类后必跑） |
 
 ```powershell
-cd e:\flashtool\tools; node selftest-api.js; node selftest-content.js; node selftest-modules.js; node check-server.js; node check-console.js; node check-modules-drift.js
+cd e:\flashtool\tools; node selftest-human-check.js; node selftest-api.js; node selftest-content.js; node selftest-modules.js; node check-server.js; node check-console.js; node check-modules-drift.js
 ```
 
 > 自测会自动把「反馈邮件通知」关闭，不会对外发信；管理员账号取自环境变量

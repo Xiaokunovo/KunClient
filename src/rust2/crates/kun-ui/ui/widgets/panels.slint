@@ -1,75 +1,98 @@
-import { Theme } from "../theme/theme.slint";
+﻿import { Theme } from "../theme/theme.slint";
 import { AccentButton, GhostButton } from "buttons.slint";
 
-// ── 日志面板：等宽字体 + 自动滚动到底 + 「清空」─────────────────────────────
+// ── 日志面板：深色终端块 + 等宽字体 + 自动滚动到底 + 「清空」─────────────
+//
+// KunGrid 的记忆点：所有日志/命令输出都落在深色终端块里，不再用白底卡片。
+// 这样一眼能分清「可读的结果」和「可操作的控件」，也贴近刷机工具的使用场景。
 export component LogPanel {
     in property <string> title: "执行日志";
     in-out property <string> text;
     in property <length> panel-height: 200px;
 
-    VerticalLayout {
-        spacing: 6px;
-        height: root.panel-height;
+    height: root.panel-height;
+    Rectangle {
+        background: Theme.terminal-bg;
+        border-radius: Theme.r-lg;
+        clip: true;
 
-        HorizontalLayout {
-            height: 22px;
-            cross-axis-alignment: CrossAxisAlignment.center;
-            Text {
-                text: root.title;
-                font-size: 13px;
-                font-weight: 700;
-                color: Theme.text;
-                vertical-alignment: center;
-            }
-            Rectangle { horizontal-stretch: 1; }
+        VerticalLayout {
+            spacing: 0;
+
+            // 终端标题条
             Rectangle {
-                width: 56px;
-                height: 24px;
-                border-radius: Theme.r-sm;
-                border-width: 1px;
-                border-color: Theme.input-border;
-                Text {
-                    text: "清空";
-                    font-size: 10px;
-                    color: Theme.text-muted;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => { root.text = ""; }
+                height: 28px;
+                background: transparent;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    cross-axis-alignment: center;
+                    // 三个小圆点：终端窗口的语汇（纯装饰，不承担操作）
+                    HorizontalLayout {
+                        spacing: 4px;
+                        cross-axis-alignment: center;
+                        Rectangle { width: 7px; height: 7px; border-radius: 4px; background: #FF6159; }
+                        Rectangle { width: 7px; height: 7px; border-radius: 4px; background: #FFBD2E; }
+                        Rectangle { width: 7px; height: 7px; border-radius: 4px; background: #28C840; }
+                    }
+                    Text {
+                        text: root.title;
+                        font-size: Theme.fs-micro;
+                        font-family: Theme.mono-font-family;
+                        color: Theme.terminal-dim;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    Rectangle {
+                        height: 20px;
+                        border-radius: Theme.r-sm;
+                        background: clr-touch.has-hover ? #FFFFFF1A : transparent;
+                        Text {
+                            text: "清空";
+                            x: 8px;
+                            font-size: Theme.fs-micro;
+                            font-family: Theme.mono-font-family;
+                            color: Theme.terminal-dim;
+                            vertical-alignment: center;
+                            height: 100%;
+                        }
+                        clr-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.text = ""; }
+                        }
+                    }
                 }
             }
-        }
+            Rectangle { height: 1px; background: #FFFFFF12; }
 
-        Rectangle {
-            vertical-stretch: 1;
-            background: Theme.card-solid;
-            border-color: Theme.line-liquid;
-            border-width: 1px;
-            border-radius: Theme.r-md;
-            clip: true;
+            // 正文
+            Rectangle {
+                vertical-stretch: 1;
+                background: transparent;
+                clip: true;
 
-            flick := Flickable {
-                x: 0; y: 0;
-                width: parent.width;
-                height: parent.height;
-                interactive: true;
-                content-width: parent.width;
-                content-height: Math.max(self.height, log-text.preferred-height + 16px);
-                // Flickable 原生支持鼠标滚轮 / 触控板滚动，可选中复制但不可编辑。
+                flick := Flickable {
+                    width: parent.width;
+                    height: parent.height;
+                    interactive: true;
+                    content-width: parent.width;
+                    content-height: Math.max(self.height, log-text.preferred-height + 16px);
 
-                log-text := TextInput {
-                    x: 10px;
-                    y: 8px;
-                    width: flick.width - 20px;
-                    text: root.text == "" ? "（暂无日志）" : root.text;
-                    read-only: true;
-                    single-line: false;
-                    wrap: word-wrap;
-                    font-family: Theme.mono-font-family;
-                    font-size: 11px;
-                    color: Theme.text-muted;
+                    log-text := TextInput {
+                        x: 12px;
+                        y: 8px;
+                        width: flick.width - 24px;
+                        text: root.text == "" ? "（暂无日志）" : root.text;
+                        read-only: true;
+                        single-line: false;
+                        wrap: word-wrap;
+                        font-family: Theme.mono-font-family;
+                        font-size: 11px;
+                        color: root.text == "" ? Theme.terminal-dim : Theme.terminal-text;
+                        selection-background-color: Theme.accent;
+                        selection-foreground-color: Theme.accent-text;
+                    }
                 }
             }
         }
@@ -98,13 +121,10 @@ export component ConfirmDialog {
             height: 190px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
-            background: Theme.card-solid;
+            background: Theme.surface;
             border-color: Theme.line-strong-liquid;
             border-width: 1px;
-            border-radius: Theme.r-xl;
-            drop-shadow-color: Theme.shadow;
-            drop-shadow-blur: 40px;
-            drop-shadow-offset-y: 12px;
+            border-radius: Theme.r-md;
 
             VerticalLayout {
                 padding: 20px;
@@ -134,96 +154,6 @@ export component ConfirmDialog {
                         text: root.confirm-label;
                         danger: root.danger;
                         clicked => root.confirmed();
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ── 模拟文件选择器（本地 mock：列出虚拟路径，不触碰真实磁盘）───────────────
-export component FilePickerDialog {
-    in property <bool> open;
-    in property <string> title: "选择文件";
-    in property <[string]> options;
-    callback picked(string);
-    callback cancelled();
-
-    if root.open : Rectangle {
-        z: 100;
-        background: Theme.overlay;
-        width: 100%;
-        height: 100%;
-        TouchArea { }
-
-        Rectangle {
-            width: 560px;
-            height: 340px;
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            background: Theme.card-solid;
-            border-color: Theme.line-strong-liquid;
-            border-width: 1px;
-            border-radius: Theme.r-xl;
-            drop-shadow-color: Theme.shadow;
-            drop-shadow-blur: 40px;
-            drop-shadow-offset-y: 12px;
-
-            VerticalLayout {
-                padding: 18px;
-                spacing: 10px;
-                Text {
-                    text: root.title;
-                    font-size: 15px;
-                    font-weight: 700;
-                    color: Theme.text;
-                }
-                Rectangle {
-                    vertical-stretch: 1;
-                    background: Theme.surface-alt;
-                    border-color: Theme.border-subtle;
-                    border-width: 1px;
-                    border-radius: 8px;
-                    clip: true;
-                    Flickable {
-                        width: parent.width;
-                        height: parent.height;
-                        content-width: parent.width;
-                        content-height: opt-box.preferred-height + 12px;
-                        opt-box := VerticalLayout {
-                            x: 6px;
-                            width: parent.width - 12px;
-                            padding-top: 6px;
-                            padding-bottom: 6px;
-                            spacing: 2px;
-                            for opt in root.options : Rectangle {
-                                height: 32px;
-                                border-radius: 4px;
-                                background: opt-touch.has-hover ? Theme.hover : transparent;
-                                Text {
-                                    text: opt;
-                                    font-size: 11px;
-                                    font-family: Theme.mono-font-family;
-                                    color: Theme.text;
-                                    x: 10px;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    width: parent.width - 20px;
-                                }
-                                opt-touch := TouchArea {
-                                    mouse-cursor: pointer;
-                                    clicked => root.picked(opt);
-                                }
-                            }
-                        }
-                    }
-                }
-                HorizontalLayout {
-                    alignment: LayoutAlignment.end;
-                    GhostButton {
-                        text: "取消";
-                        tone: "muted";
-                        clicked => root.cancelled();
                     }
                 }
             }

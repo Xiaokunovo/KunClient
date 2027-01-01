@@ -120,7 +120,7 @@ void XiaomiEdlPage::buildUi()
     // 2026-10-17：本页是「裸行布局」（没有 #card），控件直接浮在壁纸上 ——
     // 铺一张与卡片同材质的整页玻璃板，用户口径「这页没实现液态玻璃」即指此处。
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setContentsMargins(12, 8, 12, 8);
     layout->setSpacing(12);
 
     m_notify = new NotificationBar(this);
@@ -208,7 +208,7 @@ void XiaomiEdlPage::buildUi()
 
     m_resultBox = new QWidget(this);
     auto* resultLayout = new QHBoxLayout(m_resultBox);
-    resultLayout->setContentsMargins(16, 12, 16, 10);
+    resultLayout->setContentsMargins(12, 8, 12, 8);
     resultLayout->setSpacing(10);
     m_resultIcon = new QLabel(m_resultBox);
     QFont iconFont = m_resultIcon->font();

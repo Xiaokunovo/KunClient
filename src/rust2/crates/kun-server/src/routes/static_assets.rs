@@ -9,9 +9,9 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{header, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
-use axum::{Json, Router};
+use axum::Router;
 use serde_json::json;
 
 use crate::respond;
@@ -22,7 +22,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/", get(root_index))
         .route("/admin", get(admin_root))
         .route("/admin/", get(admin_root))
-        .route("/console", get(console_root))
+        .route("/console", get(|| async { Redirect::permanent("/console/") }))
         .route("/console/", get(console_root))
         .route("/admin/{*path}", get(admin_file))
         .route("/console/{*path}", get(console_file))

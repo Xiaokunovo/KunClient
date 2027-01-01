@@ -40,8 +40,11 @@ for (const n of allExeNames) {
   const dst = path.join(packed, n);
   fs.copyFileSync(src, dst);
   const before = fs.statSync(dst).size;
-  const r = spawnSync(upx, ['--best', '--compress-icons=0', dst], { stdio: 'pipe', encoding: 'utf8' });
-  if (r.status !== 0) die(`${n} 加壳失败：${r.stderr || r.stdout}`);
+  // KC_SKIP_UPX=1：某些机器上的杀软会删掉刚加壳的 exe，测试版可以跳过 UPX 直接打包。
+  if (process.env.KC_SKIP_UPX !== '1') {
+    const r = spawnSync(upx, ['--best', '--compress-icons=0', dst], { stdio: 'pipe', encoding: 'utf8' });
+    if (r.status !== 0) die(`${n} 加壳失败：${r.stderr || r.stdout}`);
+  }
   const after = fs.statSync(dst).size;
   console.log(`[UPX] ${n}: ${(before / 1048576).toFixed(2)} MB -> ${(after / 1048576).toFixed(2)} MB`);
 }
@@ -54,7 +57,16 @@ for (const dll of rootRuntimeDlls) {
 }
 
 // ── 2. 用加壳产物组装 dist 与暂存 ────────────────────────────────────────
-for (const n of allExeNames) fs.copyFileSync(path.join(packed, n), path.join(relDir, 'bin', n));
+// UPX 在 Windows 上偶尔会延迟把临时文件改名成目标名（杀软扫描），等一下再复制。
+await new Promise(r => setTimeout(r, 1200));
+for (const n of allExeNames) {
+  const src = path.join(packed, n);
+  for (let attempt = 0; attempt < 10 && !fs.existsSync(src); attempt++) {
+    await new Promise(r => setTimeout(r, 500));
+  }
+  if (!fs.existsSync(src)) die(`加壳产物未就绪：${src}`);
+  fs.copyFileSync(src, path.join(relDir, 'bin', n));
+}
 for (const dll of rootRuntimeDlls) fs.copyFileSync(path.join(packed, dll), path.join(relDir, 'bin', dll));
 if (!fs.existsSync(y700ResSrc)) die('未找到 Y700 Root 资源：' + y700ResSrc);
 fs.rmSync(path.join(relDir, 'bin', 'y700root'), { recursive: true, force: true });

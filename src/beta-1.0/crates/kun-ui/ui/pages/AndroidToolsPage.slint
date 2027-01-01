@@ -1,0 +1,287 @@
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { Card, Pill } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, TextField, SectionLabel } from "../widgets/buttons.slint";
+
+// 通用工具对话框：执行时经 ActionBridge 派发真实命令（无后端的能力明确标注“未开放”）
+component ToolDialog {
+    in property <bool> open;
+    in property <string> title;
+    in property <string> desc;
+    in property <string> field-label;
+    in-out property <string> field-value;
+    in property <string> action-label: "执行";
+    in property <string> command-prefix: "";
+    in property <string> command-suffix: "";
+    in property <bool> use-field: false;
+    callback close();
+
+    in-out property <string> status: "未执行";
+    in-out property <string> result: "";
+
+    // 每次打开都把上次执行结果清零：status/result 属于常驻的 ToolDialog 实例，
+    // 仅靠 `if root.open` 条件渲染不会让这两个属性随组件重建而复位。
+    changed open => {
+        if (root.open) {
+            root.status = "未执行";
+            root.result = "";
+        }
+    }
+
+    function execute() {
+        let cmd = root.use-field ? root.command-prefix + root.field-value + root.command-suffix : root.command-prefix + root.command-suffix;
+        ActionBridge.run(cmd, "AndroidTools");
+        root.status = ActionBridge.status;
+        root.result = ActionBridge.output;
+    }
+
+    if root.open : Rectangle {
+        z: 100;
+        width: 100%;
+        height: 100%;
+        background: Theme.overlay;
+        TouchArea { }
+
+        Rectangle {
+            width: 520px;
+            height: 300px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-color: Theme.card-border;
+            border-width: 1px;
+            border-radius: 8px;
+            drop-shadow-color: Theme.shadow;
+            drop-shadow-blur: 30px;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text { text: root.title; font-size: 16px; font-weight: 700; color: Theme.text; }
+                Text { text: root.desc; font-size: 11px; color: Theme.text-faint; wrap: word-wrap; }
+                SectionLabel { text: root.field-label; }
+                TextField { text <=> root.field-value; }
+                Text { text: "状态：" + root.status; font-size: 10px; color: Theme.text-faint; }
+                if root.result != "" : Text {
+                    text: root.result;
+                    font-size: 11px;
+                    color: Theme.log-success;
+                    wrap: word-wrap;
+                }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: LayoutAlignment.end;
+                    spacing: 10px;
+                    GhostButton { text: "关闭"; tone: "muted"; clicked => root.close(); }
+                    AccentButton { text: root.action-label; clicked => root.execute(); }
+                }
+            }
+        }
+    }
+}
+
+// 工具卡片：字形 + 名称 + 一句话描述 + 「打开 ›」
+component ToolCard {
+    in property <string> glyph;
+    in property <string> name;
+    in property <string> desc;
+    in property <string> tag;
+    callback opened();
+
+    Rectangle {
+        height: 128px;
+        border-radius: 8px;
+        background: touch.has-hover ? Theme.hover : Theme.card-bg;
+        border-color: Theme.card-border;
+        border-width: 1px;
+        drop-shadow-color: Theme.shadow;
+        drop-shadow-blur: 8px;
+        animate background { duration: 120ms; }
+
+        VerticalLayout {
+            padding: 14px;
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 10px;
+                cross-axis-alignment: CrossAxisAlignment.center;
+                Rectangle {
+                    width: 38px; height: 38px;
+                    border-radius: 8px;
+                    background: Theme.accent-subtle;
+                    Text {
+                        text: root.glyph;
+                        width: 100%;
+                        height: 100%;
+                        font-size: 18px;
+                        color: Theme.accent-2;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                VerticalLayout {
+                    spacing: 2px;
+                    Text { text: root.name; font-size: 13px; font-weight: 700; color: Theme.text; }
+                    Text { text: root.tag; font-size: 9px; color: Theme.text-faint; font-family: Theme.mono-font-family; }
+                }
+            }
+            Text {
+                text: root.desc;
+                font-size: 10px;
+                color: Theme.text-muted;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            Text {
+                text: "打开 ›";
+                font-size: 10px;
+                font-weight: 700;
+                color: Theme.btn-text;
+            }
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => root.opened();
+        }
+    }
+}
+
+// 安卓工具箱：可进子页面的卡片真实 navigate；无后端的能力通过 ActionBridge 明确回“未开放”
+export component AndroidToolsPage {
+    callback open-mirror();
+    callback navigate(string);
+
+    in-out property <bool> show-ofp: false;
+    in-out property <bool> show-ocdt: false;
+    in-out property <bool> show-checksum: false;
+    // 🔴 2026-12-12：清掉写死的假路径与假机型代号。
+    //    原来这四个字段带着别人的开发机路径（D:\roms\aurora_*）与虚构机型（PLQ110），
+    //    用户一打开就以为「工具已经找到了我的固件」—— 实际点下去全是错。
+    //    现在一律留空，由用户选文件（原生对话框）或自己填代号。
+    // 2027-01-01：「Super 合并」不再用页内 ToolDialog（只有 --dry-run 预演、还没地方选目录），
+    //    改成 navigate("SuperMerge") → 主窗 go-to → ActionBridge 打开独立窗口
+    //    （SuperMergeDialog：选固件目录 + 预演计划 + 生成 super.img）。
+    in-out property <string> ofp-file: "";
+    in-out property <string> ocdt-code: "";
+    in-out property <string> checksum-file: "";
+
+    Rectangle {
+        background: transparent;
+
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width;
+            content-height: col.preferred-height;
+
+            col := VerticalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 12px;
+
+                VerticalLayout {
+                    spacing: 4px;
+                    Text {
+                        text: "安卓工具箱";
+                        font-size: 20px;
+                        font-weight: 700;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: "Super 合并 · Payload 提取 · OFP/OPS 解包 · OCDT 生成 · 字库 · CDT · 固件校验 —— 按分组直达，不堆一屏按钮";
+                        font-size: 11px;
+                        color: Theme.text-faint;
+                    }
+                }
+
+                SectionLabel { text: "常用通道"; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    ToolCard { glyph: "❯_"; name: "命令行"; tag: "adb / fastboot"; desc: "持久会话：adb shell、fastboot、cmd 直连，命令历史与流式输出"; opened => root.navigate("CommandConsole"); }
+                    ToolCard { glyph: "▣"; name: "APK 管理"; tag: "pm list / install"; desc: "第三方应用列表、冻结/解冻、提取 APK、清除数据、卸载与备份"; opened => root.navigate("AppManager"); }
+                    ToolCard { glyph: "⇄"; name: "文件传输"; tag: "push / pull"; desc: "推送、拉取、批量安装、设备文件浏览与存储读数"; opened => root.navigate("FileTransfer"); }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    ToolCard { glyph: "▶"; name: "投屏"; tag: "ADB / OTG"; desc: "独立弹窗：ADB 投屏 / OTG 物理鼠标 / 纯 OTG，分辨率·码率·帧率可调"; opened => root.open-mirror(); }
+                    ToolCard { glyph: "V"; name: "GPT 分区"; tag: "GPT / rawprogram"; desc: "读取 GPT 分区表、备份/恢复 GPT、生成 rawprogram.xml"; opened => root.navigate("VisualFlash"); }
+                    ToolCard { glyph: "≡"; name: "日志诊断"; tag: "export / report"; desc: "分级日志视图、导出诊断信息、一键体检（平台工具 / 驱动 / 端口）"; opened => root.navigate("Logs"); }
+                }
+
+                SectionLabel { text: "固件专用（Super / OFP / OCDT / 校验均已实现）"; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    // 2027-01-01：改为打开独立窗口 SuperMergeDialog（选固件目录 → 预演计划 → 生成 super.img）。
+                    ToolCard { glyph: "⚒"; name: "Super 合并"; tag: "独立窗口"; desc: "按 super_def 合并动态分区（MTK 包 / 欧加散包），纯 Rust 直接写出 super.img（先预演再落盘）"; opened => { root.navigate("SuperMerge"); } }
+                    // 🔴 2026-12-12：这张卡原来标着「未开放」，但后端其实早就通了
+                    //    （unpack-ofp → kun_storage::oppackage::inspect，有单测）。
+                    //    文案与实际能力不符会让用户以为功能不存在。
+                    ToolCard { glyph: "▤"; name: "OFP / OPS 解包"; tag: "已实现"; desc: "解析 OFP / OPS / OZIP 容器，列出条目与镜像清单（真实解析，非占位）"; opened => { root.show-ofp = true; } }
+                    ToolCard { glyph: "◔"; name: "OCDT 生成"; tag: "cli/storage"; desc: "OCDT 容器生成：输入机型代号，真实生成 OCDT 镜像到状态目录"; opened => { root.show-ocdt = true; } }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    ToolCard { glyph: "Σ"; name: "固件校验"; tag: "certutil"; desc: "SHA-256 计算：输入目标文件路径，真实计算校验值"; opened => { root.show-checksum = true; } }
+                    ToolCard { glyph: "▦"; name: "云端驱动"; tag: "/packages/drivers"; desc: "云端驱动库：高通 9008、MTK VCOM、scrcpy、精简 adb，下载与本地缓存"; opened => root.navigate("CloudDriver"); }
+                    // 2026-12-16 用户要求删除「关于」入口：原「关于反馈」卡片随 About 弹窗一起移除。
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    // 2027-01-01：Payload 提取独立窗口（PayloadDialog）入口；ROM 工具箱窗口不再直达它。
+                    ToolCard {
+                        glyph: "⇩";
+                        name: "Payload 提取";
+                        tag: "CrAU / payload";
+                        desc: "解析 OTA payload.bin 的真实分区清单，勾选动态分区提取成 .img（独立窗口，纯本地）";
+                        opened => { root.navigate("Payload"); }
+                    }
+                    ToolCard {
+                        glyph: "ROM";
+                        name: "ROM 工具箱";
+                        tag: "Meta Super / OFP";
+                        desc: "新：MTK Meta Super 扫描与 super.img 合成、MTK OFP 解包（独立窗口，不操作设备）";
+                        opened => { root.navigate("RomTools"); }
+                    }
+                }
+            }
+        }
+
+        // 无 lpmake/simg2img 后端时保留诚实提示；其余能力全部派发真实 cli 命令。
+        // （Super 合并已改为独立窗口 SuperMergeDialog，不再走这里的 ToolDialog。）
+        ToolDialog {
+            open: root.show-ofp;
+            title: "OFP / OPS 解包";
+            desc: "真实解包：调用 kun-cli storage ofp，把 OFP/OPS 里的镜像解密并写到本地输出目录。";
+            field-label: "OFP / OPS 文件路径";
+            field-value <=> root.ofp-file;
+            action-label: "解包";
+            use-field: true;
+            command-prefix: "cli storage ofp --file \"";
+            command-suffix: "\" --out \"%LOCALAPPDATA%\\KunClientState\\ofp\"";
+            close => { root.show-ofp = false; }
+        }
+        ToolDialog {
+            open: root.show-ocdt;
+            title: "OCDT 生成";
+            desc: "输入机型代号（如 RMX3461L1），生成 OCDT 容器到状态目录。";
+            field-label: "机型代号";
+            field-value <=> root.ocdt-code;
+            action-label: "生成";
+            use-field: true;
+            command-prefix: "cli storage ocdt-generate --model ";
+            command-suffix: " --out \"%LOCALAPPDATA%\\KunClientState\\ocdt.bin\"";
+            close => { root.show-ocdt = false; }
+        }
+        ToolDialog {
+            open: root.show-checksum;
+            title: "固件校验";
+            desc: "输入目标文件路径，计算 SHA-256 校验值（certutil）。";
+            field-label: "目标文件";
+            field-value <=> root.checksum-file;
+            action-label: "计算";
+            use-field: true;
+            command-prefix: "sys hash \"";
+            command-suffix: "\"";
+            close => { root.show-checksum = false; }
+        }
+    }
+}

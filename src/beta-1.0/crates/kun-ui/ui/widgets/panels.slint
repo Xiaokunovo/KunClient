@@ -1,0 +1,141 @@
+import { Theme } from "../theme/theme.slint";
+import { AccentButton, GhostButton } from "buttons.slint";
+
+// ── 日志面板：等宽字体 + 自动滚动到底 + 「清空」─────────────────────────────
+export component LogPanel {
+    in property <string> title: "执行日志";
+    in-out property <string> text;
+    in property <length> panel-height: 200px;
+
+    VerticalLayout {
+        spacing: 6px;
+        height: root.panel-height;
+
+        HorizontalLayout {
+            height: 22px;
+            cross-axis-alignment: CrossAxisAlignment.center;
+            Text {
+                text: root.title;
+                font-size: 13px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Rectangle {
+                width: 56px;
+                height: 24px;
+                border-radius: Theme.r-sm;
+                border-width: 1px;
+                border-color: Theme.input-border;
+                Text {
+                    text: "清空";
+                    width: 100%;
+                    height: 100%;
+                    font-size: 10px;
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.text = ""; }
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.surface;
+            border-color: Theme.line-liquid;
+            border-width: 1px;
+            border-radius: Theme.r-md;
+            clip: true;
+
+            flick := Flickable {
+                x: 0; y: 0;
+                width: parent.width;
+                height: parent.height;
+                interactive: true;
+                content-width: parent.width;
+                content-height: Math.max(self.height, log-text.preferred-height + 16px);
+                // Flickable 原生支持鼠标滚轮 / 触控板滚动，可选中复制但不可编辑。
+
+                log-text := TextInput {
+                    x: 10px;
+                    y: 8px;
+                    width: flick.width - 20px;
+                    text: root.text == "" ? "（暂无日志）" : root.text;
+                    read-only: true;
+                    single-line: false;
+                    wrap: word-wrap;
+                    font-family: Theme.mono-font-family;
+                    font-size: 11px;
+                    color: Theme.text-muted;
+                }
+            }
+        }
+    }
+}
+
+// ── 通用确认对话框（擦除 / 格式化 / 解锁等危险动作）─────────────────────────
+export component ConfirmDialog {
+    in property <bool> open;
+    in property <string> title;
+    in property <string> message;
+    in property <string> confirm-label: "确认";
+    in property <bool> danger: true;
+    callback confirmed();
+    callback cancelled();
+
+    if root.open : Rectangle {
+        z: 100;
+        background: Theme.overlay;
+        width: 100%;
+        height: 100%;
+        TouchArea { } // 拦截底层点击
+
+        Rectangle {
+            width: 440px;
+            height: 190px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-color: Theme.line-strong-liquid;
+            border-width: 1px;
+            border-radius: Theme.r-md;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text {
+                    text: root.title;
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.text;
+                }
+                Text {
+                    text: root.message;
+                    font-size: 12px;
+                    color: Theme.text-muted;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+                HorizontalLayout {
+                    alignment: LayoutAlignment.end;
+                    spacing: 10px;
+                    GhostButton {
+                        text: "取消";
+                        tone: "muted";
+                        clicked => root.cancelled();
+                    }
+                    AccentButton {
+                        text: root.confirm-label;
+                        danger: root.danger;
+                        clicked => root.confirmed();
+                    }
+                }
+            }
+        }
+    }
+}

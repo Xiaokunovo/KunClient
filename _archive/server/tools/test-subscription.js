@@ -84,7 +84,10 @@ async function api(pathname, opts = {}) {
   return { status: res.status, json, text, headers: res.headers };
 }
 async function login(username, password) {
-  const r = await api('/api/login', { method: 'POST', body: { username, password } });
+  // 走原生客户端的 /api/v2 签名通道（官网 v1 通道 12-27 起要求人机验证码，测试没法过图形验证）。
+  const p = '/api/v2/login';
+  const body = JSON.stringify({ username, password });
+  const r = await api(p, { method: 'POST', rawBody: body, headers: await signedHeaders('POST', p, '', body) });
   if (!r.json || !r.json.success) throw new Error(`登录失败 ${username}: ${r.status} ${r.text.slice(0, 200)}`);
   return r.json.data.token;
 }
@@ -99,7 +102,9 @@ async function profile(token) {
   return r.json.data;
 }
 async function register(username) {
-  const r = await api('/api/register', { method: 'POST', body: { username, password: 'SubTest#12345', agree: true } });
+  const p = '/api/v2/register';
+  const body = JSON.stringify({ username, password: 'SubTest#12345', agree: true });
+  const r = await api(p, { method: 'POST', rawBody: body, headers: await signedHeaders('POST', p, '', body) });
   if (!r.json || !r.json.success) throw new Error(`注册失败 ${username}: ${r.status} ${r.text.slice(0, 200)}`);
   return r.json.data.token;
 }
@@ -852,6 +857,377 @@ async function phase4(ctx, startPhase) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════
+// 阶段四·补：爱发电「兑换码核销」订单（total_amount=0 / show_amount=原价）
+//            + 无法自动开通时自动补发兑换码并私信买家
+// ═══════════════════════════════════════════════════════════════════════
+async function phase4b(ctx, startPhase) {
+  const http = require('http');
+  section('18) 爱发电兑换码订单 / 自动补发兑换码');
+
+  // 假的爱发电开放 API：只接 /api/open/send-msg 与 /api/open/query-order，记录私信并校验签名。
+  const sentMsgs = [];
+  const queryOrders = []; // 2026-12-29：给「自动对账补单」测试用的 query-order 返回列表
+  const mockApi = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => { raw += c; });
+    req.on('end', () => {
+      let body = null; try { body = JSON.parse(raw); } catch { body = null; }
+      const apiToken = 'e2e-afdian-token';
+      let signOk = false;
+      let params = null;
+      if (body && typeof body.params === 'string') {
+        try { params = JSON.parse(body.params); } catch { params = null; }
+        const expect = crypto.createHash('md5')
+          .update(apiToken + 'params' + body.params + 'ts' + body.ts + 'user_id' + body.user_id).digest('hex');
+        signOk = body.sign === expect && body.user_id === 'e2e-afdian-api-user';
+      }
+      if (req.url === '/api/open/send-msg' && req.method === 'POST') {
+        sentMsgs.push({ signOk, params });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(signOk ? { ec: 200, em: 'ok' } : { ec: 400001, em: 'sign error' }));
+        return;
+      }
+      if (req.url === '/api/open/query-order' && req.method === 'POST') {
+        const list = signOk ? queryOrders.slice() : [];
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(signOk
+          ? { ec: 200, em: '', data: { list, total_count: list.length, total_page: 1 } }
+          : { ec: 400001, em: 'sign error', data: { list: [], total_count: 0, total_page: 1 } }));
+        return;
+      }
+      res.writeHead(404); res.end('not found');
+    });
+  });
+  const mockPort = await freePort();
+  await new Promise((resolve) => mockApi.listen(mockPort, '127.0.0.1', resolve));
+
+  try {
+    await startPhase({
+      PAYMENT_SANDBOX: '0', PAYMENT_AFDIAN_ENABLED: '1', PAYMENT_AFDIAN_CAMPAIGN_ID: 'ks_e2e_camp',
+      PAYMENT_AFDIAN_API_BASE: `http://127.0.0.1:${mockPort}`,
+      PAYMENT_AFDIAN_API_USER_ID: 'e2e-afdian-api-user',
+      PAYMENT_AFDIAN_API_TOKEN: 'e2e-afdian-token',
+    });
+    const adminAfdianOrders = async (status) => {
+      const rr = await api('/api/v2/admin/subscription/afdian-orders?limit=200' + (status ? '&status=' + status : ''), { token: ctx.adminToken });
+      return (rr.json && rr.json.data) || [];
+    };
+    const redeemOrder = (over) => ({
+      ec: 200, em: 'ok',
+      data: { type: 'order', sign: '', order: Object.assign({
+        out_trade_no: '', custom_order_id: '', user_id: '', user_name: '', plan_id: 'plan_month',
+        plan_title: 'KunClient 订阅一个月', total_amount: '0.00', show_amount: '38.00', status: 2, remark: '',
+        redeem_id: 'redeem_e2e', product_type: 1, discount: '0.00',
+        sku_detail: [{ sku_id: 'plan_month', price: '38.00', name: 'KunClient 订阅一个月' }],
+      }, over || {}) },
+    });
+
+    // ① 未认到账号的兑换码核销订单：金额按原价 38 元记，自动补发兑换码 + 私信买家。
+    const txn1 = 'AFD-REDEEM-FALLBACK-' + SUFFIX;
+    let r = await api('/api/v2/afdian/webhook', {
+      method: 'POST', body: redeemOrder({ out_trade_no: txn1, user_id: 'afdian_buyer_x1', user_name: '路人甲' }),
+    });
+    check('（兑换码）待认领 webhook ec=200', r.status === 200 && r.json && r.json.ec === 200, `${r.status} ${r.text.slice(0, 200)}`);
+    let rec1 = (await adminAfdianOrders('unclaimed')).find((x) => x.outTradeNo === txn1);
+    check('（兑换码）待认领订单金额按原价记 38 元（不是 0）', rec1 && rec1.amountCents === 3800, JSON.stringify(rec1 && rec1.amountCents));
+    check('（兑换码）自动补发了兑换码', !!rec1 && /^KS-/.test(rec1.redeemCode || ''), String(rec1 && rec1.redeemCode));
+    eq('（兑换码）自动私信发送成功 deliveryStatus=sent', rec1 && rec1.deliveryStatus, 'sent');
+    check('（兑换码）假爱发电 API 收到私信、收件人=买家且签名正确',
+      sentMsgs.length === 1 && sentMsgs[0].signOk && sentMsgs[0].params && sentMsgs[0].params.recipient === 'afdian_buyer_x1',
+      JSON.stringify(sentMsgs).slice(0, 300));
+    check('（兑换码）私信内容包含兑换码', !!(sentMsgs[0] && sentMsgs[0].params && rec1 && sentMsgs[0].params.content.includes(rec1.redeemCode)));
+
+    // 同一订单重复推送：不重复发码、不重复私信。
+    r = await api('/api/v2/afdian/webhook', {
+      method: 'POST', body: redeemOrder({ out_trade_no: txn1, user_id: 'afdian_buyer_x1', user_name: '路人甲' }),
+    });
+    eq('（防重发）重复推送仍回 ec=200', r.json && r.json.ec, 200);
+    eq('（防重发）重复推送不重发私信', sentMsgs.length, 1);
+
+    // 买家拿私信里的兑换码兑换 → 开通 30 天，同时爱发电订单自动变为已认领。
+    const userCode = 'afdcode_' + SUFFIX;
+    const tokenCode = await register(userCode);
+    const idCode = (await profile(tokenCode)).id;
+    r = await api('/api/subscription/redeem', { method: 'POST', token: tokenCode, body: { code: rec1 ? rec1.redeemCode : '' } });
+    check('（兑换码）补发码可正常兑换', r.status === 200 && r.json && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+    eq('（兑换码）兑换增加 30 天', r.json && r.json.data && r.json.data.days, 30);
+    eq('（兑换码）兑换后 licensed=true', (await me(tokenCode)).licensed, true);
+    rec1 = (await adminAfdianOrders('claimed')).find((x) => x.outTradeNo === txn1);
+    check('（兑换码）兑换后爱发电订单变为已认领并记上账号', !!rec1 && rec1.status === 'claimed' && rec1.userId === idCode,
+      JSON.stringify(rec1 && { status: rec1.status, userId: rec1.userId, want: idCode }));
+
+    // ② 客户端先下了单（S…）+ 同一档位：用爱发电兑换码付款（total=0 / show=38）→ 原订单补成 paid、金额 38。
+    r = await api('/api/subscription/orders', { method: 'POST', token: ctx.tokenC, body: { planCode: 'monthly', provider: 'afdian' } });
+    check('（兑换码）原订单创建成功', r.status === 200 && r.json && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+    const ordC = (r.json && r.json.data) || {};
+    const txn2 = 'AFD-REDEEM-MATCH-' + SUFFIX;
+    r = await api('/api/v2/afdian/webhook', {
+      method: 'POST',
+      body: redeemOrder({ out_trade_no: txn2, custom_order_id: ordC.orderNo, user_id: 'afdian_c2' }),
+    });
+    check('（兑换码）原订单匹配 webhook ec=200', r.status === 200 && r.json && r.json.ec === 200, `${r.status} ${r.text.slice(0, 200)}`);
+    r = await api('/api/v2/admin/subscription/orders?query=' + encodeURIComponent(ordC.orderNo), { token: ctx.adminToken });
+    const ordCAfter = ((r.json && r.json.data && r.json.data.orders) || []).find((x) => x && x.orderNo === ordC.orderNo);
+    eq('（兑换码）原订单状态变为 paid', ordCAfter && ordCAfter.status, 'paid');
+    eq('（兑换码）原订单金额改为 38 元', ordCAfter && ordCAfter.amountCents, 3800);
+
+    // ③ 备注没写但爱发电买家昵称 = 平台用户名：也能自动认人开通（38 元正常实付）。
+    const uname3 = 'afdname_' + SUFFIX;
+    const token3 = await register(uname3);
+    const id3 = (await profile(token3)).id;
+    const txn3 = 'AFD-NAME-MATCH-' + SUFFIX;
+    r = await api('/api/v2/afdian/webhook', {
+      method: 'POST',
+      body: redeemOrder({
+        out_trade_no: txn3, user_id: 'afdian_name_u3', user_name: uname3, remark: '',
+        total_amount: '38.00', show_amount: '38.00', redeem_id: '', product_type: 0,
+      }),
+    });
+    check('（买家昵称）webhook ec=200', r.status === 200 && r.json && r.json.ec === 200, `${r.status} ${r.text.slice(0, 200)}`);
+    const rec3 = (await adminAfdianOrders('claimed')).find((x) => x.outTradeNo === txn3);
+    check('（买家昵称）自动认到账号并开通', !!rec3 && rec3.status === 'claimed' && rec3.userId === id3,
+      JSON.stringify(rec3 && { status: rec3.status, userId: rec3.userId, want: id3 }));
+    eq('（买家昵称）用户 licensed=true', (await me(token3)).licensed, true);
+
+    // ④ 防白嫖：未认到账号的 0.01 元欠费单（无兑换码）不能补发兑换码。
+    const txn4 = 'AFD-UNDERPAY-' + SUFFIX;
+    r = await api('/api/v2/afdian/webhook', {
+      method: 'POST',
+      body: redeemOrder({
+        out_trade_no: txn4, user_id: 'afdian_under_u4', user_name: '路人乙', remark: '',
+        total_amount: '0.01', show_amount: '0.01', redeem_id: '', product_type: 0,
+      }),
+    });
+    check('（防白嫖）欠费单 webhook ec=200', r.status === 200 && r.json && r.json.ec === 200, `${r.status} ${r.text.slice(0, 200)}`);
+    const rec4 = (await adminAfdianOrders('unclaimed')).find((x) => x.outTradeNo === txn4);
+    check('（防白嫖）欠费单不补发兑换码', !!rec4 && rec4.amountCents === 1 && !rec4.redeemCode,
+      JSON.stringify(rec4 && { amountCents: rec4.amountCents, redeemCode: rec4.redeemCode }));
+    eq('（防白嫖）假 API 没收到多余私信', sentMsgs.length, 1);
+
+    // ⑤ 自动对账补单（Webhook 掉单兜底）：query-order 返回未入库的已支付订单 → 自动补入账/发码。
+    const txn5 = 'AFD-RECONCILE-' + SUFFIX;
+    queryOrders.length = 0;
+    queryOrders.push({
+      out_trade_no: txn5, custom_order_id: '', user_id: 'afdian_recon_u5', user_name: '路人丙',
+      plan_id: 'plan_month', plan_title: 'KunClient 订阅一个月', total_amount: '0.00', show_amount: '38.00',
+      status: 2, remark: '', redeem_id: 'redeem_recon', product_type: 1, discount: '0.00',
+      sku_detail: [{ sku_id: 'plan_month', price: '38.00', count: 1, name: 'KunClient 订阅一个月' }],
+      create_time: Math.floor(Date.now() / 1000) - 60,
+    });
+    r = await api('/api/v2/admin/subscription/afdian-orders/sync', { method: 'POST', token: ctx.adminToken, body: {} });
+    check('（对账补单）同步接口成功', r.status === 200 && r.json && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+    check('（对账补单）补处理 ≥1 笔', !!(r.json && r.json.data && r.json.data.processed >= 1), JSON.stringify(r.json && r.json.data));
+    const rec5 = (await adminAfdianOrders('unclaimed')).find((x) => x.outTradeNo === txn5);
+    check('（对账补单）掉单自动入账 38 元 + 生成兑换码 + 私信成功',
+      !!rec5 && rec5.amountCents === 3800 && /^KS-/.test(rec5.redeemCode || '') && rec5.deliveryStatus === 'sent',
+      JSON.stringify(rec5 && { amount: rec5.amountCents, code: rec5.redeemCode, delivery: rec5.deliveryStatus }));
+    check('（对账补单）私信发给掉单买家且含兑换码',
+      sentMsgs.length === 2 && sentMsgs[1].params && sentMsgs[1].params.recipient === 'afdian_recon_u5'
+        && !!rec5 && sentMsgs[1].params.content.includes(rec5.redeemCode),
+      JSON.stringify(sentMsgs.map((m) => m.params && m.params.recipient)));
+    // 再同步一次：幂等，不重复发私信。
+    r = await api('/api/v2/admin/subscription/afdian-orders/sync', { method: 'POST', token: ctx.adminToken, body: {} });
+    eq('（对账补单）重复同步不重复私信', sentMsgs.length, 2);
+  } finally {
+    try { mockApi.close(); } catch { /* ignore */ }
+  }
+}
+
+// 阶段四·补 2：没配爱发电 API Token 时 —— 兑换码照发（控制台可见），用户可用「凭订单号认领」直接拿到权益。
+async function phase4c(ctx, startPhase) {
+  section('18b) 未配置爱发电 API Token：兑换码补发 + 订单号认领');
+  await startPhase({
+    PAYMENT_SANDBOX: '0', PAYMENT_AFDIAN_ENABLED: '1', PAYMENT_AFDIAN_CAMPAIGN_ID: 'ks_e2e_camp',
+    PAYMENT_AFDIAN_API_BASE: '', PAYMENT_AFDIAN_API_USER_ID: '', PAYMENT_AFDIAN_API_TOKEN: '',
+  });
+  const txn = 'AFD-REDEEM-NOTOKEN-' + SUFFIX;
+  let r = await api('/api/v2/afdian/webhook', {
+    method: 'POST',
+    body: {
+      ec: 200, em: 'ok',
+      data: { type: 'order', sign: '', order: {
+        out_trade_no: txn, custom_order_id: '', user_id: 'afdian_buyer_x9', user_name: '无昵称',
+        plan_id: 'plan_month', plan_title: 'KunClient 订阅一个月', total_amount: '0.00', show_amount: '38.00',
+        status: 2, remark: '', redeem_id: 'redeem_e2e9', product_type: 1,
+      } },
+    },
+  });
+  check('（无 Token）webhook ec=200', r.status === 200 && r.json && r.json.ec === 200, `${r.status} ${r.text.slice(0, 200)}`);
+  r = await api('/api/v2/admin/subscription/afdian-orders?status=unclaimed&limit=200', { token: ctx.adminToken });
+  const rec = ((r.json && r.json.data) || []).find((x) => x.outTradeNo === txn);
+  check('（无 Token）仍自动生成兑换码', !!rec && /^KS-/.test(rec.redeemCode || ''), String(rec && rec.redeemCode));
+  eq('（无 Token）deliveryStatus=unconfigured', rec && rec.deliveryStatus, 'unconfigured');
+
+  // 买家后来在客户端「凭订单号认领」→ 直接核销之前补发的兑换码并开通，不会重复发权益。
+  const uname4 = 'afdclaim_' + SUFFIX;
+  const token4 = await register(uname4);
+  r = await api('/api/subscription/afdian/claim', { method: 'POST', token: token4, body: { orderNo: txn } });
+  check('（无 Token）凭订单号认领成功', r.status === 200 && r.json && r.json.success === true, `${r.status} ${r.text.slice(0, 200)}`);
+  eq('（无 Token）认领后 licensed=true', (await me(token4)).licensed, true);
+  r = await api('/api/v2/admin/subscription/afdian-orders?status=claimed&limit=200', { token: ctx.adminToken });
+  const recAfter = ((r.json && r.json.data) || []).find((x) => x.outTradeNo === txn);
+  eq('（无 Token）认领后订单 status=claimed', recAfter && recAfter.status, 'claimed');
+}
+
+// 阶段四·补 3：果仔支付（彩虹易支付 V1 · MD5）—— 收银台链接签名 / 异步通知验签 / 金额校验 / 幂等 / 查单回跳 / 主动对账
+async function phase4d(ctx, startPhase) {
+  section('18c) 果仔支付（易支付 V1 MD5）：收银台跳转 + 异步通知 + 查单补单');
+  const http = require('http');
+  const EKEY = 'e2e-epay-key-0123456789abcdef';
+  const EPID = '1004';
+  const mockPaid = {};   // out_trade_no -> { paid:bool, money, trade_no }
+  const mockPort = await freePort();
+  const mockSrv = http.createServer((req, res) => {
+    const u = new URL(req.url, `http://127.0.0.1:${mockPort}`);
+    if (u.pathname === '/api.php' && u.searchParams.get('act') === 'order') {
+      const no = u.searchParams.get('out_trade_no') || '';
+      const pid = u.searchParams.get('pid') || '';
+      const key = u.searchParams.get('key') || '';
+      let body;
+      if (pid !== EPID) body = { code: -2, msg: '商户不存在' };
+      else if (key !== EKEY) body = { code: -3, msg: '商户密钥错误' };
+      else if (!mockPaid[no]) body = { code: -1, msg: '订单号不存在' };
+      else {
+        const m = mockPaid[no];
+        body = {
+          code: 1, msg: '查询订单号成功！', trade_no: m.trade_no, out_trade_no: no,
+          type: 'alipay', pid: EPID, name: 'KunClient 订阅', money: m.money,
+          status: m.paid ? 1 : 0, addtime: '2026-12-29 20:00:00',
+        };
+      }
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify(body));
+    }
+    res.writeHead(404); res.end('not found');
+  });
+  await new Promise((r) => mockSrv.listen(mockPort, '127.0.0.1', r));
+  try {
+    await startPhase({
+      PAYMENT_SANDBOX: '0', PAYMENT_AFDIAN_ENABLED: '0',
+      PAYMENT_EPAY_ENABLED: '1', PAYMENT_EPAY_BASE_URL: `http://127.0.0.1:${mockPort}`,
+      PAYMENT_EPAY_PID: EPID, PAYMENT_EPAY_KEY: EKEY,
+    });
+
+    const epaySignOf = (params) => {
+      const keys = Object.keys(params)
+        .filter((k) => k !== 'sign' && k !== 'sign_type' && params[k] !== undefined && params[k] !== null && String(params[k]) !== '')
+        .sort();
+      return crypto.createHash('md5').update(keys.map((k) => `${k}=${params[k]}`).join('&') + EKEY, 'utf8').digest('hex');
+    };
+
+    // 1) 套餐接口与统计暴露 epay
+    let r = await api('/api/v2/subscription/plans');
+    check('epay：plans.meta.paymentMethods.epay=true', !!(r.json && r.json.meta && r.json.meta.paymentMethods && r.json.meta.paymentMethods.epay), JSON.stringify(r.json && r.json.meta));
+    eq('epay：meta.epayChannels', r.json && r.json.meta && r.json.meta.epayChannels, ['alipay', 'wxpay']);
+    r = await api('/api/v2/admin/subscription/stats', { token: ctx.adminToken });
+    check('epay：统计 paymentMethods.epay=true', !!(r.json && r.json.data && r.json.data.paymentMethods && r.json.data.paymentMethods.epay), JSON.stringify(r.json && r.json.data && r.json.data.paymentMethods));
+
+    // 2) 未指定 provider 默认落到 epay；订单金额服务端计算
+    const tokenE = await register('epaybuyer_' + SUFFIX);
+    r = await api('/api/subscription/orders', { method: 'POST', token: tokenE, body: { planCode: 'monthly' } });
+    check('epay：默认下单成功', r.status === 200 && r.json && r.json.success, `${r.status} ${r.text.slice(0, 200)}`);
+    const ord1 = r.json.data;
+    eq('epay：默认 provider=epay', ord1.provider, 'epay');
+    eq('epay：月度订单金额 2800 分', ord1.amountCents, 2800);
+    check('epay：返回 payUrl', /\/pay\/[0-9a-f]+$/.test(ord1.payUrl || ''), String(ord1.payUrl));
+    const payToken1 = String(ord1.payUrl).split('/').pop();
+
+    // 3) 支付页：两个渠道按钮，签名/金额/商户号/回调地址正确
+    r = await api('/pay/' + payToken1);
+    eq('epay：支付页 200', r.status, 200);
+    const links = [...r.text.matchAll(/href="([^"]*submit\.php[^"]*)"/g)].map((m) => m[1].replace(/&amp;/g, '&'));
+    eq('epay：支付页含支付宝+微信两个按钮', links.length, 2);
+    let linkOk = links.length === 2;
+    for (const link of links) {
+      const u = new URL(link);
+      const q = Object.fromEntries(u.searchParams.entries());
+      if (u.pathname !== '/submit.php') linkOk = false;
+      if (q.pid !== EPID || q.out_trade_no !== ord1.orderNo || q.money !== '28.00') linkOk = false;
+      if (!/\/api\/v2\/payment\/epay\/notify$/.test(q.notify_url || '')) linkOk = false;
+      if (!/\/pay\/epay\/return$/.test(q.return_url || '')) linkOk = false;
+      if (q.sign_type !== 'MD5' || q.sign !== epaySignOf(q)) linkOk = false;
+    }
+    check('epay：submit.php 链接参数+MD5 签名全部正确', linkOk, links.join(' | ').slice(0, 300));
+    check('epay：支付页含微信/支付宝渠道文案', /支付宝支付/.test(r.text) && /微信支付/.test(r.text), '');
+    check('epay：支付页会轮询支付状态', r.text.includes('/status') && r.text.includes("status === 'paid'"), '');
+
+    // 4) 状态接口 pending
+    r = await api('/api/v2/pay/' + payToken1 + '/status');
+    eq('epay：状态接口 pending', r.json && r.json.data && r.json.data.status, 'pending');
+
+    const notifyBase = (over = {}) => {
+      const p = {
+        pid: EPID, trade_no: 'EP' + SUFFIX + '01', out_trade_no: ord1.orderNo, type: 'alipay',
+        name: 'KunClient 订阅', money: '28.00', trade_status: 'TRADE_SUCCESS', ...over,
+      };
+      p.sign = epaySignOf(p);
+      p.sign_type = 'MD5';
+      return p;
+    };
+
+    // 5) 签名错 / 金额错 → fail，订单不动
+    let bad = notifyBase(); bad.sign = '0'.repeat(32);
+    r = await api('/api/v2/payment/epay/notify?' + new URLSearchParams(bad).toString());
+    eq('epay：伪造签名通知回 fail', r.text.trim(), 'fail');
+    let wrongMoney = notifyBase({ money: '0.01' });
+    r = await api('/api/v2/payment/epay/notify?' + new URLSearchParams(wrongMoney).toString());
+    eq('epay：金额不符通知回 fail', r.text.trim(), 'fail');
+    let notSuccess = notifyBase({ trade_status: 'WAIT_BUYER_PAY' });
+    r = await api('/api/v2/payment/epay/notify?' + new URLSearchParams(notSuccess).toString());
+    eq('epay：非成功状态通知回 fail', r.text.trim(), 'fail');
+    r = await api('/api/subscription/orders/' + ord1.id, { token: tokenE });
+    eq('epay：坏通知后订单仍 pending', r.json && r.json.data && r.json.data.status, 'pending');
+    eq('epay：坏通知后未开通', (await me(tokenE)).licensed, false);
+
+    // 6) 正确通知（GET）→ success，订单 paid，订阅开通
+    r = await api('/api/v2/payment/epay/notify?' + new URLSearchParams(notifyBase()).toString());
+    eq('epay：正确通知回 success', r.text.trim(), 'success');
+    r = await api('/api/subscription/orders/' + ord1.id, { token: tokenE });
+    eq('epay：通知后订单 paid', r.json && r.json.data && r.json.data.status, 'paid');
+    eq('epay：通知后 provider=epay', r.json && r.json.data && r.json.data.provider, 'epay');
+    const meAfterPaid = await me(tokenE);
+    eq('epay：通知后 licensed=true', meAfterPaid.licensed, true);
+    const endAfterPaid = meAfterPaid.subscription && meAfterPaid.subscription.periodEnd;
+
+    // 7) 重复通知幂等（POST 形式）→ success，不重复加时长
+    r = await api('/api/v2/payment/epay/notify', { method: 'POST', body: notifyBase() });
+    eq('epay：重复通知(POST)回 success', r.text.trim(), 'success');
+    const meAfterDup = await me(tokenE);
+    eq('epay：重复通知不重复加时长', meAfterDup.subscription && meAfterDup.subscription.periodEnd, endAfterPaid);
+    r = await api('/api/v2/pay/' + payToken1 + '/status');
+    eq('epay：状态接口 paid', r.json && r.json.data && r.json.data.status, 'paid');
+
+    // 8) 没收到异步通知时：同步回跳页主动查单补入账
+    r = await api('/api/subscription/orders', { method: 'POST', token: tokenE, body: { planCode: 'yearly', provider: 'epay' } });
+    const ord2 = r.json && r.json.data;
+    check('epay：年度订单创建', !!ord2 && ord2.provider === 'epay' && ord2.amountCents === 12800, r.text.slice(0, 200));
+    mockPaid[ord2.orderNo] = { paid: true, money: '128.00', trade_no: 'EPQ' + SUFFIX + '02' };
+    r = await api('/pay/epay/return?out_trade_no=' + encodeURIComponent(ord2.orderNo));
+    eq('epay：回跳页 200', r.status, 200);
+    check('epay：回跳页显示支付成功', /支付成功/.test(r.text), r.text.slice(0, 120));
+    r = await api('/api/subscription/orders/' + ord2.id, { token: tokenE });
+    eq('epay：回跳查单后订单 paid', r.json && r.json.data && r.json.data.status, 'paid');
+    const me2 = await me(tokenE);
+    check('epay：回跳补单后有效期叠加（> 原到期日）', me2.subscription && new Date(me2.subscription.periodEnd).getTime() > new Date(endAfterPaid).getTime(), `${endAfterPaid} -> ${me2.subscription && me2.subscription.periodEnd}`);
+
+    // 9) 查单金额不符时不入账（防 0.01 元白嫖）
+    r = await api('/api/subscription/orders', { method: 'POST', token: tokenE, body: { planCode: 'monthly', provider: 'epay' } });
+    const ord3 = r.json && r.json.data;
+    mockPaid[ord3.orderNo] = { paid: true, money: '0.01', trade_no: 'EPQ' + SUFFIX + '03' };
+    r = await api('/pay/epay/return?out_trade_no=' + encodeURIComponent(ord3.orderNo));
+    check('epay：查单金额不符不入账（显示确认中）', /确认中/.test(r.text), r.text.slice(0, 160));
+    r = await api('/api/subscription/orders/' + ord3.id, { token: tokenE });
+    eq('epay：金额不符订单仍 pending', r.json && r.json.data && r.json.data.status, 'pending');
+
+    // 10) 无此订单的通知 → fail
+    r = await api('/api/v2/payment/epay/notify?' + new URLSearchParams(notifyBase({ out_trade_no: 'NO-SUCH-ORDER' })).toString());
+    eq('epay：未知订单通知回 fail', r.text.trim(), 'fail');
+  } finally {
+    await new Promise((r) => mockSrv.close(r));
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════════
 // 阶段五：强制加密模式（发布新版客户端后才可切）
 // ═══════════════════════════════════════════════════════════════════════
 async function phase5(ctx) {
@@ -925,6 +1301,15 @@ async function phase5(ctx) {
     // 阶段四（爱发电真实支付通道：沙箱关闭 + afdian 开启）
     await startPhase({ PAYMENT_SANDBOX: '0', PAYMENT_AFDIAN_ENABLED: '1', PAYMENT_AFDIAN_CAMPAIGN_ID: 'ks_e2e_camp' });
     await phase4(ctx, startPhase);
+    await stopPhase();
+
+    // 阶段四·补（爱发电兑换码订单 / 自动补发兑换码）
+    await phase4b(ctx, startPhase);
+    await stopPhase();
+    await phase4c(ctx, startPhase);
+    await stopPhase();
+    // 阶段四·补 3（果仔支付 / 易支付 V1 MD5）
+    await phase4d(ctx, startPhase);
     await stopPhase();
 
     // 阶段五（强制加密：验证灰度开关本身，不用于当前线上）

@@ -77,12 +77,12 @@
     }
   },
   "subscription": {
-    "_说明": "订阅系统（2026-11）。plans 只是首次启动的种子：管理员在控制台改过价格/上下架后不会被重启覆盖。price_cents 单位是「分」。",
-    "enabled": true,
-    "enforced": true,
-    "_enforced说明": "false 等价 subscription_enforced=0 —— 紧急回滚：所有账号立即放行，客户端仍显示订阅状态。",
+    "_说明": "免费版（2026-12）：订阅/试用默认停用，登录账号即可使用全部功能。plans 仅作历史数据兼容。",
+    "enabled": false,
+    "enforced": false,
+    "_enforced说明": "免费版恒为 false；服务端 entitlementOf 不再读取订阅/权益状态。",
     "trial_days": 7,
-    "trial_enabled": true,
+    "trial_enabled": false,
     "plans": [
       { "code": "monthly", "name": "月度订阅", "price_cents": 2800, "duration_days": 30, "badge": "", "sort": 10 },
       { "code": "yearly", "name": "年度订阅", "price_cents": 12800, "duration_days": 365, "badge": "", "sort": 20 }
@@ -106,13 +106,28 @@
       "appId": "",
       "notifyUrl": ""
     },
+    "epay": {
+      "_说明": "果仔支付 / 彩虹易支付 V1（MD5）。enabled=true 且 pid/key 填好后，控制台套餐卡片出现「立即支付（支付宝 / 微信）」，支付页 /pay/:token 跳转 submit.php 收银台；异步通知地址为 {publicUrl}/api/v2/payment/epay/notify，另有每 2 分钟主动查单对账兜底。商户 ID 与 MD5 商户密钥只写 config.local.json。",
+      "enabled": false,
+      "baseUrl": "https://pay.lnnwxhn.cn",
+      "pid": "",
+      "key": "",
+      "channels": ["alipay", "wxpay"],
+      "notifyUrl": "",
+      "returnUrl": ""
+    },
     "afdian": {
       "_说明": "爱发电（Afdian）众筹支付。enabled=true 后用户可下单 provider=afdian；campaignId 填写爱发电众筹项目 ID（或 campaignUrl 填完整项目页链接，二选一）。付款成功后可走 Webhook 自动确认（POST /api/v2/afdian/webhook，需在爱发电开发者后台配置 notifyUrl），也可由管理员后台手动确认（POST /api/v2/admin/subscription/orders/:id/pay）。webhookPublicKey 填爱发电 Webhook 公钥（PEM，留空则跳过验签，仅建议本地测试）。",
       "enabled": false,
       "campaignId": "",
       "campaignUrl": "",
       "notifyUrl": "",
-      "webhookPublicKey": ""
+      "webhookPublicKey": "",
+      "webhookSecret": "",
+      "apiUserId": "",
+      "apiToken": "",
+      "apiBase": "https://afdian.com",
+      "_说明2": "2026-12-29：自动开通失败（认不到账号）时自动生成兑换码并私信买家。apiUserId = 你的爱发电 user_id，apiToken = 爱发电开发者后台的 API Token（用于 POST /api/open/send-msg 发送私信）。留空则只生成兑换码并显示在控制台待认领列表，不自动私信。"
     }
   },
   "enc": {

@@ -6,7 +6,7 @@ use axum::extract::{FromRequestParts, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{get, post, put};
-use axum::{Json, Router};
+use axum::Router;
 use serde_json::{json, Value};
 
 use crate::auth::{self, RequireAdmin, RequireAuth, RequireStaff};
@@ -1158,6 +1158,7 @@ async fn delete_account(State(state): State<Arc<AppState>>, req: Request) -> Res
         )?;
         // 兑换码的「使用者」断开；卡密停用并脱离账号
         conn.execute("UPDATE redeem_codes SET used_by = NULL WHERE used_by = ?", p)?;
+        conn.execute("DELETE FROM redeem_code_uses WHERE user_id = ?", p)?;
         conn.execute("UPDATE license_keys SET user_id = NULL, status = 'disabled' WHERE user_id = ? AND status = 'active'", p)?;
         conn.execute("UPDATE license_keys SET user_id = NULL WHERE user_id = ?", p)?;
         conn.execute("UPDATE license_keys SET owner_id = NULL WHERE owner_id = ?", p)?;

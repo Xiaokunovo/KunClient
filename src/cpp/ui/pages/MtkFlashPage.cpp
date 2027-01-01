@@ -2,9 +2,12 @@
 
 #include "kc/auth/MembershipService.h"
 #include "kc/mtk/MtkDevice.h"
+#include "kc/mtk/MtkGpt.h"
+#include "kc/mtk/MtkSuperUnpacker.h"
 #include "kc/mtk/MtkWorker.h"
 #include "kc/mtk/ScatterParser.h"
 #include "storage/GptParser.h"
+#include "storage/SparseImage.h"
 #include "kc/diag/FlashHistory.h"
 #include "ui/ShellStatus.h"
 #include "ui/dialogs/ThemedMessageBox.h"
@@ -34,6 +37,7 @@
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPointer>
@@ -49,6 +53,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cstring>
 #include <functional>
 
@@ -237,7 +242,7 @@ void MtkFlashPage::buildUi()
     //   下拉/读数/按钮再也不会把分区表挤到出横向滚动条（旧版左卡 body 最小宽
     //   923，1152 下必出横向条）。
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setContentsMargins(12, 8, 12, 8);
     layout->setSpacing(0);
 
     m_notify = new NotificationBar(this);
@@ -344,7 +349,34 @@ QWidget* MtkFlashPage::buildLeftCard()
         addAction(QStringLiteral("存储类型：eMMC"), QStringLiteral("storageEmmc"),
                   QStringLiteral("按 eMMC 读取（通常 8 个 LUN）"));
         addAction(QStringLiteral("引导 DA"), QStringLiteral("bootDa"),
-                  QStringLiteral("用当前 DA 文件引导（连接设备后可随时重试）"));
+                   QStringLiteral("用当前 DA 文件引导（连接设备后可随时重试）"));
+        addHeader(QStringLiteral("── GPT 工具 ──"));
+        addAction(QStringLiteral("备份 GPT（PGPT + SGPT）"), QStringLiteral("gptBackup"),
+                   QStringLiteral("保存当前 LUN 的主 GPT，并按磁盘容量重建备份 GPT（gpt.json 带 SHA256）"));
+        addAction(QStringLiteral("校验 GPT 备份"), QStringLiteral("gptVerify"),
+                   QStringLiteral("校验备份目录里的 pgpt.bin / sgpt.bin / gpt.json"));
+        addAction(QStringLiteral("恢复 GPT 备份"), QStringLiteral("gptRestore"),
+                   QStringLiteral("把备份目录里的主 / 备 GPT 写回设备用户区（危险）"));
+        addAction(QStringLiteral("由 scatter 重建 GPT"), QStringLiteral("gptRebuild"),
+                   QStringLiteral("按 scatter 的分区布局生成完整 GPT 并写回设备（危险）"));
+        addHeader(QStringLiteral("── 深度刷机 ──"));
+        addAction(QStringLiteral("载入固件包"), QStringLiteral("openFirmware"),
+                   QStringLiteral("解析 ZIP / OFP / payload / scatter 固件包并填入分区表"));
+        addAction(QStringLiteral("深度备份（勾选分区）"), QStringLiteral("deepBackup"),
+                   QStringLiteral("读回勾选分区到目录，并生成带 SHA256 的 manifest.json"));
+        addAction(QStringLiteral("从备份恢复"), QStringLiteral("deepRestore"),
+                   QStringLiteral("校验备份清单后按分组写回设备"));
+        addHeader(QStringLiteral("── 工具 ──"));
+        addAction(QStringLiteral("自定义地址读回"), QStringLiteral("customRead"),
+                   QStringLiteral("按手工输入的物理地址 / 长度读回裸数据（512 对齐）"));
+        addAction(QStringLiteral("自定义地址写入"), QStringLiteral("customWrite"),
+                   QStringLiteral("按手工输入的物理地址 / 长度写入裸镜像（512 对齐）"));
+        addAction(QStringLiteral("自定义地址擦除"), QStringLiteral("customErase"),
+                   QStringLiteral("按手工输入的物理地址 / 长度擦除（不可回滚）"));
+        addAction(QStringLiteral("展开 sparse 镜像"), QStringLiteral("sparseExpand"),
+                   QStringLiteral("把 Android sparse 镜像展开成 raw（内置 simg2img）"));
+        addAction(QStringLiteral("解包 super.img"), QStringLiteral("superUnpack"),
+                   QStringLiteral("原生解包 Android 动态分区到目录（内置 lpunpack）"));
         // 占位项与分组标题不可选（点它们不该触发任何动作）。
         for (int i = 0; i < m_advancedCombo->count(); ++i) {
             if (m_advancedCombo->itemData(i).toString().isEmpty()) {
@@ -370,6 +402,30 @@ QWidget* MtkFlashPage::buildLeftCard()
                     updateActionButtons();
                 } else if (action == QLatin1String("bootDa")) {
                     bootDaNow();
+                } else if (action == QLatin1String("gptBackup")) {
+                    backupGpt();
+                } else if (action == QLatin1String("gptVerify")) {
+                    verifyGptBackup();
+                } else if (action == QLatin1String("gptRestore")) {
+                    restoreGptBackup();
+                } else if (action == QLatin1String("gptRebuild")) {
+                    rebuildGptFromScatter();
+                } else if (action == QLatin1String("openFirmware")) {
+                    openFirmwarePackage();
+                } else if (action == QLatin1String("deepBackup")) {
+                    deepBackupSelected();
+                } else if (action == QLatin1String("deepRestore")) {
+                    deepRestore();
+                } else if (action == QLatin1String("customRead")) {
+                    customAddressJob(QStringLiteral("read"));
+                } else if (action == QLatin1String("customWrite")) {
+                    customAddressJob(QStringLiteral("write"));
+                } else if (action == QLatin1String("customErase")) {
+                    customAddressJob(QStringLiteral("erase"));
+                } else if (action == QLatin1String("sparseExpand")) {
+                    expandSparseImage();
+                } else if (action == QLatin1String("superUnpack")) {
+                    unpackSuperImage();
                 }
             });
     tabLayout->addWidget(m_advancedCombo);
@@ -1590,6 +1646,8 @@ void MtkFlashPage::applyGptData(quint32 lun, quint32 sectorSize, const QByteArra
         return;
     }
     m_gptSectorSize = usedSector;
+    // 深度功能：保留 LBA0 起的原始块，供 GPT 备份 / 重建用。
+    m_gptRawByLun.insert(lun, data);
 
     // 🔴 合并而非替换：UFS 通常有 6 个 LUN，用户会一个个读。
     //    旧实现 `m_rows.clear()` 一读新 LUN 就把上一张表冲掉，等于只能看一个 LUN。
@@ -1924,6 +1982,23 @@ void MtkFlashPage::ensureWorker()
         // （否则校验每读回一个分区都会弹一次通知、并把 busy 复位掉）。
         if (m_verifyInFlight) {
             handleVerifyJobFinished(ok, message);
+            return;
+        }
+
+        // 深度备份：读回作业完成后在这里落 manifest.json。
+        if (!m_pendingBackupDir.isEmpty()) {
+            const QString directory = m_pendingBackupDir;
+            m_pendingBackupDir.clear();
+            setBusy(false);
+            if (ok) {
+                finalizeDeepBackup(directory);
+            } else {
+                const QString text = message.isEmpty() ? QStringLiteral("分区读回失败") : message;
+                error(text);
+                logError(text);
+                m_stateBanner->setText(text);
+            }
+            updateActionButtons();
             return;
         }
 
@@ -2494,6 +2569,664 @@ void MtkFlashPage::eraseSelected()
     logWarning(QStringLiteral("开始擦除 %1 个分区（不可回滚）").arg(jobs.size()));
     QMetaObject::invokeMethod(m_worker, "formatJobs", Qt::QueuedConnection,
                               Q_ARG(QVector<kc::mtk::MtkJob>, jobs));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  MTK9400-Pro 深度功能（GPT / 深度备份 / 固件包 / super / 自定义地址）
+//  所有「写设备」动作都复用同一条 MtkWorker 通道；纯文件动作在当前线程完成。
+// ─────────────────────────────────────────────────────────────────────────────
+namespace {
+
+QString deepFunctionDir(const QString& prefix)
+{
+    const QString base = QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    return QDir(base.isEmpty() ? QDir::currentPath() : base)
+        .filePath(QStringLiteral("%1-%2").arg(prefix,
+            QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))));
+}
+
+} // namespace
+
+void MtkFlashPage::backupGpt()
+{
+    if (m_busy) return;
+    if (!ensureLicensed(QStringLiteral("mtk.gpt_backup"))) return;
+    const auto it = m_gptRawByLun.constFind(m_currentLun);
+    if (it == m_gptRawByLun.constEnd() || it->isEmpty()) {
+        error(QStringLiteral("请先读取 LUN %1 的分区表，再备份 GPT").arg(m_currentLun));
+        return;
+    }
+    const QString parent = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("选择 GPT 备份的父目录"),
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+        QFileDialog::ShowDirsOnly);
+    if (parent.isEmpty()) return;
+
+    QString parseError;
+    kc::mtk::MtkGptImage image;
+    if (!kc::mtk::MtkGpt::fromPrimaryBlock(*it, m_gptSectorSize, &image, &parseError)) {
+        error(QStringLiteral("解析当前 GPT 失败：%1").arg(parseError));
+        logError(parseError);
+        return;
+    }
+    const QString directory = QDir(parent).filePath(
+        QStringLiteral("gpt-lun%1-%2")
+            .arg(QString::number(m_currentLun),
+                 QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))));
+    if (!kc::mtk::MtkGpt::saveDirectory(image, directory, &parseError)) {
+        error(QStringLiteral("保存 GPT 备份失败：%1").arg(parseError));
+        logError(parseError);
+        return;
+    }
+    success(QStringLiteral("GPT 已备份到：%1").arg(QDir::toNativeSeparators(directory)));
+    logSuccess(kc::mtk::MtkGpt::summaryText(image));
+}
+
+void MtkFlashPage::verifyGptBackup()
+{
+    if (m_busy) return;
+    const QString directory = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("选择 GPT 备份目录"),
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+        QFileDialog::ShowDirsOnly);
+    if (directory.isEmpty()) return;
+
+    QString parseError;
+    kc::mtk::MtkGptImage image;
+    if (!kc::mtk::MtkGpt::loadDirectory(directory, &image, &parseError)) {
+        error(QStringLiteral("GPT 备份校验失败：%1").arg(parseError));
+        logError(parseError);
+        return;
+    }
+    const QStringList problems = image.validate();
+    if (!problems.isEmpty()) {
+        error(QStringLiteral("GPT 备份不自洽：%1").arg(problems.join(QStringLiteral("；"))));
+        return;
+    }
+    success(QStringLiteral("GPT 备份完整（pgpt / sgpt / gpt.json 校验通过）"));
+    logSuccess(kc::mtk::MtkGpt::summaryText(image));
+}
+
+void MtkFlashPage::restoreGptBackup()
+{
+    if (!ensureLicensed(QStringLiteral("mtk.gpt_restore"))) return;
+    if (!m_connected || !m_daReady || m_busy) {
+        error(QStringLiteral("请先连接设备并引导 DA，且当前没有其它任务"));
+        return;
+    }
+    const QString directory = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("选择要恢复的 GPT 备份目录"),
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+        QFileDialog::ShowDirsOnly);
+    if (directory.isEmpty()) return;
+
+    QString parseError;
+    kc::mtk::MtkGptImage image;
+    if (!kc::mtk::MtkGpt::loadDirectory(directory, &image, &parseError)) {
+        error(parseError);
+        return;
+    }
+    if (ThemedMessageBox::question(this, QStringLiteral("恢复 GPT"),
+            QStringLiteral("即将把备份的 PGPT（LBA0）和 SGPT（LBA %1）写回设备：\n%2\n\n"
+                           "错误的 GPT 会让设备无法开机、分区全部丢失。确定继续吗？")
+                .arg(image.backupStartLba)
+                .arg(kc::mtk::MtkGpt::summaryText(image)),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        logInfo(QStringLiteral("已取消：GPT 恢复未确认"));
+        return;
+    }
+
+    const QString region = regionForLun(selectedStorage(), 0);
+    QVector<kc::mtk::MtkJob> jobs;
+    auto addJob = [&](const QString& file, quint64 addr, quint64 size, const QString& name) {
+        kc::mtk::MtkJob job;
+        job.row = -1;
+        job.name = name;
+        job.filePath = QDir(directory).absoluteFilePath(file);
+        job.addr = addr;
+        job.size = size;
+        job.region = region;
+        job.storage = selectedStorage();
+        jobs.append(job);
+    };
+    addJob(QStringLiteral("pgpt.bin"), 0,
+           static_cast<quint64>(image.primaryRaw.size()), QStringLiteral("PGPT"));
+    addJob(QStringLiteral("sgpt.bin"), image.backupStartLba * image.sectorSize,
+           static_cast<quint64>(image.backupRaw.size()), QStringLiteral("SGPT"));
+
+    m_taskTotalBytes = jobs.at(0).size + jobs.at(1).size;
+    m_taskDoneBytes = 0;
+    m_lastJobWasWrite = false;
+    setBusy(true);
+    resetProgress();
+    m_stateBanner->setText(QStringLiteral("正在恢复 GPT（主 + 备）…"));
+    if (!QMetaObject::invokeMethod(m_worker, "writeJobs", Qt::QueuedConnection,
+                                   Q_ARG(QVector<kc::mtk::MtkJob>, jobs))) {
+        setBusy(false);
+        error(QStringLiteral("内部错误：GPT 恢复作业没能派发"));
+    }
+}
+
+void MtkFlashPage::rebuildGptFromScatter()
+{
+    if (!ensureLicensed(QStringLiteral("mtk.gpt_rebuild"))) return;
+    if (!m_connected || !m_daReady || m_busy) {
+        error(QStringLiteral("请先连接设备并引导 DA，且当前没有其它任务"));
+        return;
+    }
+    if (m_scatterPath.isEmpty() || !QFileInfo::exists(m_scatterPath)) {
+        error(QStringLiteral("请先载入 scatter 文件"));
+        return;
+    }
+
+    const kc::mtk::ScatterInfo scatter = kc::mtk::ScatterParser::parseFile(m_scatterPath);
+    if (!scatter.valid) {
+        error(QStringLiteral("scatter 解析失败：%1").arg(scatter.errorMessage));
+        return;
+    }
+    QVector<kc::mtk::GptPartitionInput> layout;
+    for (const kc::mtk::ScatterPartition& part : scatter.partitions) {
+        const QString upper = part.region.toUpper();
+        if (part.name.isEmpty() || part.startAddress == 0 || part.size == 0) continue;
+        if (!upper.contains(QStringLiteral("USER")) && !upper.contains(QStringLiteral("LU0"))) continue;
+        layout.append({ part.name, part.startAddress, part.size, part.region });
+    }
+    QString parseError;
+    kc::mtk::MtkGptImage image;
+    if (!kc::mtk::MtkGpt::buildFromLayout(layout, 0, m_gptSectorSize, {}, &image, &parseError)) {
+        error(QStringLiteral("由 scatter 生成 GPT 失败：%1").arg(parseError));
+        return;
+    }
+    const QString directory = deepFunctionDir(QStringLiteral("gpt-rebuilt"));
+    if (!kc::mtk::MtkGpt::saveDirectory(image, directory, &parseError)) {
+        error(parseError);
+        return;
+    }
+    if (ThemedMessageBox::question(this, QStringLiteral("重建 GPT"),
+            QStringLiteral("即将按 scatter 生成并写入完整 GPT（主 + 备），共 %1 个分区。\n"
+                           "原分区表会被完整替换，确定继续吗？\n\n备份已存到：%2")
+                .arg(image.usedEntries().size()).arg(QDir::toNativeSeparators(directory)),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        logInfo(QStringLiteral("已取消：GPT 重建未确认"));
+        return;
+    }
+    const QString region = regionForLun(selectedStorage(), 0);
+    QVector<kc::mtk::MtkJob> jobs;
+    auto addJob = [&](const QString& file, quint64 addr, quint64 size, const QString& name) {
+        kc::mtk::MtkJob job;
+        job.row = -1;
+        job.name = name;
+        job.filePath = QDir(directory).absoluteFilePath(file);
+        job.addr = addr;
+        job.size = size;
+        job.region = region;
+        job.storage = selectedStorage();
+        jobs.append(job);
+    };
+    addJob(QStringLiteral("pgpt.bin"), 0,
+           static_cast<quint64>(image.primaryRaw.size()), QStringLiteral("PGPT"));
+    addJob(QStringLiteral("sgpt.bin"), image.backupStartLba * image.sectorSize,
+           static_cast<quint64>(image.backupRaw.size()), QStringLiteral("SGPT"));
+    m_taskTotalBytes = jobs.at(0).size + jobs.at(1).size;
+    m_taskDoneBytes = 0;
+    m_lastJobWasWrite = false;
+    setBusy(true);
+    resetProgress();
+    m_stateBanner->setText(QStringLiteral("正在写入重建的 GPT…"));
+    if (!QMetaObject::invokeMethod(m_worker, "writeJobs", Qt::QueuedConnection,
+                                   Q_ARG(QVector<kc::mtk::MtkJob>, jobs))) {
+        setBusy(false);
+        error(QStringLiteral("内部错误：GPT 重建作业没能派发"));
+    }
+}
+
+void MtkFlashPage::openFirmwarePackage()
+{
+    if (m_busy) return;
+    const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("选择固件包"),
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+        QStringLiteral("固件包 (*.zip *.ofp *.bin *.txt *.xml);;所有文件 (*)"));
+    if (path.isEmpty()) return;
+
+    auto package = std::make_shared<kc::mtk::FirmwarePackage>();
+    QString loadError;
+    if (!kc::mtk::FirmwarePackage::load(path, package.get(), &loadError)) {
+        error(QStringLiteral("固件包解析失败：%1").arg(loadError));
+        logError(loadError);
+        return;
+    }
+    if (!package->errors.isEmpty()) {
+        logWarning(QStringLiteral("固件包提示：%1").arg(package->errors.join(QStringLiteral("；"))));
+    }
+    const QStringList modes = {
+        QStringLiteral("repair · 修复（boot/system/modem）"),
+        QStringLiteral("full · 完整（另含 bootloader）"),
+        QStringLiteral("all · 全部（另含 preloader / 关键分区）"),
+    };
+    bool accepted = false;
+    const QString picked = QInputDialog::getItem(this, QStringLiteral("选择载入模式"),
+        QStringLiteral("按组载入镜像（后续仍可手动调整勾选）"), modes, 0, false, &accepted);
+    if (!accepted) return;
+    const QString mode = picked.startsWith(QStringLiteral("full")) ? QStringLiteral("full")
+        : picked.startsWith(QStringLiteral("all")) ? QStringLiteral("all") : QStringLiteral("repair");
+    package->selectMode(mode);
+
+    QStringList pendingNames;
+    for (const kc::mtk::FirmwareItem& item : package->items) {
+        if (item.selected && item.pending && !pendingNames.contains(item.name)) {
+            pendingNames.append(item.name);
+        }
+    }
+    if (!pendingNames.isEmpty()) {
+        QString materialError;
+        if (!package->materialize(pendingNames, &materialError)) {
+            error(QStringLiteral("payload 解包失败：%1").arg(materialError));
+            logError(materialError);
+            return;
+        }
+    }
+
+    const kc::mtk::StorageType storage = selectedStorage();
+    QVector<Row> added;
+    for (const kc::mtk::FirmwareItem& item : package->items) {
+        if (!item.selected || item.logical || item.pending) continue;
+        if (item.image.isEmpty() || !QFileInfo::exists(item.image)) continue;
+        bool merged = false;
+        for (Row& row : m_rows) {
+            if (row.name.compare(item.name, Qt::CaseInsensitive) != 0) continue;
+            row.imagePath = item.image;
+            row.enabled = true;
+            merged = true;
+            break;
+        }
+        if (merged) continue;
+        if (item.start == 0 && item.partitionSize == 0) {
+            // payload / OFP 镜像没有物理地址：先读设备 GPT 建立行，再载入固件包按名字匹配，
+            // 绝不能自作主张从 LBA0 开始写（那样会把 GPT / preloader 全盖掉）。
+            logWarning(QStringLiteral("跳过无地址分区 %1：请先读设备分区表再载入固件包")
+                           .arg(item.name));
+            continue;
+        }
+        Row row;
+        row.name = item.name;
+        row.imagePath = item.image;
+        row.addr = item.start;
+        row.size = item.partitionSize > 0 ? item.partitionSize : item.fileSize;
+        row.region = item.region.isEmpty() ? regionForLun(storage, 0) : item.region;
+        row.storage = storage;
+        row.isDownload = item.isDownload;
+        row.guarded = isCriticalPartitionName(item.name);
+        if (m_protectPartitionsCheck && !m_protectPartitionsCheck->isChecked()) row.guarded = false;
+        row.enabled = true;
+        row.sourceKey = QStringLiteral("firmware");
+        row.sourceShort = QStringLiteral("固件包");
+        added.append(row);
+    }
+    if (!added.isEmpty() && !std::any_of(m_sources.cbegin(), m_sources.cend(),
+            [](const SourceEntry& source) { return source.key == QLatin1String("firmware"); })) {
+        m_sources.append({ QStringLiteral("firmware"), QStringLiteral("固件包"),
+                           QStringLiteral("固件包 · %1").arg(QFileInfo(path).fileName()) });
+    }
+    m_firmwarePackage = package;   // 持有 sparse / payload 临时目录直到写机完成
+    m_rows += added;
+    rebuildSourceCombo();
+    refreshTable();
+    updateCheckSummary();
+    updateActionButtons();
+    success(QStringLiteral("固件包已载入：%1 个镜像，新增 %2 行")
+                .arg(package->selectedItems().size()).arg(added.size()));
+}
+
+void MtkFlashPage::deepBackupSelected()
+{
+    if (!ensureLicensed(QStringLiteral("mtk.deep_backup"))) return;
+    if (!m_connected || !m_daReady || m_busy) {
+        error(QStringLiteral("请先连接设备并引导 DA，且当前没有其它任务"));
+        return;
+    }
+    const QVector<int> rows = checkedRows();
+    if (rows.isEmpty()) {
+        error(QStringLiteral("没有勾选任何分区"));
+        return;
+    }
+    const QString parent = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("选择深度备份的父目录"),
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+        QFileDialog::ShowDirsOnly);
+    if (parent.isEmpty()) return;
+    const QString directory = QDir(parent).filePath(
+        QStringLiteral("mtk-backup-%1").arg(
+            QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))));
+    if (!QDir().mkpath(directory)) {
+        error(QStringLiteral("无法创建备份目录：%1").arg(QDir::toNativeSeparators(directory)));
+        return;
+    }
+
+    QVector<kc::mtk::MtkJob> jobs;
+    QVector<kc::mtk::BackupPartitionInput> parts;
+    quint64 total = 0;
+    for (int index : rows) {
+        const Row& row = m_rows.at(index);
+        const QString upperRegion = row.region.toUpper();
+        if (!upperRegion.contains(QStringLiteral("USER"))
+            && !upperRegion.contains(QStringLiteral("LU0"))) {
+            logWarning(QStringLiteral("深度备份跳过非用户区分区 %1（%2）：清单只记录用户区 LBA")
+                           .arg(row.name, row.region));
+            continue;
+        }
+        const QString file = kc::mtk::MtkBackup::safeFilename(row.name) + QStringLiteral(".bin");
+        kc::mtk::MtkJob job;
+        job.row = -1;
+        job.name = row.name;
+        job.filePath = QDir(directory).absoluteFilePath(file);
+        job.addr = row.addr;
+        job.size = row.size;
+        job.region = row.region;
+        job.storage = row.storage;
+        jobs.append(job);
+        parts.append({ row.name, row.addr / m_gptSectorSize, row.size });
+        total += row.size;
+    }
+    if (jobs.isEmpty()) {
+        error(QStringLiteral("勾选的分区里没有用户区分区（BOOT / RPMB 不走 GPT LBA 备份）"));
+        return;
+    }
+
+    m_pendingBackupDir = directory;
+    m_pendingBackupParts = parts;
+    m_pendingBackupTarget = {};
+    m_pendingBackupTarget.sectorSize = m_gptSectorSize;
+    m_taskTotalBytes = total;
+    m_taskDoneBytes = 0;
+    setBusy(true);
+    resetProgress();
+    m_stateBanner->setText(QStringLiteral("正在备份 %1 个分区…").arg(jobs.size()));
+    logInfo(QStringLiteral("深度备份目录：%1").arg(QDir::toNativeSeparators(directory)));
+    if (!QMetaObject::invokeMethod(m_worker, "readJobs", Qt::QueuedConnection,
+                                   Q_ARG(QVector<kc::mtk::MtkJob>, jobs))) {
+        m_pendingBackupDir.clear();
+        setBusy(false);
+        error(QStringLiteral("内部错误：备份读回作业没能派发"));
+    }
+}
+
+void MtkFlashPage::finalizeDeepBackup(const QString& directory)
+{
+    QJsonObject gptMeta;
+    const auto gptIt = m_gptRawByLun.constFind(m_currentLun);
+    if (gptIt != m_gptRawByLun.constEnd() && !gptIt->isEmpty()) {
+        QString gptError;
+        kc::mtk::MtkGptImage image;
+        if (kc::mtk::MtkGpt::fromPrimaryBlock(*gptIt, m_gptSectorSize, &image, &gptError)) {
+            const QString gptDir = QDir(directory).filePath(QStringLiteral("gpt"));
+            if (kc::mtk::MtkGpt::saveDirectory(image, gptDir, &gptError)) {
+                gptMeta.insert(QStringLiteral("directory"), QStringLiteral("gpt"));
+                gptMeta.insert(QStringLiteral("total_sectors"),
+                               static_cast<qint64>(image.totalSectors));
+                gptMeta.insert(QStringLiteral("disk_guid"), image.diskGuidString());
+            } else {
+                logWarning(QStringLiteral("GPT 备份失败：%1").arg(gptError));
+            }
+        } else {
+            logWarning(QStringLiteral("GPT 解析失败：%1").arg(gptError));
+        }
+    }
+
+    kc::mtk::BackupManifest manifest;
+    QString manifestError;
+    if (!kc::mtk::MtkBackup::makeManifest(m_pendingBackupTarget, m_pendingBackupParts,
+                                          directory, {}, gptMeta, {}, &manifest, &manifestError)
+        || !kc::mtk::MtkBackup::saveManifest(manifest, directory, &manifestError)) {
+        error(QStringLiteral("生成备份清单失败：%1").arg(manifestError));
+        logError(manifestError);
+        return;
+    }
+    success(QStringLiteral("深度备份完成：%1 个分区，目录 %2")
+                .arg(manifest.items.size()).arg(QDir::toNativeSeparators(directory)));
+    logSuccess(QStringLiteral("manifest.json 已写入（SHA-256 逐文件校验）"));
+}
+
+void MtkFlashPage::deepRestore()
+{
+    if (!ensureLicensed(QStringLiteral("mtk.deep_restore"))) return;
+    if (!m_connected || !m_daReady || m_busy) {
+        error(QStringLiteral("请先连接设备并引导 DA，且当前没有其它任务"));
+        return;
+    }
+    const QString directory = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("选择备份目录"),
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+        QFileDialog::ShowDirsOnly);
+    if (directory.isEmpty()) return;
+
+    kc::mtk::BackupManifest manifest;
+    QString parseError;
+    if (!kc::mtk::MtkBackup::loadManifest(directory, &manifest, &parseError)) {
+        error(parseError);
+        return;
+    }
+    const QStringList verifyErrors = kc::mtk::MtkBackup::verifyBackup(manifest, directory);
+    if (!verifyErrors.isEmpty()) {
+        error(QStringLiteral("备份校验失败：%1").arg(verifyErrors.join(QStringLiteral("；"))));
+        return;
+    }
+
+    kc::mtk::BackupTarget target;
+    target.sectorSize = m_gptSectorSize;
+    QStringList matchErrors = kc::mtk::MtkBackup::matchTarget(manifest, target);
+    bool allowGuid = false;
+    bool allowSize = false;
+    if (!matchErrors.isEmpty()) {
+        if (ThemedMessageBox::question(this, QStringLiteral("目标设备不一致"),
+                QStringLiteral("%1\n\n仍要继续吗？（仅建议同型号换板 / 救砖时使用）")
+                    .arg(matchErrors.join(QStringLiteral("；"))),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+            return;
+        }
+        allowGuid = true;
+        allowSize = true;
+        matchErrors.clear();
+    }
+
+    QStringList groups = kc::mtk::MtkBackup::knownGroups();
+    groups.prepend(QStringLiteral("全部"));
+    bool accepted = false;
+    const QString group = QInputDialog::getItem(this, QStringLiteral("选择恢复范围"),
+        QStringLiteral("只恢复选中的分组"), groups, 0, false, &accepted);
+    if (!accepted) return;
+    const QStringList wantedGroups = (group == QStringLiteral("全部")) ? QStringList() : QStringList{ group };
+
+    QVector<kc::mtk::MtkBackup::RestoreItem> plan;
+    if (!kc::mtk::MtkBackup::restorePlan(manifest, directory, wantedGroups, {}, target,
+                                         allowGuid, allowSize, &plan, &parseError)) {
+        error(parseError);
+        return;
+    }
+    QStringList names;
+    quint64 total = 0;
+    for (const auto& item : plan) {
+        names << item.name;
+        total += item.size;
+    }
+    if (ThemedMessageBox::question(this, QStringLiteral("确认恢复"),
+            QStringLiteral("即将写回 %1 个分区（共 %2）：\n%3\n\n"
+                           "写错分区可能导致设备无法开机。确定继续吗？")
+                .arg(plan.size()).arg(formatSize(static_cast<qint64>(total)))
+                .arg(names.join(QStringLiteral(", "))),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        logInfo(QStringLiteral("已取消：备份恢复未确认"));
+        return;
+    }
+
+    const QString region = regionForLun(selectedStorage(), 0);
+    QVector<kc::mtk::MtkJob> jobs;
+    for (const auto& item : plan) {
+        const QString file = QDir(directory).absoluteFilePath(QFileInfo(item.file).fileName());
+        const quint64 aligned = ((qMax(item.sizeBytes, item.size) + 511) / 512) * 512;
+        kc::mtk::MtkJob job;
+        job.row = -1;
+        job.name = item.name;
+        job.filePath = file;
+        job.addr = item.startLba * manifest.sectorSize;
+        job.size = aligned;
+        job.region = region;
+        job.storage = selectedStorage();
+        jobs.append(job);
+        total += aligned;
+    }
+    m_taskTotalBytes = total;
+    m_taskDoneBytes = 0;
+    m_lastJobWasWrite = false;
+    setBusy(true);
+    resetProgress();
+    m_stateBanner->setText(QStringLiteral("正在恢复 %1 个分区…").arg(jobs.size()));
+    if (!QMetaObject::invokeMethod(m_worker, "writeJobs", Qt::QueuedConnection,
+                                   Q_ARG(QVector<kc::mtk::MtkJob>, jobs))) {
+        setBusy(false);
+        error(QStringLiteral("内部错误：备份恢复作业没能派发"));
+    }
+}
+
+void MtkFlashPage::customAddressJob(const QString& action)
+{
+    if (!ensureLicensed(QStringLiteral("mtk.custom_io"))) return;
+    if (!m_connected || !m_daReady || m_busy) {
+        error(QStringLiteral("请先连接设备并引导 DA，且当前没有其它任务"));
+        return;
+    }
+
+    bool accepted = false;
+    const QString addrText = QInputDialog::getText(this, QStringLiteral("自定义地址"),
+        QStringLiteral("物理起始地址（十六进制 0x… 或十进制，必须 512 对齐）"),
+        QLineEdit::Normal, QStringLiteral("0x0"), &accepted);
+    if (!accepted || addrText.isEmpty()) return;
+    quint64 addr = 0;
+    if (!kc::mtk::ScatterParser::parseNumber(addrText, &addr)) {
+        error(QStringLiteral("地址格式无效：%1").arg(addrText));
+        return;
+    }
+    const QString sizeText = QInputDialog::getText(this, QStringLiteral("自定义长度"),
+        QStringLiteral("操作字节数（必须 512 的倍数）"), QLineEdit::Normal,
+        QStringLiteral("0x100000"), &accepted);
+    if (!accepted || sizeText.isEmpty()) return;
+    quint64 size = 0;
+    if (!kc::mtk::ScatterParser::parseNumber(sizeText, &size) || size == 0) {
+        error(QStringLiteral("长度格式无效：%1").arg(sizeText));
+        return;
+    }
+    if (addr % 512 != 0 || size % 512 != 0) {
+        error(QStringLiteral("地址和长度都必须按 512 字节对齐"));
+        return;
+    }
+
+    kc::mtk::MtkJob job;
+    job.row = -1;
+    job.name = QStringLiteral("custom@0x%1").arg(addr, 0, 16);
+    job.addr = addr;
+    job.size = size;
+    job.region = regionForLun(selectedStorage(), m_currentLun);
+    job.storage = selectedStorage();
+
+    const QString title = action == QStringLiteral("read") ? QStringLiteral("自定义读回")
+        : action == QStringLiteral("write") ? QStringLiteral("自定义写入")
+                                            : QStringLiteral("自定义擦除");
+    if (action == QStringLiteral("read")) {
+        job.filePath = QFileDialog::getSaveFileName(this, QStringLiteral("保存读回数据"),
+            QDir(deepFunctionDir(QStringLiteral("custom-read"))).absoluteFilePath(
+                QStringLiteral("0x%1.bin").arg(addr, 0, 16)),
+            QStringLiteral("二进制镜像 (*.bin *.img);;所有文件 (*)"));
+        if (job.filePath.isEmpty()) return;
+    } else {
+        if (ThemedMessageBox::question(this, title,
+                QStringLiteral("即将对 %1 偏移 0x%2 执行 %3，长度 0x%4（%5）。\n\n"
+                               "该操作直接写存储物理地址，不可回滚。确定继续吗？")
+                    .arg(job.region)
+                    .arg(addr, 0, 16)
+                    .arg(action == QStringLiteral("write") ? QStringLiteral("写入")
+                                                           : QStringLiteral("擦除"))
+                    .arg(size, 0, 16)
+                    .arg(formatSize(static_cast<qint64>(size))),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+            return;
+        }
+        if (action == QStringLiteral("write")) {
+            job.filePath = QFileDialog::getOpenFileName(this, QStringLiteral("选择写入文件"),
+                QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+                QStringLiteral("二进制镜像 (*.bin *.img);;所有文件 (*)"));
+            if (job.filePath.isEmpty()) return;
+            const qint64 fileSize = QFileInfo(job.filePath).size();
+            if (static_cast<quint64>(fileSize) > size) {
+                error(QStringLiteral("文件（%1 字节）大于指定长度（%2 字节）")
+                          .arg(fileSize).arg(size));
+                return;
+            }
+        }
+    }
+
+    QVector<kc::mtk::MtkJob> jobs{ job };
+    m_taskTotalBytes = size;
+    m_taskDoneBytes = 0;
+    m_lastJobWasWrite = false;
+    setBusy(true);
+    resetProgress();
+    m_stateBanner->setText(QStringLiteral("%1：0x%2 + 0x%3 …")
+                               .arg(title).arg(addr, 0, 16).arg(size, 0, 16));
+    const char* slot = action == QStringLiteral("read") ? "readJobs"
+        : action == QStringLiteral("write") ? "writeJobs" : "formatJobs";
+    if (!QMetaObject::invokeMethod(m_worker, slot, Qt::QueuedConnection,
+                                   Q_ARG(QVector<kc::mtk::MtkJob>, jobs))) {
+        setBusy(false);
+        error(QStringLiteral("内部错误：自定义作业没能派发"));
+    }
+}
+
+void MtkFlashPage::expandSparseImage()
+{
+    const QString source = QFileDialog::getOpenFileName(this, QStringLiteral("选择 sparse 镜像"),
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+        QStringLiteral("稀疏镜像 (*.img *.bin *.sparse);;所有文件 (*)"));
+    if (source.isEmpty()) return;
+    const QString output = QFileDialog::getSaveFileName(this, QStringLiteral("raw 输出文件"),
+        QDir(QFileInfo(source).absolutePath()).filePath(
+            QFileInfo(source).completeBaseName() + QStringLiteral(".raw")),
+        QStringLiteral("raw 镜像 (*.img *.bin);;所有文件 (*)"));
+    if (output.isEmpty()) return;
+
+    QFile input(source);
+    if (!input.open(QIODevice::ReadOnly)) {
+        error(QStringLiteral("无法打开 sparse 镜像：%1").arg(input.errorString()));
+        return;
+    }
+    QString expandError;
+    const bool ok = swt::edl::SparseImage::expandToFile(input, output, &expandError);
+    if (!ok) {
+        error(QStringLiteral("sparse 展开失败：%1").arg(expandError));
+        logError(expandError);
+        return;
+    }
+    success(QStringLiteral("sparse 已展开到：%1").arg(QDir::toNativeSeparators(output)));
+    logSuccess(QStringLiteral("展开大小：%1").arg(formatSize(QFileInfo(output).size())));
+}
+
+void MtkFlashPage::unpackSuperImage()
+{
+    const QString source = QFileDialog::getOpenFileName(this, QStringLiteral("选择 super.img"),
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+        QStringLiteral("动态分区镜像 (*.img *.bin);;所有文件 (*)"));
+    if (source.isEmpty()) return;
+    const QString output = deepFunctionDir(QStringLiteral("super-unpacked"));
+
+    QStringList extracted;
+    QString unpackError;
+    const bool ok = kc::mtk::MtkSuperUnpacker::unpack(source, output, &extracted, &unpackError);
+    if (!ok) {
+        error(QStringLiteral("super 解包失败：%1").arg(unpackError));
+        logError(unpackError);
+        return;
+    }
+    success(QStringLiteral("super 已解包 %1 个逻辑分区：%2")
+                .arg(extracted.size()).arg(QDir::toNativeSeparators(output)));
+    logSuccess(extracted.join(QStringLiteral(", ")));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

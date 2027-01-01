@@ -75,7 +75,7 @@ export component ScreenMirrorPage {
     }
 
     Rectangle {
-        background: Theme.bg;
+        background: transparent;
 
         Flickable {
             width: 100%;
@@ -85,7 +85,7 @@ export component ScreenMirrorPage {
 
             col := HorizontalLayout {
                 width: parent.width;
-                padding: 14px;
+                padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px;
                 spacing: 12px;
 
                 Card {

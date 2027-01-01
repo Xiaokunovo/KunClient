@@ -8,8 +8,12 @@ import { LogPanel, ConfirmDialog } from "../widgets/panels.slint";
 export component AppManagerPage {
     in-out property <string> search;
     in-out property <bool> show-system: false;
-    in-out property <string> selected: "com.tencent.mm";
-    in-out property <string> install-apk: "D:\\apk\\selected.apk";
+    // 🔴 2026-12-12：清掉写死的假包名与假 APK 路径。
+    //    原来默认选中 "com.tencent.mm"、APK 路径写死 D:\apk\selected.apk ——
+    //    设备上根本没装这个包、那个文件也不存在，点下去必然失败。
+    //    现在留空：包名由「刷新」读真实列表后选，APK 由用户选文件。
+    in-out property <string> selected: "";
+    in-out property <string> install-apk: "";
     in-out property <bool> frozen: false;
     in-out property <bool> confirm-clear: false;
     in-out property <bool> confirm-uninstall: false;
@@ -63,10 +67,10 @@ export component AppManagerPage {
     }
 
     Rectangle {
-        background: Theme.bg;
+        background: transparent;
 
         VerticalLayout {
-            padding: 14px;
+            padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px;
             spacing: 12px;
 
             // 顶部工具行
@@ -129,7 +133,7 @@ export component AppManagerPage {
                         }
                         GhostButton { text: "读取详情（dumpsys）"; tone: "muted"; clicked => root.act("详情"); }
                         SectionLabel { text: "待安装 APK 路径"; }
-                        TextField { text <=> root.install-apk; placeholder: "D:\\apk\\xxx.apk"; }
+                        TextField { text <=> root.install-apk; placeholder: "点「浏览」选择 APK 文件"; }
 
                         HorizontalLayout {
                             spacing: 8px;

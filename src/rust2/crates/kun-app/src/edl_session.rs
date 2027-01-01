@@ -1,8 +1,8 @@
-//! EDL 主链路编排（C++ `app/EdlWorker.cpp` 的前半段：Programmer 上传 → Firehose 就绪）。
+﻿//! EDL 主链路编排（C++ `app/EdlWorker.cpp` 的前半段：Programmer 上传 → Firehose 就绪）。
 //!
 //! 与 C++ 的对应：
 //!   · `uploadProgrammer`（EdlWorker → SaharaClient）→ [`upload_programmer`]
-//!   · 之后 EdlWorker 会 `configure` + 逐 LUN 探测容量 → [`configure_storage`]
+//!   · EdlWorker 的「NOP 就绪探测 → configure → 探测容量」→ [`configure_storage`]
 //!
 //! 错误取消：所有入口接受 `&AtomicBool`，协议层每个循环/块边界都会检查（与 C++ 一致）。
 
@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicBool;
 
 use kun_core::{DeviceInfo, Result, StorageType};
 use kun_edl::firehose::FirehoseClient;
-use kun_edl::sahara::SaharaClient;
+use kun_edl::sahara::{SaharaClient, SAHARA_END_TRANSFER, SAHARA_HELLO};
 use kun_edl::transport::Transport;
 use kun_edl::Callbacks;
 
@@ -80,6 +80,132 @@ pub fn upload_sahara_images<T: Transport>(
     })
 }
 
+// ───────────────────────────────────────────────────────────────────────────
+//  连接期状态探测（C++ `EdlWorker` 的「先看设备在哪个模式，再决定发不发引导」）
+// ───────────────────────────────────────────────────────────────────────────
+
+/// 串口上被动观察到的设备状态。
+///
+/// C++ `EdlWorker` 在打开端口后先 `peekExactly(8, 400ms)`，**只看不读**：
+/// 有 Sahara HELLO 才走引导流程；没有则先按 Firehose 探测。这样当另一个工具
+/// 已经传完引导、设备停在 Firehose 时，不会被误当成 Sahara 再灌一遍唤醒包。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkState {
+    /// 设备在发 Sahara HELLO：必须上传引导。
+    Sahara,
+    /// 设备发了 END_TRANSFER 等主机回 DONE：引导已传完，只差交接。
+    SaharaEndTransfer,
+    /// 没有 Sahara 帧：可能是 Firehose，也可能端口刚打开还没数据。
+    NotSahara,
+}
+
+/// 被动探测窗口。与 C++ `EdlWorker` 一致：BootROM 的 HELLO 通常立刻到；
+/// 窗口太长只会给每次连接增加无谓延迟。
+const SAHARA_PEEK_MS: u64 = 400;
+/// Firehose 直连探测的超时。与 C++ 一致：给刚启动的 programmer 留 2s。
+const FIREHOSE_PROBE_MS: u64 = 2_000;
+
+/// 连接期状态探测：peek 不消费字节，后续 Sahara/Firehose 流程仍能读到完整帧。
+pub fn probe_link_state<T: Transport>(transport: &mut T) -> LinkState {
+    match transport.peek_exactly(8, SAHARA_PEEK_MS) {
+        Ok(header) => classify_sahara_prefix(&header).unwrap_or(LinkState::NotSahara),
+        Err(_) => {
+            // 只到了部分字节：不能「见字节即 Sahara」，必须用命令字确认。
+            // 这是 C++ 真机踩过的坑：把 Firehose 的残留日志当 Sahara，
+            // 再往活着的会话写唤醒包，表现就是「连接失败」。
+            if transport.buffered_bytes() == 0 {
+                return LinkState::NotSahara;
+            }
+            match transport.peek_exactly(4, 0) {
+                Ok(prefix) => classify_sahara_prefix(&prefix).unwrap_or(LinkState::NotSahara),
+                Err(_) => LinkState::NotSahara,
+            }
+        }
+    }
+}
+
+fn classify_sahara_prefix(bytes: &[u8]) -> Option<LinkState> {
+    if bytes.len() < 4 {
+        return None;
+    }
+    let command = u32::from_le_bytes(bytes[..4].try_into().ok()?);
+    let length = bytes.get(4..8).map(|b| u32::from_le_bytes(b.try_into().expect("4 bytes")));
+    let plausible = |min: u32, max: u32| length.map_or(true, |len| (min..=max).contains(&len));
+    match command {
+        SAHARA_HELLO if plausible(48, 1024 * 1024) => Some(LinkState::Sahara),
+        SAHARA_END_TRANSFER if plausible(16, 1024 * 1024) => {
+            Some(LinkState::SaharaEndTransfer)
+        }
+        _ => None,
+    }
+}
+
+/// 设备已经完成 Programmer 传输（END_TRANSFER 已到）时，只补一次 DONE 握手。
+pub fn finish_pending_sahara_transfer<T: Transport>(
+    transport: &mut T,
+    cancelled: &AtomicBool,
+    callbacks: Callbacks,
+) -> Result<()> {
+    let mut client = SaharaClient::new(transport, cancelled, callbacks);
+    client.finish_pending_transfer()
+}
+
+/// Firehose 直连接管结果。
+#[derive(Debug)]
+pub struct FirehoseAdoption {
+    pub outcome: ConfigureOutcome,
+    /// `true` = 设备上的存储已经配置过（例如另一个工具建立过会话），
+    /// 本轮只发了查询命令，没有重发 `configure`。
+    pub already_configured: bool,
+}
+
+/// 设备已在 Firehose 时直接接管，**不传引导**。
+///
+/// 对应 C++ `EdlWorker` 的直连分支：`<nop>` 探测（2s）→ `getstorageinfo`；
+/// 存储已经配置过就直接读分区表，未配置才补一次 `configure`。
+/// 返回 `Ok(None)` = 设备没应答 NOP，调用方应改走 Sahara 引导流程。
+pub fn adopt_firehose<T: Transport>(
+    transport: &mut T,
+    storage: StorageType,
+    cancelled: &AtomicBool,
+    callbacks: Callbacks,
+) -> Result<Option<FirehoseAdoption>> {
+    let mut configured_outcome = None;
+    {
+        let mut client = FirehoseClient::new(transport, cancelled, callbacks.clone());
+        if client.ping(FIREHOSE_PROBE_MS).is_err() {
+            return Ok(None);
+        }
+        // getstorageinfo 成功且有容量，说明存储已经 configure 过（别的工具或上一次
+        // 会话）。此时不能再发 configure：部分 loader 会重置 RAW 会话/payload。
+        if let Ok(bytes) = client.get_storage_info(0) {
+            if bytes > 0 {
+                let mut device_info = DeviceInfo::default();
+                client.enrich_device_info(&mut device_info);
+                configured_outcome = Some(ConfigureOutcome {
+                    maximum_payload: client.maximum_payload(),
+                    lun0_storage_bytes: Some(bytes),
+                    device_info,
+                });
+            }
+        }
+    }
+
+    if let Some(outcome) = configured_outcome {
+        return Ok(Some(FirehoseAdoption {
+            outcome,
+            already_configured: true,
+        }));
+    }
+
+    // 设备在 Firehose，但存储还没配置：补一次 configure 再继续。
+    let outcome = configure_storage(transport, storage, cancelled, callbacks)?;
+    Ok(Some(FirehoseAdoption {
+        outcome,
+        already_configured: false,
+    }))
+}
+
 /// Firehose 配置结果（configure + LUN0 容量探测）。
 #[derive(Debug)]
 pub struct ConfigureOutcome {
@@ -91,7 +217,31 @@ pub struct ConfigureOutcome {
     pub device_info: DeviceInfo,
 }
 
-/// `configure` + 逐（LUN0）探测存储容量。
+/// programmer 从 Sahara DONE 到能应答 `<nop>` 的启动空窗。
+///
+/// 前五档与 C++ `EdlWorker` 完全一致；多镜像 `9008devprg` 在部分平台启动更慢，
+/// 尾档延长到 3s/4s（总预算约 13s）。设备一旦应答立即进入 `configure`，
+/// 快固件不会被这张表拖慢。
+const FIREHOSE_READY_TIMEOUTS_MS: &[u64] =
+    &[120, 180, 300, 600, 1_200, 1_500, 2_000, 3_000, 4_000];
+
+/// VIP 认证材料（OPPO / 一加等机型在 `configure` 之前必须过这一关）。
+///
+/// 真机日志（2026-12-06，SM8250 / Xiaomi）：programmer 传完后直接 `configure`，
+/// 设备回 `ERROR: Only nop and sig tag can be recevied before authentication.`
+/// —— 意思是「认证完成前只接受 nop / sig 标签」。所以顺序必须是
+/// **就绪 → VIP 认证 → configure**，不能反过来。
+#[derive(Debug, Clone, Copy)]
+pub struct VipAuth<'a> {
+    pub digest_path: &'a str,
+    pub signature_path: &'a str,
+}
+
+/// NOP 就绪探测 + `configure` + 逐（LUN0）探测存储容量。
+///
+/// 必须先等 Firehose 就绪再发 `configure`：设备刚收完 Sahara 时 programmer 还在
+/// 启动，立刻发 configure 会丢进空窗，8s 后只报「等待 Firehose ACK 超时」——
+/// 这正是 1.0.0 beta 真机日志里的失败形态。
 ///
 /// 注意：逐 LUN 探测会刷 `storage_info_query_lun` 上下文，探测前/后一直是 0；
 /// 容量为 0/未返回时返回 `None` —— **不猜、不兜底**（空设备必须 fail-closed，
@@ -102,8 +252,70 @@ pub fn configure_storage<T: Transport>(
     cancelled: &AtomicBool,
     callbacks: Callbacks,
 ) -> Result<ConfigureOutcome> {
+    configure_storage_with_vip(transport, storage, cancelled, callbacks, None)
+}
+
+/// 同 [`configure_storage`]，但可带 VIP 认证材料。
+///
+/// 带 `vip` 时顺序是 **等就绪 → VIP 认证（内部已含 configure）→ 读容量**。
+/// 认证步骤本身会下发 `configure`，所以不再重复调用 `client.configure`。
+pub fn configure_storage_with_vip<T: Transport>(
+    transport: &mut T,
+    storage: StorageType,
+    cancelled: &AtomicBool,
+    callbacks: Callbacks,
+    vip: Option<VipAuth<'_>>,
+) -> Result<ConfigureOutcome> {
     let mut client = FirehoseClient::new(transport, cancelled, callbacks);
-    client.configure(storage)?;
+    client.wait_until_ready(FIREHOSE_READY_TIMEOUTS_MS)?;
+    match vip {
+        Some(auth) => {
+            // initialize_oplus_vip 内部已完成 Digest → Verify → Sign → SHA-256 → Configure。
+            client.initialize_oplus_vip(auth.digest_path, auth.signature_path, storage)?;
+        }
+        None => {
+            // 没有 OPPO VIP 材料时的两条路径：
+            //
+            // 1. 先正常 configure；
+            // 2. 如果设备要求认证（回 `Only nop and sig tag can be recevied before
+            //    authentication`），**自动尝试小米内置签名**再重试一次。
+            //
+            // ## 为什么必须自动重试
+            //
+            // 这条报错是小米 888 及更早机型进 Firehose 后的**标准行为** ——
+            // 它们要求先过 `<sig>` 认证才能 configure。用户不知道要手动点
+            // 「授权」再重来一遍；直接失败会让人以为设备不兼容。
+            //
+            // ## 为什么只重试一次
+            //
+            // 内置签名共 5 个，`authenticate_xiaomi_builtin` 内部已经逐个试过。
+            // 5 个全被拒说明这台设备不是 888 及更早的机型（校验方式变了），
+            // 再试没有意义 —— 此时必须让用户提供自己的签名。
+            match client.configure(storage) {
+                Ok(()) => {}
+                Err(err) if is_authentication_required(&err) => {
+                    // 用协议层的日志回调，而不是 client 的私有 log_line。
+                    match client.authenticate_xiaomi_builtin() {
+                        Ok(true) => {
+                            // 认证过了，再 configure 一次（这次不应再报认证错）
+                            client.configure(storage)?;
+                        }
+                        Ok(false) => {
+                            // 5 个内置签名全被拒：明确告诉用户该怎么做，
+                            // 比只抛原始的 authentication 报错有用得多。
+                            return Err(kun_core::Error::new(
+                                kun_core::ErrorKind::Protocol,
+                                "设备要求授权，内置兼容签名不适用（该机型可能是 888 之后）——\
+                                 请在「设置 → VIP 签名」里选择该机型的签名后重试",
+                            ));
+                        }
+                        Err(auth_err) => return Err(auth_err),
+                    }
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
     let lun0_bytes = client.get_storage_info(0).ok().filter(|&bytes| bytes > 0);
     let mut device_info = DeviceInfo::default();
     client.enrich_device_info(&mut device_info);
@@ -112,4 +324,154 @@ pub fn configure_storage<T: Transport>(
         lun0_storage_bytes: lun0_bytes,
         device_info,
     })
+}
+
+/// 这个错误是不是「设备要求先认证」。
+///
+/// 小米/OPPO 的高通 loader 在未认证时会回：
+/// `Only nop and sig tag can be recevied before authentication`
+/// （原文拼写就是 `recevied`，不能改）。
+///
+/// 判断放在这里而不是协议层，是因为**同一个错误在不同阶段含义不同**：
+/// 协议层只负责如实转述设备的话，由调用方决定「要不要尝试认证」。
+fn is_authentication_required(err: &kun_core::Error) -> bool {
+    let text = err.message.to_ascii_lowercase();
+    text.contains("only nop and sig tag") || text.contains("before authentication")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kun_edl::transport::{Transport, VecTransport};
+
+    fn frame(inner: &str) -> Vec<u8> {
+        format!("<?xml version=\"1.0\"?><data>{inner}</data>").into_bytes()
+    }
+
+    fn hello_packet() -> Vec<u8> {
+        let mut out = Vec::with_capacity(48);
+        out.extend_from_slice(&SAHARA_HELLO.to_le_bytes());
+        out.extend_from_slice(&48u32.to_le_bytes());
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.resize(48, 0);
+        out
+    }
+
+    fn end_transfer_packet() -> Vec<u8> {
+        let mut out = Vec::with_capacity(16);
+        out.extend_from_slice(&SAHARA_END_TRANSFER.to_le_bytes());
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out
+    }
+
+    fn storage_info_frame() -> Vec<u8> {
+        let info = r#"{&quot;storage_info&quot;:{&quot;mem_type&quot;:&quot;UFS&quot;,&quot;total_blocks&quot;:65536,&quot;block_size&quot;:8192,&quot;lun_size&quot;:[536870912,25690112]}}"#;
+        frame(&format!(r#"<log value="{info}" /><response value="ACK" />"#))
+    }
+
+    #[test]
+    fn probe_recognizes_sahara_hello_without_consuming_it() {
+        let hello = hello_packet();
+        let mut transport = VecTransport::new(&hello);
+        assert_eq!(probe_link_state(&mut transport), LinkState::Sahara);
+        assert_eq!(
+            transport.buffered_bytes(),
+            hello.len(),
+            "探测必须是 peek，不能吃掉后面的 HELLO"
+        );
+    }
+
+    #[test]
+    fn probe_recognizes_partial_hello_and_pending_end_transfer() {
+        let hello = hello_packet();
+        let mut partial = VecTransport::new(&hello[..4]);
+        assert_eq!(
+            probe_link_state(&mut partial),
+            LinkState::Sahara,
+            "只到 4 字节也要用命令字识别 HELLO"
+        );
+
+        let transfer = end_transfer_packet();
+        let mut pending = VecTransport::new(&transfer);
+        assert_eq!(probe_link_state(&mut pending), LinkState::SaharaEndTransfer);
+        assert_eq!(pending.buffered_bytes(), transfer.len());
+    }
+
+    #[test]
+    fn probe_treats_non_sahara_prefix_as_firehose_or_unknown() {
+        let mut transport = VecTransport::new(br#"<?xml version="1.0"?><data>"#);
+        assert_eq!(probe_link_state(&mut transport), LinkState::NotSahara);
+
+        let mut empty = VecTransport::new(&[]);
+        assert_eq!(probe_link_state(&mut empty), LinkState::NotSahara);
+    }
+
+    #[test]
+    fn adopt_reuses_configured_firehose_without_sending_configure() {
+        let mut rx = frame(r#"<response value="ACK" />"#);
+        rx.extend_from_slice(&storage_info_frame());
+        let mut transport = VecTransport::new(&rx);
+        let cancelled = AtomicBool::new(false);
+
+        let adoption = adopt_firehose(
+            &mut transport,
+            StorageType::Ufs,
+            &cancelled,
+            Callbacks::new(),
+        )
+        .expect("探测不应失败")
+        .expect("设备应答了 NOP，应识别为 Firehose");
+
+        assert!(adoption.already_configured);
+        assert_eq!(adoption.outcome.lun0_storage_bytes, Some(536_870_912));
+        let tx = String::from_utf8_lossy(transport.pushed());
+        assert!(tx.contains("<nop"));
+        assert!(tx.contains("getstorageinfo"));
+        assert!(
+            !tx.contains("<configure"),
+            "存储已配置时不能再发 configure，避免重置别人的会话"
+        );
+    }
+
+    #[test]
+    fn adopt_configures_when_storage_not_ready() {
+        let mut rx = frame(r#"<response value="ACK" />"#); // ping
+        rx.extend_from_slice(&frame(r#"<response value="ACK" />"#)); // getstorageinfo -> 0
+        rx.extend_from_slice(&frame(r#"<response value="ACK" />"#)); // wait_until_ready NOP
+        rx.extend_from_slice(&frame(r#"<response value="ACK" />"#)); // configure
+        rx.extend_from_slice(&storage_info_frame()); // configure 后的容量探测
+        let mut transport = VecTransport::new(&rx);
+        let cancelled = AtomicBool::new(false);
+
+        let adoption = adopt_firehose(
+            &mut transport,
+            StorageType::Ufs,
+            &cancelled,
+            Callbacks::new(),
+        )
+        .expect("探测不应失败")
+        .expect("设备应答了 NOP，应识别为 Firehose");
+
+        assert!(!adoption.already_configured);
+        assert_eq!(adoption.outcome.lun0_storage_bytes, Some(536_870_912));
+        let tx = String::from_utf8_lossy(transport.pushed());
+        assert!(tx.contains("<configure"), "存储未配置时必须补 configure");
+    }
+
+    #[test]
+    fn adopt_returns_none_when_nop_is_not_answered() {
+        let mut transport = VecTransport::new(&[]);
+        let cancelled = AtomicBool::new(false);
+        let adoption = adopt_firehose(
+            &mut transport,
+            StorageType::Ufs,
+            &cancelled,
+            Callbacks::new(),
+        )
+        .expect("探测本身不应报错");
+        assert!(adoption.is_none(), "没有 ACK 时调用方应回退 Sahara");
+    }
 }

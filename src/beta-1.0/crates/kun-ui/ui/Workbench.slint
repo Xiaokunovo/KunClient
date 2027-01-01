@@ -1,0 +1,2266 @@
+// EDL 刷机工作台 —— 按 TMXF 参考图重排
+//
+// 结构：
+//   页眉：标题 + 导航（快捷操作 / 高通功能 / 辅助功能 / MTK功能 / 设置）
+//   左卡：单一「刷机界面」（2026-12-14 用户要求删除「其他界面」整页）
+//     · 刷机界面：串口行 → 分区表 → 模式相关区（每个模式一套，见下方注释）
+//   右卡：操作日志（上）+ 信息（下）
+//   底部：任务进度条 + Spd + 停止 → 全宽进度条 → 页脚
+//
+// 模式只有 6 个短名：EDL / FB / Rec / FBD / OS / MTK
+//   EDL = Qualcomm 9008 深刷（原 EDL）
+//   FB  = Fastboot（原 FASTBOOT）
+//   Rec = Recovery
+//   FBD = FastbootD
+//   OS  = 系统内（ADB，含 SU / 免解）
+//   MTK = 联发科 BROM/DA
+import { Theme } from "theme/theme.slint";
+import { BackendBridge, CloudBridge, DeviceBridge, LoaderOption, LogBus, MtkBridge, PartitionBridge } from "state.slint";
+import { ActionBridge } from "action.slint";
+import { OcdtDialog } from "OcdtDialog.slint";
+import { CheckGlyph, InfoCell, ThinScrollBar } from "widgets/widgets.slint";
+import { TextField } from "widgets/buttons.slint";
+import { NewYearBranch, NewYearFret, NewYearFu, NewYearMedallion, NewYearPlum } from "widgets/newyear.slint";
+// 日志区的虚拟化列表：ListView 在 Slint 1.19 属于 std-widgets，必须显式导入。
+import { ListView } from "std-widgets.slint";
+
+// ── 方块复选框 ─────────────────────────────────────────────────────
+// 2026-12-16：高度统一到 20px、取消各调用点的固定 width —— 原来每项宽度写死
+// （68/56/64…）导致文字长短不同的勾选项之间空隙忽大忽小，看着「位置不和谐」。
+// 现在由内容自然撑开，行内用统一 spacing 排整齐。
+component CheckCell inherits Rectangle {
+    in property <string> label;
+    in property <bool> checked;
+    callback toggled();
+
+    height: 20px;
+    HorizontalLayout {
+        spacing: 5px;
+        cross-axis-alignment: center;
+        Rectangle {
+            width: 13px;
+            height: 13px;
+            border-radius: 3px;
+            border-width: 1px;
+            border-color: root.checked ? Theme.accent : (c-touch.has-hover ? Theme.accent : Theme.input-border);
+            background: root.checked ? Theme.accent : Theme.input-bg;
+            animate background { duration: 120ms; }
+            if root.checked : CheckGlyph {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                glyph-size: 8px;
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: 11px;
+            color: root.checked ? Theme.accent-2 : Theme.text-muted;
+            vertical-alignment: center;
+            horizontal-stretch: 0;
+        }
+    }
+    c-touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.toggled(); }
+    }
+}
+
+// ── 次级按钮：实色底 + 细描边，只有主操作才实心 ──────────────────────────
+component FlatButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 24px;
+    min-width: 42px;
+    border-radius: Theme.r-sm;
+    border-width: 1px;
+    border-color: !root.enabled ? Theme.line-liquid
+        : root.primary ? Theme.cta-border : Theme.line-strong-liquid;
+    background: !root.enabled ? Theme.quiet-fill
+        : root.primary ? (b-touch.has-hover ? Theme.cta-bg-hover : Theme.cta-bg)
+        : (b-touch.has-hover ? Theme.quiet-hover : Theme.surface);
+    animate background { duration: 120ms; }
+    Text {
+        text: root.label;
+        width: 100%;
+        height: 100%;
+        font-size: 11px;
+        font-weight: root.primary ? 700 : 500;
+        color: !root.enabled ? Theme.text-disabled : root.primary ? Theme.cta-fg : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    b-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => root.clicked();
+    }
+}
+
+// ── 顶部下拉菜单 ───────────────────────────────────────────────────
+component MenuDrop inherits Rectangle {
+    in property <string> title;
+    in property <[string]> items;
+    in property <length> title-width: 60px;
+    callback selected(string);
+
+    width: root.title-width;
+    height: 26px;
+    border-radius: Theme.r-sm;
+    background: m-touch.has-hover ? Theme.accent-subtle : transparent;
+    animate background { duration: 120ms; }
+    Text {
+        text: root.title;
+        width: 100%;
+        height: 100%;
+        font-size: 12px;
+        font-weight: 500;
+        color: m-touch.has-hover ? Theme.accent-2 : Theme.text;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    // 菜单项较多（快捷操作 29 项），必须限高 + 滚动，否则弹出框底部会超出窗口被截断。
+    //
+    // 高度必须和下面 for 循环里的真实行高**逐项对齐**，否则最后几项会被裁掉：
+    // 每项 24px + VerticalLayout padding 5px×2 = 10px。
+    // 旧值按 22px/项 算，比真实少 2px/项 ——「设置」只有 3 项时正好差 8px，
+    // 表现就是弹窗里「关于」看不见 / 点不到。
+    property <length> menu-content-height: root.items.length * 24px + 10px;
+    menu-popup := PopupWindow {
+        // 同 SelectBox：x/y 相对本组件，不要叠加 absolute-position（会双重偏移）。
+        x: 0px;
+        y: root.height + 4px;
+        width: 230px;
+        height: Math.min(root.menu-content-height, 380px);
+        close-policy: close-on-click-outside;
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: Theme.card-solid;
+            border-color: Theme.line-strong-liquid;
+            border-width: 1px;
+            border-radius: Theme.r-md;
+            Flickable {
+                width: 100%;
+                height: 100%;
+                content-width: self.width;
+                content-height: root.menu-content-height;
+                VerticalLayout {
+                    width: parent.width;
+                    padding: 5px;
+                    for item in root.items : Rectangle {
+                        height: 24px;
+                        border-radius: Theme.r-sm;
+                        background: item.starts-with("──") ? transparent : (i-touch.has-hover ? Theme.row-selected : transparent);
+                        // 🔴 TouchArea 必须显式铺满整行。
+                        //    Slint 的 TouchArea 默认尺寸是 0×0（不像 Rectangle 会被布局拉伸），
+                        //    不写 width/height 时它根本收不到点击 —— 表现就是「菜单能弹出，
+                        //    但点任何一项都没反应」。这是本项目真机反馈过的故障形态。
+                        //    同时声明要放在 Text 之前，避免 background 里前向引用未定义元素。
+                        i-touch := TouchArea {
+                            width: 100%;
+                            height: 100%;
+                            enabled: !item.starts-with("──");
+                            mouse-cursor: pointer;
+                            clicked => {
+                                // 先发事件再关弹窗：close() 会让 PopupWindow 销毁，
+                                // 顺序反了有「事件还没送出去就被拆掉」的风险。
+                                root.selected(item);
+                                menu-popup.close();
+                            }
+                        }
+                        Text {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: 100%;
+                            text: item;
+                            font-size: item.starts-with("──") ? 10px : 12px;
+                            color: item.starts-with("──") ? Theme.text-faint
+                                : (i-touch.has-hover ? Theme.accent-2 : Theme.text);
+                            font-weight: item.starts-with("──") ? 700 : 400;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    m-touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { menu-popup.show(); }
+    }
+}
+
+// ── 进度条 ─────────────────────────────────────────────────────────
+//
+// 只画轨道和填充，不再把百分比文字塞进 8px 高的条里：文字会溢出、
+// 和填充重叠，看起来就是用户说的「进度条很奇怪」。百分比放到条上方的
+// 标签行（10~11px），条本身保持细、干净。
+component ThinBar inherits Rectangle {
+    in property <float> value: 0.0;
+    height: 6px;
+    border-radius: 3px;
+    border-width: 1px;
+    border-color: Theme.line-strong-liquid;
+    background: Theme.track;
+    clip: true;
+    Rectangle {
+        // 🔴 2026-12-16 用户要求「进度条改成从左往右的」：
+        //    固定 x: 0 让填充始终从左边缘向右生长；不做宽度过渡动画，
+        //    否则进入下一个分区 progress 归零时，填充会从右往左缩回去，
+        //    看起来像进度条在倒着走。现在归零瞬间跳回左端再向右走。
+        x: 0;
+        width: parent.width * clamp(root.value, 0.0, 1.0);
+        height: 100%;
+        border-radius: 3px;
+        background: Theme.accent;
+    }
+}
+
+// ── 路径输入框（资料目录 / DA / Preloader / Auth 用）──────────────
+component PathBox inherits Rectangle {
+    in property <string> text;
+    in property <string> placeholder;
+    in property <bool> ok: false;
+    /// false = 禁用（例如使用云端引导时，手动选择引导文件不可用）
+    in property <bool> enabled: true;
+    callback picked();
+
+    height: 22px;
+    border-radius: Theme.r-sm;
+    border-width: 1px;
+    border-color: !root.enabled ? Theme.input-border
+        : (p-touch.has-hover ? Theme.input-border-hover : Theme.input-border);
+    background: root.enabled ? Theme.input-bg : Theme.surface-alt;
+    opacity: root.enabled ? 1.0 : 0.72;
+    Text {
+        x: 6px;
+        width: parent.width - 12px;
+        height: 100%;
+        text: root.text == "" ? root.placeholder : root.text;
+        font-size: 11px;
+        color: !root.enabled ? Theme.text-disabled
+            : (root.text == "" ? Theme.text-disabled : (root.ok ? Theme.success : Theme.text));
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    p-touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        double-clicked => { root.picked(); }
+    }
+}
+
+// ── 下拉选择：自绘以跟随主题（原生 ComboBox 在深色主题下仍是浅色块）──────
+component SelectBox inherits Rectangle {
+    in property <[string]> model;
+    in-out property <string> value;
+    /// 选项值 → 选项显示名。空串表示直接用原值。
+    /// （目前仅模式下拉用到：内部键 `FB` 显示成「小米线刷」。）
+    in property <string> option-rename-from: "";
+    in property <string> option-rename-to: "";
+    callback selected(string);
+
+    /// 单个选项的显示文本（值与显示名分离，语义不变）。
+    pure function option-label(item: string) -> string {
+        if (root.option-rename-from != "" && item == root.option-rename-from) {
+            return root.option-rename-to;
+        }
+        return item;
+    }
+
+    height: 24px;
+    border-radius: Theme.r-sm;
+    border-width: 1px;
+    border-color: c-touch.has-hover ? Theme.accent : Theme.input-border;
+    background: Theme.input-bg;
+    animate background { duration: 120ms; }
+    animate border-color { duration: 120ms; }
+
+    HorizontalLayout {
+        width: 100%;
+        height: 100%;
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
+        cross-axis-alignment: center;
+        Text {
+            text: root.option-label(root.value);
+            font-size: 11px;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        Rectangle {
+            width: 7px;
+            height: 100%;
+            Path {
+                y: (parent.height - self.height) / 2;
+                width: 7px;
+                height: 5px;
+                viewbox-width: 7;
+                viewbox-height: 5;
+                commands: "M 0 0 L 7 0 L 3.5 5 Z";
+                fill: c-touch.has-hover ? Theme.accent : Theme.text-muted;
+            }
+        }
+    }
+
+    popup := PopupWindow {
+        // 🔴 PopupWindow 的 x/y 是**相对本组件**的（Slint 语义），不是窗口坐标。
+        //    加 absolute-position 会变成双重偏移 —— 弹窗跑到右下角或屏幕外。
+        //    这里就写相对位置：x 与左边对齐，y 紧贴下沿。
+        x: 0px;
+        y: root.height + 2px;
+        width: Math.max(root.width, 108px);
+        height: root.model.length * 24px + 8px;
+        close-policy: close-on-click-outside;
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: Theme.surface;
+            border-color: Theme.card-border;
+            border-width: 1px;
+            border-radius: Theme.r-sm;
+            VerticalLayout {
+                padding: 4px;
+                spacing: 0;
+                for item in root.model : Rectangle {
+                    height: 24px;
+                    border-radius: Theme.r-sm;
+                    background: i-touch.has-hover ? Theme.hover
+                        : (item == root.value ? Theme.row-selected : transparent);
+                    // 同 MenuDrop：TouchArea 默认 0×0，必须显式铺满才收得到点击。
+                    // 这是下拉框（串口 / LUN / 存储）之前「点了没反应」的原因。
+                    i-touch := TouchArea {
+                        width: 100%;
+                        height: 100%;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.value = item;
+                            root.selected(item);
+                            popup.close();
+                        }
+                    }
+                    Text {
+                        x: 8px;
+                        width: parent.width - 16px;
+                        height: 100%;
+                        // 选项也要走同一个显示映射，否则展开后仍显示「串口」。
+                        text: root.option-label(item);
+                        font-size: 11px;
+                        color: item == root.value ? Theme.accent-2 : Theme.text;
+                        font-weight: item == root.value ? 600 : 400;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+
+    c-touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        // 空列表（还没识别到串口）不弹空白菜单。
+        clicked => { if (root.model.length > 0) { popup.show(); } }
+    }
+}
+
+// ── 云端引导下拉（外观同「官方:高通骁龙芯片（Qualcomm EDL）」那个选择框）──────
+//
+// 没选云端条目时显示占位「官方:高通骁龙芯片（Qualcomm EDL）」；
+// 点开是品牌分组的云端引导列表（数据由 Rust 侧 CloudBridge.loader-options 填充），
+// 选中后 Rust 后台下载整套引导并自动填进上面的「引导」框（含 OPPO VIP 自动识别）。
+// 条目多（约 109 条），弹窗限高 400px + Flickable 滚轮滚动，同 MenuDrop。
+component LoaderSelectBox inherits Rectangle {
+    in property <string> label;
+    in property <[LoaderOption]> options;
+    in property <bool> busy: false;
+    in property <float> progress: 0.0;
+    in property <string> progress-text: "";
+    callback picked(string);
+
+    height: 24px;
+    border-radius: Theme.r-sm;
+    border-width: 1px;
+    border-color: l-touch.has-hover ? Theme.accent : Theme.input-border;
+    background: Theme.input-bg;
+    opacity: root.busy ? 0.88 : 1;
+    animate background { duration: 120ms; }
+    animate border-color { duration: 120ms; }
+
+    HorizontalLayout {
+        width: 100%;
+        height: 100%;
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
+        cross-axis-alignment: center;
+        Text {
+            // 未选云端条目（label 为空）= 「自选引导」模式：可双击上方引导框手动选择本地引导
+            text: root.label == "" ? "自选引导（自由选择本地引导文件）"
+                : (root.busy ? "正在下载：" + root.label : "云端：" + root.label);
+            font-size: 11px;
+            color: Theme.text;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        // 进度文字单独放右侧（不参与 elide，长机型名也不会把百分比挤掉）。
+        // 字号/字重与左侧「正在下载：…」保持一致（11px 常规）：10px 粗体在微软雅黑下
+        // 数字会被栅格化成歪歪扭扭的锯齿，用户反馈「这个字是歪的」。
+        if root.busy && root.progress-text != "" : Text {
+            text: root.progress-text;
+            font-size: 11px;
+            font-weight: 400;
+            color: Theme.accent-2;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            horizontal-stretch: 0;
+        }
+        Rectangle {
+            width: 7px;
+            height: 100%;
+            Path {
+                y: (parent.height - self.height) / 2;
+                width: 7px;
+                height: 5px;
+                viewbox-width: 7;
+                viewbox-height: 5;
+                commands: "M 0 0 L 7 0 L 3.5 5 Z";
+                fill: l-touch.has-hover ? Theme.accent : Theme.text-muted;
+            }
+        }
+    }
+
+    // 下载进度条：框内底部 2px 细条，从左往右生长（仅下载中显示）
+    if root.busy : Rectangle {
+        x: 1px;
+        y: root.height - 3px;
+        width: (root.width - 2px) * clamp(root.progress, 0.0, 1.0);
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+
+    // 每项 24px + VerticalLayout padding 5px×2 = 10px（与 MenuDrop 同一套行高）
+    property <length> options-height: root.options.length * 24px + 10px;
+    popup := PopupWindow {
+        x: 0px;
+        y: root.height + 2px;
+        width: Math.max(root.width, 320px);
+        height: Math.min(root.options-height, 400px);
+        close-policy: close-on-click-outside;
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: Theme.card-solid;
+            border-color: Theme.line-strong-liquid;
+            border-width: 1px;
+            border-radius: Theme.r-md;
+            Flickable {
+                width: 100%;
+                height: 100%;
+                content-width: self.width;
+                content-height: root.options-height;
+                VerticalLayout {
+                    width: parent.width;
+                    padding: 5px;
+                    spacing: 0;
+                    for opt in root.options : Rectangle {
+                        property <bool> is-active: !opt.header && opt.value != "" && opt.value == CloudBridge.loader-selected;
+                        height: 24px;
+                        border-radius: Theme.r-sm;
+                        background: opt.header ? transparent
+                            : (o-touch.has-hover ? Theme.row-selected
+                                : (self.is-active ? Theme.row-selected : transparent));
+                        // TouchArea 必须显式铺满整行（否则 0×0 收不到点击）
+                        o-touch := TouchArea {
+                            width: 100%;
+                            height: 100%;
+                            enabled: !opt.header && !root.busy;
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.picked(opt.value);
+                                popup.close();
+                            }
+                        }
+                        Text {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            height: 100%;
+                            text: opt.label;
+                            font-size: opt.header ? 10px : 11px;
+                            color: opt.header ? Theme.text-faint
+                                : (parent.is-active ? Theme.accent-2 : Theme.text);
+                            font-weight: opt.header ? 700 : (parent.is-active ? 600 : 400);
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    l-touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        enabled: !root.busy;
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+}
+
+export component Workbench inherits Rectangle {
+    // 工作台铺满窗口，底色即窗口底色；内部控件全部实色。
+    background: transparent;
+
+    // ── 连接 ───────────────────────────────────────────────────────
+    // 与 DeviceBridge.port-value 双向绑定：Rust「扫描端口」写入第一个 9008 口后
+    // 下拉自动选中（2026-12-20 用户反馈「机子在刷机通道但识别不出来，端口是对的」）。
+    in-out property <string> port <=> DeviceBridge.port-value;
+    in-out property <string> storage: "UFS";
+    in-out property <bool> auto-scan: false;
+    in-out property <int> lun: 0;
+    // ── 资料 / 引导 / 模式 ─────────────────────────────────────────
+    in-out property <string> dir: "";
+    in-out property <string> programmer: BackendBridge.programmer-path;
+    /// 模式短名：EDL / FB / Rec / FBD / OS / MTK
+    in-out property <string> mode: "EDL";
+    // MTK 专用路径
+    in-out property <string> mtk-da: "";
+    in-out property <string> mtk-preloader: "";
+    in-out property <string> mtk-auth: "";
+    // ── 选项（各模式共用一组，按模式显隐）──────────────────────────
+    in-out property <bool> auto-reboot: false;
+    /// 小米线刷（FB）：刷写完成后回锁 Bootloader（fastboot flashing lock）
+    in-out property <bool> relock: false;
+    /// 小米线刷（FB）：解析 flash_all 脚本时清除检测 / 校验代码（默认开启）
+    in-out property <bool> strip-checks: true;
+    /// EDL · A/B 分区通刷（2026-12-20 用户反馈）：rawprogram 里只有单槽镜像时，
+    /// 同时写到 A/B 两个槽位（`xxx_a` ↔ `xxx_b`，按设备 GPT 的扇区写）。
+    in-out property <bool> ab-flash: false;
+    in-out property <bool> gen-xml: true;
+    in-out property <bool> keep-data: false;
+    in-out property <bool> protect: true;
+    in-out property <bool> read-info: true;
+    in-out property <bool> clear-data: false;
+    // 🔴 `erase-frp` 属性已随「擦除Frp」勾选框一并移除（合规：免责声明承诺不提供 FRP 清除）。
+    in-out property <bool> switch-slot: false;
+    in-out property <bool> repair-op: false;
+    in-out property <bool> only-download: false;
+    // ── 运行态 ─────────────────────────────────────────────────────
+    in-out property <string> pending: "";
+    in-out property <bool> all-checked: false;
+    in-out property <bool> ocdt-open: false;
+    // 一键 ROOT 小窗（快捷操作 → ROOT / ADB → 一键 ROOT）
+    // 2026-12-31 起改成独立顶层窗口（RootDialog 继承 Window，Rust 侧 RootDialog::new()），
+    // 不再在工作台里当覆盖层 —— 菜单项直接调 ActionBridge.show-root()。
+    /// 镜像 ActionBridge.cancelable：Slint 的 changed 只能监听本组件属性，
+    /// 不能直接写 `changed ActionBridge.cancelable`。
+    property <bool> task-running: ActionBridge.cancelable;
+    /// 镜像 PartitionBridge.find-query / find-target（同上，changed 只能监听本组件属性）：
+    /// 输入框文字一变就通知 Rust 实时匹配；查找/回车后按 find-target 滚到目标行。
+    property <string> find-query-watch: PartitionBridge.find-query;
+    property <int> find-target-watch: PartitionBridge.find-target;
+    in-out property <length> marquee-x: 600px;
+    in-out property <int> marquee-index: 0;
+    property <[string]> marquee-texts: [
+        "刷机有风险，动手前先备份分区表和重要数据",
+        "文件资源全部来自网络，仅供学习与参考",
+        "端口认准 Qualcomm HS-USB QDLoader 9008，驱动没装好会认不到设备",
+        "FB / Rec / FBD 请先确认设备已进入对应模式",
+        "MTK 需要 DA / Preloader；BROM 端口多为 MTK USB Port",
+        // 状态栏不只是说明书，多放些跟刷机无关的人话
+        "慢慢来，比较快。刷机是这样，过日子也是。",
+        "今天记得吃饭，别一直盯着进度条。",
+        "机器可以重刷，日子不能重来；动手前多想一步。",
+        "卡住时先深呼吸，答案往往就在日志里。",
+        "刷完起身走走，眼睛和颈椎都会谢谢你。",
+        "工具只是工具，陪你熬过那些砖的人才是故事。",
+        "人生不必时时刻刻满格，留一点余量给自己。",
+        "进度条会走到 100%，烦心事也会。",
+        "不必事事完美，完成比完美更重要。",
+        "把今天过好，明天的事明天再说。",
+        "日子是过给自己的，不是过给别人看的。",
+        "允许一切发生，然后继续往前走。",
+        "慢一点也没关系，路还长。",
+        "花会沿路盛开，你以后的路也是。",
+        "心里有光，慢事也能做好。",
+        "该休息的时候就休息，世界不会因为你停一会儿就塌。",
+        "你比你想象中更扛得住。",
+        "天冷记得加衣，没人提醒就自己记得。",
+        "窗外有风，手头有事，这就够了。",
+        "保留一点钝感，会轻松很多。",
+        "把手机放下，看看远处，眼睛会谢谢你。",
+        // 2027 新岁：新年祝福（排在安全提示之后轮播，不抢第一条风险提醒）
+        "2027 新岁 · 万事顺遂，刷机平安。",
+        "新岁启封，愿你每一次刷写都顺利，每一份数据都平安。",
+        "岁岁常欢愉，年年皆胜意。新年快乐。",
+    ];
+
+    /// 串口下拉的选项：**只列检测到的 9008（QDLoader）COM 口**。
+    ///
+    /// 2026-12-26 用户反馈：「自动识别改成空白，识别到显示 COM 几」；
+    /// 「串口如果不是 9008 端口就还是显示空白，有了 9008 端口再显示对应的 COM 口」。
+    /// COM1 通信端口等非 9008 串口不显示；没识别到 9008 时列表为空、选中值也是空串
+    /// → 下拉框显示空白；检测到 9008 口后写入真实端口名（如 `COM3`）自动显示。
+    property <[string]> port-model: DeviceBridge.ports;
+    property <[string]> storage-model: ["UFS", "eMMC"];
+    /// 模式短名（图 2 的下拉：EDL / FB / Rec / FBD / OS / MTK）
+    property <[string]> mode-model: ["EDL", "FB", "Rec", "FBD", "OS", "MTK"];
+
+    callback navigate(string);
+    callback show-login();
+    callback choose-dir();
+    callback auto-select-xml();
+    callback choose-programmer();
+    callback choose-mtk-file(string);
+    callback sync-ctx(string, string, string, string, int, bool, bool, bool, bool, bool, bool);
+    /// 打开设置弹窗（主窗内覆盖层；「关于」「账号」入口已按用户要求删除）
+    callback open-settings();
+
+    // ── 菜单内容 ───────────────────────────────────────────────────
+    // 快捷操作（图10）：重启 + 各机型的进 EDL / 解 FRP / 恢复出厂 +
+    // FB 插槽切换 + ROOT/ADB 开关 + 装 APK + 投屏 + GKI/OCDT
+    property <[string]> quick-items: [
+        "── 重启设备 ──",
+        "重启到系统",
+        "重启到 9008（EDL）",
+        "重启到 Recovery",
+        "重启到 FastbootD",
+        "重启到 Bootloader（FB）",
+        "── 一键进 EDL ──",
+        "MI 踢 EDL",
+        "联想/安卓 踢 EDL",
+        "免 BL 进 EDL（oem edl）",
+        "── 解锁与清锁 ──",
+        // 🔴 已移除「MI 移除 FRP」：免责声明明确承诺「不提供清除 FRP、解锁账号锁
+        //    或绕过激活验证的功能」。功能与承诺不能并存，代码服从承诺。
+        //    删除原因见 docs/COMPLIANCE.md。
+        "MI 助手恢复出厂",
+        "── Fastboot 工具 ──",
+        "FB 切换插槽 A/B",
+        "FB 改机（读取全部 getvar）",
+        "── ROOT / ADB ──",
+        "一键 ROOT",
+        "ROOT 开启 USB 调试",
+        "ROOT 开启高通基带端口",
+        "ADB 切换文件传输",
+        "安装 APK 文件",
+        "快捷投屏",
+        "── 制作与生成 ──",
+        "生成 OCDT",
+    ];
+    property <[string]> advanced-items: [
+        "── 数据维护 ──",
+        "恢复出厂",
+        "强开 OEM 解锁",
+        "备份基带分区",
+        "检查 BCB 残留",
+        "清除 BCB 残留",
+        "── 存储与分区 ──",
+        "读取存储信息",
+        "格式化磁盘（保留分区表）",
+        "整盘清零（含分区表）",
+        "读取 GPT 文件",
+        "写入 GPT 文件",
+        "采样校验分区",
+        "── 检测 ──",
+        "字库牌子（UFS / eMMC）",
+        "读取设备信息（EDL）",
+        "Firehose 重启",
+        "Firehose 重启到系统",
+        "Firehose 重启到 Recovery",
+        "Firehose 重启到 FastbootD",
+        "── 记录与导出 ──",
+        "刷机记录",
+        "快捷指令",
+        "导出分区表（CSV）",
+        "导出分区表（TXT）",
+    ];
+    property <[string]> aux-items: ["设备管理器", "检测 ADB 设备", "检测 Fastboot 设备", "ADB / Fastboot 直连", "EDL 串口枚举", "呼叫机主"];
+    property <[string]> mtk-items: [
+        "检测 MTK 端口", "读取 DA 信息", "从设备读分区表", "开始刷写", "修复 OP 底层",
+        "── 存储模型（只读）──",
+        "解析分区表（GPT）", "读取 A/B 槽位", "读取安全配置", "读取 RPMB",
+    ];
+    // ROM 功能菜单：「ROM 工具箱 / Meta Super 合成 / OFP / OPS 解包」3 项进 ROM 工具箱独立窗口
+    // （navigate → go-to("RomTools") → ActionBridge.show-rom-tools()）；
+    // 「Payload 提取」「Super 合并」各自打开专用独立小窗（ActionBridge.show-payload() / show-super-merge()，
+    // 2027-01-01 用户反馈：以前两项也返回 "RomTools"，只打开 ROM 工具箱 → 里面没有这两个功能，等于点了没用）；
+    // 「── 镜像与 ROM 工具 ──」之后的 6 项直接打开「镜像与 ROM 工具」独立小窗对应工具（不做卡片）。
+    property <[string]> rom-items: [
+        "ROM 工具箱", "Meta Super 合成", "OFP / OPS 解包", "Payload 提取", "Super 合并",
+        "── 镜像与 ROM 工具 ──",
+        "AVB 信息", "AVB 签名", "镜像浏览", "小米 OTA 查询", "欧加 ROM 直链", "scatter 转 XML",
+    ];
+    property <[string]> settings-items: ["设置"];
+
+    pure function log-color(l: int) -> color {
+        if (l == 1) { return Theme.success; }
+        if (l == 2) { return Theme.btn-text; }
+        if (l == 3) { return Theme.danger; }
+        return Theme.text;
+    }
+    // 哪些模式显示分区表。
+    //
+    // 🔴 Rec 也显示：Rec 模式下用 fastboot erase 擦分区需要勾选区，
+    //    没有表就无从勾选（以前 Rec 不显示表，等于这个模式什么都点不了）。
+    pure function has-table() -> bool {
+        // 六个模式都显示分区表：MTK 也要像 EDL 一样可视化刷写（勾选/双击选镜像/读回/写入/擦除）。
+        return root.mode == "EDL" || root.mode == "FB"
+            || root.mode == "FBD" || root.mode == "OS" || root.mode == "Rec"
+            || root.mode == "MTK";
+    }
+    // 资料目录那一行的提示语（每个模式不一样，照参考图）
+    pure function dir-hint() -> string {
+        if (root.mode == "FBD") { return "选择含 *.img 镜像的目录（OTA 解包后的文件夹）"; }
+        if (root.mode == "OS") { return "自动检测 SU"; }
+        if (root.mode == "MTK") { return "资料目录"; }
+        // FB = 小米线刷：资料目录指向小米线刷包（含 flash_all.bat / 镜像）
+        if (root.mode == "FB") { return "小米线刷包目录"; }
+        return "资料目录";
+    }
+    // 模式适配（2026-12-16 用户反馈「模式整个界面要适配这个模式，不是说还是
+    // EDL 模式的页面」）：标题、说明、输入框提示、按钮文字与命令都按当前模式取。
+    pure function mode-title() -> string {
+        if (root.mode == "FB") { return "小米线刷 · Fastboot"; }
+        if (root.mode == "Rec") { return "Recovery 模式"; }
+        if (root.mode == "FBD") { return "FastbootD 模式"; }
+        if (root.mode == "OS") { return "系统内模式 · ADB"; }
+        if (root.mode == "MTK") { return "MTK 联发科 · BROM"; }
+        return "EDL 深刷 · 高通 9008";
+    }
+    pure function conn-badge() -> string {
+        if (root.mode == "FB" || root.mode == "Rec" || root.mode == "FBD") { return "USB · Fastboot"; }
+        if (root.mode == "OS") { return "USB · ADB 调试"; }
+        if (root.mode == "MTK") { return "USB · 联发科 BROM"; }
+        return "USB · Qualcomm 9008";
+    }
+    pure function conn-title() -> string {
+        if (root.mode == "FB" || root.mode == "Rec" || root.mode == "FBD") { return "Fastboot 设备:"; }
+        if (root.mode == "OS") { return "ADB 设备:"; }
+        if (root.mode == "MTK") { return "MTK 端口:"; }
+        return "串口:";
+    }
+    pure function conn-cmd() -> string {
+        if (root.mode == "OS") { return "m:adb-devices"; }
+        if (root.mode == "MTK") { return "m:mtk-scan"; }
+        return "m:fastboot-devices";
+    }
+    pure function dir-placeholder() -> string {
+        if (root.mode == "FB") { return "选择小米线刷包目录（含 flash_all.bat / 镜像）"; }
+        if (root.mode == "Rec") { return "选择要刷入的分区镜像（可选）"; }
+        if (root.mode == "FBD") { return "选择含 *.img 镜像的目录（OTA 解包后的文件夹）"; }
+        if (root.mode == "OS") { return "选择资料文件（可选），连接后自动检测 SU"; }
+        if (root.mode == "MTK") { return "选择 MTK 刷机包目录（scatter 分散表 / 镜像）"; }
+        return "选择 rawprogram XML（可多选）或刷机包目录";
+    }
+    pure function choose-label() -> string {
+        if (root.mode == "FB") { return "选刷机包"; }
+        if (root.mode == "Rec") { return "选镜像"; }
+        if (root.mode == "FBD") { return "选镜像"; }
+        if (root.mode == "OS") { return "选资料"; }
+        if (root.mode == "MTK") { return "选刷机包"; }
+        return "选择资料";
+    }
+    pure function empty-hint() -> string {
+        if (root.mode == "FB") { return "还没有分区表 · 选好小米线刷包后点「解析刷机包」"; }
+        if (root.mode == "Rec") { return "还没有分区表 · 连接 Recovery 设备后点「读分区表」"; }
+        if (root.mode == "FBD") { return "还没有分区表 · 选好镜像目录后点「解析镜像」"; }
+        if (root.mode == "OS") { return "还没有分区表 · 连接 ADB 设备后点「读分区表」"; }
+        if (root.mode == "MTK") { return "还没有 MTK 分区表 · 选好刷机包后点「读分区表」，或在「MTK功能」里从设备读分区表"; }
+        return "还没有分区表 · 先点「读分区表」读取设备分区";
+    }
+    pure function empty-summary() -> string {
+        if (root.mode == "FB") { return "尚未载入分区 · 解析小米线刷包后显示"; }
+        if (root.mode == "Rec") { return "尚未载入分区 · 连接设备查找分区"; }
+        if (root.mode == "FBD") { return "尚未载入分区 · 选择镜像目录后解析显示"; }
+        if (root.mode == "OS") { return "尚未载入分区 · 连接 ADB 设备查找分区"; }
+        if (root.mode == "MTK") { return "尚未载入 MTK 分区 · 点「读分区表」解析 scatter 或从设备读取"; }
+        return "尚未载入分区 · 先选 rawprogram XML 或连接设备读取分区表";
+    }
+    pure function find-label() -> string {
+        if (root.mode == "FB") { return "解析刷机包"; }
+        if (root.mode == "FBD") { return "解析镜像"; }
+        if (root.mode == "MTK") { return "读分区表"; }
+        return "查找分区";
+    }
+    pure function find-command() -> string {
+        if (root.mode == "FB") { return "m:fb-parse-script"; }
+        if (root.mode == "FBD") { return "m:fbd-parse-images"; }
+        if (root.mode == "MTK") { return "m:mtk-read-table"; }
+        if (root.mode == "Rec" || root.mode == "OS") { return "m:fb-read-partitions"; }
+        return "m:connect-read-gpt";
+    }
+    pure function find-hint() -> string {
+        if (root.mode == "FB") { return "从线刷包脚本 / 镜像目录查找分区"; }
+        if (root.mode == "Rec") { return "在分区表里按名字查找并勾选（先连接设备点「读分区表」）"; }
+        if (root.mode == "FBD") { return "从目录里的 .img 镜像查找分区"; }
+        if (root.mode == "OS") { return "在分区表里按名字查找并勾选（先连接设备点「读分区表」）"; }
+        if (root.mode == "MTK") { return "从 scatter 分散表读取 MTK 分区（目录里没有 scatter 时从设备读 GPT）"; }
+        return "在分区表里按名字查找并勾选（先点「读分区表」读出分区）";
+    }
+    pure function page-key(item: string) -> string {
+        if (item == "刷机记录") { return "Logs"; }
+        if (item == "问题反馈") { return "Feedback"; }
+        // 参考 4.0.0.46 的 ROM 页：本地固件工具集中到一个入口；页面内再选择具体工具。
+        // 「Payload 提取」「Super 合并」不在这里：它们各有独立小窗（见 run-menu 的 show-payload /
+        // show-super-merge 分支），page-key 返回 "" 才会落到那两条分支。
+        if (item == "ROM 工具箱" || item == "Meta Super 合成" || item == "OFP / OPS 解包") { return "RomTools"; }
+        // 「设置」是主窗内覆盖层（见 run-menu 的 open-settings 分支）；
+        // 2026-12-16 用户要求删除「关于」和「账号」，两者不再保留入口/页面。
+        return "";
+    }
+    pure function menu-command(item: string) -> string {
+        if (item == "快捷指令") { return "m:shortcut-list"; }
+        if (item == "重启到系统") { return "m:reboot-system"; }
+        if (item == "重启到 9008（EDL）") { return "m:reboot-edl"; }
+        if (item == "重启到 Recovery") { return "m:reboot-recovery"; }
+        if (item == "重启到 FastbootD") { return "m:reboot-fastbootd"; }
+        if (item == "重启到 Bootloader（FB）") { return "m:reboot-fastboot"; }
+        if (item == "MI 踢 EDL") { return "m:kick-edl-mi"; }
+        if (item == "联想/安卓 踢 EDL") { return "m:kick-edl-lenovo"; }
+        if (item == "免 BL 进 EDL（oem edl）") { return "m:kick-edl-oem"; }
+        if (item == "MI 助手恢复出厂") { return "m:mi-factory-reset"; }
+        if (item == "FB 切换插槽 A/B") { return "m:fb-switch-slot"; }
+        if (item == "FB 改机（读取全部 getvar）") { return "m:fb-getvar-all"; }
+        if (item == "ROOT 开启 USB 调试") { return "m:root-adb-enable"; }
+        if (item == "ROOT 开启高通基带端口") { return "m:root-diag-port"; }
+        if (item == "ADB 切换文件传输") { return "m:adb-mtp"; }
+        if (item == "安装 APK 文件") { return "m:install-apk"; }
+        if (item == "快捷投屏") { return "m:scrcpy-start"; }
+        if (item == "生成 OCDT") { return "m:gen-ocdt"; }
+        if (item == "检测 ADB 设备") { return "m:adb-devices"; }
+        if (item == "检测 Fastboot 设备") { return "m:fastboot-devices"; }
+        if (item == "设备信息全量") { return "m:device-info"; }
+        if (item == "工具就绪体检") { return "m:tools-check"; }
+        if (item == "屏幕镜像") { return "m:scrcpy-start"; }
+        if (item == "停止投屏") { return "m:scrcpy-stop"; }
+        if (item == "恢复出厂") { return "m:factory-reset"; }
+        if (item == "强开 OEM 解锁") { return "m:oem-unlock"; }
+        if (item == "备份基带分区") { return "m:baseband-backup"; }
+        if (item == "检查 BCB 残留") { return "m:check-bcb"; }
+        if (item == "清除 BCB 残留") { return "m:clear-bcb"; }
+        if (item == "读取存储信息") { return "m:storage-info"; }
+        if (item == "格式化磁盘（保留分区表）") { return "m:format-disk"; }
+        if (item == "整盘清零（含分区表）") { return "m:erase-lun"; }
+        if (item == "读取 GPT 文件") { return "m:read-gpt-file"; }
+        if (item == "写入 GPT 文件") { return "m:write-gpt"; }
+        if (item == "采样校验分区") { return "m:sample-verify"; }
+        if (item == "字库牌子（UFS / eMMC）") { return "m:chip-info"; }
+        if (item == "读取设备信息（EDL）") { return "m:edl-info"; }
+        if (item == "Firehose 重启") { return "m:edl-reboot"; }
+        if (item == "Firehose 重启到系统") { return "m:edl-reboot-system"; }
+        if (item == "Firehose 重启到 Recovery") { return "m:edl-reboot-recovery"; }
+        if (item == "Firehose 重启到 FastbootD") { return "m:edl-reboot-fastbootd"; }
+        if (item == "导出分区表（CSV）") { return "m:export-gpt-csv"; }
+        if (item == "导出分区表（TXT）") { return "m:export-gpt-txt"; }
+
+        if (item == "EDL 串口枚举") { return "m:scan-ports"; }
+        if (item == "呼叫机主") { return "m:call-owner"; }
+        if (item == "检测 MTK 端口") { return "m:mtk-scan"; }
+        if (item == "读取 DA 信息") { return "m:mtk-da-info"; }
+        if (item == "从设备读分区表") { return "m:mtk-read-gpt"; }
+        if (item == "解析分区表（GPT）") { return "m:mtk-gpt-parse"; }
+        if (item == "读取 A/B 槽位") { return "m:mtk-bootctrl"; }
+        if (item == "读取安全配置") { return "m:mtk-seccfg"; }
+        if (item == "读取 RPMB") { return "m:mtk-rpmb"; }
+        if (item == "开始刷写") { return "m:mtk-flash"; }
+        if (item == "修复 OP 底层") { return "m:repair-op"; }
+        return "";
+    }
+    pure function is-dangerous(item: string) -> bool {
+        return item == "恢复出厂" || item == "强开 OEM 解锁" || item == "清除 BCB 残留"
+            || item == "格式化磁盘（保留分区表）" || item == "整盘清零（含分区表）"
+            || item == "写入 GPT 文件" || item == "MI 助手恢复出厂"
+            || item == "修复 OP 底层";
+    }
+    function run-menu(item: string) {
+        let key = root.page-key(item);
+        if (key != "") { root.navigate(key); return; }
+        // 「设置」是主窗内覆盖层：改完直接关掉就回到工作台，不用切走再切回来。
+        if (item == "设置") { root.open-settings(); return; }
+        if (item == "命令行（新窗口）") { ActionBridge.open-console("cmd.exe", root.dir); return; }
+        if (item == "快捷投屏" || item == "屏幕镜像") { ActionBridge.show-mirror(); return; }
+        if (item == "设备管理器") { ActionBridge.run("sys devmgmt", "辅助功能"); return; }
+        if (item == "ADB / Fastboot 直连") { ActionBridge.open-console("adb+fastboot", root.dir); return; }
+        if (item == "生成 OCDT") { root.ocdt-open = true; return; }
+        if (item == "一键 ROOT") { ActionBridge.show-root(); return; }
+        // Payload 提取 / Super 合并：2027-01-01 起各开一个一键 ROOT 同款独立顶层窗口
+        // （以前两项被 page-key 折进 ROM 工具箱，但工具箱里没有它们 → 用户反馈「无法使用」）。
+        if (item == "Payload 提取") { ActionBridge.show-payload(); return; }
+        if (item == "Super 合并") { ActionBridge.show-super-merge(); return; }
+        // 镜像与 ROM 工具：2027-01-01 用户要求不做卡片，做成一键 ROOT 小窗同款独立顶层窗口
+        // （ActionBridge.show-image-tools(key) → Rust 侧 show_image_tools_dialog_window 打开并定位工具）。
+        if (item == "AVB 信息") { ActionBridge.show-image-tools("avb-info"); return; }
+        if (item == "AVB 签名") { ActionBridge.show-image-tools("avb-sign"); return; }
+        if (item == "镜像浏览") { ActionBridge.show-image-tools("image-ls"); return; }
+        if (item == "小米 OTA 查询") { ActionBridge.show-image-tools("xiaomi-ota"); return; }
+        if (item == "欧加 ROM 直链") { ActionBridge.show-image-tools("oplus-rom"); return; }
+        if (item == "scatter 转 XML") { ActionBridge.show-image-tools("scatter-xml"); return; }
+        let cmd = root.menu-command(item);
+        if (cmd == "") {
+            // 静默 return 会让用户以为「点了没反应」。菜单项与命令映射漏配时，
+            // 必须把这件事说出来，否则排查只能靠翻源码。
+            ActionBridge.run("m:unmapped:" + item, "Workbench");
+            return;
+        }
+        if (root.is-dangerous(item) && root.pending != item) {
+            root.pending = item;
+            ActionBridge.run("m:confirm-pending", "Workbench");
+            return;
+        }
+        root.pending = "";
+        ActionBridge.run(cmd, "Workbench");
+    }
+    function danger-action(label: string, cmd: string) {
+        if (root.pending != label) { root.pending = label; return; }
+        root.pending = "";
+        ActionBridge.run(cmd, "Workbench");
+    }
+    function push-ctx() {
+        root.sync-ctx(root.dir, root.mode, root.storage, root.port, root.lun,
+                      root.protect, root.keep-data, root.auto-reboot, root.ab-flash,
+                      root.relock, root.strip-checks);
+    }
+    changed dir => { root.push-ctx(); }
+    changed mode => {
+        // 2026-12-20 用户反馈：EDL ↔ 小米线刷（FBD/FB）切换时，上一个模式选的
+        // 资料目录 / 分区表 / 绑定镜像还留着，直接点按钮就用旧文件 → 很容易报错。
+        // 切模式一律清空选择，强制重选（Rust 侧的 PARTITIONS / ctx 也一起清）。
+        root.dir = "";
+        ActionBridge.run("m:reset-selection", "Workbench");
+        root.push-ctx();
+    }
+    changed storage => { root.push-ctx(); }
+    changed port => { root.push-ctx(); }
+    changed lun => { root.push-ctx(); }
+    changed protect => { root.push-ctx(); }
+    changed keep-data => { root.push-ctx(); }
+    changed auto-reboot => { root.push-ctx(); }
+    changed relock => { root.push-ctx(); }
+    changed strip-checks => { root.push-ctx(); }
+    changed ab-flash => { root.push-ctx(); }
+    init => { root.push-ctx(); }
+
+    /// 「查找分区」按钮是不是走“表内按名字查找”（EDL / Rec / OS）。
+    /// 其它模式（FB / FBD / MTK）的按钮是解析本地刷机包/镜像/scatter，行为不变。
+    pure function find-opens-search() -> bool {
+        return root.mode == "EDL" || root.mode == "Rec" || root.mode == "OS";
+    }
+    /// 输入框文字变了 → 通知 Rust 实时匹配分区名（高亮 + 滚过去）。
+    changed find-query-watch => {
+        ActionBridge.find-partition(root.find-query-watch);
+    }
+    // 注：聚焦输入框（find-focus-tick）和滚到目标行（find-seq）的 changed
+    //     需要访问块内的 id（find-input / part-list），镜像属性写在了各自元素自己身上。
+
+    // 各模式的按钮行。每个模式走自己那条真实链路，不再统一套 EDL 命令
+    // （以前 FB 模式的「读分区表」发的是 m:connect-read-gpt，要 9008 端口，
+    //  在 Fastboot 模式下必然失败，用户看到的就是「点了没反应」）。
+    property <[string]> op-labels:
+        root.mode == "FB" ? ["读分区表", "读分区", "擦分区", "写分区"] :
+        root.mode == "OS" ? ["读分区表", "读分区", "擦分区", "写分区"] :
+        root.mode == "Rec" ? ["读分区表", "读分区", "擦分区", "写分区"] :
+        root.mode == "FBD" ? ["分析分区表", "提取分区", "修复FBD", "刷入分区"] :
+        root.mode == "MTK" ? ["读分区表", "读分区", "擦分区", "写分区"] :
+        ["读分区表", "读分区", "擦分区", "写分区"];
+
+    /// 按钮 → 实际命令。**按模式分派**：同一句「读分区表」在 EDL 和 FB 下是
+    /// 两种完全不同的操作（EDL 读 GPT，FB 走 fastboot getvar all）。
+    pure function op-command(label: string) -> string {
+        // MTK：走 BROM/DA + scatter 链路，绝不能落进高通 EDL 命令
+        //（MTK 设备上没有 Firehose，发 edl read-gpt 只会超时）。
+        if (root.mode == "MTK") {
+            if (label == "读分区表") { return "m:mtk-read-table"; }
+            if (label == "读分区") { return "m:mtk-read-partition"; }
+            if (label == "擦分区") { return "m:mtk-erase-selected"; }
+            if (label == "写分区") { return "m:mtk-flash"; }
+        }
+        // FB / OS / Rec：全部走 fastboot 真链路
+        if (root.mode == "FB" || root.mode == "OS" || root.mode == "Rec") {
+            if (label == "读分区表") { return "m:fb-read-partitions"; }
+            if (label == "读分区") { return "m:read-partition"; }
+            if (label == "擦分区") { return "m:fb-erase-selected"; }
+            if (label == "写分区") { return "m:fb-flash-package"; }
+        }
+        // FBD（FastbootD）也是 fastboot 协议（用户态 fastbootd）：
+        // 「分析分区表」= 重新解析目录里的 .img 镜像（用户 2026-12-20：「fastbootd 也得目录里面 img 文件」）；
+        // 「刷入分区」= fastboot 批量刷（不再走 9008 EDL，fastbootd 下 EDL 根本打不开端口）。
+        if (root.mode == "FBD") {
+            if (label == "分析分区表") { return "m:fbd-parse-images"; }
+            if (label == "刷入分区") { return "m:fb-flash-package"; }
+        }
+        if (label == "提取分区") { return "m:read-partition"; }
+        if (label == "修复FBD") { return "m:repair-fbd"; }
+        if (label == "读分区表") { return "m:connect-read-gpt"; }
+        if (label == "读分区") { return "m:read-partition"; }
+        if (label == "擦分区") { return "m:erase-part"; }
+        if (label == "写分区") { return "m:flash-package"; }
+        return "";
+    }
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        spacing: 0;
+
+        // 2026-12-16 用户反馈：菜单移到「刷机界面」旁边，顶部整栏（Logo/版本、
+        // 菜单栏、最近操作、顶部主题色细线）全部删掉。
+
+        // ══ 主体 ═══════════════════════════════════════════════════════
+        HorizontalLayout {
+            vertical-stretch: 1;
+            padding: 8px;
+            spacing: 8px;
+
+            // ══════════ 左卡：实色面板 + 1px 描边 ═══════════════════════
+            Rectangle {
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.newyear ? Theme.fest-border : Theme.card-border;
+                border-radius: Theme.r-lg;
+                width: 48%;
+                clip: Theme.newyear;
+
+                // 2027 新岁：卡片顶部一条朱红细带（叠在页边距上，不占布局高度）
+                if Theme.newyear : Rectangle {
+                    x: 14px;
+                    y: 6px;
+                    width: parent.width - 28px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: Theme.fest-red-solid;
+                }
+
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+
+                    // 页签：一条细线 + 当前项 2px 下划线（新岁时页头染暖红底、下划线转朱红）
+                    //
+                    // 🔴 2026-12-14 用户要求删掉「其他界面」整个页面（含页签）。
+                    //    之前只删了那一页里的三个按钮，用户看到剩下的按钮和
+                    //    「修改Persist/修改Modem」还在，说明要的是整页消失。
+                    //    现在页签只剩「刷机界面」一个 —— 单页签仍保留栏位，
+                    //    下面那条细线和下划线用来维持原来的视觉节奏。
+                    Rectangle {
+                        height: 30px;
+                        background: Theme.newyear ? Theme.fest-band : transparent;
+                        border-radius: Theme.r-sm;
+                        Rectangle { y: parent.height - 1px; width: 100%; height: 1px; background: Theme.newyear ? Theme.fest-hairline : Theme.line-strong-liquid; }
+                        HorizontalLayout {
+                            padding-left: Theme.newyear ? 6px : 0px;
+                            padding-right: Theme.newyear ? 6px : 0px;
+                            spacing: 6px;
+                            cross-axis-alignment: center;
+                            if Theme.newyear : NewYearPlum { size: 12px; horizontal-stretch: 0; }
+                            Rectangle {
+                                width: self.preferred-width;
+                                height: 30px;
+                                Rectangle { y: parent.height - 2px; width: 100%; height: 2px; background: Theme.newyear ? Theme.fest-red-solid : Theme.accent; }
+                                Text {
+                                    text: "刷机界面";
+                                    width: 100%;
+                                    height: 100%;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    color: Theme.newyear ? Theme.fest-red-text : Theme.text;
+                                    vertical-alignment: center;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                            // 顶部菜单移到「刷机界面」右侧（2026-12-16 用户要求）
+                            MenuDrop { title: "快捷操作"; title-width: 56px; items: root.quick-items; selected(item) => { root.run-menu(item); } }
+                            MenuDrop { title: "高通功能"; title-width: 56px; items: root.advanced-items; selected(item) => { root.run-menu(item); } }
+                            MenuDrop { title: "辅助功能"; title-width: 56px; items: root.aux-items; selected(item) => { root.run-menu(item); } }
+                            MenuDrop { title: "MTK功能"; title-width: 60px; items: root.mtk-items; selected(item) => { root.run-menu(item); } }
+                            MenuDrop { title: "ROM功能"; title-width: 56px; items: root.rom-items; selected(item) => { root.run-menu(item); } }
+                            MenuDrop { title: "设置"; title-width: 40px; items: root.settings-items; selected(item) => { root.run-menu(item); } }
+                            Rectangle { horizontal-stretch: 1; }
+                            if Theme.newyear : NewYearFret { horizontal-stretch: 0; opacity: 0.72; }
+                        }
+                    }
+
+                    // ───────── 刷机界面 ─────────
+                    VerticalLayout {
+                        spacing: 5px;
+
+                        // 串口 / 扫描端口 / 存储器
+                        //
+                        // 🔴 LUN 下拉已删除（2026-12-13 用户反馈）：读分区表时
+                        //    CLI 自动遍历全部 LUN 并合并结果，用户不需要选。
+                        //    UFS 机型误选高 LUN 会在无该 LUN 的 eMMC 上报错。
+                        HorizontalLayout {
+                            height: 24px;
+                            spacing: 6px;
+                            // 连接行按模式显示：EDL 与 MTK 都有「串口」下拉（MTK 端口就是普通串口，
+                            // 与 EDL 的 9008 串口共用同一个下拉；Rust 侧「端口锁定」会在设备
+                            // BROM → Preloader → DA 跳口时自动跟到新口并写回这里）；
+                            // Fastboot / Recovery / ADB 只显示连接方式。
+                            Text {
+                                text: root.conn-title();
+                                width: root.mode == "EDL" ? 32px : (root.mode == "MTK" ? 58px : 86px);
+                                font-size: 11px;
+                                color: Theme.text-muted;
+                                vertical-alignment: center;
+                            }
+                            if root.mode == "EDL" || root.mode == "MTK" : SelectBox {
+                                model: root.port-model;
+                                value <=> root.port;
+                                // 不再做「串口 → 自动识别」的显示改名：没识别到时空白，
+                                // 识别到就显示真实 COM 口（如 COM3）。
+                                width: 92px;
+                                horizontal-stretch: 0;
+                            }
+                            if root.mode == "EDL" : CheckCell { label: "扫描端口"; checked: root.auto-scan; toggled => { root.auto-scan = !root.auto-scan; ActionBridge.run("m:scan-ports", "Workbench"); } }
+                            if root.mode != "EDL" && root.mode != "MTK" : Text {
+                                text: root.conn-badge();
+                                font-size: 11px;
+                                color: Theme.text-muted;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.mode == "EDL" : Text { text: "存储器:"; font-size: 11px; color: Theme.text-muted; vertical-alignment: center; }
+                            if root.mode == "EDL" : SelectBox {
+                                model: root.storage-model;
+                                value <=> root.storage;
+                                width: 74px;
+                                horizontal-stretch: 0;
+                            }
+                            if root.mode != "EDL" : FlatButton {
+                                label: root.mode == "MTK" ? "检测 MTK 端口" : "检测设备";
+                                width: root.mode == "MTK" ? 86px : 62px;
+                                clicked => { ActionBridge.run(root.conn-cmd(), "Workbench"); }
+                            }
+                        }
+
+                        // 分区表（六种模式都显示；MTK 与 EDL 一样可视化勾选读/写/擦）
+                        if root.has-table() : Rectangle {
+                            vertical-stretch: 1;
+                            background: Theme.surface;
+                            border-color: Theme.newyear ? Theme.fest-border : Theme.card-border;
+                            border-width: 1px;
+                            border-radius: Theme.r-sm;
+                            clip: true;
+                            VerticalLayout {
+                                spacing: 0;
+                                Rectangle {
+                                    height: 26px;
+                                    background: Theme.newyear ? Theme.fest-band : Theme.surface-alt;
+                                    Rectangle { y: parent.height - 1px; width: 100%; height: 1px; background: Theme.newyear ? Theme.fest-hairline : Theme.line-strong-liquid; }
+                                    HorizontalLayout {
+                                        padding-left: 4px;
+                                        padding-right: 6px;
+                                        spacing: 6px;
+                                        Rectangle {
+                                            width: 16px;
+                                            horizontal-stretch: 0;
+                                            Rectangle {
+                                                width: 13px; height: 13px;
+                                                x: 1px;
+                                                y: (parent.height - self.height) / 2;
+                                                border-radius: 4px;
+                                                border-width: 1px;
+                                                border-color: root.all-checked ? Theme.accent : Theme.input-border;
+                                                background: root.all-checked ? Theme.accent : Theme.input-bg;
+                                                if root.all-checked : CheckGlyph {
+                                                    x: (parent.width - self.width) / 2;
+                                                    y: (parent.height - self.height) / 2;
+                                                    glyph-size: 8px;
+                                                }
+                                                TouchArea {
+                                                    // 表头全选框：父级是个 16px 宽的小方块，
+                                                    // 必须铺满才点得到「全选」。
+                                                    width: 100%;
+                                                    height: 100%;
+                                                    clicked => {
+                                                        root.all-checked = !root.all-checked;
+                                                        ActionBridge.select-all-partitions(root.all-checked);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Text { text: "分区名"; width: 30%; font-size: 11px; font-weight: 600; color: Theme.newyear ? Theme.fest-red-text : Theme.text-muted; vertical-alignment: center; }
+                                        Text { text: "文件名"; width: 32%; font-size: 11px; font-weight: 600; color: Theme.newyear ? Theme.fest-red-text : Theme.text-muted; vertical-alignment: center; }
+                                        Text { text: "大小"; width: 22%; font-size: 11px; font-weight: 600; color: Theme.newyear ? Theme.fest-red-text : Theme.text-muted; vertical-alignment: center; }
+                                        Text { text: "状态"; horizontal-stretch: 1; font-size: 11px; font-weight: 600; color: Theme.newyear ? Theme.fest-red-text : Theme.text-muted; vertical-alignment: center; }
+                                    }
+                                }
+                                // ── 查找分区：输入分区名 → 表里高亮匹配的行并滚过去；
+                                //    按回车把匹配到的分区勾选出来（像表格的「查找文字」）──
+                                Rectangle {
+                                    height: 26px;
+                                    background: Theme.surface;
+                                    // 点了「查找分区」按钮（find-focus-tick 自增）→ 光标落进输入框。
+                                    // 用本元素自己的镜像属性监听：嵌套作用域里 changed 不能直接写 root.xxx。
+                                    property <int> focus-tick: PartitionBridge.find-focus-tick;
+                                    changed focus-tick => {
+                                        find-input.grab-focus();
+                                    }
+                                    Rectangle { y: parent.height - 1px; width: 100%; height: 1px; background: Theme.newyear ? Theme.fest-hairline : Theme.line-strong-liquid; }
+                                    HorizontalLayout {
+                                        padding-left: 6px;
+                                        padding-right: 8px;
+                                        spacing: 6px;
+                                        Text {
+                                            text: "查找分区";
+                                            font-size: 11px;
+                                            color: Theme.text-muted;
+                                            vertical-alignment: center;
+                                        }
+                                        find-input := TextField {
+                                            horizontal-stretch: 1;
+                                            box-height: 20px;
+                                            box-radius: Theme.r-sm;
+                                            text <=> PartitionBridge.find-query;
+                                            placeholder: "输入分区名（如 boot），回车勾选匹配的分区";
+                                            accepted => { ActionBridge.find-partition-next(); }
+                                        }
+                                        Text {
+                                            text: PartitionBridge.find-status;
+                                            width: 72px;
+                                            font-size: 11px;
+                                            color: Theme.text-muted;
+                                            vertical-alignment: center;
+                                            horizontal-alignment: right;
+                                        }
+                                    }
+                                }
+                                Rectangle {
+                                    vertical-stretch: 1;
+                                    background: Theme.surface;
+                                    // 2027 新岁：纸面右下角的窗花团花水印（很淡，垫在分区表下方）
+                                    if Theme.newyear : NewYearMedallion {
+                                        x: parent.width - self.width - 16px;
+                                        y: parent.height - self.height - 8px;
+                                        width: 132px;
+                                        height: 132px;
+                                        opacity: 0.11;
+                                    }
+                                    // 2027 新岁：空表时的梅花枝 + 倒福挂饰（只做装饰，有分区时自动让位）
+                                    if Theme.newyear && PartitionBridge.rows.length == 0 : NewYearBranch {
+                                        x: 16px;
+                                        y: parent.height - self.height - 10px;
+                                        width: 148px;
+                                        height: 76px;
+                                        opacity: 0.92;
+                                    }
+                                    if Theme.newyear && PartitionBridge.rows.length == 0 : NewYearFu {
+                                        x: parent.width - 152px;
+                                        y: 0px;
+                                        size: 48px;
+                                        rope: 14px;
+                                        inverted: true;
+                                    }
+                                    if PartitionBridge.rows.length == 0 : VerticalLayout {
+                                        padding: 14px;
+                                        Text {
+                                            text: root.empty-hint();
+                                            font-size: 11px;
+                                            color: Theme.text-faint;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    // 分区表也用 ListView 虚拟化：整机分区常有 100+ 行，
+                                    // for + Flickable 会把每一行都实例化并参与布局，
+                                    // 滚动和勾选都会明显掉帧。
+                                    if PartitionBridge.rows.length > 0 : Rectangle {
+                                        width: 100%;
+                                        height: 100%;
+                                        background: transparent;
+                                        part-list := ListView {
+                                            width: parent.width - 10px;
+                                            height: parent.height;
+                                            // 同上：ListView 自带滚动条 + 下方 ThinScrollBar 会显示两条，
+                                            // 只保留跟随主题的 ThinScrollBar。
+                                            vertical-scrollbar-policy: always-off;
+                                            horizontal-scrollbar-policy: always-off;
+                                            // 「查找分区」找到新目标（find-seq 变了）→ 把那一行滚到列表中间。
+                                            // content-y 是 -N 到 0（0 = 顶部），所以往下滚是负数。
+                                            property <int> seq-tick: PartitionBridge.find-seq;
+                                            changed seq-tick => {
+                                                if (root.find-target-watch >= 0 && self.height > 0px) {
+                                                    let row-y = root.find-target-watch * 20px;
+                                                    let max-scroll = Math.max(0px, self.content-height - self.height);
+                                                    self.content-y = -clamp(row-y - self.height / 2 + 10px, 0px, max-scroll);
+                                                }
+                                            }
+                                            // 🔴 2026-12-13 用户要求「分区表显示还是像 C++ 版的」：
+                                            //    C++ 是**扁平 5 列**（勾选 / 分区名 / 镜像 / 大小 / 状态），
+                                            //    没有 LUN 分组树 —— 分组树让分区名被缩进、LUN 头占行，
+                                            //    读起来像文件树而不是分区表。这里按 C++ 口径渲染。
+                                            for row[i] in PartitionBridge.rows : Rectangle {
+                                                height: 20px;
+                                                // 「查找分区」命中的行：淡强调色底 + 左侧竖条，和「已勾选」区分开
+                                                background: row.found
+                                                    ? Theme.surface.mix(Theme.accent, 0.22)
+                                                    : (row.checked ? Theme.row-selected
+                                                        : (Math.mod(i, 2) == 0 ? Theme.surface : Theme.surface-alt));
+                                                animate background { duration: 120ms; }
+                                                if row.found : Rectangle {
+                                                    x: 0px;
+                                                    width: 3px;
+                                                    height: parent.height;
+                                                    background: Theme.accent;
+                                                }
+                                                HorizontalLayout {
+                                                    padding-left: 4px;
+                                                    padding-right: 14px;
+                                                    spacing: 6px;
+                                                    Rectangle {
+                                                        width: 16px;
+                                                        horizontal-stretch: 0;
+                                                        Rectangle {
+                                                            width: 13px; height: 13px;
+                                                            x: 1px;
+                                                            y: (parent.height - self.height) / 2;
+                                                            border-radius: 4px;
+                                                            border-width: 1px;
+                                                            border-color: row.checked ? Theme.accent : Theme.input-border;
+                                                            background: row.checked ? Theme.accent : Theme.input-bg;
+                                                            if row.checked : CheckGlyph {
+                                                                x: (parent.width - self.width) / 2;
+                                                                y: (parent.height - self.height) / 2;
+                                                                glyph-size: 8px;
+                                                            }
+                                                        }
+                                                        r-touch := TouchArea {
+                                                            clicked => { ActionBridge.toggle-partition(row.entry-index); }
+                                                            double-clicked => { ActionBridge.pick-partition-image(row.entry-index); }
+                                                        }
+                                                    }
+                                                    Text {
+                                                        text: row.name;
+                                                        width: 30%;
+                                                        font-size: 11px;
+                                                        color: Theme.text;
+                                                        vertical-alignment: center;
+                                                        overflow: elide;
+                                                    }
+                                                    Text { text: row.file == "" ? "—" : row.file; width: 32%; font-size: 11px; color: Theme.text-muted; vertical-alignment: center; overflow: elide; }
+                                                    Text { text: row.size; width: 22%; font-size: 11px; color: Theme.text-faint; vertical-alignment: center; overflow: elide; }
+                                                    // 状态列：保护=琥珀，就绪/已选=绿；任务中=琥珀，失败=红（MTK 逐分区状态）。
+                                                    Text {
+                                                        text: row.status;
+                                                        horizontal-stretch: 1;
+                                                        font-size: 11px;
+                                                        color: row.status_tone == 2 ? Theme.log-error
+                                                            : (row.status_tone == 1 ? Theme.log-warning : Theme.log-success);
+                                                        vertical-alignment: center;
+                                                        overflow: elide;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        // 分区表滚动条：整机分区常有 100+ 行，
+                                        // 没有滚动条用户不知道下面还有内容。
+                                        ThinScrollBar {
+                                            x: parent.width - 10px;
+                                            y: 0;
+                                            height: parent.height;
+                                            content-height: part-list.content-height;
+                                            viewport-height: part-list.height;
+                                            content-y <=> part-list.content-y;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 分区表不存在时，用空白把下面的控件顶到底部（所有模式都有表，仅作兜底）
+                        if !root.has-table() : Rectangle { vertical-stretch: 1; background: transparent; }
+
+                        // 统计行
+                        Text {
+                            text: PartitionBridge.rows.length == 0 ? root.empty-summary() : PartitionBridge.summary;
+                            height: 12px;
+                            font-size: 11px;
+                            color: Theme.text-faint;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        // ── MTK 读数（只读，一行紧凑显示；未解析时整块隐藏）──
+                        //
+                        // 数据来自 MTK功能菜单里的解析命令（m:mtk-gpt-parse 等），
+                        // 解析结果经 Rust 侧回填到 MtkBridge。以前是 4 行竖排，
+                        // 把分区表挤得几乎没有高度；现在压成一行，和 EDL 的呼吸感一致。
+                        if root.mode == "MTK" && (MtkBridge.storage-kind != "—" || MtkBridge.slot-count > 0
+                               || MtkBridge.seccfg-version > 0) : HorizontalLayout {
+                            height: 18px;
+                            spacing: 6px;
+                            Text { text: "读数"; width: 34px; font-size: 10px; font-weight: 700; color: Theme.text-faint; vertical-alignment: center; }
+                            Text {
+                                horizontal-stretch: 1;
+                                vertical-alignment: center;
+                                font-size: 10px;
+                                color: Theme.text-muted;
+                                overflow: elide;
+                                text:
+                                    (MtkBridge.storage-kind != "—" ? MtkBridge.storage-kind + " · " + MtkBridge.partition-status : "")
+                                    + (MtkBridge.slot-count > 0 ? " · A/B " + MtkBridge.active-slot + "（余 " + MtkBridge.slot-a-tries + "/" + MtkBridge.slot-b-tries + "）" : "")
+                                    + (MtkBridge.seccfg-version > 0 ? " · 锁 " + MtkBridge.seccfg-lock : "")
+                                    + (MtkBridge.rpmb-status != "—" ? " · RPMB " + MtkBridge.rpmb-status : "");
+                            }
+                        }
+
+                        // ── 资料 / rawprogram XML 一行（对齐 C++：选择资料 + 自动选择）──
+                        HorizontalLayout {
+                            height: 24px;
+                            spacing: 6px;
+                            PathBox {
+                                horizontal-stretch: 1;
+                                text: root.dir;
+                                placeholder: root.dir-placeholder();
+                                ok: root.dir != "";
+                                picked => { root.choose-dir(); }
+                            }
+                            FlatButton { label: root.choose-label(); width: 60px; clicked => { root.choose-dir(); } }
+                            if root.mode == "EDL" || root.mode == "MTK" : FlatButton { label: "自动选择"; width: 60px; clicked => { root.auto-select-xml(); } }
+                        }
+
+                        // ── 引导 / 模式 一行 ──
+                        //
+                        // 高通引导框只在 Qualcomm 系模式显示，否则用户在 MTK 页
+                        // 会被误导去找 firehose 文件（2026-12-13 用户反馈）。
+                        // MTK 模式把 MTK 引导文件（DA）放进同一行（位置/观感对齐 EDL 引导框），
+                        // 预加载器 / 授权文件是可选项，收成两个小按钮，不再各占一整行。
+                        HorizontalLayout {
+                            height: 24px;
+                            spacing: 6px;
+                            // 高通 firehose 引导文件只在 EDL 深刷里需要；其他模式
+                            // 不显示这个框，改成说明当前模式靠什么通信，避免看起来还是 EDL 页面。
+                            if root.mode == "EDL" : PathBox {
+                                horizontal-stretch: 1;
+                                // 使用云端引导时禁用手动选择（切回「自选引导」才可手动选，
+                                // 支持一次多选，由 Rust 侧挑出引导主文件）。
+                                text: CloudBridge.loader-manual ? root.programmer : "";
+                                placeholder: CloudBridge.loader-manual
+                                    ? "双击选择引导文件（可多选）…"
+                                    : "正在使用云端引导，手动选择已禁用";
+                                ok: root.programmer != "" && CloudBridge.loader-manual;
+                                enabled: CloudBridge.loader-manual && !CloudBridge.loader-busy;
+                                picked => { root.choose-programmer(); }
+                            }
+                            // MTK：DA 主引导文件选择框（与 EDL 引导框同位置同观感）
+                            if root.mode == "MTK" : PathBox {
+                                horizontal-stretch: 1;
+                                text: root.mtk-da;
+                                placeholder: "双击选择引导文件（DA）";
+                                ok: root.mtk-da != "";
+                                picked => { root.choose-mtk-file("da"); }
+                            }
+                            // MTK 可选：预加载器 / 授权文件（选了显示 ✓，点击可重选）
+                            if root.mode == "MTK" : FlatButton {
+                                label: root.mtk-preloader == "" ? "预加载器" : "预加载器✓";
+                                width: 58px;
+                                clicked => { root.choose-mtk-file("preloader"); }
+                            }
+                            if root.mode == "MTK" : FlatButton {
+                                label: root.mtk-auth == "" ? "授权文件" : "授权文件✓";
+                                width: 58px;
+                                clicked => { root.choose-mtk-file("auth"); }
+                            }
+                            if root.mode != "EDL" && root.mode != "MTK" : Text {
+                                horizontal-stretch: 1;
+                                text: "当前模式不需要高通引导文件";
+                                font-size: 11px;
+                                color: Theme.text-faint;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text { text: "模式:"; font-size: 11px; color: Theme.text-muted; vertical-alignment: center; }
+                            // 模式下拉：EDL / 小米线刷(FB) / Rec / FBD / OS / MTK
+                            SelectBox {
+                                model: root.mode-model;
+                                value <=> root.mode;
+                                // 🔴 内部键仍是 "FB"（命令映射、Rust 分支都按它判断），
+                                //    只把显示名改成「小米线刷」—— 这模式的实际用途是
+                                //    小米机型的 fastboot 线刷（flash_all.bat 脚本）。
+                                option-rename-from: "FB";
+                                option-rename-to: "小米线刷";
+                                width: 84px;
+                                horizontal-stretch: 0;
+                            }
+                        }
+
+                        // ── 官方引导 / 查找分区 ──
+                        //
+                        // 「查找分区」按模式分流：
+                        //   · EDL / Rec / OS → 在已铺好的分区表里按名字查找并勾选
+                        //     （只把焦点挪到表头上方的查找框，不读设备）；
+                        //   · 小米线刷 → **解析本地刷机脚本**（rawprogram XML /
+                        //     小米 flash_all.bat），不需要设备在线；FBD / MTK 同理各自解析本地。
+                        HorizontalLayout {
+                            height: 24px;
+                            spacing: 6px;
+                            // Qualcomm 官方芯片提示只属于 EDL；其他模式显示本模式的分区来源说明。
+                            // 云端引导下拉：样式对齐「官方:高通骁龙芯片（Qualcomm EDL）」选择框，
+                            // 点开是品牌分组的云端引导库（选中即后台下载整套并自动填引导框）。
+                            if root.mode == "EDL" : LoaderSelectBox {
+                                horizontal-stretch: 1;
+                                label: CloudBridge.loader-label;
+                                options: CloudBridge.loader-options;
+                                busy: CloudBridge.loader-busy;
+                                progress: CloudBridge.loader-progress;
+                                progress-text: CloudBridge.loader-progress-text;
+                                picked(value) => { CloudBridge.loader-pick(value); }
+                            }
+                            if root.mode != "EDL" : Text {
+                                horizontal-stretch: 1;
+                                text: root.find-hint();
+                                font-size: 11px;
+                                color: Theme.text-faint;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            // EDL / Rec / OS：「查找分区」= 在分区表里按名字查找并勾选
+                            //（只把焦点挪到表头上方的输入框）；其余模式仍解析本地文件。
+                            FlatButton {
+                                label: root.find-label();
+                                width: 76px;
+                                enabled: !ActionBridge.cancelable;
+                                clicked => {
+                                    if (root.find-opens-search()) {
+                                        PartitionBridge.find-focus-tick += 1;
+                                    } else {
+                                        ActionBridge.run(root.find-command(), "Workbench");
+                                    }
+                                }
+                            }
+                        }
+
+                        // ── 选项行（按模式不同）──
+                        HorizontalLayout {
+                            height: 20px;
+                            spacing: 14px;
+                            CheckCell { label: "自动重启"; checked: root.auto-reboot; toggled => { root.auto-reboot = !root.auto-reboot; } }
+                            if root.mode == "EDL" : CheckCell { label: "A/B通刷"; checked: root.ab-flash; toggled => { root.ab-flash = !root.ab-flash; } }
+                            if root.mode == "FBD" : CheckCell { label: "清除数据"; checked: root.clear-data; toggled => { root.clear-data = !root.clear-data; } }
+                            // 🔴 已移除「擦除Frp」勾选框：同 remove-frp 的合规理由。
+                            //    它原本也从未被 Rust 侧读取（悬空属性），移除不影响任何行为。
+                            if root.mode == "FBD" : CheckCell { label: "切换A槽"; checked: root.switch-slot; toggled => { root.switch-slot = !root.switch-slot; } }
+                            if root.mode == "OS" : CheckCell { label: "XML/BAT"; checked: root.gen-xml; toggled => { root.gen-xml = !root.gen-xml; } }
+                            if root.mode == "MTK" : CheckCell { label: "生成XML"; checked: root.gen-xml; toggled => { root.gen-xml = !root.gen-xml; } }
+                            // 小米线刷（FB）：保数据 = 选 flash_all_except_data_storage.bat；
+                            // 清除检测代码 = 去掉机型/防回滚/crclist 校验只留刷写命令；回锁 = 刷完 flashing lock。
+                            if root.mode == "FB" : CheckCell { label: "保数据"; checked: root.keep-data; toggled => { root.keep-data = !root.keep-data; } }
+                            if root.mode == "FB" : CheckCell { label: "清除检测代码"; checked: root.strip-checks; toggled => { root.strip-checks = !root.strip-checks; } }
+                            if root.mode == "FB" : CheckCell { label: "回锁"; checked: root.relock; toggled => { root.relock = !root.relock; } }
+                            if root.mode != "FBD" && root.mode != "OS" && root.mode != "FB" : CheckCell { label: "保数据"; checked: root.keep-data; toggled => { root.keep-data = !root.keep-data; } }
+                            if root.mode != "FBD" : CheckCell { label: "保护分区"; checked: root.protect; toggled => { root.protect = !root.protect; } }
+                            if root.mode == "MTK" : CheckCell { label: "修复OP底层"; checked: root.repair-op; toggled => { root.repair-op = !root.repair-op; } }
+                            if root.mode != "MTK" && root.mode != "FB" : CheckCell { label: "读取信息"; checked: root.read-info; toggled => { root.read-info = !root.read-info; } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+
+                        // ── 动作按钮：只有写入是实心主操作；危险操作只染字与描边 ──
+                        HorizontalLayout {
+                            height: 26px;
+                            spacing: 6px;
+                            for label in root.op-labels : Rectangle {
+                                property <bool> primary: label == "写分区" || label == "刷入分区";
+                                horizontal-stretch: 1;
+                                height: 26px;
+                                border-radius: Theme.r-sm;
+                                border-width: 1px;
+                                border-color: root.pending == label ? Theme.danger
+                                    : primary ? Theme.cta-border : Theme.line-strong-liquid;
+                                background: root.pending == label ? Theme.danger-bg
+                                    : primary ? (op-touch.has-hover ? Theme.cta-bg-hover : Theme.cta-bg)
+                                    : (op-touch.has-hover ? Theme.quiet-hover : Theme.surface);
+                                // 长任务进行中压暗主操作，防止重复点击排队
+                                opacity: ActionBridge.cancelable ? 0.55 : 1;
+                                animate background { duration: 120ms; }
+                                animate border-color { duration: 120ms; }
+                                Text {
+                                    text: root.pending == label ? "确认?" : label;
+                                    width: 100%;
+                                    height: 100%;
+                                    font-size: 11px;
+                                    font-weight: primary ? 700 : 500;
+                                    color: root.pending == label ? Theme.danger
+                                        : primary ? Theme.cta-fg : Theme.text;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                op-touch := TouchArea {
+                                    // 与 Text 同级时必须显式铺满：Slint 只在 TouchArea 是
+                                    // 唯一子元素时自动拉伸，有兄弟节点就退化成 0×0。
+                                    width: 100%;
+                                    height: 100%;
+                                    enabled: !ActionBridge.cancelable;
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        let dangerous = label == "擦分区" || label == "写分区" || label == "刷入分区";
+                                        if (dangerous && root.pending != label) {
+                                            root.pending = label;
+                                            return;
+                                        }
+                                        root.pending = "";
+                                        ActionBridge.run(root.op-command(label), "Workbench");
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // ───────── 其他界面（图 1）─────────
+                    //
+                    // 🔴 2026-12-14 用户要求**删除整个页面**（连同页签）。
+                    //    2026-12-13 只删了该页的「修改分区 / 分析LUN / Cust制作」三个按钮，
+                    //    用户看到剩下的按钮还在，说明要的是整页消失 —— 页面已移除。
+                    //    注意：这里只删界面入口；Rust 侧的命令分支仍保留（明确报「已下线」），
+                    //    避免外部脚本调用时静默变成「未知动作」。
+                }
+            }
+
+            // ══════════ 右卡：实色面板 + 1px 描边 ═══════════════════════
+            Rectangle {
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.newyear ? Theme.fest-border : Theme.card-border;
+                border-radius: Theme.r-lg;
+                horizontal-stretch: 1;
+                clip: Theme.newyear;
+
+                // 2027 新岁：卡片顶部朱红细带（与左卡呼应，叠在边距上不占高度）
+                if Theme.newyear : Rectangle {
+                    x: 14px;
+                    y: 6px;
+                    width: parent.width - 28px;
+                    height: 3px;
+                    border-radius: 1.5px;
+                    background: Theme.fest-red-solid;
+                }
+
+                VerticalLayout {
+                    spacing: 0;
+
+                    // 操作日志 头（新岁时染暖红底带 + 朱红标题）
+                    Rectangle {
+                        height: Theme.newyear ? 30px : 24px;
+                        background: Theme.newyear ? Theme.fest-band : transparent;
+                        HorizontalLayout {
+                            height: 100%;
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            padding-top: Theme.newyear ? 4px : 0px;
+                            padding-bottom: Theme.newyear ? 2px : 0px;
+                            spacing: 8px;
+                            cross-axis-alignment: CrossAxisAlignment.center;
+                            if Theme.newyear : NewYearPlum { size: 12px; horizontal-stretch: 0; }
+                            Text { text: "操作日志"; font-size: 12px; font-weight: 700; color: Theme.newyear ? Theme.fest-red-text : Theme.text; vertical-alignment: center; }
+                            if Theme.newyear : NewYearFret { glyph-width: 26px; horizontal-stretch: 0; opacity: 0.78; }
+                            Rectangle { horizontal-stretch: 1; }
+                            Text {
+                                text: "复制";
+                                font-size: 11px;
+                                color: Theme.text-muted;
+                                vertical-alignment: center;
+                                TouchArea { width: 24px; height: 20px; mouse-cursor: pointer; clicked => { ActionBridge.copy-log(); } }
+                            }
+                            Text {
+                                text: "清空";
+                                font-size: 11px;
+                                color: Theme.text-muted;
+                                vertical-alignment: center;
+                                clr-touch := TouchArea { width: 24px; height: 20px; mouse-cursor: pointer; clicked => { ActionBridge.run("m:clear-log", "Workbench"); } }
+                            }
+                            Text {
+                                text: "导出";
+                                font-size: 11px;
+                                color: Theme.text-muted;
+                                vertical-alignment: center;
+                                exp-touch := TouchArea { width: 28px; height: 24px; mouse-cursor: pointer; clicked => { ActionBridge.run("m:export-log", "Workbench"); } }
+                            }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Theme.newyear ? Theme.fest-gold : Theme.line-liquid; }
+
+                    // 日志区：按真实 level 上色（成功绿 / 信息蓝 / 错误红）。
+                    //
+                    // 必须用 ListView 而不是 Flickable + for：日志上限 2000 行，
+                    // Flickable 会把 2000 个带 word-wrap 的 Text 全部参与布局，
+                    // 每来一行日志就整段重排一次 —— EDL 刷写时直接卡到掉帧。
+                    // ListView 只实例化可见的那十几行，滚动也是按需创建。
+                    HorizontalLayout {
+                        vertical-stretch: 1;
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        padding-bottom: 6px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            background: Theme.surface;
+                            border-width: 1px;
+                            border-color: Theme.newyear ? Theme.fest-border : Theme.border-subtle;
+                            border-radius: Theme.r-sm;
+                            clip: true;
+                            // 2027 新岁：操作日志空处的窗花团花 + 梅花枝水印
+                            if Theme.newyear : NewYearMedallion {
+                                x: parent.width - self.width - 14px;
+                                y: parent.height - self.height - 12px;
+                                width: 126px;
+                                height: 126px;
+                                opacity: 0.10;
+                            }
+                            if Theme.newyear : NewYearBranch {
+                                x: 10px;
+                                y: parent.height - self.height - 6px;
+                                width: 112px;
+                                height: 58px;
+                                opacity: 0.34;
+                            }
+                            log-list := ListView {
+                                property <int> rev <=> LogBus.revision;
+                                x: 6px;
+                                y: 5px;
+                                width: parent.width - 18px;
+                                height: parent.height - 10px;
+                                // 2026-12-26 用户反馈「日志会有两个滚轮，删掉一个」：
+                                // ListView 来自 std-widgets，继承 ScrollView，自带一条 14px 的
+                                // fluent 滚动条；外面又叠了一条 ThinScrollBar → 两条并排。
+                                // 保留跟随主题的 ThinScrollBar，把控件自带的隐藏掉。
+                                vertical-scrollbar-policy: always-off;
+                                horizontal-scrollbar-policy: always-off;
+                            // 新日志到达 → 滚到底。
+                            //
+                            // 🔴 两个坑，都踩过：
+                            //
+                            // 【坑一】`content-y` 的值域是**负数到 0**，不是正数。
+                            //    Slint 的 Flickable 用 `p.y.max(h - ch).min(0)` 约束
+                            //    （见 i-slint-core items/flickable.rs `ensure_in_bound`）。
+                            //    内容比视口高时 `h - ch` 是负数，所以合法区间是 `[负数, 0]`。
+                            //    写成 `content-height - height`（正数）会被 clamp 成 0，
+                            //    表现就是「永远停在顶部、不自动滚」。
+                            //    正确写法是 `height - content-height`（负数）。
+                            //
+                            // 【坑二】`changed rev` 与模型变化在**同一个**布局周期里触发，
+                            //    此时 content-height 还是上一版的值（少一行），
+                            //    直接设过去就永远差最后一行。
+                            //    所以 `changed rev` 只置标记，等 content-height 更新后再滚。
+                            //
+                            // 【坑三】吸底必须响应**用户意图**，不能无条件置位。
+                            //    早期 `changed rev => { stick-bottom = true }` 会在
+                            //    用户上翻看历史时把人拽回底部（新日志一来就强制下滚）。
+                            //    正确做法：
+                            //      · 用户上滚（content-y 离开底部 2px 以上）→ 取消吸底；
+                            //      · 用户滚回底部 → 恢复吸底；
+                            //      · 新日志只在吸底状态时跟随。
+                            //    容差 2px：布局浮点抖动不该打断吸底。
+                            //
+                            // 【坑四】2026-12-26 用户反馈「强制吸底无法滑动」：
+                            //    content-y 是负数区间 [height - content-height, 0]，
+                            //    底部 bottom-y 是负数。原先写成 `content-y >= bottom-y - 2px`
+                            //    会把「整个合法区间」都判定成在底部（0 也 >= 负数），
+                            //    stick-bottom 永远为 true → 永远被拽回底部、滚不上去。
+                            //    正确方向是 `content-y <= bottom-y + 2px`（越负越靠底）。
+                            property <bool> stick-bottom: true;
+                            // 用户手动滚动 → 判断是否离开/回到底部。
+                            // content-y 是负数：0 = 顶部，`height - content-height`（负）= 底部。
+                            changed content-y => {
+                                if (self.content-height > self.height) {
+                                    // 底部位置 = height - content-height（负数）。
+                                    // 2px 容差吸收布局浮点抖动。
+                                    let bottom-y = self.height - self.content-height;
+                                    self.stick-bottom = self.content-y <= bottom-y + 2px;
+                                } else {
+                                    // 内容没超出视口：不存在「离开底部」，下次溢出时继续跟随。
+                                    self.stick-bottom = true;
+                                }
+                            }
+                            changed rev => {
+                                // 🔴 不再无条件置位：只有本来就在底部（或内容还没超出）
+                                //    才跟随新日志。用户上翻时保持原位。
+                            }
+                            changed content-height => {
+                                if (self.stick-bottom && self.content-height > self.height) {
+                                    self.content-y = self.height - self.content-height;
+                                }
+                            }
+                            for line in LogBus.lines : HorizontalLayout {
+                                width: log-list.width;
+                                x: 0;
+                                spacing: 6px;
+                                // 时间：等宽、弱化。Rust 侧已写成 HH:MM:SS。
+                                // 🔴 2026-12-14 用户反馈「日志的开头还是改成 12 号」——
+                                //    「开头」指每行日志的行首（时间戳 + 结论标记）。
+                                //    它们原来 11px / 10px，比正文 12px 小，看着像两套字号。
+                                //    现在行首与正文统一 12px。
+                                Text {
+                                    text: line.time;
+                                    width: 66px;
+                                    font-family: Theme.mono-font-family;
+                                    font-size: 12px;
+                                    color: Theme.text-faint;
+                                    vertical-alignment: top;
+                                }
+                                // 正文用界面字体（中文在等宽字体下会发虚）。
+                                // 字号 12px：11px 在 1080p 上偏小，用户反馈要「大一号」。
+                                // 2026-12-17 用户要求 OKAY / ERROR 放到行尾：
+                                // 直接拼在正文后面，随正文自然折行，保证永远在最后。
+                                Text {
+                                    text: line.text + (line.mark != "" ? "  " + line.mark : "");
+                                    horizontal-stretch: 1;
+                                    font-size: 12px;
+                                    color: line.level == 1 ? Theme.log-success
+                                        : line.level == 2 ? Theme.log-info
+                                        : line.level == 3 ? Theme.log-error : Theme.text;
+                                    wrap: word-wrap;
+                                    vertical-alignment: top;
+                                }
+                            }
+                            }
+                            // 滚动条：内容超出时才出现，可拖动
+                            ThinScrollBar {
+                                x: parent.width - 10px;
+                                y: 5px;
+                                height: parent.height - 10px;
+                                content-height: log-list.content-height;
+                                viewport-height: log-list.height;
+                                content-y <=> log-list.content-y;
+                            }
+                            // 空态：ListView 只允许一个 for，提示语放在外面一层。
+                            if LogBus.lines.length == 0 : Text {
+                                x: 6px;
+                                y: 6px;
+                                text: "暂无日志 · 连接设备或执行操作后这里会实时输出";
+                                font-size: 11px;
+                                color: Theme.text-faint;
+                            }
+                        }
+                    }
+
+                    // 信息（新岁时同样染暖红底带 + 朱红标题）
+                    Rectangle {
+                        height: Theme.newyear ? 28px : 24px;
+                        background: Theme.newyear ? Theme.fest-band : transparent;
+                        HorizontalLayout {
+                            height: 100%;
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            padding-top: Theme.newyear ? 3px : 0px;
+                            padding-bottom: Theme.newyear ? 1px : 0px;
+                            spacing: 8px;
+                            cross-axis-alignment: CrossAxisAlignment.center;
+                            if Theme.newyear : NewYearPlum { size: 12px; horizontal-stretch: 0; }
+                            Text { text: "信息"; font-size: 12px; font-weight: 700; color: Theme.newyear ? Theme.fest-red-text : Theme.text; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            if Theme.newyear : NewYearFret { glyph-width: 26px; horizontal-stretch: 0; opacity: 0.78; }
+                        }
+                    }
+                    Rectangle { height: 1px; background: Theme.newyear ? Theme.fest-gold : Theme.line-liquid; }
+                    // 读数网格：标签在上、数值在下，避免 4 组「标签: 值」挤在一行被截断成省略号
+                    VerticalLayout {
+                        height: 72px;
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: 4px;
+                        HorizontalLayout {
+                            spacing: 12px;
+                            // 信息网格按模式取读数：EDL 看芯片/CPUID，MTK 看存储与槽位，
+                            // Fastboot / Recovery / ADB 看当前模式与连接方式。
+                            if root.mode == "EDL" : InfoCell { key: "品牌"; value: DeviceBridge.brand; horizontal-stretch: 1; }
+                            if root.mode == "EDL" : InfoCell { key: "芯片"; value: DeviceBridge.chip; horizontal-stretch: 1; }
+                            if root.mode == "EDL" : InfoCell { key: "CPUID"; value: DeviceBridge.cpu-id; horizontal-stretch: 1; }
+                            if root.mode == "EDL" : InfoCell { key: "储存空间"; value: DeviceBridge.user-area; horizontal-stretch: 1; }
+                            if root.mode == "MTK" : InfoCell { key: "存储类型"; value: MtkBridge.storage-kind; horizontal-stretch: 1; }
+                            if root.mode == "MTK" : InfoCell { key: "分区表"; value: MtkBridge.partition-status; horizontal-stretch: 1; }
+                            if root.mode == "MTK" : InfoCell { key: "当前槽位"; value: MtkBridge.active-slot; horizontal-stretch: 1; }
+                            if root.mode == "MTK" : InfoCell { key: "安全锁"; value: MtkBridge.seccfg-lock; horizontal-stretch: 1; }
+                            if root.mode != "EDL" && root.mode != "MTK" : InfoCell {
+                                key: "当前模式";
+                                value: root.mode == "FB" ? "小米线刷" : root.mode == "Rec" ? "Recovery" : root.mode == "FBD" ? "FastbootD" : "系统内 ADB";
+                                horizontal-stretch: 1;
+                            }
+                            if root.mode != "EDL" && root.mode != "MTK" : InfoCell { key: "连接方式"; value: root.conn-badge(); horizontal-stretch: 1; }
+                            if root.mode != "EDL" && root.mode != "MTK" : InfoCell { key: "芯片"; value: DeviceBridge.chip; horizontal-stretch: 1; }
+                            if root.mode != "EDL" && root.mode != "MTK" : InfoCell { key: "储存空间"; value: DeviceBridge.user-area; horizontal-stretch: 1; }
+                        }
+                        HorizontalLayout {
+                            spacing: 12px;
+                            InfoCell { key: "用户名"; value: BackendBridge.username-text; horizontal-stretch: 1; }
+                            InfoCell { key: "角色"; value: BackendBridge.role-text; horizontal-stretch: 1; }
+                            InfoCell { key: "视窗"; value: DeviceBridge.view-text; horizontal-stretch: 1; }
+                            // 字库牌子（MiUfsProbe 同口径）：`edl chip-info` 的 brandTitle（如「三星 Samsung」），
+                            // 由 edl_job::parse_device_readout 写进 DeviceBridge.storage-model。
+                            // 放第二行：EDL 第一行已是 4 格，再挤第 5 格会把品牌/容量都截成省略号。
+                            if root.mode == "EDL" : InfoCell { key: "字库"; value: DeviceBridge.storage-model; horizontal-stretch: 1; }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+
+                    // 2026-12-17 用户要求删掉「● 准备就绪」状态块（无用占位），
+                    // 同时让下方的信息栏整体压低、把空间留给操作日志。
+                    // 任务进度 + 速率 + 停止（危险操作只描边，不做实心红按钮）
+                    //
+                    // 🔴 这里放的是**小进度条**：当前分区/当前步骤的进度。
+                    //    整个任务的进度在底部全宽的大进度条上。
+                    //    百分比和分区名放在条上方，条本身只有 6px，不再把文字
+                    //    塞进条里导致「进度条很奇怪」。
+                    VerticalLayout {
+                        height: 40px;                        padding: 4px;
+                        spacing: 4px;
+
+                        HorizontalLayout {
+                            height: 18px;
+                            spacing: 8px;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: ActionBridge.progress-text == "" ? "当前分区" : ActionBridge.progress-text;
+                                font-size: 10px;
+                                color: ActionBridge.progress > 0 ? Theme.accent-2 : Theme.text-faint;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            // 速率读真实值：DeviceBridge.speed-text 由 CLI 的 progress 事件写入。
+                            Text {
+                                text: DeviceBridge.speed-text;
+                                font-size: 10px;
+                                color: DeviceBridge.speed-text == "速率  0.00 MB/s" ? Theme.text-faint : Theme.text-muted;
+                                vertical-alignment: center;
+                                horizontal-stretch: 0;
+                            }
+                            Rectangle {
+                                width: 54px;
+                                height: 20px;
+                                border-radius: Theme.r-sm;
+                                border-width: 1px;
+                                border-color: ActionBridge.cancelable ? Theme.danger : Theme.line-strong-liquid;
+                                background: ActionBridge.cancelable ? Theme.danger-bg : Theme.quiet-fill;
+                                Text {
+                                    text: "停止";
+                                    width: 100%;
+                                    height: 100%;
+                                    font-size: 10px;
+                                    color: ActionBridge.cancelable ? Theme.danger : Theme.text-disabled;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea {
+                                    enabled: ActionBridge.cancelable;
+                                    clicked => { ActionBridge.stop(); }
+                                }
+                            }
+                        }
+
+                        ThinBar {
+                            value: ActionBridge.progress;
+                            horizontal-stretch: 1;
+                            height: 7px;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ══ 全宽大进度条：整个任务的进度 ═════════════════════════════════
+        //
+        // 🔴 2026-12-13 / 12-15 用户反馈「现在的进度条很奇怪」：
+        //    原来只有一条进度条，且刷的是分区级进度 —— 每刷完一个分区就归零，
+        //    用户完全看不出「刷到第几个了」。现在分两条：
+        //      · 小进度条（任务栏内）= 当前分区/当前步骤；
+        //      · 大进度条（这条全宽）= 整个任务（已完成 + 当前分区 fraction）。
+        // 空闲时高度归零；任务完成后停留 3 秒由 finish-timer 收起。
+        VerticalLayout {
+            height: ActionBridge.total-progress > 0 || ActionBridge.total-progress-text != "" ? 34px : 0px;
+            visible: ActionBridge.total-progress > 0 || ActionBridge.total-progress-text != "";
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 3px;
+
+            HorizontalLayout {
+                height: 14px;
+                spacing: 8px;
+                Text {
+                    text: "总进度";
+                    font-size: 10px;
+                    color: Theme.accent-2;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: ActionBridge.total-progress-text;
+                    font-size: 11px;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                }
+            }
+            ThinBar {
+                value: ActionBridge.total-progress;
+                horizontal-stretch: 1;
+                height: 7px;
+            }
+        }
+
+        // ══ 状态栏：实色底 + 细线，跑马灯按用户习惯保留红色 ═══════════════
+        Rectangle {
+            height: 24px;
+            background: Theme.newyear ? Theme.fest-band : Theme.surface;
+            Rectangle { y: 0; width: 100%; height: 1px; background: Theme.newyear ? Theme.fest-gold : Theme.card-border; }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 10px;
+                if Theme.newyear : NewYearPlum { size: 12px; horizontal-stretch: 0; }
+                marquee-box := Rectangle {
+                    horizontal-stretch: 1;
+                    height: 100%;
+                    clip: true;
+                    marquee-txt := Text {
+                        x: Math.round(root.marquee-x / 1px) * 1px;
+                        width: self.preferred-width;
+                        height: 100%;
+                        text: root.marquee-texts[Math.mod(root.marquee-index, root.marquee-texts.length)];
+                        font-size: 11px;
+                        color: Theme.newyear ? Theme.fest-red-text : Theme.danger;
+                        vertical-alignment: center;
+                    }
+                }
+                // 2027 新岁小签：朱砂实底圆角小牌，放在订阅状态左边（不挤占右侧关键状态）
+                if Theme.newyear : Rectangle {
+                    height: 24px;
+                    width: ny-tag-text.preferred-width + 14px;
+                    background: transparent;
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: 100%;
+                        height: 16px;
+                        border-radius: 3px;
+                        background: Theme.fest-red-solid;
+                    }
+                    ny-tag-text := Text {
+                        y: (parent.height - self.height) / 2;
+                        width: 100%;
+                        height: 16px;
+                        text: "新岁 · 2027";
+                        font-size: 10px;
+                        font-weight: 700;
+                        color: Theme.fest-paper;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                if Theme.newyear : Rectangle {
+                    width: 1px;
+                    height: 12px;
+                    y: (parent.height - self.height) / 2;
+                    background: Theme.fest-hairline;
+                }
+                Rectangle {
+                    width: 6px;
+                    height: 24px;
+                    Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        width: 6px; height: 6px;
+                        border-radius: 3px;
+                        background: Theme.success;
+                    }
+                }
+                Text {
+                    text: BackendBridge.online-text;
+                    font-size: 11px;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // ── 生成 OCDT 参数弹窗 ───────────────────────────────────────────
+    if root.ocdt-open : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000055;
+
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            clicked => { root.ocdt-open = false; }
+        }
+
+        OcdtDialog {
+            width: parent.width > 584px ? 560px : parent.width - 24px;
+            height: parent.height > 576px ? 552px : parent.height - 24px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            close => { root.ocdt-open = false; }
+        }
+    }
+
+    // ── 一键 ROOT 小窗 → 独立顶层窗口（RootDialog 继承 Window，在 main.rs 里 RootDialog::new() 单独 show）──
+
+    // ── 通用提示弹窗（未订阅等功能拦截提示；原订阅页面已删除）────────────
+    if BackendBridge.notice-open : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000055;
+
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            clicked => { BackendBridge.notice-open = false; }
+        }
+
+        Rectangle {
+            width: parent.width > 460px ? 430px : parent.width - 28px;
+            height: 228px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.r-lg;
+            background: Theme.surface-elevated;
+            border-width: 1px;
+            border-color: Theme.card-border;
+
+            // 拦截点击，避免点到弹窗也把遮罩关掉
+            TouchArea { width: 100%; height: 100%; }
+
+            VerticalLayout {
+                x: 26px;
+                y: 24px;
+                width: parent.width - 52px;
+                height: parent.height - 48px;
+                spacing: 12px;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    cross-axis-alignment: center;
+                    Rectangle {
+                        width: 32px;
+                        height: 32px;
+                        border-radius: 16px;
+                        background: Theme.accent-subtle;
+                        Text {
+                            text: "!";
+                            width: 100%;
+                            height: 100%;
+                            font-size: 17px;
+                            font-weight: 800;
+                            color: Theme.accent;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                    Text {
+                        text: "提示";
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: BackendBridge.notice-text;
+                        font-size: 13px;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+
+                HorizontalLayout {
+                    alignment: end;
+                    height: 36px;
+                    Rectangle {
+                        width: 108px;
+                        height: 36px;
+                        border-radius: Theme.r-sm;
+                        background: notice-ok-touch.pressed ? Theme.accent-pressed
+                            : notice-ok-touch.has-hover ? Theme.accent-hover : Theme.accent;
+                        Text {
+                            text: "我知道了";
+                            width: 100%;
+                            height: 100%;
+                            font-size: 12px;
+                            font-weight: 700;
+                            color: Theme.accent-text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        notice-ok-touch := TouchArea {
+                            width: 100%;
+                            height: 100%;
+                            mouse-cursor: pointer;
+                            clicked => { BackendBridge.notice-open = false; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    marquee-timer := Timer {
+        interval: 50ms;
+        running: true;
+        triggered => {
+            root.marquee-x = root.marquee-x - 2px;
+            if (root.marquee-x < -marquee-txt.width) {
+                root.marquee-x = marquee-box.width;
+                root.marquee-index = Math.mod(root.marquee-index + 1, root.marquee-texts.length);
+            }
+        }
+    }
+
+    // 任务结束后进度条停留 3 秒，让用户看到 100%，然后自动收起。
+    // 新任务一开始（cancelable=true）立刻停表，不会把新进度清掉。
+    finish-timer := Timer {
+        interval: 3000ms;
+        running: false;
+        triggered => {
+            finish-timer.running = false;
+            ActionBridge.progress = 0;
+            ActionBridge.progress-text = "";
+            ActionBridge.total-progress = 0;
+            ActionBridge.total-progress-text = "";
+        }
+    }
+    changed task-running => {
+        if (root.task-running) {
+            finish-timer.running = false;
+        } else if (ActionBridge.total-progress-text != "" || ActionBridge.progress-text != "") {
+            finish-timer.running = true;
+        }
+    }
+
+    // 危险操作进入「确认?」后 5 秒自动复位，避免按钮一直停在待确认态
+    confirm-timer := Timer {
+        interval: 5s;
+        running: false;
+        triggered => { root.pending = ""; }
+    }
+    changed pending => {
+        if (root.pending != "") {
+            confirm-timer.running = false;
+            confirm-timer.running = true;
+        }
+    }
+}

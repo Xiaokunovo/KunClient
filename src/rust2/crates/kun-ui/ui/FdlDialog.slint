@@ -48,13 +48,18 @@ export component FdlDialog inherits Window {
                 border-width: 1px;
                 border-color: Theme.line-strong-liquid;
                 min-height: 68px;
-                padding: 10px;
+
                 Text {
                     text: root.blob;
                     font-family: Theme.mono-font-family;
                     font-size: 11px;
                     color: Theme.text;
                     wrap: word-wrap;
+                    // Rectangle 不是布局元素，padding 不生效：用四周留白撑出内边距。
+                    x: 10px;
+                    y: 10px;
+                    width: parent.width - 20px;
+                    height: parent.height - 20px;
                 }
             }
             SectionLabel { text: "sig（十六进制 / Base64，只写 sig 本身，不含 blob）"; }

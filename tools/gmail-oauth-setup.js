@@ -30,7 +30,7 @@ const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const SCOPE = 'https://mail.google.com/';
 const LOGIN_HINT = 'xiaokunovoovo@gmail.com';
-const CFG_PATH = path.join(__dirname, '..', 'server', 'config.local.json');
+const CFG_PATH = path.join(require('./paths').serverDir(), 'config.local.json');
 
 function parseArgs() {
   const args = process.argv.slice(2);

@@ -1,0 +1,10 @@
+KunClient 1.0.9 更新说明
+
+本次更新：
+· 一键 ROOT 支持更多面具：在 Magisk / KernelSU / APatch 基础上，新增 Magisk Alpha 31100、KernelSU Next v3.4.2、SukiSU Nova v3.0.0，共 6 种。
+· 小窗依旧简单小巧：面具选项排成两行（Magisk / Magisk Alpha / APatch，KernelSU / KernelSU Next / SukiSU），切换时显示对应的一句话说明。
+· Magisk Alpha：与 Magisk 流程一致，使用官方 Alpha 运行库修补 ramdisk；有 init_boot 刷 init_boot，旧机型刷 boot。
+· KernelSU Next / SukiSU：按设备内核 KMI 注入各自官方内核模块与 ksuinit（目前支持 arm64-v8a 设备，需能开机连 ADB 读取内核版本）；同样支持 boot / init_boot。
+· 修补后校验、Fastboot / FastbootD 刷入、开机后自动下载安装并打开对应面具的完整流程不变；失败如实说明原因并保留修补镜像。
+· 注意：需要手机已解锁 Bootloader；请确保镜像与机型、系统版本严格对应，并保留原厂镜像用于回退。
+· 包含 1.0.8 的全部更新：一键 ROOT 重做为完整流程（选面具与原厂镜像 → 脱机修补 → 自动重启进 Fastboot / FastbootD 刷入 → 开机安装并打开面具）。

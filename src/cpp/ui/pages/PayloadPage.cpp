@@ -80,7 +80,7 @@ void PayloadPage::buildUi()
     //   · 分区表是主内容 Card，勾选 / 提取动作放表头右侧；
     //   · 进度与日志合并成粘底卡 —— 提取时进度和日志本来就要一起看。
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setContentsMargins(12, 8, 12, 8);
     layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);

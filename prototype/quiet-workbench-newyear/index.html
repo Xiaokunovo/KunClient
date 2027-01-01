@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-accent="pine" data-festival="newyear">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KunClient · Quiet Workbench · 2027 新岁</title>
+<link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+
+<!-- ══ 新年线描图形库（灯笼 / 窗花团花）══════════════════════════════════ -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <defs>
+    <!-- 灯笼：18×34 比例，挂绳从顶边垂下 -->
+    <symbol id="ny-lantern" viewBox="0 0 24 44">
+      <line x1="12" y1="0" x2="12" y2="6.5" stroke="var(--fest-gold)" stroke-width="1"/>
+      <rect x="7.6" y="6.2" width="8.8" height="3" rx="0.9" fill="var(--fest-gold)"/>
+      <ellipse cx="12" cy="21.2" rx="9.6" ry="12" fill="var(--fest-red-solid)" stroke="var(--fest-red-deep)" stroke-width="1"/>
+      <path d="M12 9.6 C7.4 14 7.4 28.4 12 32.8 M12 9.6 C16.6 14 16.6 28.4 12 32.8 M12 9.6 V32.8"
+            fill="none" stroke="var(--fest-gold)" stroke-width="0.9" opacity="0.62"/>
+      <rect x="7.6" y="32.4" width="8.8" height="3" rx="0.9" fill="var(--fest-gold)"/>
+      <line x1="12" y1="35.6" x2="12" y2="41.6" stroke="var(--fest-gold)" stroke-width="1"/>
+      <circle cx="12" cy="36.6" r="1.35" fill="var(--fest-gold)"/>
+      <path d="M10.3 38.6 L9.4 42.6 M13.7 38.6 L14.6 42.6 M12 38.6 V43"
+            fill="none" stroke="var(--fest-gold)" stroke-width="0.8" opacity="0.85"/>
+    </symbol>
+
+    <!-- 窗花团花：红线剪纸外圈 + 八瓣梅花 + 中心「福」字金框 -->
+    <symbol id="ny-medallion" viewBox="0 0 120 120">
+      <g fill="none" stroke="currentColor" stroke-width="1.1">
+        <circle cx="60" cy="60" r="55"/>
+        <circle cx="60" cy="60" r="48.5" stroke-dasharray="1.4 4.6" stroke-linecap="round"/>
+        <!-- 八瓣：一瓣定义，旋转复用 -->
+        <g id="ny-petal">
+          <path d="M60 14.5 C 68.6 24.5 68.6 35.5 60 45.5 C 51.4 35.5 51.4 24.5 60 14.5 Z"/>
+          <path d="M60 22.5 V 38" stroke-width="0.8" opacity="0.7"/>
+        </g>
+        <use href="#ny-petal" transform="rotate(45 60 60)"/>
+        <use href="#ny-petal" transform="rotate(90 60 60)"/>
+        <use href="#ny-petal" transform="rotate(135 60 60)"/>
+        <use href="#ny-petal" transform="rotate(180 60 60)"/>
+        <use href="#ny-petal" transform="rotate(225 60 60)"/>
+        <use href="#ny-petal" transform="rotate(270 60 60)"/>
+        <use href="#ny-petal" transform="rotate(315 60 60)"/>
+      </g>
+      <!-- 梅花小点 -->
+      <g fill="var(--fest-gold)">
+        <circle cx="86.4" cy="33.6" r="1.5"/>
+        <circle cx="93.2" cy="60" r="1.5" fill="none" stroke="var(--fest-gold)" stroke-width="1"/>
+        <circle cx="86.4" cy="86.4" r="1.5" fill="none" stroke="var(--fest-gold)" stroke-width="1"/>
+        <circle cx="60" cy="93.2" r="1.5"/>
+        <circle cx="33.6" cy="86.4" r="1.5" fill="none" stroke="var(--fest-gold)" stroke-width="1"/>
+        <circle cx="26.8" cy="60" r="1.5"/>
+        <circle cx="33.6" cy="33.6" r="1.5" fill="none" stroke="var(--fest-gold)" stroke-width="1"/>
+        <circle cx="60" cy="26.8" r="1.5"/>
+      </g>
+      <circle cx="60" cy="60" r="23" fill="none" stroke="var(--fest-gold)" stroke-width="1.1"/>
+      <circle cx="60" cy="60" r="20.4" fill="none" stroke="var(--fest-gold)" stroke-width="0.8" opacity="0.75"/>
+      <rect x="49.2" y="49.2" width="21.6" height="21.6" rx="2.4" transform="rotate(45 60 60)" fill="none" stroke="currentColor" stroke-width="1"/>
+      <text x="60" y="60.4" text-anchor="middle" dominant-baseline="central"
+            font-size="24" font-weight="700" fill="currentColor"
+            font-family="Microsoft YaHei UI, Microsoft YaHei, serif">福</text>
+    </symbol>
+  </defs>
+</svg>
+
+<div class="app" id="app">
+
+  <!-- ══ 标题栏（34px，中性 chrome 色 + 新年灯笼 / 朱砂印章）══════════════ -->
+  <header class="titlebar">
+    <svg class="fest-lantern lantern-l fest-only" viewBox="0 0 24 44" aria-hidden="true"><use href="#ny-lantern"/></svg>
+    <div class="brand">
+      <span class="brand-mark">K</span>
+      <span>KunClient</span>
+    </div>
+    <span class="title-meta mono">1.0.0-beta-20261220.11</span>
+    <span class="seal fest-only" title="2027 新岁" aria-label="2027 新岁"><i>新</i><i>岁</i></span>
+    <nav class="top-nav" aria-label="主导航">
+      <button class="top-nav-item" data-act="nav" data-view="workbench">工作台</button>
+      <button class="top-nav-item" data-act="nav" data-view="device">设备</button>
+      <button class="top-nav-item" data-act="nav" data-view="tools">工具箱</button>
+      <button class="top-nav-item" data-act="nav" data-view="logs" data-logtab="local">刷机记录</button>
+    </nav>
+    <div class="titlebar-spacer"></div>
+    <div class="titlebar-status" id="title-status">
+      <i class="dot ok"></i><span id="title-status-text">OnePlus 13 · EDL 9008</span>
+    </div>
+    <button class="title-btn" data-act="settings-open" title="设置">设置</button>
+    <button class="title-btn" id="palette-btn" data-act="palette-open" title="命令面板（Ctrl+K）">
+      <span>命令</span><kbd>Ctrl K</kbd>
+    </button>
+    <button class="title-btn" id="theme-toggle" data-act="theme-toggle" title="切换浅色 / 深色">深色</button>
+    <svg class="fest-lantern lantern-r fest-only" viewBox="0 0 24 44" aria-hidden="true"><use href="#ny-lantern"/></svg>
+    <div class="win-controls">
+      <button class="win-btn" data-act="win" data-win="min" title="最小化" aria-label="最小化">
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 5h8" stroke="currentColor" stroke-width="1"/></svg>
+      </button>
+      <button class="win-btn" data-act="win" data-win="max" title="最大化" aria-label="最大化">
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+      </button>
+      <button class="win-btn close" data-act="win" data-win="close" title="关闭" aria-label="关闭">
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.1"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="body">
+    <main class="main">
+      <!-- 窗花水印：纸面角落的极淡团花，不抢正文 -->
+      <svg class="fest-watermark fest-only" viewBox="0 0 120 120" aria-hidden="true"><use href="#ny-medallion"/></svg>
+      <!-- 刷写完成时在纸面上方短暂绽放的线描烟花 -->
+      <svg class="fest-firework fest-only" id="fest-firework" viewBox="0 0 120 120" aria-hidden="true">
+        <g fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round">
+          <circle cx="60" cy="60" r="5.5"/>
+          <path d="M60 16 V38 M60 82 V104 M16 60 H38 M82 60 H104"/>
+          <path d="M31 31 L46 46 M74 74 L89 89 M89 31 L74 46 M46 74 L31 89"/>
+        </g>
+        <g fill="currentColor">
+          <circle cx="60" cy="11" r="1.7"/><circle cx="109" cy="60" r="1.7"/>
+          <circle cx="60" cy="109" r="1.7"/><circle cx="11" cy="60" r="1.7"/>
+        </g>
+        <g fill="none" stroke="var(--fest-gold)" stroke-width="1.2" stroke-linecap="round">
+          <path d="M39 39 L50 50 M81 81 L70 70 M81 39 L70 50 M50 81 L39 70"/>
+          <path d="M60 28 A32 32 0 0 1 92 60" stroke-dasharray="2 5"/>
+          <path d="M60 92 A32 32 0 0 1 28 60" stroke-dasharray="2 5"/>
+        </g>
+        <g fill="var(--fest-gold)">
+          <circle cx="29.6" cy="29.6" r="1.6"/><circle cx="90.4" cy="90.4" r="1.6"/>
+          <circle cx="90.4" cy="29.6" r="1.6"/><circle cx="29.6" cy="90.4" r="1.6"/>
+        </g>
+      </svg>
+
+      <!-- ── 工作台 ─────────────────────────────────────────────────── -->
+      <section class="view" id="view-workbench" aria-label="工作台">
+        <div class="page-head">
+          <div class="tabs" id="mode-tabs" role="tablist" aria-label="刷机模式"></div>
+          <div class="menu-bar" id="menu-bar"></div>
+          <div class="page-head-right">
+            <span class="conn-text"><i class="dot ok"></i><span id="head-conn">已连接 · COM3</span></span>
+            <button class="btn" id="btn-detect" data-act="detect">检测设备</button>
+          </div>
+        </div>
+
+        <div class="wb-body">
+          <div class="wb-left">
+            <div class="fields" id="mode-fields"></div>
+            <div class="options-row" id="mode-options"></div>
+
+            <div class="table-head">
+              <div class="section-title"><span id="table-label">分区</span><span class="count" id="partition-count"></span></div>
+              <div class="table-actions" id="table-actions"></div>
+            </div>
+
+            <div class="ptable" id="ptable">
+              <div class="ptable-head">
+                <span class="cell-check"><button class="box" id="check-all" data-act="check-all" aria-label="全选分区"></button></span>
+                <span>分区名</span>
+                <span>镜像文件</span>
+                <span class="num">大小</span>
+                <span>状态</span>
+              </div>
+              <div class="ptable-body" id="ptable-body"></div>
+            </div>
+
+            <div class="mtk-panel" id="mtk-panel" hidden></div>
+            <div class="table-summary" id="table-summary"></div>
+            <div class="op-row" id="op-row"></div>
+          </div>
+
+          <aside class="wb-rail">
+            <div class="rail-section">
+              <div class="section-title">刷机任务</div>
+              <div class="task-title" id="task-title">已选择 3 个分区</div>
+              <div class="task-sub" id="task-sub"></div>
+              <div class="progress-box">
+                <div class="progress-meta"><span id="progress-label">当前分区</span><span class="pct" id="progress-pct">0%</span></div>
+                <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+              </div>
+              <div class="task-secondary">
+                <button class="btn" id="btn-stop" data-act="stop" disabled>停止</button>
+                <button class="btn" id="btn-backup" data-act="backup">备份所选</button>
+              </div>
+              <p class="task-hint" id="task-hint">点下方「写分区 / 刷入分区」开始刷写；写入会覆盖原有数据，请先备份分区表与重要数据。</p>
+            </div>
+
+            <div class="rail-section">
+              <div class="section-title">设备信息</div>
+              <dl class="kv" id="device-kv"></dl>
+            </div>
+
+            <div class="log-section">
+              <div class="log-head">
+                <span class="section-title">操作日志</span>
+                <button class="link" data-act="goto-log" data-logtab="run">全部</button>
+              </div>
+              <div class="log-list" id="log-list"></div>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ── 设备 ───────────────────────────────────────────────────── -->
+      <section class="view" id="view-device" aria-label="设备">
+        <div class="page-head">
+          <h1 class="page-title">设备</h1>
+          <div class="page-head-right">
+            <span class="conn-text"><i class="dot ok"></i><span id="device-conn">已连接 · ADB</span></span>
+            <button class="btn" data-act="device-recheck">重新检测</button>
+          </div>
+        </div>
+        <div class="page-pad" id="device-pad"></div>
+      </section>
+
+      <!-- ── 工具箱 ─────────────────────────────────────────────────── -->
+      <section class="view" id="view-tools" aria-label="工具箱">
+        <div class="page-head">
+          <h1 class="page-title">工具箱</h1>
+          <div class="page-head-right"><span class="muted-note">随包工具已就绪 · adb / fastboot</span></div>
+        </div>
+        <div class="tools-wrap" id="tools-wrap"></div>
+      </section>
+
+      <!-- ── 刷机记录 ───────────────────────────────────────────────── -->
+      <section class="view" id="view-logs" aria-label="刷机记录">
+        <div class="page-head">
+          <div class="tabs" id="logs-tabs" role="tablist" aria-label="记录视图"></div>
+          <div class="page-head-right" id="logs-actions"></div>
+        </div>
+        <div class="logs-wrap" id="logs-wrap"></div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- ══ 状态栏（26px）══════════════════════════════════════════════════ -->
+  <footer class="statusbar">
+    <div class="status-left">
+      <i class="dot ok" id="status-dot"></i>
+      <span id="status-text">就绪</span>
+      <span class="status-sep">|</span>
+      <span id="status-conn">COM3 · 921600 · UFS</span>
+      <span class="status-flash" id="status-flash" hidden>
+        <span class="mini-track"><span class="mini-fill" id="status-mini-fill"></span></span>
+        <span id="status-flash-pct" class="mono">0%</span>
+      </span>
+    </div>
+    <div class="status-right">
+      <span id="status-summary">已选 3 个分区</span>
+      <span class="status-sep">|</span>
+      <span class="status-sub" id="status-sub">已订阅</span>
+      <span class="status-sep fest-only">|</span>
+      <span class="ny-tag fest-only">新岁 · 2027</span>
+      <span class="status-sep">|</span>
+      <span class="mono">v1.0.0-beta.11 · 新年版</span>
+    </div>
+  </footer>
+</div>
+
+<!-- ══ 飘落梅花瓣（少量、纯 transform/opacity，尊重减弱动效）══════════ -->
+<div class="fest-petals fest-only" id="fest-petals" aria-hidden="true"></div>
+
+<!-- ══ 设置覆盖层（单列：外观 / 刷机 / 维护）══════════════════════════ -->
+<div class="overlay" id="overlay" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="设置">
+    <header class="sheet-head">
+      <h2>设置</h2>
+      <span class="sheet-note">小坤ovo · 开发者 · 授权至 2027-01-19</span>
+      <button class="sheet-close" data-act="settings-close" aria-label="关闭设置">
+        <svg width="11" height="11" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.1"/></svg>
+      </button>
+    </header>
+    <div class="sheet-body" id="sheet-body"></div>
+    <footer class="sheet-foot">
+      <span class="sheet-status" id="sheet-status"></span>
+      <button class="btn primary" data-act="settings-close">完成</button>
+    </footer>
+  </div>
+</div>
+
+<!-- ══ 命令面板（Ctrl+K）══════════════════════════════════════════════ -->
+<div class="palette-overlay" id="palette-overlay" hidden>
+  <div class="palette" role="dialog" aria-modal="true" aria-label="命令面板">
+    <div class="palette-head">
+      <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true">
+        <circle cx="5.5" cy="5.5" r="3.8" fill="none" stroke="currentColor" stroke-width="1.2"/>
+        <path d="M8.3 8.3L11.5 11.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+      </svg>
+      <input id="palette-input" type="text" placeholder="搜索命令、模式或页面…" autocomplete="off" spellcheck="false">
+      <kbd>Esc</kbd>
+    </div>
+    <div class="palette-list" id="palette-list"></div>
+    <div class="palette-foot">
+      <span id="palette-hint">↑↓ 选择 · Enter 执行</span>
+      <span id="palette-count"></span>
+    </div>
+  </div>
+</div>
+
+<!-- ══ 新年问候覆盖层（新岁启封）══════════════════════════════════════ -->
+<div class="ny-overlay" id="ny-overlay" hidden>
+  <div class="ny-card" role="dialog" aria-modal="true" aria-label="2027 新岁问候">
+    <svg class="ny-corner tl" viewBox="0 0 28 28" aria-hidden="true"><path d="M1 27 V5 Q1 1 5 1 H27 M5 27 V9 Q5 5 9 5 H27 M9 22 V13 H13 V9 H22 V18 H13 V22" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+    <svg class="ny-corner tr" viewBox="0 0 28 28" aria-hidden="true"><path d="M1 27 V5 Q1 1 5 1 H27 M5 27 V9 Q5 5 9 5 H27 M9 22 V13 H13 V9 H22 V18 H13 V22" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+    <svg class="ny-corner bl" viewBox="0 0 28 28" aria-hidden="true"><path d="M1 27 V5 Q1 1 5 1 H27 M5 27 V9 Q5 5 9 5 H27 M9 22 V13 H13 V9 H22 V18 H13 V22" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+    <svg class="ny-corner br" viewBox="0 0 28 28" aria-hidden="true"><path d="M1 27 V5 Q1 1 5 1 H27 M5 27 V9 Q5 5 9 5 H27 M9 22 V13 H13 V9 H22 V18 H13 V22" fill="none" stroke="currentColor" stroke-width="1"/></svg>
+
+    <svg class="ny-medallion" viewBox="0 0 120 120" aria-hidden="true"><use href="#ny-medallion"/></svg>
+    <div class="ny-eyebrow">2027 · 新岁</div>
+    <h2 class="ny-title">新岁启封 · 万事顺遂</h2>
+    <p class="ny-sub">KunClient 1.0.0 Beta · 新年特别版</p>
+    <div class="ny-rule"><span></span><i class="fest-plum"></i><span></span></div>
+    <p class="ny-wish">愿新的一年，每一次刷写都顺利，<br>每一份数据都平安。</p>
+    <button class="ny-opt" data-act="ny-toggle-dontshow" aria-pressed="false">
+      <span class="box" id="ny-dont-box"></span>本次会话不再自动显示
+    </button>
+    <button class="btn primary ny-enter" data-act="newyear-close">进入工作台</button>
+    <p class="ny-hint">灯笼、窗花与梅花瓣可在 设置 → 外观 → 新年外观 随时开关</p>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

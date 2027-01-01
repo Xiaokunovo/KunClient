@@ -1,0 +1,8 @@
+KunClient 1.0.11 更新说明
+
+本次更新：
+· 新增「ROM功能」菜单和「ROM 工具箱」页面，集中提供本地固件的解析、解包与打包。
+· 新增 MTK / 欧加官方 ROM 的 Meta Super 扫描与合成：按 MY_MANIFEST 的 NV 匹配 META/super_def.<NV>.json，生成 raw super.img。
+· 新增命令 storage rom-scan / rom-build：先预检，显式 --yes 才写盘；默认输出到 ROM_OUT/super.img，不覆盖原镜像，已有输出需 --overwrite。
+· ROM 工具箱同时支持 MTK OFP 查看/解包，并直达 Payload 提取、Super 合并和安卓工具箱。
+· 本次不包含 QCN IMEI 改写、OPPO 预加载 / 华为 LK / vivo LK 修补等设备标识或引导链修改能力。

@@ -3,7 +3,7 @@
  * 服务端单文件原子部署：本地 _archive/server/server.js → 线上 server.js
  *
  * 与 deploy-website.js / deploy-console.js 同一套做法（备份 → 上传 → 校验 → 原子替换），
- * 但只动 server.js 一个文件：
+ * 但只动服务端代码两个文件：server.js + lib/humanCheck.js（官网人机检测模块，2026-12-27 起）。
  *   · 服务端代码改动**必须重启进程**才生效（express.static 除外）；
  *   · 数据库、生产配置、website/、console/ 一律不动 —— 只重启，不重新部署整棵目录。
  *
@@ -32,6 +32,13 @@ const LOCAL_SERVER = (() => {
     if (fs.existsSync(p)) return p;
   }
   throw new Error('找不到本地 server.js（已试过 server/ 与 _archive/server/）');
+})();
+const LOCAL_HUMAN_CHECK = (() => {
+  for (const rel of ['server/lib/humanCheck.js', '_archive/server/lib/humanCheck.js']) {
+    const p = path.join(__dirname, '..', rel);
+    if (fs.existsSync(p)) return p;
+  }
+  throw new Error('找不到本地 lib/humanCheck.js（已试过 server/lib/ 与 _archive/server/lib/）');
 })();
 const REMOTE_BASE = DEPLOY.remoteBase;
 const REMOTE_FILE = path.posix.join(REMOTE_BASE, 'server.js');
@@ -88,7 +95,13 @@ function sha256File(p) {
     ].join(' && '));
     const bak = out.trim().split('\n').pop();
     if (!bak || !bak.includes('server.js.bak-')) throw new Error('找不到 server.js 备份，无法回滚');
+    // 人机检测模块一并回滚（有备份才回滚；旧部署没有这个文件时跳过）。
+    const humanBak = (await run(conn, `ls -1t ${REMOTE_BASE}/lib/humanCheck.js.bak-* 2>/dev/null | head -1`)).trim();
+    const humanRollback = humanBak.includes('humanCheck.js.bak-')
+      ? `cp -p ${humanBak} ${REMOTE_BASE}/lib/humanCheck.js && echo HUMAN_ROLLBACK_OK`
+      : 'echo HUMAN_ROLLBACK_SKIPPED';
     await run(conn, `cd ${REMOTE_BASE} && cp -p ${bak} server.js && node --check server.js && pm2 restart ${APP_NAME} >/dev/null 2>&1 && sleep 3 && curl -s -o /dev/null -w 'HTTP=%{http_code}\\n' http://127.0.0.1:${APP_PORT}/api/app/version`);
+    await run(conn, humanRollback);
     conn.end();
     console.log(`✅ 已回滚到 ${bak}\n${out.trim()}`);
     return;
@@ -115,12 +128,17 @@ function sha256File(p) {
   const backup = `${REMOTE_FILE}.bak-${stamp}`;
   await run(conn, `cp -p ${REMOTE_FILE} ${backup} && ls -l ${backup}`);
   console.log(`[3/5] 线上 server.js 已备份 → ${path.basename(backup)}`);
+  // 人机检测模块也有备份（可能不存在：首次部署前线上没有这个文件）。
+  const humanBackup = `${REMOTE_BASE}/lib/humanCheck.js.bak-${stamp}`;
+  await run(conn, `if [ -f ${REMOTE_BASE}/lib/humanCheck.js ]; then cp -p ${REMOTE_BASE}/lib/humanCheck.js ${humanBackup}; else echo NO_LIB_BACKUP; fi`);
 
   const TAR = process.platform === 'win32' ? 'C:/Windows/System32/tar.exe' : 'tar';
-  // 只打包 server.js 一个文件（-C 到它的所在目录）
+  // 打包 server.js 与 lib/humanCheck.js（路径相对 server 目录，解出来就是同布局）
   const localDir = path.dirname(LOCAL_SERVER);
   const localName = path.basename(LOCAL_SERVER);
-  execFileSync(TAR, ['-czf', localTar, '-C', localDir, localName], { stdio: 'pipe' });
+  const humanName = path.relative(localDir, LOCAL_HUMAN_CHECK).split('\\').join('/');
+  if (!humanName.startsWith('lib/')) throw new Error('humanCheck.js 必须位于 server 目录的 lib/ 下');
+  execFileSync(TAR, ['-czf', localTar, '-C', localDir, localName, humanName], { stdio: 'pipe' });
   const localSha = sha256File(localTar);
   const sftp = await sftpOf(conn);
   await put(sftp, localTar, remoteTar);
@@ -136,15 +154,23 @@ function sha256File(p) {
   }
 
   // ── 原子替换 + 重启 ────────────────────────────────────────────────────
+  // 顺序：先把 lib/humanCheck.js 放到位，再换 server.js —— 中途失败时线上还是旧组合，
+  // 不会出现「新 server.js require 不到旧目录里没有的模块」而拒绝启动。
   const swap = await run(conn, [
     `cd ${REMOTE_BASE}`,
     `tar xzf ${remoteTar} -C /tmp/`,
     `node --check /tmp/${localName} && echo SYNTAX_OK`,
+    `node --check /tmp/${humanName} && echo HUMAN_SYNTAX_OK`,
+    `mkdir -p ${REMOTE_BASE}/lib`,
+    `cp /tmp/${humanName} ${REMOTE_BASE}/lib/humanCheck.js.new && chown www:www ${REMOTE_BASE}/lib/humanCheck.js.new && chmod 644 ${REMOTE_BASE}/lib/humanCheck.js.new`,
+    `mv ${REMOTE_BASE}/lib/humanCheck.js.new ${REMOTE_BASE}/lib/humanCheck.js && echo HUMAN_SWAP_OK`,
     `cp /tmp/${localName} ${REMOTE_FILE}.new && chown www:www ${REMOTE_FILE}.new && chmod 644 ${REMOTE_FILE}.new`,
     `mv ${REMOTE_FILE}.new ${REMOTE_FILE}`,
     'echo SWAP_OK',
   ].join(' && '));
-  if (!/SYNTAX_OK/.test(swap) || !/SWAP_OK/.test(swap)) throw new Error('切换失败：\n' + swap);
+  if (!/SYNTAX_OK/.test(swap) || !/HUMAN_SYNTAX_OK/.test(swap) || !/HUMAN_SWAP_OK/.test(swap) || !/SWAP_OK/.test(swap)) {
+    throw new Error('切换失败：\n' + swap);
+  }
   console.log('[5/5] server.js 已原子替换');
 
   if (noRestart) {

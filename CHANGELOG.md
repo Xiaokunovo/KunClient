@@ -5,6 +5,272 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 
 ---
 
+## 1.0.15：小米线刷勾选项（保数据 / 清除检测代码 / 回锁）+ 刷后自动切槽 / 回锁 / 重启（2026-12-29）
+
+> 1.0.x 正常版本线。发版说明见 [`docs/releases/1.0.15.md`](docs/releases/1.0.15.md)。
+
+### 小米线刷（Fastboot / FB 模式）新增勾选项
+
+- 选项行改为与 EDL / MTK 页同款的一排复选框：`自动重启`、`保数据`、`清除检测代码`（默认勾选）、`回锁`、`保护分区`。
+- **保数据**：改用线刷包里的 `flash_all_except_data_storage.bat`（保留所有数据脚本）；包内没有这个脚本时直接报「包内没有保留所有数据的脚本（flash_all_except_data_storage.bat），请取消「保数据」后重试」，不会偷偷回退成全刷清数据；没有脚本、只按 `.img` 铺表时也不会把 `userdata` / `metadata` 补回分区表。
+- **回锁**：优先使用包内的 `flash_all_lock.bat` / `flash_all_lock_crclist.bat`；刷写全部成功后执行 `fastboot flashing lock`。包内没有回锁专用脚本时用普通脚本刷写，完成后同样单独执行 `fastboot flashing lock`。回锁前日志会提示「请确认系统能正常开机」。
+- **清除检测代码**（默认勾选）：解析线刷脚本前先把检测 / 校验代码洗掉——丢注释，去掉防回滚检测（`anti_version` / `antirollback` / `anticheck` / `getvar anti` / `%version%` 等）、机型与设备状态检测（`getvar` / `findstr` / `oem device-info`）、`flash crclist` / `flash sparsecrclist` / `flash crc` 校验写入，并截掉 `|| @echo … && exit /B 1` 这类失败中止守卫（只留命令本身，单条失败不中断后续刷写）；只保留 `flash` / `erase` / `format` / `wipe` / `set_active` / `reboot` / `flashing lock` / `oem lock` 以及 `zstd` 解压、`cd` 切目录等前置辅助命令。取消勾选则按官方脚本原样解析与执行。
+- 解析完成后的日志与状态会写明：用的是哪个脚本（`flash_all.bat` / `flash_all_except_data_storage.bat` / `flash_all_lock.bat` …）、清除了多少处检测代码与失败中止守卫（附 1 条样例）、是否保数据 / 回锁。
+
+### 刷写完成后自动执行（全部刷写成功后按顺序）
+
+1. **切槽**：脚本里如果有 `fastboot set_active a/b`（或 `--set-active=…`），刷完后执行 `fastboot --set-active <槽位>`；
+2. **回锁**：勾选「回锁」时执行 `fastboot flashing lock`；
+3. **自动重启**：勾选「自动重启」时执行 `fastboot reboot`。
+
+任一步失败都会在状态里标出「…失败」（如「回锁 Bootloader失败」）并写错误日志，不会静默跳过；多设备时以上命令都带 `-s <serial>`。刷写结果计入操作记录并上报。
+
+---
+
+## 1.0.14：改回系统标题栏 + MI 踢 EDL 修复（2026-12-28）
+
+> 1.0.x 正常版本线。发版说明见 [`docs/releases/1.0.14.md`](docs/releases/1.0.14.md)。
+
+### 界面
+
+- 主窗改回 Windows 系统自带标题栏（含最小化 / 最大化 / 关闭，可拖边改大小）；去掉自绘顶部任务栏（不再引用 `TitleBar.slint`）与猫耳朵装饰，设置里的「猫耳朵」开关一并移除。
+- 窗口标题改为「KunClient · Ver x · 个性签名：…」，不再显示「测试版」。
+- 设置 / 更新 / 使用条款 / ROM 工具箱 / 新年问候等覆盖层改为铺满整个内容区（原先给顶部 36px 任务栏让位）。
+- 设置里的「标题栏装饰」更名「节日装饰」，保留「新年元素 / 查看新年问候」。
+
+### 修复：MI 踢 EDL 无法使用
+
+- 原因：旧实现点击后在 UI 线程同步执行无超时的 `fastboot getvar unlocked`；手机不在 Fastboot（还在系统里 / 没连上）时 fastboot 一直挂在 `< waiting for any device >` 不退出，整个界面卡死。
+- 「MI 踢 EDL」「联想/安卓 踢 EDL」「免 BL 进 EDL（oem edl）」改为后台线程执行，`fastboot` / `adb` 调用全部带 12–15 秒超时。
+- MI 踢 EDL 先带超时探测 `fastboot devices`；没有 Fastboot 设备但检测到 ADB 设备时自动 `adb reboot bootloader` 并等它进 Fastboot（最多 20 秒）；都没有就明确提示「没有检测到 Fastboot 设备」，不再卡死，也不再弹空白签名窗。
+- 已解锁走 `-s <serial> fastboot oem edl`；未解锁走 FDL 签名窗口。签名提交后显示具体结果（已进入 9008 的端口，或没等到端口的原因），不再只显示「完成 / 失败」。
+
+---
+
+## 修复：正式版一键更新报「更新包哈希不匹配」（2026-12-28）
+
+### 原因
+
+- Beta 1.0.12 / 1.0.13 发布脚本把 `update-manifest-beta.json` 同时上传覆盖了正式版清单 `assets/update-manifest.json`，而 Stable 通道仍是 1.0.11（`downloadUrl=/assets/KunClient-1.0.11.exe`）。
+- 正式版客户端检查更新时，拿 1.0.13 的清单去校验 1.0.11 的下载包 → SHA-256 不符，报「更新包哈希不匹配（可能传输损坏或被替换）」。1.0.12/1.0.13 为 Beta 通道，本身不受影响。
+
+### 修复
+
+- 线上 `assets/update-manifest.json` 已从 `update-manifest.json.bak-pre-1.0.11-stable` 恢复为 1.0.11 的签名清单（sha256 与 `KunClient-1.0.11.exe` 一致、内置公钥验签通过）；损坏的 1.0.13 清单留档为 `update-manifest.json.broken-beta-1.0.13`。
+- 发布脚本 `tmp/release-1.0.13.js` / `tmp/release-1.0.12.js`：Beta 发布只上传 `update-manifest-beta.json`，不再写正式版清单；发布后新增「Stable 清单必须与 Stable 通道版本 / 文件名一致」验收。
+- 转正脚本 `tmp/promote-1.0.11-stable.js`：转正时把 `update-manifest-beta.json` 复制为 `update-manifest.json`（先备份），再切 Stable 设置。
+
+### 验证
+
+- `GET /api/v2/app/version?channel=stable` → 1.0.11，清单 1.0.11，直链下载 `KunClient-1.0.11.exe` 实测 SHA-256 一致（Range 206 正常）。
+- `GET /api/v2/app/version?channel=beta` → 1.0.13，清单 1.0.13，直链下载 `KunClient-1.0.13.exe` 实测 SHA-256 一致。
+
+---
+
+## 小米线刷勾选项（回锁 / 保数据 / 清除检测代码）与检测代码自动清除（2026-12-28，已随 1.0.15 发布）
+
+### 调整
+
+- 小米线刷刷写卡改为与 EDL / MTK 页同款的一排复选框：**回锁**（用 `flash_all_lock.bat` / `flash_all_lock_crclist.bat`）、**保数据**（用 `flash_all_except_data_storage.bat`）、**清除检测代码**（默认勾选）。回锁与保数据互斥、不能同选；按线刷包根目录实际存在的 `flash_all*.bat` 自动挑对应脚本，包内没有的档位勾不上；下方说明实时显示将使用哪个脚本、清不清数据 / 回不回锁，回锁带 ⚠ 变砖警告。
+- 取消勾选「清除检测代码」时按官方脚本原样执行（保留机型校验、防回滚、crclist 校验与失败中止）；勾选时照旧自动清洗：去掉机型校验（`getvar … findstr`）、防回滚校验（`anti_version.txt` / `getvar anti`）、`flash crclist` / `flash sparsecrclist` 校验写入与 `|| @echo … && exit /B 1` 失败中止，只保留刷写命令（`flash` / `erase` / `format` / `wipe`）、`set_active` 切换槽位、`reboot` 自动重启，以及回锁脚本的 `flashing lock` / `oem lock`。
+- 清洗后的临时脚本写到线刷包根目录 `kun_flash_auto.bat` 执行（保留 `%~dp0` 语义），结束后自动删除；目录不可写时退回临时目录并替换 `%~dp0`。日志输出清除 / 保留的分类计数与被清除的检测代码样例。
+
+### 最新构建（Rust 客户端 `src/beta-1.0`）同步
+
+- 小米线刷（FB 模式）工作台选项行改为：`自动重启`、`保数据`、`清除检测代码`、`回锁`、`保护分区`。
+- 「保数据」改用 `flash_all_except_data_storage.bat`（包内缺失时明确报错，不偷偷回退全刷并过滤 `userdata` / `metadata`）；「回锁」优先使用 `flash_all_lock.bat` / `flash_all_lock_crclist.bat`，并在全部刷写成功后执行 `fastboot flashing lock`。
+- 「清除检测代码」（默认勾选）解析前清洗脚本：去掉机型校验（`getvar … findstr`）、防回滚校验、`flash crclist` / `flash sparsecrclist` 校验写入与 `|| … exit /B 1` 失败中止，只保留刷写命令以及 `set_active` 切槽、`reboot` 自动重启；取消勾选则按原始脚本解析。
+- 刷写成功后按顺序执行脚本里的切槽（`fastboot --set-active <槽位>`）→「回锁」→「自动重启」（`fastboot reboot`），任一步失败都会在状态里标出。
+- 最新单文件构建：`src/beta-1.0/dist-single/KunClient-1.0.15.exe`（1.0.15 正式版，见 [`docs/releases/1.0.15.md`](docs/releases/1.0.15.md)）。
+
+---
+
+## 1.0.11：ROM 工具箱与 Meta Super 合成（2026-12-27）
+
+> 发版说明见 [`docs/releases/1.0.11.md`](docs/releases/1.0.11.md)。已发布 Stable / Beta / Legacy，官网版本同步。
+
+### 增加
+
+- 新增「ROM功能」菜单与「ROM 工具箱」页面：MTK / 欧加官方 ROM 的 Meta Super 扫描、预检与 raw `super.img` 合成。
+- Meta Super 扫描按 `MY_MANIFEST/build.*.prop` 的 NV 匹配 `META/super_def.<NV>.json`；多个候选必须显式 `--def`。
+- 新增 CLI `storage rom-scan` / `storage rom-build`（`--dry-run`、`--yes`、`--def`、`--out`、`--overwrite`）；默认输出 `<ROM根目录>/ROM_OUT/super.img`，不改原镜像，未确认不写盘。
+- ROM 工具箱接入 MTK OFP 查看/解包，并直达 Payload 提取、Super 合并 / 安卓工具箱；生成 super.img 在后台线程执行。
+- 本次不包含参考程序中的 QCN IMEI 改写、OPPO 预加载 / 华为 LK / vivo LK 修补等敏感能力。
+
+### 验证
+
+- `kun-storage` 137 项、`kun-cli` 60 项通过（1 项归档测试忽略）、`kun-ui` 22 个测试套件 266 项通过。
+- 单文件 `KunClient-1.0.11.exe`（37,239,694 B，SHA-256 `915b216e3b1a79b5c72c1efdfafdd956ae4bf09d503f940eedd04e7731856499`）脱环境冒烟通过；线上两个清单验签通过，直链全量下载哈希与本地一致。
+
+---
+
+## 1.0.9：Beta 通道转正为正式版（2026-12-27）
+
+> 发版说明见 [`docs/releases/1.0.9.md`](docs/releases/1.0.9.md)。同一份 1.0.9 签名包（不改包、不重签）由 Beta 通道正式提升为 Stable 正式版，原正式版 1.0.5。
+
+### 增加
+
+- 一键 ROOT 支持 6 种面具：新增 Magisk Alpha 31100、KernelSU Next v3.4.2 LKM、SukiSU Nova v3.0.0（原 Magisk / KernelSU / APatch 保留）。
+- 一键 ROOT 重做为真实完整流程：选面具与原厂 boot / init_boot 镜像 → 脱机修补 → 自动重启进 Fastboot / FastbootD 刷入 → 开机下载校验官方面具 APK 并安装。
+- 手机投屏小窗改为 320×288 原生标题栏 + 紧凑胶囊控件，标题栏左上角显示 KunClient K 图标；登录窗 / 主窗 / 投屏 / 授权 / FDL 签名弹窗统一居中（高 DPI、多屏、扣任务栏）。
+
+### 优化
+
+- 一键 ROOT 小窗保持一窗完成：面具 chip 两行排列，切换时下方说明随之更新。
+- 随包 rootkit 内嵌各面具修补工具与内核模块；面具 APK 托管于官网 `/assets/root/`，安装前逐字节 SHA-256 校验。
+
+### 修复
+
+- 修复部分设备窗口打开不居中、高 DPI 下偏移的问题。
+- 修复手机投屏小窗标题栏不显示 KunClient 图标的问题。
+
+---
+
+## 未发布：rust2 MTK 模式重写（BROM/DA 协议栈，2026-12-20）
+
+> 详细对照与真机验证步骤见 [`docs/rust-mtk-rewrite.md`](docs/rust-mtk-rewrite.md)。**尚未真机验证。**
+
+### 调整
+
+- `kun-mtk` 协议层参考 penumbra 1.1.0 的协议流程重写（仅参考流程/命令码/帧布局，独立实现，不复制 AGPL 源码）：
+  统一 `port → connection → da（XFlash | XmlDa）→ session → worker` 分层，删除旧 `brom/transport/xflash/xml_da/xml_session/device_session` 模块。
+- UFS 目标分区口径改为 `part_type = LU 序号 + 1`（`UFS-LU2` 为默认 LU），与 penumbra 真机口径一致。
+- 命令级 `ERR!`/非零状态不再 poison 会话；只有帧级损坏才判定会话不健康，worker 会自动重连。
+
+### 修复
+
+- `kun-cli mtk`：`info` 真正引导 DA 并输出硬件码 / 版本 / SoC / DA 版本 / 连接代理 / 存储类型 / 协议类型。
+- `kun-cli mtk` 新增 `partitions` / `read` / `erase` / `reboot` 子命令；`flash --jobs` 支持 `partition` 按名写入与 `--auth`。
+- `kun-ui` MTK 模式：分区表显示设备分区表（失败回退 scatter）；「读分区」「擦分区」接入真实 CLI 链路，擦除带关键分区保护和二次确认。
+- `kun-cli`/`kun-ui` 的 MTK 设备操作统一支持 `--verbose` / `--usb-log` / `--xml` 开关。
+
+---
+
+## 4.1.0：正式版回归 Qt 框架（2026-12-19）
+
+> 发版说明见 [`docs/releases/4.1.0.md`](docs/releases/4.1.0.md)。
+
+### 调整
+
+- 正式版桌面端由 Rust + Slint 回归 C++/Qt6，恢复 3.2.0 顶部菜单 + 靛蓝配色与完整功能。
+- 版本号 4.1.0 高于 4.0.0，已装 4.0.0 的用户可通过云端更新自动回到 Qt 正式版。
+
+### 修复
+
+- 服务端支付页按套餐跳转对应爱发电商品页（月度 / 年度不再混用同一链接）。
+
+---
+
+## 1.1.0：订阅系统上线（2026-12-18）
+
+> 发版说明见 [`docs/releases/1.1.0.md`](docs/releases/1.1.0.md)。
+
+### 增加
+
+- 订阅系统：月度 ￥28 / 30 天、年度 ￥128 / 365 天；爱发电付款自动开通，支持备注用户名自动认人与订单号认领。
+- 客户端新增订阅窗口（状态、套餐、认领、兑换码、打开爱发电），工作台状态栏常驻订阅状态。
+- 控制台新增「订阅」管理页：统计卡、待认领订单绑定 / 作废、手动开通。
+- 新注册账号自动 7 天试用；`subscription_enforced=0` 可一键回滚为全放行。
+
+### 优化
+
+- 订阅到期后只锁设备与刷机功能，登录、日志、更新、设置等非设备功能保持可用。
+
+### 修复
+
+- 操作日志行首时间戳恢复 12px，与正文一致。
+- 设置页补充 Beta 更新开关说明。
+
+---
+
+## 1.0.0：Rust 重写版正式发布（2026-12-18）
+
+> 发版说明见 [`docs/releases/1.0.0.md`](docs/releases/1.0.0.md)。
+
+### 增加
+
+- 高通功能新增 Firehose 重启到系统 / Recovery / FastbootD。
+- 生成 OCDT 改为弹窗选择平台、机型、项目号、配置变体与 OSIG。
+- ADB 与 Fastboot 直连合并为同一个命令行入口。
+
+### 删除
+
+- 删除「制作 GKI 镜像」入口。
+
+### 优化
+
+- 操作日志改为通俗中文，结果标记统一放在行尾。
+- 设置页简化为单列布局并去掉侧边栏。
+- OPPO / 一加 / realme 的 VIP 验证改为选择引导文件时自动识别。
+
+### 修复
+
+- 修复「设备管理器」无法打开的问题。
+- 修复 Beta 云端更新读取旧签名清单的缓存问题。
+
+---
+
+## 3.2.0：顶部菜单与新配色（2026-12-17）
+
+> 发版说明见 [`docs/releases/3.2.0.md`](docs/releases/3.2.0.md)。
+
+### 增加
+
+- 设置与关于新增「接收 Beta 测试版更新推送」勾选，按需请求 `channel=beta|stable`。
+- 控制台新增云端更新 Beta 通道配置；桌面端 / 官网 / 控制台统一为靛蓝主题配色。
+
+### 优化
+
+- 桌面端左侧边栏改为顶部菜单栏，整体字号、卡片与窗口尺寸收紧一档。
+- 官网与控制台改为紧凑精工浅色布局，控制台改为顶部导航与下拉菜单。
+
+### 修复
+
+- 修复日志框空状态提示在窗口缩小时未跟随视口尺寸的问题。
+
+---
+
+## 1.0.0-beta-20261212：Rust 重写版测试发布（2026-12-12）
+
+> 发版说明见 [`docs/releases/1.0.0-beta-20261212.md`](docs/releases/1.0.0-beta-20261212.md)。
+> ⚠ 本版是 **Rust 重写版的测试发布**，版本号低于现有正式版 3.1.7，
+> 已安装 3.1.7 的用户**不会收到更新提示**，需手动下载。
+
+### 增加
+
+- 小米 888 及更早机型支持**内置兼容签名**：`configure` 收到
+  `Only nop and sig tag can be recevied before authentication` 时自动尝试并重试，
+  用户无需手动准备认证文件。888 之后的机型改由授权窗口让用户粘贴签名。
+- 联发科新增存储模型（eMMC 三地址空间 / UFS 各 LU 独立寻址）、A/B 槽位（bootctrl）、
+  安全配置（seccfg）与 RPMB 帧解析。
+- 设置与关于从整页改为**弹窗**：关掉即回到工作台；设置改左导航 + 右内容五分区结构。
+- 联发科菜单新增四个只读解析项（分区表 / A/B 槽位 / 安全配置 / RPMB）。
+
+### 优化
+
+- 操作日志**自动滚动**到最新一行（此前刷机时最后几行报错根本看不到）。
+- 选择引导与资料改用系统原生文件窗口，打开从近 2 秒降到毫秒级。
+
+### 修复
+
+- 联发科分区表解析：修正 GPT 头定位与分区项偏移计算，
+  完整镜像下分区不再被读成空（此前头偏移被重复累加）。
+- 关于页刷机成就改为真实统计，不再前 9 项恒亮的假读数。
+
+## 免费版（2026-12-04）
+
+> 产品模式变更：**全部功能免费开放**。登录窗口与真实账号密码 / 验证码 / 密钥校验保留，
+> 登录后不再有任何订阅、会员等级、卡密、试用期限、功能付费墙或每日次数限制。
+
+- 客户端：`SubscriptionGate` 只检查登录态；状态栏与设置页改为「免费版 · 全部功能可用」；
+  订阅引导弹窗与管理订阅入口下线，CLI 未登录时给出「请先登录」提示（错误码保持兼容）。
+- 服务端：`entitlementOf()` 恒放行且 `enforced=false`，订阅/支付配置默认关闭；
+  JWT 登录、封禁与申诉链路不变。
+- rust2 平行实现、官网 / 条款 / 免责声明文案同步为免费版；使用条款升至 v8（客户端 / 服务端 / 控制台一致）。
+- 原订阅系统文档 `docs/subscription-system.md` 标记为历史文档，仅供旧数据兼容参考。
+
+---
+
 ## 3.1.8：GPT Patch 的 CRC32 补丁真正落地（2026-11-29）
 
 > 发版说明见 [`docs/releases/3.1.8.md`](docs/releases/3.1.8.md)。
@@ -34,6 +300,16 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 
 - 本次为代码 + 单元测试 + 真实固件解析验证，**未做新的真机刷写回归**（本机无 9008 设备）。
 - MTK / OPPO VIP 相关功能本版不涉及。
+
+---
+
+## 1.0.0-beta-20261129-r2：重启修复（Rust 测试版，未上线）
+
+- 🔴 `adb reboot` 可能一直等设备断链而卡死界面：adb/fastboot 调用加 12 秒硬超时，超时即终止子进程。
+- 🔴 重启动作改后台线程执行，UI 不再被外部工具阻塞。
+- 🟠 adb/fastboot 都探测不到设备时（设备停在 9008/EDL），自动走 EDL Firehose 复位。
+- 真机验证：COM3/9008 下点「重启到系统」，EDL reset 成功下发，设备回到 ADB 并正常开机。
+- 产物 `20261129-r2`，`cargo test --workspace` 444 项全绿。
 
 ---
 
@@ -101,9 +377,22 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 ### 新增 / 改进
 
 - 「连接并读分区」读回 GPT 后现在会把分区名与容量直接铺进左侧分区表（原来 CLI 已发出 `gpt` 事件但 UI 没消费，只有日志显示「完成」、表一直是空的）；已有 rawprogram XML 会按 label 重新绑定镜像。
+- 修复「日志已读到 N 个分区、表格仍为空」：UI 回填不再依赖全局窗口弱引用，改用工作线程 `UiSink` 里已被日志验证可用的窗口引用；真机验证前用假 GPT 数据端到端确认表格可渲染（`set_rows=2`、UI 行数=2）。
 - 修掉「设备已连接但读表失败」的常见状态：App 重启后进程内会话缓存为空，而设备还停在上次会话的 Firehose 里，Sahara 握手必然超时。现在检测到该错误会自动改用 `--resume` 重试一次，不必手动复位设备。
 - 「选择资料」改为 C++ 同款：多选 rawprogram*.xml，解析后按 label 绑镜像 / 无 GPT 时直接铺表；新增「自动选择」按钮按目录自动发现 XML 并顺手识别同目录引导（含 9008devprg 多镜像清单）。
+- 「选引导」不再顺手改写「资料目录」：两者是独立动作，用户没选资料就绝不在资料框里自动填路径；启动时也只恢复引导，不恢复资料目录。
+- 文件/文件夹选择弹窗的标题与过滤器全中文，并在弹窗线程上强制 `zh-CN` UI 区域设置（弹窗自带的「文件名 / 打开」等仍由 Windows 系统语言决定）。
+- 操作日志改为结构化列表：时间戳 + 等级色条 + 按级别着色的正文（成功绿 / 信息蓝 / 错误红，错误行浅红底），头部显示条数并提供「复制 / 清空 / 导出」；保留新日志自动滚到底。
+- UI/流程优化：路径框改为**单击**即弹出选择（原来只认双击）；删掉重复的「官方引导 / 查找分区」空行；顶部菜单加悬停胶囊；信息区补齐「端口」格；状态胶囊改为真实反映「已连接 / 等待连接」；任务运行中禁用 EDL 动作按钮，避免串口被重复占用。
+- 加动效：按钮/磁贴/输入框的悬停描边与底色、菜单项悬停、分区行勾选、日志行底色、状态灯切换、停止按钮、进度条填充都加了 100–200ms 缓动，交互更顺滑。
+- 「读分区表」/「连接并读分区」改为一次读取 LUN0~6（CLI 新增 `--all-luns`，逐 LUN 发 `gpt` 事件；不存在的 LUN 跳过），移除工作台的 LUN 下拉框。
+- 分区表改成树形：按 LUN 分组，可点分组头展开/收起（默认展开 LUN0），子行缩进显示；勾选/选镜像改用稳定下标，插入分组后不错位。真机验证：一次读到 6 个 LUN、共 86 个分区。
+- 日志降噪：协议层 `Firehose: INFO/NAK`、`supported functions`、`MaxPayloadSize`、Sahara 唤醒等细节不再写进界面；原始输出归为「详细」级别；新增「简洁 / 详细」切换，800ms 内重复文本自动合并为一条；新日志到达后延迟一拍自动滚到底部。
+- LUN 树展开箭头改用 `+ / -`（原 Unicode 三角符号在部分字体下不显示）。
+- 测试版开放全部功能：恢复「写分区 / 读分区」按钮和菜单里的刷写/备份动作；修复 `flash` 缺 `--yes`、`read` / `erase-part` 缺 `--partition` 导致失败的问题（按勾选的分区下发，未勾选会明确提示）。
+- 订阅卡密改为「全局总次数 + 每账号一次」：新增 `redeem_code_uses` 表（`code_id,user_id` 联合主键）做原子占位，同一账号重复兑换返回 `CODE_ALREADY_USED_BY_USER`，其他账号仍可兑掉剩余次数；管理员列表新增 `usedUsers`；删除卡密/注销账号时清理使用记录。新增契约测试覆盖 A 用→A 再用被拒→B 可用→C 次数用完被拒。
 - 保护分区标色按 C++ 名单同步（persist / modemst1 / fsg / oplus* 等）。
+- 修好「顶部菜单栏点了没反应」：下拉菜单项的 TouchArea 没显式尺寸，默认 0×0 收不到点击；已补 `width/height: 100%`，并改为先派发动作再关弹窗。真机 UI 实测：点「快捷操作 → 重启到系统」后日志出现 `m:reboot-system` 并执行 adb。
 
 ## 未发布：工作台「选引导」支持 9008 多镜像 XML
 

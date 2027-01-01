@@ -2,24 +2,22 @@ import { Theme } from "../theme/theme.slint";
 import { ActionBridge } from "../action.slint";
 import { Card, ToolProgressBar } from "../widgets/widgets.slint";
 import { AccentButton, GhostButton, TextField } from "../widgets/buttons.slint";
-import { LogPanel, FilePickerDialog } from "../widgets/panels.slint";
+import { LogPanel } from "../widgets/panels.slint";
 
 // 文件传输：push / pull / 安装 / ls / 目录浏览全部经 ActionBridge 调用真实 adb
 export component FileTransferPage {
-    in-out property <string> push-local: "D:\\files\\ota_patch.zip";
-    in-out property <string> push-dir: "D:\\files";
+    in-out property <string> push-local: "";
+    in-out property <string> push-dir: "";
     in-out property <string> push-remote: "/sdcard/Download/ota_patch.zip";
     in-out property <string> pull-remote: "/sdcard/DCIM/Camera/IMG_20261118.jpg";
-    in-out property <string> pull-local: "D:\\pull\\IMG_20261118.jpg";
-    in-out property <string> pull-dir: "D:\\pull";
-    in-out property <string> batch-dir: "D:\\apk";
-    in-out property <string> batch-apk: "D:\\apk\\selected.apk";
+    in-out property <string> pull-local: "";
+    in-out property <string> pull-dir: "";
+    in-out property <string> batch-dir: "";
+    in-out property <string> batch-apk: "";
     in-out property <string> device-path: "/sdcard/";
     in-out property <bool> busy: false;
     in-out property <float> progress: 0.0;
     in-out property <string> status-text: "空闲";
-    in-out property <bool> pick-push: false;
-    in-out property <bool> pick-batch: false;
     in-out property <string> ls-output: "（点「ls -la」读取真实设备目录）";
     in-out property <string> log: "";
 
@@ -39,13 +37,31 @@ export component FileTransferPage {
         root.run-adb("浏览", "sys open-dir \"" + path + "\"");
     }
 
+    // 真实系统文件对话框（`sys pick-file` 由 Rust 侧弹 Windows 原生 OpenFileDialog）。
+    // 以前这里是写死的假路径列表，选不出真文件。
+    function browse-push() {
+        ActionBridge.run("sys pick-file 选择要推送的文件 所有文件 (*.*)|*.*", "FileTransfer");
+        if (ActionBridge.output != "" && ActionBridge.status != "已取消") {
+            root.push-local = ActionBridge.output;
+            root.log += "[传输] 待推送文件：" + ActionBridge.output + "（点 adb push 实际发送）\n";
+        }
+    }
+
+    function browse-apk() {
+        ActionBridge.run("sys pick-file 选择要安装的 APK APK (*.apk)|*.apk", "FileTransfer");
+        if (ActionBridge.output != "" && ActionBridge.status != "已取消") {
+            root.batch-apk = ActionBridge.output;
+            root.log += "[传输] 待安装 APK：" + ActionBridge.output + "（点 adb install 实际发送）\n";
+        }
+    }
+
     function ls() {
         root.run-adb("目录", "adb shell ls -la " + root.device-path);
         root.ls-output = ActionBridge.output == "" ? "（adb ls 无输出）" : ActionBridge.output;
     }
 
     Rectangle {
-        background: Theme.bg;
+        background: transparent;
 
         Flickable {
             width: 100%;
@@ -55,7 +71,7 @@ export component FileTransferPage {
 
             col := HorizontalLayout {
                 width: parent.width;
-                padding: 14px;
+                padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px;
                 spacing: 12px;
 
                 // ── 左列：推送 / 拉取 / 批量安装 ──
@@ -80,7 +96,7 @@ export component FileTransferPage {
                             text: "从文件列表选择…";
                             tone: "muted";
                             enabled: !root.busy;
-                            clicked => { root.pick-push = true; }
+                            clicked => { root.browse-push(); }
                         }
                     }
 
@@ -106,7 +122,7 @@ export component FileTransferPage {
                             spacing: 8px;
                             TextField { text <=> root.batch-dir; placeholder: "APK 目录…"; horizontal-stretch: 1; }
                             GhostButton { text: "浏览…"; enabled: !root.busy; clicked => root.open-dir(root.batch-dir); }
-                            GhostButton { text: "选择 APK…"; enabled: !root.busy; clicked => { root.pick-batch = true; } }
+                            GhostButton { text: "选择 APK…"; enabled: !root.busy; clicked => { root.browse-apk(); } }
                         }
                         TextField { text <=> root.batch-apk; placeholder: "APK 文件路径…"; }
                         AccentButton {
@@ -167,30 +183,6 @@ export component FileTransferPage {
                     }
                 }
             }
-        }
-
-        FilePickerDialog {
-            open: root.pick-push;
-            title: "选择要推送的文件";
-            options: [
-                "D:\\files\\ota_patch.zip",
-                "D:\\files\\boot_magisk.img",
-                "D:\\files\\families.conf",
-                "D:\\files\\crash_dump_20261118.log",
-            ];
-            picked(p) => { root.push-local = p; root.pick-push = false; root.log += "[传输] 待推送文件：" + p + "（点 adb push 实际发送）\n"; }
-            cancelled => { root.pick-push = false; }
-        }
-        FilePickerDialog {
-            open: root.pick-batch;
-            title: "选择要安装的 APK";
-            options: [
-                "D:\\apk\\selected.apk",
-                "D:\\apk\\app-a.apk",
-                "D:\\apk\\app-b.apk",
-            ];
-            picked(p) => { root.batch-apk = p; root.pick-batch = false; root.log += "[传输] 待安装 APK：" + p + "（点 adb install 实际发送）\n"; }
-            cancelled => { root.pick-batch = false; }
         }
     }
 }

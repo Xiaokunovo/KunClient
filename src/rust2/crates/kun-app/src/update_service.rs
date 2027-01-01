@@ -14,7 +14,7 @@ use crate::update::{
     VerifyResult,
 };
 
-const USER_AGENT: &str = "KunClient/3.1.7";
+const USER_AGENT: &str = concat!("KunClient/", env!("CARGO_PKG_VERSION"));
 const DOWNLOAD_PATH: &str = "/api/v2/app/download/";
 
 /// URL 拼接：绝对 URL 原样使用；相对路径拼到 base_url 上。
@@ -356,6 +356,24 @@ mod tests {
         match svc.run("3.1.7", Path::new("C:/app/KunClient.exe")) {
             UpdateOutcome::UpToDate { current } => assert_eq!(current, "3.1.7"),
             other => panic!("unexpected: {:?}", other),
+        }
+    }
+
+    #[test]
+    fn stable_client_receives_beta_update() {
+        // 2026-12-16 用户要求「正式版能收到 beta 版本的更新」：
+        // 正式版 3.1.7 的数字版本大于 beta 1.0.0-beta-20261212，但仍应提示并可更新。
+        let dir = tempfile::tempdir().unwrap();
+        let svc = UpdateService::new(source("1.0.0-beta-20261212", b"MZ-beta"), FakeVerifier(true), dir.path());
+        match svc.run("3.1.7", Path::new("C:/app/KunClient.exe")) {
+            UpdateOutcome::Downloaded { version, .. } => assert_eq!(version, "1.0.0-beta-20261212"),
+            other => panic!("正式版应收到 beta 更新，实际：{:?}", other),
+        }
+        // 已经是同一个 beta：不重复提示
+        let again = UpdateService::new(source("1.0.0-beta-20261212", b"MZ-beta"), FakeVerifier(true), dir.path());
+        match again.run("1.0.0-beta-20261212", Path::new("C:/app/KunClient.exe")) {
+            UpdateOutcome::UpToDate { .. } => {}
+            other => panic!("同一 beta 不应重复更新：{:?}", other),
         }
     }
 

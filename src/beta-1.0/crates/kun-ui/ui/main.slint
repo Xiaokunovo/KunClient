@@ -1,0 +1,368 @@
+// KunClient 1.0.0 beta · Slint 桌面壳
+// 主窗口 = EDL 工作台（对齐 C++ MainWindow 排布）+ 顶部菜单；
+// 菜单项进入已移植的各功能页。
+import { Theme } from "theme/theme.slint";
+import { FlashBus, BackendBridge, DeviceBridge, PartitionBridge, LogBus } from "state.slint";
+import { ActionBridge } from "action.slint";
+import { LoginWindow } from "LoginWindow.slint";
+import { MirrorDialog } from "MirrorDialog.slint";
+import { FdlDialog } from "FdlDialog.slint";
+import { AuthDialog } from "AuthDialog.slint";
+import { SettingsDialog } from "SettingsDialog.slint";
+import { UpdateDialog } from "UpdateDialog.slint";
+import { LegalDialog } from "LegalDialog.slint";
+import { Workbench } from "Workbench.slint";
+import { GlassPill } from "widgets/glass.slint";
+import { NewYearBackdrop, NewYearGreeting, NewYearPetals } from "widgets/newyear.slint";
+
+import { AndroidToolsPage } from "pages/AndroidToolsPage.slint";
+import { AppManagerPage } from "pages/AppManagerPage.slint";
+import { BatchFlashPage } from "pages/BatchFlashPage.slint";
+import { CloudDriverPage } from "pages/CloudDriverPage.slint";
+import { CommandConsolePage } from "pages/CommandConsolePage.slint";
+import { DeviceHomePage } from "pages/DeviceHomePage.slint";
+import { EdlFlashPage } from "pages/EdlFlashPage.slint";
+import { FastbootFlashPage } from "pages/FastbootFlashPage.slint";
+import { FeedbackPage } from "pages/FeedbackPage.slint";
+import { FileTransferPage } from "pages/FileTransferPage.slint";
+import { LogsPage } from "pages/LogsPage.slint";
+import { OnePlusFlashPage } from "pages/OnePlusFlashPage.slint";
+import { RecoveryFlashPage } from "pages/RecoveryFlashPage.slint";
+import { ScreenMirrorPage } from "pages/ScreenMirrorPage.slint";
+import { VisualFlashPage } from "pages/VisualFlashPage.slint";
+import { XiaomiFastbootPage } from "pages/XiaomiFastbootPage.slint";
+
+export { BackendBridge, DeviceBridge, PartitionBridge, LogBus, MtkBridge, MtkPartitionRow, CloudBridge, LoaderOption, DriverBridge, DriverItem } from "state.slint";
+export { ActionBridge, PayloadPart } from "action.slint";
+// Theme 也要导出：Rust 侧启动时按 settings.json 恢复深/浅色，
+// 只 import 不 export 的话 Rust 拿不到这个 global。
+export { Theme } from "theme/theme.slint";
+export { LoginWindow } from "LoginWindow.slint";
+export { MirrorDialog } from "MirrorDialog.slint";
+// 一键 ROOT 和投屏一样是独立顶层窗口：Slint 只为 Window 生成类型，Rust 侧 RootDialog::new() 出来单独 show。
+export { RootDialog } from "RootDialog.slint";
+// ROM 工具箱 / 镜像与 ROM 工具：2027-01-01 起也是一键 ROOT 同款独立顶层窗口（Rust 侧独立 new + show），
+// 不再是主窗里的覆盖层 —— 只 export 给 Rust 用类型，不在 AppWindow 里当子组件挂。
+export { RomToolsDialog } from "RomToolsDialog.slint";
+export { ImageToolsDialog } from "ImageToolsDialog.slint";
+// Payload 提取 / Super 合并（2027-01-01 起也是一键 ROOT 同款独立顶层窗口）：
+// 旧 PayloadPage 页面（6 个写死的假分区勾选框）已删除，工作台 / 安卓工具箱 / 其它小窗都改为打开新窗口。
+export { PayloadDialog } from "PayloadDialog.slint";
+export { SuperMergeDialog } from "SuperMergeDialog.slint";
+export { FdlDialog } from "FdlDialog.slint";
+export { AuthDialog } from "AuthDialog.slint";
+// SettingsDialog 是主窗内覆盖层（Rectangle），不能 export：Slint 只为 Window 生成类型。
+
+export component AppWindow inherits Window {
+    title: "KunClient · Ver " + BackendBridge.version-text + (BackendBridge.signature-text == "" || BackendBridge.signature-text == "（该用户未设置签名）" ? "" : " · 个性签名：" + BackendBridge.signature-text);
+    icon: @image-url("assets/logo.png");
+    // 使用系统自带标题栏（2026-12-28：正常版本改回系统标题栏，不再自绘顶部任务栏）。
+    preferred-width: 920px;
+    preferred-height: 590px;
+    min-width: 880px;
+    min-height: 560px;
+    // 扁平工具窗：窗口底色就是页面底色，不再有壁纸渐变和漂浮容器
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    // MTK 选择的文件路径（工作台 PathBox 显示用；Rust 选择后回写）
+    in-out property <string> mtk-da: "";
+    in-out property <string> mtk-preloader: "";
+    in-out property <string> mtk-auth: "";
+
+    callback show-login();
+    callback choose-dir();
+    /// 选包目录并自动发现 rawprogram XML（C++「自动选择」）
+    callback auto-select-xml();
+    callback choose-programmer();
+    /// 选 MTK 的 DA / Preloader / Auth（kind 为 "da" / "preloader" / "auth"）
+    callback choose-mtk-file(string);
+    callback navigate(string);
+    callback clear-logs();
+    callback export-logs();
+    callback export-diag();
+    /// 打开 VIP 签名选择弹窗（设置弹窗「打开授权」触发）
+    callback open-vip();
+    /// 打开设置弹窗（主窗口内覆盖层，共享 Theme/ActionBridge）
+    callback open-settings();
+    /// 设置 → 外观 → 主题色 → 自定义…（Windows 取色器）
+    callback pick-custom-accent();
+    callback refresh-history();
+    /// 拉取云端刷机记录
+    callback remote-history();
+    /// 工作台参数同步给 Rust（菜单动作要按同一份目录/模式/LUN 执行）
+    callback sync-ctx(string, string, string, string, int, bool, bool, bool, bool, bool, bool);
+    // 更新弹窗主按钮：非强制 = 打开下载页 + 关弹窗；强制 = 打开下载页 + 退出程序
+    callback update-primary();
+    /// 使用条款弹窗：「同意并继续」→ 落盘 legalAcceptedVersion；「不同意并退出」→ 清理并退出
+    callback legal-agree();
+    callback legal-decline();
+    /// 在系统浏览器打开官网条款全文（"terms" / "privacy" / "disclaimer"）
+    callback open-legal(string);
+
+    in-out property <string> dir;
+    in-out property <string> current-page: "";
+
+    // 设置覆盖层：弹窗不再是独立 Window，避免 Slint global 按组件实例隔离
+    in-out property <bool> settings-open: false;
+    // 2027 新岁：新年问候覆盖层（首次启动显示一次；设置里「查看新年问候」可再看）
+    in-out property <bool> newyear-greeting-open: false;
+    in-out property <string> settings-status: "";
+    in-out property <string> settings-baud: "921600";
+    in-out property <bool> settings-compat-mode: false;
+    in-out property <bool> settings-post-verify: true;
+    in-out property <bool> settings-env-check: false;
+
+    // 更新弹窗（启动自动检查 Beta 通道，Rust 侧填数据后置 true）
+    in-out property <bool> update-open: false;
+
+    // 使用条款与免责声明弹窗（未同意当前条款版本时显示，覆盖在最上层）
+    in-out property <bool> legal-open: false;
+    in-out property <string> legal-version-text: "v9";
+    in-out property <string> legal-updated-text: "2026-12-26";
+
+    // 页面入口分流：ROM 工具箱 / Payload 提取 / Super 合并都是独立顶层窗口（各自 Rust 侧
+    // new + show，清旧状态 / 同步主题 / 居中都在 Rust 侧做），工作台与安卓工具箱只调对应
+    // ActionBridge.show-*()，不切主窗页面；其余 k 才切换主窗 current-page。
+    function go-to(k: string) {
+        if (k == "RomTools") {
+            ActionBridge.show-rom-tools();
+        } else if (k == "Payload") {
+            ActionBridge.show-payload();
+        } else if (k == "SuperMerge") {
+            ActionBridge.show-super-merge();
+        } else {
+            root.current-page = k;
+            root.navigate(k);
+        }
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.bg;
+
+        // 2027 新岁：整窗节日背景（暖纸底上的大团花 / 祥云 / 回纹，垫在页面与卡片后面）
+        if Theme.newyear : NewYearBackdrop {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+        }
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0px;
+
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.bg;
+
+        // 工作台：直接铺满窗口，四周留白由 Workbench 内部负责
+        if root.current-page == "" : Workbench {
+            width: 100%;
+            height: 100%;
+            dir <=> root.dir;
+            mtk-da <=> root.mtk-da;
+            mtk-preloader <=> root.mtk-preloader;
+            mtk-auth <=> root.mtk-auth;
+            show-login => { root.show-login(); }
+            choose-dir => { root.choose-dir(); }
+            auto-select-xml => { root.auto-select-xml(); }
+            choose-programmer => { root.choose-programmer(); }
+            choose-mtk-file(kind) => { root.choose-mtk-file(kind); }
+            navigate(k) => { root.go-to(k); }
+            open-settings => { root.open-settings(); }
+            sync-ctx(d, m, s, p, lun, prot, keep, reboot, ab, relock, strip) => {
+                root.sync-ctx(d, m, s, p, lun, prot, keep, reboot, ab, relock, strip);
+            }
+        }
+
+        // 功能页：普通标题栏 + 实色内容区
+        if root.current-page != "" : VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0;
+
+            Rectangle {
+                height: 42px;
+                background: Theme.newyear ? Theme.fest-band : Theme.surface;
+                // 顶部细线：标准外观跟随主题色；2027 新岁换成朱红 + 泥金收边。
+                Rectangle { y: 0; width: 100%; height: 2px; background: Theme.newyear ? Theme.fest-red-solid : Theme.accent; }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 10px;
+                    GlassPill { text: "← 返回工作台"; clicked => { root.current-page = ""; } }
+                    Text {
+                        text: root.current-page;
+                        font-size: 14px;
+                        font-weight: 600;
+                        color: Theme.newyear ? Theme.fest-red-text : Theme.text;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Rectangle { y: parent.height - 1px; width: 100%; height: 1px; background: Theme.newyear ? Theme.fest-gold : Theme.card-border; }
+            }
+
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.bg;
+
+                if root.current-page == "DeviceHome" : DeviceHomePage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } }
+                if root.current-page == "AndroidTools" : AndroidToolsPage { width: 100%; height: 100%; navigate(k) => { root.go-to(k); } open-mirror => { ActionBridge.show-mirror(); } }
+                if root.current-page == "ScreenMirror" : ScreenMirrorPage { width: 100%; height: 100%; }
+                if root.current-page == "CommandConsole" : CommandConsolePage { width: 100%; height: 100%; }
+                if root.current-page == "FileTransfer" : FileTransferPage { width: 100%; height: 100%; }
+                if root.current-page == "AppManager" : AppManagerPage { width: 100%; height: 100%; }
+                if root.current-page == "EdlFlash" : EdlFlashPage { width: 100%; height: 100%; }
+                if root.current-page == "FastbootFlash" : FastbootFlashPage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } }
+                if root.current-page == "RecoveryFlash" : RecoveryFlashPage { width: 100%; height: 100%; }
+                if root.current-page == "VisualFlash" : VisualFlashPage { width: 100%; height: 100%; }
+                if root.current-page == "BatchFlash" : BatchFlashPage { width: 100%; height: 100%; }
+                if root.current-page == "CloudDriver" : CloudDriverPage { width: 100%; height: 100%; }
+                if root.current-page == "Logs" : LogsPage { width: 100%; height: 100%; clear-logs => { root.clear-logs(); } export-logs => { root.export-logs(); } export-diag => { root.export-diag(); } refresh-history => { root.refresh-history(); } remote-history => { root.remote-history(); } }
+                if root.current-page == "Feedback" : FeedbackPage { width: 100%; height: 100%; }
+                if root.current-page == "OnePlusFlash" : OnePlusFlashPage { width: 100%; height: 100%; }
+                if root.current-page == "XiaomiFastboot" : XiaomiFastbootPage { width: 100%; height: 100%; }
+            }
+        }
+
+        // 应用内文件选择器已移除：选择资料/引导直接调 Windows 系统对话框
+        // （见 main.rs 的 open_pick_dialog）。系统框自带最近位置、快速访问、
+        // 地址栏、网络位置，用户也熟悉；自绘版永远做不全还多一处 bug 来源。
+            }
+        }
+
+        // ── 2027 新岁：飘落的梅花瓣（纯装饰、不拦截鼠标）──────────────────
+        if Theme.newyear : NewYearPetals {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+        }
+
+        // ── 设置覆盖层 ────────────────────────────────────────────────
+        // 必须放在主窗组件树内：Slint 的 global 是「每个组件实例一份」，
+        // 独立 Window 里的 Theme/ActionBridge 改不到主界面。
+        // 盖住整个窗口内容区。
+        if root.settings-open : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #00000055;
+
+            scrim := TouchArea {
+                width: 100%;
+                height: 100%;
+                clicked => { root.settings-open = false; }
+            }
+
+            SettingsDialog {
+                width: parent.width > 804px ? 780px : parent.width - 24px;
+                height: parent.height > 592px ? 568px : parent.height - 24px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+
+                baud <=> root.settings-baud;
+                compat-mode <=> root.settings-compat-mode;
+                post-verify <=> root.settings-post-verify;
+                env-check <=> root.settings-env-check;
+                status-text <=> root.settings-status;
+
+                close-dialog => { root.settings-open = false; }
+                pick-custom-accent => { root.pick-custom-accent(); }
+                export-diag => { root.export-diag(); }
+                open-vip => { root.open-vip(); }
+                open-greeting => { root.settings-open = false; root.newyear-greeting-open = true; }
+            }
+        }
+
+        // ── 2027 新岁问候覆盖层（新岁启封）：在设置之上、更新弹窗之下 ────
+        if root.newyear-greeting-open && Theme.newyear : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+
+            NewYearGreeting {
+                width: 100%;
+                height: 100%;
+                close => {
+                    root.newyear-greeting-open = false;
+                    ActionBridge.run("settings set newyear-greeting 1", "NewYear");
+                }
+            }
+        }
+
+        // ── 更新弹窗（启动自动检查 Beta 通道，覆盖在最上层）──────────
+        if root.update-open : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #00000055;
+
+            // 更新弹窗不可点穿关闭：强制更新必须走按钮，非强制走「以后再说」
+            update-scrim := TouchArea {
+                width: 100%;
+                height: 100%;
+            }
+
+            UpdateDialog {
+                width: parent.width > 484px ? 460px : parent.width - 24px;
+                height: parent.height > 372px ? 352px : parent.height - 24px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+
+                version <=> BackendBridge.update-version;
+                current-version <=> BackendBridge.version-text;
+                note <=> BackendBridge.update-note;
+                forced <=> BackendBridge.update-force;
+                latest <=> BackendBridge.update-latest;
+                busy: BackendBridge.update-progress >= 0.0;
+                progress: BackendBridge.update-progress < 0.0 ? 0.0 : BackendBridge.update-progress;
+                progress-text: BackendBridge.update-progress-text;
+                message: BackendBridge.update-message;
+                message-error: BackendBridge.update-message-error;
+
+                primary-clicked => { root.update-primary(); }
+                later-clicked => { root.update-open = false; BackendBridge.update-latest = false; BackendBridge.update-message = ""; }
+                close-clicked => { root.update-open = false; BackendBridge.update-latest = false; BackendBridge.update-message = ""; }
+            }
+        }
+
+        // ── 使用条款与免责声明弹窗（覆盖在最上层；必须同意才能继续使用）──
+        if root.legal-open : Rectangle {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            background: #00000055;
+
+            // 不可点遮罩关闭：只能「同意并继续」或「不同意并退出」
+            TouchArea {
+                width: 100%;
+                height: 100%;
+            }
+
+            LegalDialog {
+                width: parent.width > 604px ? 580px : parent.width - 24px;
+                height: parent.height > 420px ? 396px : parent.height - 24px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+
+                version-text: root.legal-version-text;
+                updated-text: root.legal-updated-text;
+
+                agree => { root.legal-agree(); }
+                decline => { root.legal-decline(); }
+                open-legal(which) => { root.open-legal(which); }
+            }
+        }
+    }
+}

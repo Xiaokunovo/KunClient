@@ -23,11 +23,11 @@ impl PackageManifest {
 }
 
 fn str_field(v: &Value, key: &str) -> String {
-    v.get(key).and_then(Value::as_str).unwrap_or("").trim().to_string()
+    crate::json_util::str_field_trimmed(v, key)
 }
 
 fn first_nonempty(a: String, b: String) -> String {
-    if a.is_empty() { b } else { a }
+    crate::json_util::first_nonempty(a, b)
 }
 
 pub fn parse_manifest(json: &[u8]) -> Result<PackageManifest, String> {
@@ -86,14 +86,20 @@ pub trait SignatureVerifier {
     fn verify(&self, payload: &[u8], signature_base64: &str) -> bool;
 }
 
-/// 内置 P-256 公钥（base64 of 65-byte uncompressed SEC1 point）。空串 = 未配置 → 失败关闭。
-pub const UPDATE_PUBLIC_KEY_BASE64: &str = "";
+/// 内置 P-256 公钥（base64 of 65-byte uncompressed SEC1 point）。
+///
+/// 2026-12-17：与 C++ 正式版 `kc/update/UpdateVerifier.cpp` 使用同一把公钥
+/// （对应离线保存的 `.keys/update-private.pem`）。之前这里留空且只读环境变量，
+/// 导致发布出去的 Rust beta 点「一键更新并安装」永远报「更新验签公钥未配置」，
+/// 也就是用户反馈的「beta 无法云更新」。环境变量 / 文件仍可覆盖，方便轮换。
+pub const UPDATE_PUBLIC_KEY_BASE64: &str =
+    "BOaoZdVSiImqT8ikviYQpyLzCpnqLKQu2sebEVSeOCsavyvgW4mJZ8DCy/eTrUZlt5+YIdPvHEBNeqlUO8FBYZE=";
 
 pub const ENV_UPDATE_PUBLIC_KEY_BASE64: &str = "KUN_UPDATE_PUBLIC_KEY_BASE64";
 pub const ENV_UPDATE_PUBLIC_KEY_FILE: &str = "KUN_UPDATE_PUBLIC_KEY_FILE";
 
-/// 读取验签公钥：环境变量优先，其次是文件。两者都没有（或读取失败）返回 `None`。
-/// trim 后为空视为未配置 —— 默认失败关闭。
+/// 读取验签公钥：环境变量优先，其次是文件，最后回落到内置公钥。
+/// 环境变量/文件 trim 后为空视为未设置；都为空且内置公钥为空才返回 `None`。
 pub fn update_public_key() -> Option<String> {
     if let Ok(value) = std::env::var(ENV_UPDATE_PUBLIC_KEY_BASE64) {
         let value = value.trim();
@@ -112,7 +118,12 @@ pub fn update_public_key() -> Option<String> {
             }
         }
     }
-    None
+    let builtin = UPDATE_PUBLIC_KEY_BASE64.trim();
+    if builtin.is_empty() {
+        None
+    } else {
+        Some(builtin.to_string())
+    }
 }
 
 pub struct P256Verifier {
@@ -205,22 +216,156 @@ pub fn verify_package(
 
 /// 比较 `a > b`（点分数字版本，缺失段按 0）。
 pub fn version_newer(a: &str, b: &str) -> bool {
-    let parse = |s: &str| -> Vec<u64> {
-        s.trim().trim_start_matches('v')
-            .split(|c: char| c == '.' || c == '-' || c == '+')
-            .map(|p| p.parse::<u64>().unwrap_or(0))
-            .collect()
-    };
-    let (va, vb) = (parse(a), parse(b));
-    let n = va.len().max(vb.len());
-    for i in 0..n {
-        let x = *va.get(i).unwrap_or(&0);
-        let y = *vb.get(i).unwrap_or(&0);
-        if x != y {
-            return x > y;
+    use std::cmp::Ordering;
+
+    let cand = ParsedVersion::parse(a);
+    let cur = ParsedVersion::parse(b);
+    if cand == cur {
+        return false;
+    }
+    let cand_pre = !cand.pre.is_empty();
+    let cur_pre = !cur.pre.is_empty();
+
+    // 2026-12-16 用户要求「正式版能收到 beta 版本的更新」：
+    // 1) 当前是正式版、候选是 beta → 一律视为有更新，即使 beta 的数字版本更低
+    //    （例：已安装 3.1.7 正式版 → 服务端发布 1.0.0-beta-20261212）。
+    if cand_pre && !cur_pre {
+        return true;
+    }
+    // 2) 当前是 beta、候选是正式版 → 只接受同一主线的正式版收尾（如 1.0.0-beta → 1.0.0），
+    //    避免把 1.0.0-beta 测试版又“降级”回旧的 3.x 正式版。
+    if !cand_pre && cur_pre {
+        return match cmp_version_core(&cand.core, &cur.core) {
+            Ordering::Greater => cand.core.first() == cur.core.first(),
+            Ordering::Equal => true,
+            Ordering::Less => false,
+        };
+    }
+    // 3) 同一通道：数字核心优先，其次比预发布标签（beta 日期 / rc 序号）与构建号。
+    match cmp_version_core(&cand.core, &cur.core) {
+        Ordering::Greater => true,
+        Ordering::Less => false,
+        Ordering::Equal => {
+            let t = cmp_version_tokens(&cand.pre, &cur.pre);
+            if t != Ordering::Equal {
+                t == Ordering::Greater
+            } else {
+                cmp_version_tokens(&cand.build, &cur.build) == Ordering::Greater
+            }
         }
     }
-    false
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedVersion {
+    core: Vec<u64>,
+    /// 预发布/后缀标签："beta-20261212" → ["beta","20261212"]
+    pre: Vec<String>,
+    /// "+" 后的构建元数据
+    build: Vec<String>,
+}
+
+impl ParsedVersion {
+    fn parse(raw: &str) -> Self {
+        // 只解析版本号本体；界面展示串里的「· by 小坤ovo」直接截掉
+        let raw = raw.split('·').next().unwrap_or(raw).trim();
+        let raw = if (raw.starts_with('v') || raw.starts_with('V'))
+            && raw[1..].chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+        {
+            &raw[1..]
+        } else {
+            raw
+        };
+        let (main, build_raw) = match raw.split_once('+') {
+            Some((m, b)) => (m, b),
+            None => (raw, ""),
+        };
+        let chars: Vec<char> = main.chars().collect();
+        let mut core = Vec::new();
+        let mut i = 0;
+        loop {
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+            if i == start {
+                break;
+            }
+            let digits: String = chars[start..i].iter().collect();
+            core.push(digits.parse::<u64>().unwrap_or(0));
+            if i < chars.len() && chars[i] == '.' {
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        let rest: String = chars[i..].iter().collect();
+        Self {
+            core,
+            pre: tokenize_version_part(&rest),
+            build: tokenize_version_part(build_raw),
+        }
+    }
+}
+
+/// 把 "beta-20261212" / "rc1" / "beta.2" 拆成可比较的 token 列表。
+fn tokenize_version_part(raw: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    for chunk in raw.split(|c: char| !c.is_alphanumeric()) {
+        if chunk.is_empty() {
+            continue;
+        }
+        let mut current = String::new();
+        let mut last_digit: Option<bool> = None;
+        for ch in chunk.chars() {
+            let is_digit = ch.is_ascii_digit();
+            if let Some(prev) = last_digit {
+                if prev != is_digit && !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+            }
+            current.push(ch);
+            last_digit = Some(is_digit);
+        }
+        if !current.is_empty() {
+            tokens.push(current);
+        }
+    }
+    tokens
+}
+
+fn cmp_version_core(a: &[u64], b: &[u64]) -> std::cmp::Ordering {
+    let n = a.len().max(b.len());
+    for i in 0..n {
+        let x = *a.get(i).unwrap_or(&0);
+        let y = *b.get(i).unwrap_or(&0);
+        if x != y {
+            return x.cmp(&y);
+        }
+    }
+    std::cmp::Ordering::Equal
+}
+
+fn cmp_version_tokens(a: &[String], b: &[String]) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    for i in 0..a.len().max(b.len()) {
+        match (a.get(i), b.get(i)) {
+            (Some(x), Some(y)) => {
+                let ord = match (x.parse::<u64>(), y.parse::<u64>()) {
+                    (Ok(nx), Ok(ny)) => nx.cmp(&ny),
+                    _ => x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase()),
+                };
+                if ord != Ordering::Equal {
+                    return ord;
+                }
+            }
+            // "beta" < "beta-20261212"：多出来的构建段视为更新
+            (Some(_), None) => return Ordering::Greater,
+            (None, Some(_)) => return Ordering::Less,
+            (None, None) => return Ordering::Equal,
+        }
+    }
+    Ordering::Equal
 }
 
 // ───────────────────── 安装脚本（纯字符串） ─────────────────────
@@ -351,6 +496,24 @@ mod tests {
         assert!(version_newer("3.1.8", "3.1.7"));
         assert!(version_newer("3.2.0", "3.1.9"));
         assert!(!version_newer("3.1.7", "3.1.7"));
+        // 2026-12-16：正式版能收到 beta 更新（即使 beta 数字版本更低，如 3.1.7 → 1.0.0-beta）
+        assert!(version_newer("1.0.0-beta-20261212", "3.1.7"));
+        assert!(version_newer("1.0.0-beta-20261212", "3.1.8"));
+        assert!(version_newer("1.0.0-beta", "1.0.0"));
+        // beta 之间：日期/序号更大才算新
+        assert!(version_newer("1.0.0-beta-20261216", "1.0.0-beta-20261212"));
+        assert!(!version_newer("1.0.0-beta-20261212", "1.0.0-beta-20261212"));
+        assert!(!version_newer("1.0.0-beta-20261212", "1.0.0-beta-20261216"));
+        assert!(version_newer("1.0.0-beta.2", "1.0.0-beta.1"));
+        assert!(version_newer("1.0.1-beta-20261212", "1.0.0-beta-20261212"));
+        // beta 正式收尾：1.0.0-beta → 1.0.0 可更新，但不回退到旧的 3.x 正式版
+        assert!(version_newer("1.0.0", "1.0.0-beta-20261212"));
+        assert!(version_newer("1.0.1", "1.0.0-beta-20261212"));
+        assert!(!version_newer("3.1.8", "1.0.0-beta-20261212"));
+        // v 前缀 / 构建元数据
+        assert!(version_newer("v3.1.8", "3.1.7"));
+        assert!(version_newer("1.0.0+20261216", "1.0.0+20261212"));
+        assert!(!version_newer("1.0.0+20261212", "1.0.0+20261216"));
         let script = build_apply_update_script("E:/app/KunClient.exe", "E:/tmp/new.exe");
         assert!(!script.contains("E:/"));
         assert!(script.contains("E:\\app\\KunClient.exe"));
@@ -402,12 +565,13 @@ mod tests {
     }
 
     #[test]
-    fn verifier_from_env_is_fail_closed_by_default() {
+    fn builtin_public_key_enables_cloud_update_verification() {
         let _lock = env_lock();
         let _guard = EnvGuard::new();
-        assert!(update_public_key().is_none());
+        assert_eq!(update_public_key().as_deref(), Some(UPDATE_PUBLIC_KEY_BASE64));
         let verifier = P256Verifier::from_env();
-        assert!(!verifier.configured());
+        assert!(verifier.configured());
+        // 配置了公钥不代表任意签名都能过：伪造签名必须失败。
         assert!(!verifier.verify(b"payload", "c2ln"));
     }
 

@@ -1,4 +1,4 @@
-//! OPPO VIP 协议辅助 —— 移植自 `src/cpp/protocol/Firehose.cpp` 匿名命名空间。
+﻿//! OPPO VIP 协议辅助 —— 移植自 `src/cpp/protocol/Firehose.cpp` 匿名命名空间。
 //!
 //! 包含：Digest 签名文件解析（132 字节记录 + 4 点对齐投票）、`firehoseToken`、
 //! `vipIdentityStrategies`（VIP READ/PROGRAM/ERASE 的身份回退链）、VIP 分区请求/结果行解析。
@@ -266,6 +266,39 @@ fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
+/// 供界面展示：把 digest 解析成「标签 → 文件名」的可读摘要。
+///
+/// ## 为什么要给用户看这个
+///
+/// VIP 认证失败时设备只回一句
+/// `Only nop and sig tag can be recevied before authentication`，
+/// 用户完全看不出是「digest 里没有我要刷的分区」还是「digest 和 sign 不配套」。
+/// 把解析结果摊开在界面上，用户能自己核对：
+///   · 标签列表里有没有 `boot` / `system` 这些要刷的分区；
+///   · digest 和 sign 是不是同一个包里的（文件名对得上）。
+///
+/// 返回 `(条数, 摘要文本)`。解析失败时条数为 0、文本为空 ——
+/// 界面据此区分「还没选」与「选了但解析不出来」。
+pub fn summarize_digest(path: &Path) -> (usize, String) {
+    let signed = parse_vip_signed_filenames(path);
+    if signed.is_empty() {
+        return (0, String::new());
+    }
+    let mut out = String::with_capacity(signed.len() * 48);
+    for (label, filename) in &signed {
+        out.push_str(label);
+        // 对齐只是好看：最长标签按 16 算，超了就接一个空格
+        let pad = 16usize.saturating_sub(label.chars().count());
+        for _ in 0..pad {
+            out.push(' ');
+        }
+        out.push_str("→ ");
+        out.push_str(filename);
+        out.push('\n');
+    }
+    (signed.len(), out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,5 +415,52 @@ mod tests {
         // size 必须出现在 num 之后（与 C++ 正则 num…size 顺序一致）
         let swapped = vec!["partition_info_size = 1 partition_num = 2".to_string()];
         assert_eq!(parse_vip_partition_result(&swapped), None);
+    
+    // ── summarize_digest：界面展示用 ──
+
+    /// 摘要必须包含标签与文件名，且条数与解析结果一致。
+    ///
+    /// 这是签名弹窗「让用户核对」的全部数据来源 —— 少一个字段用户就没法判断
+    /// digest 与 sign 是否配套（真机事故：只看到一句 authentication 报错，
+    /// 完全不知道是选错了包）。
+    #[test]
+    fn summarize_digest_lists_labels_and_filenames() {
+        let dir = std::env::temp_dir().join(format!("kun_vip_sum_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("digest.bin");
+        std::fs::write(&path, synthetic_digest()).unwrap();
+
+        let (count, text) = summarize_digest(&path);
+        assert_eq!(count, 3, "三条记录都要计入");
+        assert!(text.contains("system"), "摘要缺标签 system：{text}");
+        assert!(text.contains("system.img"), "摘要缺文件名：{text}");
+        assert!(text.contains("persist"), "摘要缺标签 persist：{text}");
+        assert!(text.contains("→"), "摘要应含标签到文件名的箭头：{text}");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
-}
+
+    /// 解析不出记录时返回 (0, 空) —— 界面据此区分「还没选」与「选了但无效」。
+    ///
+    /// 这两态必须能分开：前者是正常起步，后者说明**选错了文件**，
+    /// 要让用户看到黄色警告而不是继续往下点。
+    #[test]
+    fn summarize_digest_reports_zero_for_invalid_file() {
+        let dir = std::env::temp_dir().join(format!("kun_vip_bad_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("not-a-digest.bin");
+        std::fs::write(&path, b"this is definitely not a digest file").unwrap();
+
+        let (count, text) = summarize_digest(&path);
+        assert_eq!(count, 0, "非法文件应返回 0 条");
+        assert!(text.is_empty(), "非法文件摘要应为空");
+
+        // 文件根本不存在也不能 panic
+        let missing = dir.join("nope.bin");
+        let (c2, t2) = summarize_digest(&missing);
+        assert_eq!(c2, 0);
+        assert!(t2.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}}

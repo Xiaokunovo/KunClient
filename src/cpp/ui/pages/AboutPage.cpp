@@ -1,6 +1,7 @@
 #include "ui/pages/AboutPage.h"
 
 #include "kc/version.h"
+#include "kc/config/AppSettings.h"
 #include "kc/diag/FlashHistory.h"
 #include "kc/diag/FlashStats.h"
 #include "kc/diag/Achievements.h"
@@ -14,6 +15,7 @@
 #include "ui/widgets/NotificationBar.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QColor>
 #include <QDate>
 #include <QDateTime>
@@ -29,6 +31,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
@@ -105,7 +108,7 @@ AboutPage::AboutPage(QWidget* parent)
 void AboutPage::buildUi()
 {
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setContentsMargins(12, 8, 12, 8);
     layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);
@@ -223,10 +226,9 @@ void AboutPage::buildUi()
     website->setTextInteractionFlags(Qt::TextBrowserInteraction);
     versionForm->addRow(QStringLiteral("官网:"), website);
 
-    // 使用许可（2026-11-17）：此前页面完全不提订阅，对付费用户不算诚实。
-    // 链接直指用户协议条款页，不做站内二次页面。
+    // 使用许可（2026-12 免费版）：全部功能免费，链接指向用户协议条款页。
     auto* license = new QLabel(
-        QStringLiteral("<a href=\"https://kunawa.cn/terms\">订阅制 · 官网购买</a>"), versionCard);
+        QStringLiteral("<a href=\"https://kunawa.cn/terms\">免费版 · MIT 开源</a>"), versionCard);
     license->setOpenExternalLinks(true);
     license->setTextInteractionFlags(Qt::TextBrowserInteraction);
     versionForm->addRow(QStringLiteral("使用许可:"), license);
@@ -279,14 +281,26 @@ void AboutPage::buildUi()
     static_cast<QVBoxLayout*>(achCard->layout())->addLayout(wrappedRow);
     refreshAchievements();
 
-    // ── 检查更新卡（2026-11-17）───────────────────────────────────────────
-    auto* updateCard = makeCard(QStringLiteral("更新"));
+    // 检查更新卡（2026-11-17；2026-12-17 增加 Beta 推送勾选）
+    auto* updateCard = makeCard(QStringLiteral("云端更新"));
     auto* updateInfo = new QLabel(updateCard);
     updateInfo->setObjectName(QStringLiteral("subtitle"));
     updateInfo->setWordWrap(true);
     updateInfo->setText(QStringLiteral(
         "当前版本 %1。发现新版本时点这里：下载 → SHA-256 + ECDSA 校验 → 静默安装（安装版）或替换重启（便携版）。")
         .arg(QString::fromLatin1(kc::kVersionString)));
+
+    m_betaUpdateCheck = new QCheckBox(QStringLiteral("接收 Beta 测试版更新推送"), updateCard);
+    m_betaUpdateCheck->setObjectName(QStringLiteral("betaUpdateToggle"));
+    m_betaUpdateCheck->setChecked(kc::AppSettings::current().receiveBetaUpdates);
+    m_betaUpdateCheck->setToolTip(QStringLiteral(
+        "默认只推送正式版；勾选后检查更新会请求 Beta 通道，可能收到尚未稳定的测试版本。"));
+    connect(m_betaUpdateCheck, &QCheckBox::toggled, this, [](bool on) {
+        auto& s = kc::AppSettings::current();
+        s.receiveBetaUpdates = on;
+        s.save();
+    });
+
     auto* updateBtn = new QPushButton(QStringLiteral("检查更新"), updateCard);
     updateBtn->setObjectName(QStringLiteral("secondaryButton"));
     updateBtn->setCursor(Qt::PointingHandCursor);
@@ -295,6 +309,7 @@ void AboutPage::buildUi()
     });
     auto* updateLayout = static_cast<QVBoxLayout*>(updateCard->layout());
     updateLayout->addWidget(updateInfo);
+    updateLayout->addWidget(m_betaUpdateCheck);
     updateLayout->addWidget(updateBtn, 0, Qt::AlignLeft);
 
     // ── 鸣谢 / 反馈人员 ──────────────────────────────────────────────────
@@ -480,6 +495,10 @@ void AboutPage::triggerVersionEgg()
 void AboutPage::onActivated()
 {
     refreshAchievements();
+    if (m_betaUpdateCheck) {
+        const QSignalBlocker blocker(m_betaUpdateCheck);
+        m_betaUpdateCheck->setChecked(kc::AppSettings::current().receiveBetaUpdates);
+    }
 }
 
 void AboutPage::refreshAchievements()

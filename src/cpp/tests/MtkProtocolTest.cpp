@@ -24,7 +24,10 @@
 #include "kc/mtk/MtkBrom.h"
 #include "kc/mtk/MtkTransport.h"
 #include "kc/mtk/MtkDaFile.h"
+#include "kc/mtk/MtkDaPatch.h"
+#include "kc/mtk/MtkSla.h"
 #include "kc/mtk/MtkTypes.h"
+#include "kc/security/Digest.h"
 #include "kc/mtk/MtkXflash.h"
 #include "kc/mtk/MtkXmlDa.h"
 #include "kc/mtk/MtkXmlSession.h"
@@ -39,6 +42,7 @@
 #include <QtEndian>
 
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <limits>
 
@@ -2749,6 +2753,163 @@ void testTargetConfig()
 
 } // namespace
 
+/// 一次性吐出预置应答字节流的传输层：设备通常在主机写一次命令后连续回多个字段，
+/// 所以这里把整段 script 在首次 write 时送出，后续 readExact 按协议字段消费。
+class ScriptedTransport : public kc::mtk::ITransport {
+public:
+    QByteArray script;
+    QByteArray written;
+
+    bool write(const QByteArray& data) override
+    {
+        written += data;
+        if (!m_started && !script.isEmpty()) {
+            m_out += script;
+            m_started = true;
+        }
+        return true;
+    }
+    QByteArray readExact(int bytes, int) override
+    {
+        const QByteArray out = m_out.left(bytes);
+        m_out.remove(0, qMin<qsizetype>(bytes, m_out.size()));
+        return out;
+    }
+    bool isOpen() const override { return true; }
+    QString lastError() const override { return {}; }
+    int maxWritePacket() const override { return 0x400; }
+
+private:
+    QByteArray m_out;
+    bool m_started = false;
+};
+
+/// BROM 扩展查询：GET_BL_VER / GET_PL_CAP / GET_ME_ID / 0xDA 寄存器 / READ16_A2。
+void testBromExtended()
+{
+    std::printf("\n[BROM extended] 扩展查询 / 寄存器访问\n");
+    {
+        ScriptedTransport tp;
+        tp.script = QByteArray(1, char(kc::mtk::kCmdGetBlVer));
+        kc::mtk::BromSession brom(&tp, kc::mtk::BromSession::Ownership::Borrow);
+        uint8_t version = 0;
+        bool isBrom = false;
+        QString error;
+        check(brom.getBlVer(&version, &isBrom, &error), "GET_BL_VER 成功");
+        check(version == kc::mtk::kCmdGetBlVer && isBrom, "回显 0xFE 判定 BROM 模式");
+    }
+    {
+        ScriptedTransport tp;
+        QByteArray caps(8, '\0');
+        qToBigEndian<uint32_t>(0x12345678U, caps.data());
+        qToBigEndian<uint32_t>(0xABCDEF00U, caps.data() + 4);
+        tp.script = QByteArray(1, char(kc::mtk::kCmdGetPlCap)) + caps;
+        kc::mtk::BromSession brom(&tp, kc::mtk::BromSession::Ownership::Borrow);
+        uint32_t got[2] = {0, 0};
+        QString error;
+        check(brom.getPlCap(got, &error), "GET_PL_CAP 成功");
+        check(got[0] == 0x12345678U && got[1] == 0xABCDEF00U, "PL_CAP 双大端 u32 解析");
+    }
+    {
+        ScriptedTransport tp;
+        QByteArray length(4, '\0');
+        qToBigEndian<uint32_t>(4U, length.data());
+        tp.script = QByteArray(1, char(kc::mtk::kCmdGetMeId)) + length
+                  + QByteArrayLiteral("MEID") + QByteArray(2, '\0');
+        kc::mtk::BromSession brom(&tp, kc::mtk::BromSession::Ownership::Borrow);
+        QByteArray id;
+        QString error;
+        check(brom.getVariableId(kc::mtk::kCmdGetMeId, &id, &error), "GET_ME_ID 成功");
+        check(id == QByteArrayLiteral("MEID"), "ME_ID 长度前缀 + 数据解析");
+    }
+    {
+        ScriptedTransport tp;
+        QByteArray zeroStatus(2, '\0');
+        QByteArray data(4, '\0');
+        qToBigEndian<uint32_t>(0xDEADBEEFU, data.data());
+        tp.script = QByteArray(1, char(kc::mtk::kCmdBromRegisterAccess)) + be32(0)
+                  + be32(0x10007000) + be32(4) + zeroStatus + data + zeroStatus;
+        kc::mtk::BromSession brom(&tp, kc::mtk::BromSession::Ownership::Borrow);
+        QByteArray read;
+        QString error;
+        check(brom.bromRegisterAccess(0x10007000, 4, nullptr, &read, &error),
+              "BROM 寄存器读（0xDA）成功");
+        check(read == data, "0xDA 读回数据正确");
+    }
+    {
+        ScriptedTransport tp;
+        tp.script = QByteArray(1, char(kc::mtk::kCmdRead16A2)) + be32(0x80000000)
+                  + be32(2) + QByteArray::fromHex("12345678");
+        kc::mtk::BromSession brom(&tp, kc::mtk::BromSession::Ownership::Borrow);
+        QVector<uint16_t> words;
+        QString error;
+        check(brom.read16A2(0x80000000, 2, &words, &error), "READ16_A2 成功");
+        check(words.size() == 2 && words.at(0) == 0x1234 && words.at(1) == 0x5678,
+              "READ16_A2 大端 16 位解析");
+    }
+}
+
+/// BROM SLA：密钥由调用方注入，协议与 RSA 算法走一遍假设备。
+void testBromSla()
+{
+    std::printf("\n[BROM SLA] challenge/response（无内置密钥）\n");
+    QByteArray modulus(128, char(0));
+    modulus[0] = char(0xC1); // 1024-bit，k=128
+    modulus[127] = char(0x2D);
+    const QByteArray exponent = QByteArray::fromHex("010001");
+    const auto key = kc::mtk::MtkSla::keyFromHex(
+        QStringLiteral("test"), QStringLiteral("vendor"),
+        QString::fromLatin1(modulus.toHex()), QString::fromLatin1(exponent.toHex()));
+    check(key.valid() && key.modulus == modulus, "SLA 密钥 hex 解析");
+
+    QByteArray script(1, char(kc::mtk::kCmdSla));
+    script += QByteArray(2, '\0');
+    QByteArray challengeLength(4, '\0');
+    qToBigEndian<uint32_t>(16U, challengeLength.data());
+    script += challengeLength + QByteArrayLiteral("0123456789ABCDEF");
+    QByteArray responseLength(4, '\0');
+    qToBigEndian<uint32_t>(128U, responseLength.data());
+    script += responseLength + QByteArray(2, '\0') + QByteArray(4, '\0');
+
+    ScriptedTransport tp;
+    tp.script = script;
+    kc::mtk::BromSession brom(&tp, kc::mtk::BromSession::Ownership::Borrow);
+    QString error;
+    QStringList log;
+    check(kc::mtk::MtkSla::authenticate(brom, {key}, &log, &error),
+          "SLA 认证流程成功（假设备接受任意签名）");
+    check(log.join(QStringLiteral("|")).contains(QStringLiteral("认证成功")),
+          "SLA 成功日志");
+
+    ScriptedTransport emptyTp;
+    emptyTp.script = script;
+    kc::mtk::BromSession emptyBrom(&emptyTp, kc::mtk::BromSession::Ownership::Borrow);
+    check(!kc::mtk::MtkSla::authenticate(emptyBrom, {}, nullptr, &error),
+          "无密钥时 SLA 认证明确失败");
+}
+
+/// DA1/DA2 哈希定位与 DA2 安全补丁 —— 已按合规整改（2027-01-01）改为占位空壳：
+/// 原实现（短路 sgpt / SLA 校验、禁用 DA.SLA 等）已整体移除，这里只验证占位语义。
+void testDaPatch()
+{
+    std::printf("\n[DA patch] 合规占位：DA 补丁功能已移除\n");
+    QByteArray da2(600, char(0));
+    da2[8] = char(0x12);
+    const QByteArray marker = QByteArrayLiteral("DA.SLA\0ENABLED");
+    std::memcpy(da2.data() + 32, marker.constData(), marker.size());
+
+    QByteArray da1(512, char(0));
+    da1[16] = char(0xA5);
+    check(!kc::mtk::MtkDaPatch::findHash(da1, da2, 0, 0, false).valid(),
+          "DA 哈希定位已禁用（返回无效）");
+
+    const auto patched = kc::mtk::MtkDaPatch::patchAndFixHash(da1, da2, 0, 0, false, true, nullptr);
+    check(!patched.ok, "DA 补丁入口返回未执行（占位）");
+    check(patched.da2 == da2, "占位实现不修改 DA2 字节");
+    check(patched.da1 == da1, "占位实现不修改 DA1 字节");
+    check(!kc::mtk::MtkDaPatch::isCarbonaraPatched(da1), "Carbonara 识别已禁用");
+}
+
 int main(int argc, char** argv)
 {
     // 关掉 stdout 缓冲：一旦中途崩了，至少能看到"崩在哪一条用例"。
@@ -2778,6 +2939,9 @@ int main(int argc, char** argv)
     testXmlDa();
     testXmlDaBootSequence();
     testTargetConfig();
+    testBromExtended();
+    testBromSla();
+    testDaPatch();
 
     std::printf("\n结果：%d 通过 / %d 失败\n", g_pass, g_fail);
     if (g_fail == 0) std::printf("ALL MTK PROTOCOL TESTS PASSED\n");

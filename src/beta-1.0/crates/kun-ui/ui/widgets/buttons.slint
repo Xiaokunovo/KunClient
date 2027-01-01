@@ -1,0 +1,220 @@
+import { Theme } from "../theme/theme.slint";
+
+// ── 主按钮：只有非危险的主操作才是实心地强调色 ──────────────────────────────
+// 危险操作按客户端红线「无实心红按钮」，只染字与描边。
+//
+// 三态反馈：hover 变亮 / pressed 压暗并下沉 1px / disabled 变灰。
+// 桌面工具里「按下去没反应」最容易让人怀疑没点中，所以按下必须有可见变化。
+export component AccentButton {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <bool> danger: false;
+    callback clicked();
+
+    height: 30px;
+    min-width: 80px;
+    Rectangle {
+        border-radius: Theme.r-sm;
+        border-width: 1px;
+        border-color: root.danger ? Theme.danger : Theme.cta-border;
+        background: !root.enabled ? Theme.track
+            : root.danger ? (danger-touch.pressed ? Theme.danger-bg
+                : danger-touch.has-hover ? Theme.danger-bg : Theme.quiet-fill)
+            : touch.pressed ? (Theme.dark ? Theme.accent-subtle.brighter(0.16) : Theme.cta-bg-hover.darker(0.06))
+            : touch.has-hover ? Theme.cta-bg-hover : Theme.cta-bg;
+        animate background { duration: 140ms; }
+        // 按下时文字下沉 1px，和实色变暗一起构成「按下去了」的触感。
+        Text {
+            text: root.text;
+            width: 100%;
+            font-size: 12px;
+            font-weight: 600;
+            y: (parent.height - self.height) / 2 + (touch.pressed || danger-touch.pressed ? 1px : 0px);
+            color: !root.enabled ? Theme.text-disabled
+                : root.danger ? Theme.danger : Theme.cta-fg;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        touch := TouchArea {
+            enabled: root.enabled && !root.danger;
+            mouse-cursor: pointer;
+            clicked => root.clicked();
+        }
+        danger-touch := TouchArea {
+            enabled: root.enabled && root.danger;
+            mouse-cursor: pointer;
+            clicked => root.clicked();
+        }
+    }
+}
+
+// ── 描边按钮：透明底 + 描边 + 强调色文字─────────────────────────────────────
+export component GhostButton {
+    in property <string> text;
+    in property <bool> enabled: true;
+    in property <string> tone: "accent"; // accent | danger | muted
+    callback clicked();
+
+    height: 30px;
+    min-width: 68px;
+    Rectangle {
+        border-radius: Theme.r-sm;
+        border-width: 1px;
+        border-color: touch.has-hover && root.enabled
+            ? (root.tone == "danger" ? Theme.danger : Theme.btn-text)
+            : (root.tone == "danger" ? Theme.danger : Theme.line-strong-liquid);
+        background: !root.enabled ? Theme.surface
+            : touch.pressed ? Theme.press
+            : touch.has-hover ? (root.tone == "danger" ? Theme.danger-bg : Theme.quiet-hover)
+            : Theme.quiet-fill;
+        animate background { duration: 140ms; }
+        animate border-color { duration: 140ms; }
+        Text {
+            text: root.text;
+            width: 100%;
+            font-size: 12px;
+            font-weight: 500;
+            y: (parent.height - self.height) / 2 + (touch.pressed ? 1px : 0px);
+            color: !root.enabled ? Theme.text-disabled
+                : root.tone == "danger" ? Theme.danger
+                : root.tone == "muted" ? Theme.text-muted : Theme.btn-text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: pointer;
+            clicked => root.clicked();
+        }
+    }
+}
+
+// ── 文本输入框（std LineEdit 之外的产品风实现）─────────────────────────────
+export component TextField {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    in property <length> box-height: 34px;
+    in property <length> box-radius: Theme.r-md;
+    // 前置图标：0=无 1=用户 2=锁（登录窗使用，避免外层再套边框造成双框）
+    in property <int> icon-kind: 0;
+    // 密码框：字符以掩码显示，且禁止复制/剪切（属性名避开 InputType.password 枚举值）
+    in property <bool> masked: false;
+    callback accepted();
+    /// 外部（如「查找分区」按钮）让输入光标落进框里。
+    public function grab-focus() { input.focus(); }
+
+    height: root.box-height;
+    Rectangle {
+        border-radius: root.box-radius;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.input-focus : (touch.has-hover ? Theme.input-border-hover : Theme.input-border);
+        background: Theme.input-bg;
+        touch := TouchArea {
+            x: 0; y: 0; width: 100%; height: 100%;
+            clicked => { input.focus(); }
+        }
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 8px;
+            // 图标在输入框内垂直居中（上下各放一个伸缩占位，避免贴顶）
+            if root.icon-kind != 0 : VerticalLayout {
+                width: 16px;
+                Rectangle { vertical-stretch: 1; }
+                Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    // 用户：头 + 肩
+                    if root.icon-kind == 1 : Rectangle {
+                        Rectangle { x: 4.5px; y: 1px; width: 7px; height: 7px; border-radius: 3px; background: Theme.text-muted; }
+                        Rectangle { x: 2px; y: 9px; width: 12px; height: 6px; border-radius: 2px; background: Theme.text-muted; }
+                    }
+                    // 锁：锁体 + 锁梁
+                    if root.icon-kind == 2 : Rectangle {
+                        Rectangle { x: 3px; y: 7px; width: 10px; height: 8px; border-radius: 1px; background: Theme.text-muted; }
+                        Rectangle { x: 4px; y: 1px; width: 8px; height: 8px; border-radius: 3px; border-width: 2px; border-color: Theme.text-muted; background: transparent; }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+            input := TextInput {
+                text <=> root.text;
+                enabled: root.enabled;
+                input-type: root.masked ? InputType.password : InputType.text;
+                font-size: 12px;
+                color: Theme.text;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: Theme.accent-text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                accepted => root.accepted();
+            }
+        }
+        if root.text == "" : Text {
+            text: root.placeholder;
+            font-size: 12px;
+            opacity: input.has-focus ? 0.45 : 1;
+            color: Theme.text-faint;
+            x: root.icon-kind == 0 ? 11px : 34px;
+            vertical-alignment: center;
+            width: root.icon-kind == 0 ? parent.width - 22px : parent.width - 45px;
+            height: 100%;
+            overflow: elide;
+        }
+    }
+}
+
+// ── 单选/开关小圆点按钮（主题 / 模式切换用）────────────────────────────────
+export component SelectChip {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 30px;
+    min-width: 80px;
+    Rectangle {
+        border-radius: Theme.r-sm;
+        border-width: 1px;
+        border-color: root.active ? Theme.accent : Theme.line-strong-liquid;
+        background: root.active ? Theme.accent-subtle : Theme.quiet-fill;
+        animate background { duration: 120ms; }
+        animate border-color { duration: 120ms; }
+        HorizontalLayout {
+            width: 100%;
+            height: 100%;
+            padding-left: 14px;
+            padding-right: 14px;
+            cross-axis-alignment: center;
+            Text {
+                text: root.label;
+                font-size: 12px;
+                font-weight: root.active ? 700 : 500;
+                color: root.active ? Theme.accent-2 : Theme.text-muted;
+                vertical-alignment: center;
+            }
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => root.clicked();
+        }
+    }
+}
+
+// ── 小节标题（卡片外的分组说明）────────────────────────────────────────────
+export component SectionLabel {
+    in property <string> text;
+    /// 分组标题默认左对齐；设置页显式传 left，避免文字在整行里居中。
+    in property <TextHorizontalAlignment> alignment: left;
+    height: 20px;
+    Text {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        font-size: 11px;
+        font-weight: 600;
+        color: Theme.text-muted;
+        horizontal-alignment: root.alignment;
+        vertical-alignment: center;
+    }
+}

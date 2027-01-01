@@ -1,0 +1,272 @@
+// KunClient 测试版 Slint 主题 —— 中性浅底 + 蓝色默认主题色
+//
+// 配色方向（2026-12-21 重做）：
+//   · 页面底 / 面板 / 描边 / 文字全部中性色（浅色 = 灰白纸面、深色 = 石墨夜空），
+//     不再绑定某个固定主题色，换主题色时整窗观感一致；
+//   · 强调色默认「蓝色」#1F6FEB：按钮、选中条、进度条、激活文字、日志高亮都跟着它变；
+//   · 顶部标题栏改为轻量中性底（跟随深浅色），主题色只体现在 logo 底与版本胶囊上；
+//   · 13 套预设主题色（blue / pink / sky / cyan / teal / green / lime / indigo /
+//     purple / orange / amber / rose / graphite）+ 自定义取色。
+//
+// ⚠ 下面读 Theme 自身属性（accent-choice / accent-is-custom）的辅助函数**不能**标
+//   `pure`：Slint 会把无参 pure 函数当常量优化，切换主题色时绑定不重新求值 ——
+//   此前「主题色不会改变」就是这个原因。只依赖入参的 _luma 可以保持 pure。
+export global Theme {
+    // ── 当前是否深色主题（默认浅色）──────────────────────────────────────
+    in-out property <bool> dark: false;
+
+    // ── 2027 新岁 · 节日元素总开关（默认开启；设置 → 外观 → 标题栏装饰 可关）──
+    // 开启时：朱红标题栏 + 暖纸底 + 红金装饰；关闭后完整回到标准中性主题。
+    in-out property <bool> newyear: true;
+
+    // ── 基础面板（标准：中性灰白 / 石墨蓝黑；新岁：暖纸底 / 深朱墨底）────
+    out property <color> bg: newyear ? (dark ? #1A0E0C : #F6E7DB) : (dark ? #0F141B : #F4F6F9);
+    out property <color> surface: newyear ? (dark ? #241614 : #FFFBF5) : (dark ? #161D27 : #FFFFFF);
+    out property <color> surface-alt: newyear ? (dark ? #2C1B17 : #FBEEE4) : (dark ? #1C2431 : #F0F3F7);
+    out property <color> surface-elevated: newyear ? (dark ? #2E1C18 : #FFFDF9) : (dark ? #212B3A : #FFFFFF);
+    out property <color> card-bg: newyear ? (dark ? #241614 : #FFFBF5) : (dark ? #161D27 : #FFFFFF);
+    out property <color> card-border: newyear ? (dark ? #5A3229 : #E8CEB9) : (dark ? #2A3442 : #DDE4EC);
+
+    // ── liquid-refine 材质层 ────────────────────────────────────────────
+    out property <color> wallpaper-top: dark ? #0E1319 : #EDF2F7;
+    out property <color> wallpaper-bottom: dark ? #131A23 : #F4F6F9;
+    out property <color> wallpaper-glow-a: dark ? #1E2C40 : #DCE9F8;
+    out property <color> wallpaper-glow-b: dark ? #1B2533 : #E7EEF6;
+    // chrome：玻璃顶栏 / 胶囊 / 悬浮层
+    out property <color> chrome-bg: dark ? #1519226B : #FFFFFF8F;
+    out property <color> chrome-line: dark ? #FFFFFF1F : #FFFFFFB8;
+    out property <color> chrome-hi: dark ? #FFFFFF14 : #FFFFFFCC;
+    // content：承载面（plane 是页面地面，card 是卡片，card-solid 是近实色面板）
+    out property <color> plane: dark ? #0F1218BD : #F4F6F9D9;
+    out property <color> content-card: dark ? #1C212BA8 : #FFFFFFCC;
+    out property <color> card-solid: dark ? #1A1E28F0 : #FFFFFFF5;
+    // 细线 / 安静控件
+    out property <color> line-liquid: newyear ? (dark ? #FFFFFF1A : #7A2B1E12) : (dark ? #FFFFFF14 : #1422300F);
+    out property <color> line-strong-liquid: newyear ? (dark ? #FFFFFF30 : #7A2B1E24) : (dark ? #FFFFFF2B : #14223024);
+    out property <color> label-scrim: newyear ? (dark ? #1A0E0CCC : #F6E7DBE6) : (dark ? #0F1218CC : #F4F6F9E6);
+    out property <color> quiet-fill: newyear ? (dark ? #FFFFFF0C : #7A2B1E0A) : (dark ? #FFFFFF0C : #1422300A);
+    out property <color> quiet-hover: newyear ? (dark ? #FFFFFF16 : #7A2B1E14) : (dark ? #FFFFFF16 : #14223014);
+
+    // ── 圆角 / 间距（liquid-refine：8 / 12 / 16 / 22 / 28）──────────────
+    out property <length> r-sm: 8px;
+    out property <length> r-md: 12px;
+    out property <length> r-lg: 16px;
+    out property <length> r-xl: 22px;
+    out property <length> r-pill: 999px;
+
+    // ── 文字四级（中性蓝灰阶）──────────────────────────────────────────
+    // 辅助文字用实色，不再用 40% 透明度的墨色叠在暖纸上 —— 那样在 10–11px
+    // 小字号下接近白色、看不清。text-muted / text-faint 在暖纸底上仍保持
+    // ≥ 4.5:1 的对比度，同时与主文字保留层次。
+    out property <color> text: dark ? #FFFFFFF2 : #14202E;
+    out property <color> text-muted: dark ? #C1CBD8 : #43505F;
+    out property <color> text-faint: dark ? #A7B3C4 : #5A6572;
+    out property <color> text-disabled: dark ? #748092 : #8A95A3;
+
+    // ── 强调色：14 套主题色预设（2027 新岁特别版默认「新岁红」）+ 自定义取色 ──
+    in-out property <string> accent-choice: "festive";
+
+    // color.red / green / blue 在 Slint 里是 0..255 的整数，这里归一到 0..1 再当亮度用
+    // ── 自定义主题色（设置 → 外观 → 主题色 → 自定义…）──────────────────
+    in-out property <bool> accent-is-custom: false;
+    in-out property <color> accent-custom: #1F6FEB;
+    in-out property <string> accent-custom-hex: "#1F6FEB";
+
+    pure function _luma(c: color) -> float {
+        return (c.red * 0.299 + c.green * 0.587 + c.blue * 0.114) / 255.0;
+    }
+    // 注意：以下函数读取 Theme 的 in-out 属性，不能标 pure（否则切换主题色不刷新）。
+    function _accent-base() -> color {
+        accent-is-custom ? accent-custom
+        : accent-choice == "festive" ? #B93327
+        : accent-choice == "pink" ? #BE4B82
+        : accent-choice == "sky" ? #0369A1
+        : accent-choice == "cyan" ? #0E7490
+        : accent-choice == "green" ? #0F7B3D
+        : accent-choice == "lime" ? #4D7C0F
+        : accent-choice == "teal" ? #0F766E
+        : accent-choice == "indigo" ? #4F46E5
+        : accent-choice == "graphite" ? #3F4654
+        : accent-choice == "purple" ? #6B4FC4
+        : accent-choice == "orange" ? #C05621
+        : accent-choice == "amber" ? #9A6700
+        : accent-choice == "rose" ? #C13060
+        : #1F6FEB
+    }
+    function _accent-base-dark() -> color {
+        accent-is-custom ? accent-custom.darker(0.16)
+        : accent-choice == "festive" ? #A02C21
+        : accent-choice == "pink" ? #A83A70
+        : accent-choice == "sky" ? #075985
+        : accent-choice == "cyan" ? #0B5F73
+        : accent-choice == "green" ? #0C6231
+        : accent-choice == "lime" ? #3D630C
+        : accent-choice == "teal" ? #0C5F59
+        : accent-choice == "indigo" ? #3D35C9
+        : accent-choice == "graphite" ? #343A46
+        : accent-choice == "purple" ? #5A3FA8
+        : accent-choice == "orange" ? #A34718
+        : accent-choice == "amber" ? #7C5300
+        : accent-choice == "rose" ? #A32650
+        : #0B5CD6
+    }
+    function _accent-bright-dark() -> color {
+        accent-is-custom ? accent-custom.brighter(0.5)
+        : accent-choice == "festive" ? #FFA493
+        : accent-choice == "pink" ? #FFB1CE
+        : accent-choice == "sky" ? #8FD0FF
+        : accent-choice == "cyan" ? #6FE0F2
+        : accent-choice == "green" ? #6BDFA0
+        : accent-choice == "lime" ? #BEE88A
+        : accent-choice == "teal" ? #66E0D2
+        : accent-choice == "indigo" ? #B7B4FF
+        : accent-choice == "graphite" ? #C7CED9
+        : accent-choice == "purple" ? #C3AEFF
+        : accent-choice == "orange" ? #FFB380
+        : accent-choice == "amber" ? #F5CC73
+        : accent-choice == "rose" ? #FFA8C8
+        : #8FC3FF
+    }
+    function _accent-subtle-light() -> color {
+        accent-is-custom ? accent-custom.mix(#FFFFFF, 0.14)
+        : accent-choice == "festive" ? #FBE7E1
+        : accent-choice == "pink" ? #FCE2EE
+        : accent-choice == "sky" ? #E7F3FB
+        : accent-choice == "cyan" ? #E4F5F9
+        : accent-choice == "green" ? #E8F6EE
+        : accent-choice == "lime" ? #F2F8E4
+        : accent-choice == "teal" ? #E6F7F4
+        : accent-choice == "indigo" ? #ECEBFE
+        : accent-choice == "graphite" ? #EEF0F3
+        : accent-choice == "purple" ? #F0EBFB
+        : accent-choice == "orange" ? #FDF0E7
+        : accent-choice == "amber" ? #FBF3DC
+        : accent-choice == "rose" ? #FCEBF2
+        : #E8F1FF
+    }
+    function _accent-subtle-dark() -> color {
+        accent-is-custom ? accent-custom.mix(#161D27, 0.28)
+        : accent-choice == "festive" ? #3B1D19
+        : accent-choice == "pink" ? #37222E
+        : accent-choice == "sky" ? #12283A
+        : accent-choice == "cyan" ? #0F2A32
+        : accent-choice == "green" ? #14291C
+        : accent-choice == "lime" ? #1E2810
+        : accent-choice == "teal" ? #102B29
+        : accent-choice == "indigo" ? #1D1B3C
+        : accent-choice == "graphite" ? #1D2026
+        : accent-choice == "purple" ? #221C36
+        : accent-choice == "orange" ? #2E2118
+        : accent-choice == "amber" ? #2B2412
+        : accent-choice == "rose" ? #2E1A24
+        : #142640
+    }
+
+    out property <color> accent: dark ? _accent-base-dark() : _accent-base();
+    out property <color> accent-2: dark ? _accent-bright-dark() : _accent-base-dark();
+    out property <color> accent-text: _luma(accent) > 0.56 ? #101820 : #FFFFFF;
+    out property <color> accent-subtle: dark ? _accent-subtle-dark() : _accent-subtle-light();
+    out property <color> accent-hover: dark ? _accent-bright-dark() : _accent-base().darker(0.08);
+    out property <color> accent-pressed: dark ? _accent-base() : _accent-base().darker(0.18);
+    out property <color> btn-text: dark ? _accent-bright-dark() : _accent-base-dark();
+
+    // ── 主按钮（AccentButton）配色：浅色 = 淡主题底 + 深主题字 + 主题色描边 ──
+    out property <color> cta-bg: accent-subtle;
+    out property <color> cta-bg-hover: dark ? accent-subtle.brighter(0.07) : accent-subtle.darker(0.05);
+    out property <color> cta-fg: dark ? _accent-bright-dark() : btn-text;
+    out property <color> cta-border: accent;
+
+    // ── 2027 新岁 · 节日装饰色（保留强调色预设，另加朱砂红 / 泥金）────────
+    out property <color> fest-red: dark ? #F0907F : #B23B2E;
+    out property <color> fest-red-solid: dark ? #C24A3A : #B93327;
+    out property <color> fest-red-deep: dark ? #8B3025 : #85231B;
+    out property <color> fest-red-soft: dark ? #3B1E1A : #FBE8E1;
+    out property <color> fest-red-text: dark ? #F4A392 : #96281F;
+    out property <color> fest-gold: dark ? #E2C283 : #B88B48;
+    out property <color> fest-gold-soft: dark ? #5C4A2B : #F0DFBC;
+    out property <color> fest-paper: #FFF6E8;
+    out property <color> fest-hairline: dark ? #5E4A2B : #D9BF92;
+    // 卡片 / 表头的暖红底带，以及暖色细边
+    out property <color> fest-band: dark ? #3B1E1A : #FCECE3;
+    out property <color> fest-border: dark ? #62362C : #E8CDB9;
+    // 灯笼：朱红标题栏上用暖金灯身 + 深朱描边
+    out property <color> fest-lantern-fill: dark ? #F0CC84 : #F8D483;
+
+    // ── 顶部标题栏（自绘，替代系统标题栏）──────────────────────────────
+    // 标准外观：轻量中性底；2027 新岁：整条朱红底 + 泥金细线（文字自动反白）
+    in-out property <bool> cat-ears: false;
+    out property <color> titlebar-bg: newyear ? (dark ? #4A1815 : #A82D24) : (dark ? #121821 : #FFFFFF);
+    out property <color> titlebar-line: newyear ? (dark ? #8A6A3A : #E5BE78) : card-border;
+    // 标题栏上的前景色 / 悬停 / 胶囊 / 分隔线（非新岁即回落到原中性色）
+    out property <color> bar-fg: newyear ? (dark ? #F7E8D4 : #FFF8EC) : text;
+    out property <color> bar-fg-muted: newyear ? (dark ? #E6CEB8 : #F6DDCC) : text-muted;
+    out property <color> bar-fg-faint: newyear ? (dark ? #C8A992 : #EFC7B0) : text-faint;
+    out property <color> bar-hover: newyear ? (dark ? #FFFFFF1F : #FFFFFF26) : quiet-hover;
+    out property <color> bar-press: newyear ? (dark ? #FFFFFF33 : #FFFFFF38) : press;
+    out property <color> bar-logo-bg: newyear ? (dark ? #F4DDB5 : #FBEBD0) : accent-subtle;
+    out property <color> bar-pill-bg: newyear ? (dark ? #F0D7A6 : #F7DDA6) : accent-subtle;
+    out property <color> bar-pill-fg: newyear ? (dark ? #5A1A14 : #7C1F17) : accent-2;
+    out property <color> bar-divider: newyear ? #FFFFFF4D : line-strong-liquid;
+    out property <color> titlebar-close-hover: #E81123;
+    out property <color> titlebar-close-press: #C50F1F;
+    // 2027 新岁：猫耳朵悬在朱红顶部栏上方的暖纸背景上，用更清晰的金纸配色保证对比度
+    out property <color> titlebar-ear: newyear ? (dark ? #4F3A20 : #F5DDAE) : #FCE2EE;
+    out property <color> titlebar-ear-inner: newyear ? (dark ? #D8B97D : #DFAE5C) : #E5A4C1;
+    out property <color> titlebar-ear-line: newyear ? (dark ? #8C6F3E : #C2944A) : #E7B7CF;
+
+    // ── 悬停 / 按下 ──────────────────────────────────────────────────────
+    out property <color> hover: newyear ? (dark ? #35211D : #F8EADF) : (dark ? #1E2633 : #EEF3F9);
+    out property <color> press: newyear ? (dark ? #40261F : #F1DCD0) : (dark ? #263142 : #E4ECF5);
+    out property <color> row-selected: accent-subtle;
+
+    // ── 输入控件 ─────────────────────────────────────────────────────────
+    out property <color> input-bg: newyear ? (dark ? #2B1A16 : #FFFDF9) : (dark ? #1B2330 : #FFFFFF);
+    out property <color> input-border: newyear ? (dark ? #633A30 : #E1C6B0) : (dark ? #343F4F : #CFD9E4);
+    out property <color> input-border-hover: newyear ? (dark ? #845044 : #C8A489) : (dark ? #435066 : #AEBACA);
+    out property <color> input-focus: accent;
+    out property <color> border-subtle: newyear ? (dark ? #3B231E : #F0DED0) : (dark ? #232C38 : #E7ECF2);
+
+    // ── 语义色（危险色只用于字与描边）─────────────────────────────────────
+    out property <color> success: dark ? #32D74B : #248A3D;
+    out property <color> success-bg: dark ? #10291B : #ECFDF3;
+    out property <color> warning: dark ? #FFD60A : #B25000;
+    out property <color> warning-bg: dark ? #2B2312 : #FFFAEB;
+    out property <color> danger: dark ? #FF453A : #D70015;
+    out property <color> danger-bg: dark ? #2C1717 : #FEF3F2;
+    out property <color> danger-solid: dark ? #E5534B : #D92D20;
+    out property <color> info-bg: accent-subtle;
+
+    // ── 进度轨道 / 网格 ──────────────────────────────────────────────────
+    out property <color> track: newyear ? (dark ? #3B231E : #F1DED2) : (dark ? #262E3B : #E4EBF3);
+    out property <color> grid: newyear ? (dark ? #35211C : #F0DFD2) : (dark ? #232C38 : #E7ECF2);
+
+    // ── 日志色（对应 LogInfo / LogSuccess / LogWarning / LogError）──────
+    out property <color> log-info: dark ? _accent-bright-dark() : _accent-base-dark();
+    out property <color> log-mark-ok: dark ? _accent-bright-dark() : _accent-base-dark();
+    out property <color> log-success: dark ? #4ADE80 : #087443;
+    out property <color> log-warning: dark ? #F2B44C : #B54708;
+    // 语义色固定：错误红不能随主题色变化（必须一眼可辨）
+    out property <color> log-error: dark ? #FF7B72 : #B42318;
+
+    // ── 阴影 / 遮罩 ──────────────────────────────────────────────────────
+    out property <color> shadow: dark ? #00000000 : #1422301F;
+    out property <color> overlay: dark ? #00000099 : #10182099;
+
+    // ── 字体 ──────────────────────────────────────────────────────────
+    //
+    // 默认使用系统真实存在的 `Microsoft YaHei UI`；其他选项同样只用单一字体族，
+    // 日志/命令行固定用等宽。字形尽量只用一个族，避免同一段中文混入两套字形。
+    //
+    // 2026-12-27 反馈「字太粗」的根因不是这里的族名，而是全局 femtovg embolden
+    // 补丁（已撤销）：它给常规字额外加粗 0.32px、粗体再加 0.1px。不要再通过
+    // patch femtovg 或全局抬高 font-weight 的方式调文字浓度。
+    in-out property <string> font-choice: "modern";
+    out property <string> font-family:
+        font-choice == "yahei" ? "Microsoft YaHei"
+        : font-choice == "simhei" ? "SimHei"
+        : font-choice == "deng" ? "DengXian"
+        : font-choice == "mono" ? "Cascadia Mono"
+        : "Microsoft YaHei UI";
+    // 等宽只给日志/命令行：Cascadia 是 Windows Terminal 自带，缺失落回 Consolas。
+    in-out property <string> mono-font-family: "Cascadia Mono";
+}

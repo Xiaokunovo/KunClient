@@ -1,10 +1,6 @@
 //! kun-app 单元测试：config（设置迁移、相似度、域名白名单）与 crypto（协议向量）。
 
-use std::sync::Mutex;
-
 use kun_app::config::{client_config, settings::AppSettings};
-
-static ENV_LOCK: Mutex<()> = Mutex::new(());
 
 #[test]
 fn settings_preserve_cminusplus_field_names() {

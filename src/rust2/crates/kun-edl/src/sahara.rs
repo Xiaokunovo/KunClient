@@ -44,6 +44,11 @@ const HELLO_MAX_LENGTH: u32 = 4096;
 const HELLO_MIN_LENGTH: u32 = 48;
 const HELLO_RESYNC_SKIP_CAP: usize = 64 * 1024;
 
+/// 多镜像两阶段引导：第一段（sequencer_ram 等）结束后，等设备执行完并重新发 Hello
+/// 的窗口。这一段是设备在 RAM 里跑完前置镜像再回来要 programmer，不是主机侧能催的，
+/// 给 4s（实测几百毫秒到 2s 之间）。等不到就按「引导已结束」继续，不硬等。
+const STAGE2_HELLO_WAIT_MS: u64 = 4_000;
+
 /// Sahara READ_DATA 请求流保护（C++ `SaharaTransferGuard` 同一逻辑）。
 ///
 /// 异常/恶意的 BootROM 反复请求 offset=0 会让主机无限写串口：
@@ -640,7 +645,12 @@ impl<'a, T: Transport> SaharaClient<'a, T> {
         let mut last_image = 0u32;
         // 每个镜像的 offset 都从 0 重新计，切到新 image_id 时重置请求流保护。
         let mut guard = SaharaTransferGuard::default();
-        loop {
+        // 9008devprg 是**两阶段**引导：BootROM 先请求 sequencer_ram（59）这类前置镜像，
+        // END_TRANSFER/DONE 之后重新枚举（或在同一句柄上）再发一次 Hello，这时才会请求
+        // programmer（13）。第一轮结束就 return 会让上层拿一个已失效的句柄去 configure，
+        // 表现正是「Sahara 多镜像传输完成」→「等待设备数据超时」。最多接两轮。
+        let mut stage: u32 = 1;
+        'round: loop {
             if started.elapsed().as_millis() as u64 > total_timeout {
                 return Err(Error::timeout(format!(
                     "Sahara 多镜像传输总超时（>{} s，已传 {served} 字节）",
@@ -707,8 +717,45 @@ impl<'a, T: Transport> SaharaClient<'a, T> {
                             "预期 Sahara DONE_RESPONSE，收到 0x{reply:x}"
                         )));
                     }
+                    self.log_line(&format!("Sahara 第 {stage} 阶段传输完成"));
+
+                    // 两阶段引导（9008devprg 的 sequencer_ram → programmer）：
+                    // 第一段只送 sequencer 这类几 KiB 的小镜像，BootROM 把它装进 RAM
+                    // 并**执行**，随后重新发 Hello 再要 programmer（13）。主机若在第一段
+                    // 结束后直接发 <configure>，会把 XML 灌进 Sahara 流、设备永远不回话，
+                    // 表现就是「Sahara 多镜像传输完成」→「等待 Firehose ACK 超时」。
+                    if programmer_image_id != 0 && !programmer_served && stage < 2 {
+                        match self.try_read_stage_hello(STAGE2_HELLO_WAIT_MS) {
+                            Some(next_hello) => {
+                                let version = read_le_u32(&next_hello, 8).unwrap_or(0);
+                                self.log_line(&format!(
+                                    "Sahara 进入第 {} 阶段（版本 {version}），继续等待引导镜像 {programmer_image_id}",
+                                    stage + 1
+                                ));
+                                self.send_hello_response(0, 2, 1)?;
+                                stage += 1;
+                                guard = SaharaTransferGuard::default();
+                                last_image = 0;
+                                continue 'round;
+                            }
+                            None => self.log_line(&format!(
+                                "Sahara 未进入第 {} 阶段（{STAGE2_HELLO_WAIT_MS} ms 内没有新的 Hello），按引导已结束处理",
+                                stage + 1
+                            )),
+                        }
+                    }
+
                     self.progress(total, total);
                     self.log_line("Sahara 多镜像传输完成");
+                    // END_TRANSFER 代表 BootROM 认为本次引导已结束。若清单里明明
+                    // 有 programmer 镜像（通常 13）却一次都没被请求，多半是清单与
+                    // 机型不匹配；随后 Firehose 必然不应答，先留一条可定位的日志。
+                    if programmer_image_id != 0 && !programmer_served {
+                        self.log_line(&format!(
+                            "注意：Sahara 已结束，但设备从未请求引导镜像 {programmer_image_id}；\
+                             若随后 Firehose 无响应，请核对 qsahara_device_programmer.xml 与机型是否匹配"
+                        ));
+                    }
                     return Ok(());
                 }
                 other => {
@@ -739,6 +786,24 @@ impl<'a, T: Transport> SaharaClient<'a, T> {
             self.send_programmer_range(file, offset, length, &mut served, total)?;
             if image_id == programmer_image_id {
                 programmer_served = true;
+            }
+        }
+    }
+
+    /// 等第二阶段的 Hello：**只等不发**。
+    ///
+    /// 与 [`Self::wait_for_hello`] 的关键区别是绝不写 HELLO_RESPONSE / SWITCH_MODE
+    /// 唤醒包 —— 两阶段引导的中途设备可能正在 RAM 里执行前置镜像，此时往 Sahara
+    /// 流里灌唤醒包会被当成垃圾字节，设备随后要么重同步很久、要么直接放弃。
+    /// 超时就返回 `None`，由调用方按「引导已结束」继续，不当错误。
+    fn try_read_stage_hello(&mut self, timeout_ms: u64) -> Option<Vec<u8>> {
+        match self.read_hello_packet(timeout_ms) {
+            Ok(packet) => Some(packet),
+            Err(err) => {
+                if err.is(kun_core::ErrorKind::Cancelled) {
+                    return None;
+                }
+                None
             }
         }
     }

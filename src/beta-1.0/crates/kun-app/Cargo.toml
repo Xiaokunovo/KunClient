@@ -1,0 +1,30 @@
+[package]
+name = "kun-app"
+description = "KunClient Rust 重写：刷写编排层（EDL 主链路；MTK/厂商流程后续里程碑）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kun-core = { path = "../kun-core" }
+kun-edl = { path = "../kun-edl" }
+kun-storage = { path = "../kun-storage" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hmac = "0.12"
+aes-gcm = "0.10"
+# 小米 OTA 查询（miotaV3）：AES-128-CBC（与 aes-gcm 同一版本线的 aes crate）
+aes = "0.8"
+base64 = "0.22"
+getrandom = "0.3"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+ureq = { version = "3", default-features = true }
+url = "2"
+p256 = "0.13"
+hex = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Memory"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,5 +1,6 @@
 #include "storage/SparseImage.h"
 
+#include <QDir>
 #include <QFile>
 #include <QtEndian>
 
@@ -187,6 +188,115 @@ bool SparseImage::inspect(QFile& file, SparseImageInfo* info, QString* error)
     info->blockSize = blockSize;
     info->totalBlocks = totalBlocks;
     file.seek(0);
+    return true;
+}
+
+bool SparseImage::expandToFile(QFile& file, const QString& outputPath, QString* error,
+                               const std::function<void(qint64, qint64)>& progress,
+                               const std::function<bool()>& cancel)
+{
+    if (!file.isOpen()) {
+        if (error) *error = QStringLiteral("稀疏镜像文件未打开");
+        return false;
+    }
+    SparseImageInfo info;
+    if (!inspect(file, &info, error)) return false;
+
+    constexpr quint64 maxOutput = 64ULL * 1024 * 1024 * 1024;
+    const quint64 total = info.expandedSize();
+    if (info.blockSize == 0 || total > maxOutput) {
+        if (error) *error = QStringLiteral("sparse 展开尺寸异常或超过 64 GB 限制");
+        return false;
+    }
+
+    QFile out(outputPath);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        if (error) {
+            *error = QStringLiteral("无法创建 raw 输出 %1：%2")
+                         .arg(QDir::toNativeSeparators(outputPath), out.errorString());
+        }
+        return false;
+    }
+
+    constexpr qsizetype kBufferBytes = 1024 * 1024;
+    quint64 written = 0;
+    auto report = [&](bool force) {
+        if (progress && (force || written % (4 * 1024 * 1024) == 0)) {
+            progress(static_cast<qint64>(qMin(written, total)), static_cast<qint64>(total));
+        }
+    };
+    auto fail = [&](const QString& message) {
+        out.close();
+        QFile::remove(outputPath);
+        if (error) *error = message;
+        return false;
+    };
+
+    for (const SparseExtent& extent : info.extents) {
+        if (cancel && cancel()) return fail(QStringLiteral("已取消"));
+
+        quint64 remaining = extent.blockCount * static_cast<quint64>(info.blockSize);
+        if (extent.type == SparseExtentType::Skip) {
+            // DONT_CARE 在输出里必须占位为 0，否则后面的 extent 会整体前移。
+            static const QByteArray zeroes(kBufferBytes, '\0');
+            while (remaining > 0) {
+                if (cancel && cancel()) return fail(QStringLiteral("已取消"));
+                const qsizetype want = static_cast<qsizetype>(
+                    qMin<quint64>(remaining, static_cast<quint64>(kBufferBytes)));
+                if (out.write(zeroes.constData(), want) != want) {
+                    return fail(QStringLiteral("写入 raw 镜像失败（磁盘空间不足？）"));
+                }
+                remaining -= static_cast<quint64>(want);
+                written += static_cast<quint64>(want);
+                report(false);
+            }
+        } else if (extent.type == SparseExtentType::Raw) {
+            if (!file.seek(static_cast<qint64>(extent.fileOffset))) {
+                return fail(QStringLiteral("定位 sparse RAW 数据失败"));
+            }
+            while (remaining > 0) {
+                if (cancel && cancel()) return fail(QStringLiteral("已取消"));
+                const qsizetype want = static_cast<qsizetype>(
+                    qMin<quint64>(remaining, static_cast<quint64>(kBufferBytes)));
+                const QByteArray chunk = file.read(want);
+                if (chunk.size() != want || out.write(chunk) != want) {
+                    return fail(QStringLiteral("写入 raw 镜像失败（磁盘空间不足？）"));
+                }
+                remaining -= static_cast<quint64>(want);
+                written += static_cast<quint64>(want);
+                report(false);
+            }
+        } else if (extent.type == SparseExtentType::Fill) {
+            QByteArray pattern(kBufferBytes, '\0');
+            const quint32 value = extent.fillValue;
+            for (qsizetype i = 0; i + 4 <= pattern.size(); i += 4) {
+                pattern[i + 0] = static_cast<char>(value & 0xFF);
+                pattern[i + 1] = static_cast<char>((value >> 8) & 0xFF);
+                pattern[i + 2] = static_cast<char>((value >> 16) & 0xFF);
+                pattern[i + 3] = static_cast<char>((value >> 24) & 0xFF);
+            }
+            while (remaining > 0) {
+                if (cancel && cancel()) return fail(QStringLiteral("已取消"));
+                const qsizetype want = static_cast<qsizetype>(
+                    qMin<quint64>(remaining, static_cast<quint64>(kBufferBytes)));
+                if (out.write(pattern.constData(), want) != want) {
+                    return fail(QStringLiteral("写入 raw 镜像失败（磁盘空间不足？）"));
+                }
+                remaining -= static_cast<quint64>(want);
+                written += static_cast<quint64>(want);
+                report(false);
+            }
+        }
+    }
+
+    if (written != total) {
+        return fail(QStringLiteral("sparse 展开长度不匹配：%1 / %2").arg(written).arg(total));
+    }
+    if (!out.flush()) {
+        return fail(QStringLiteral("刷新 raw 镜像失败：%1").arg(out.errorString()));
+    }
+    out.close();
+    if (progress) progress(static_cast<qint64>(total), static_cast<qint64>(total));
     return true;
 }
 

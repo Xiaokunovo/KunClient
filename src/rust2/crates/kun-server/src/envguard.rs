@@ -6,13 +6,11 @@
 //!   · 匿名（未登录）按 IP 封；
 //!   · 封禁只拦新请求、绝不主动踢人。
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use chrono::Utc;
 use serde_json::json;
 
-use crate::auth;
 use crate::db::{get_setting, save_db};
 use crate::mail;
 use crate::state::AppState;

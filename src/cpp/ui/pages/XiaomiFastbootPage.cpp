@@ -10,7 +10,8 @@
 #include "ui/widgets/NotificationBar.h"
 #include "ui/widgets/UiKit.h"
 
-#include <QComboBox>
+#include <QCheckBox>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -27,6 +28,8 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QRunnable>
+#include <QSettings>
+#include <QSignalBlocker>
 #include <QThreadPool>
 #include <QScrollArea>
 #include <QVBoxLayout>
@@ -46,36 +49,6 @@ private:
     std::function<void()> m_fn;
 };
 
-/// 三档刷写方式（与 C# ScriptOptions 完全一致）。
-const QVector<QPair<QString, QString>>& scriptFiles()
-{
-    // title → file（wipes/locks 在 startFlash 里按下标判断）。
-    static const QVector<QPair<QString, QString>> kScripts = {
-        { QStringLiteral("全部清除"), QStringLiteral("flash_all.bat") },
-        { QStringLiteral("保留用户数据"), QStringLiteral("flash_all_except_storage.bat") },
-        { QStringLiteral("全部清除并回锁"), QStringLiteral("flash_all_lock.bat") },
-    };
-    return kScripts;
-}
-
-/// 统计脚本里的 fastboot flash 命令行数，作为进度分母（估算值，够用）。
-int countFlashSteps(const QString& scriptPath)
-{
-    QFile f(scriptPath);
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) return 0;
-    int count = 0;
-    while (!f.atEnd()) {
-        QString line = QString::fromLocal8Bit(f.readLine()).trimmed();
-        if (line.startsWith(QStringLiteral("::")) ||
-            line.startsWith(QStringLiteral("rem "), Qt::CaseInsensitive))
-            continue;
-        if (line.contains(QStringLiteral("fastboot"), Qt::CaseInsensitive) &&
-            line.contains(QStringLiteral(" flash "), Qt::CaseInsensitive))
-            ++count;
-    }
-    return count;
-}
-
 } // namespace
 
 XiaomiFastbootPage::XiaomiFastbootPage(QWidget* parent)
@@ -93,7 +66,7 @@ void XiaomiFastbootPage::buildUi()
     //   配置，滚动区永远滚不动，反而把日志压到屏幕外。现在三张卡直接铺满，
     //   日志吃剩余高度；每张卡统一用 UiKit::Card（20px 内边距 / 16px 圆角）。
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setContentsMargins(12, 8, 12, 8);
     layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);
@@ -103,11 +76,11 @@ void XiaomiFastbootPage::buildUi()
 
     // ── 卡 1：线刷包 ────────────────────────────────────────────────────
     auto* romCard = new Card(QStringLiteral("线刷包"), this);
-    romCard->setSubtitle(QStringLiteral("解压后的目录（含 flash_all.bat）或官方 .tgz"));
+    romCard->setSubtitle(QStringLiteral("解压后的目录（含 flash_all*.bat）或官方 .tgz"));
     auto* romBody = romCard->bodyLayout();
     m_romPathEdit = new QLineEdit(romCard);
     m_romPathEdit->setPlaceholderText(
-        QStringLiteral("线刷包目录（根目录需含 flash_all.bat），或直接选官方 .tgz 自动解压"));
+        QStringLiteral("线刷包目录（根目录需含 flash_all*.bat），或直接选官方 .tgz 自动解压"));
     connect(m_romPathEdit, &QLineEdit::textChanged, this,
             [this](const QString&) { detectRom(); });
 
@@ -133,7 +106,7 @@ void XiaomiFastbootPage::buildUi()
     romBody->addWidget(new FieldRow(QStringLiteral("线刷包"), romHost, romCard));
 
     m_romInfoLabel = new QLabel(
-        QStringLiteral("请选择解压后的线刷包目录（根目录需含 flash_all.bat），或直接选择官方 .tgz 线刷包自动解压"),
+        QStringLiteral("请选择解压后的线刷包目录（根目录需含 flash_all*.bat），或直接选择官方 .tgz 线刷包自动解压"),
         romCard);
     m_romInfoLabel->setObjectName(QStringLiteral("cardHint"));
     m_romInfoLabel->setWordWrap(true);
@@ -160,22 +133,63 @@ void XiaomiFastbootPage::buildUi()
     deviceBody->addLayout(deviceRow);
     layout->addWidget(deviceCard);
 
-    // ── 卡 3：刷写（方式 + 进度）────────────────────────────────────────
+    // ── 卡 3：刷写（勾选项 + 进度）──────────────────────────────────────
     auto* flashCard = new Card(QStringLiteral("刷写"), this);
-    flashCard->setSubtitle(QStringLiteral("执行官方 flash_all 脚本"));
+    flashCard->setSubtitle(
+        QStringLiteral("勾选回锁 / 保数据 / 清除检测代码 · 只保留刷写命令（含切换槽位 / 重启）"));
     auto* flashBody = flashCard->bodyLayout();
+
+    // 选项行（与 EDL / MTK 页同款复选框）：不让用户对 flash_all*.bat 文件名，
+    // 勾选项直接决定用包里哪一个脚本；最终用哪个脚本、清不清数据 / 回不回锁在下面实时显示。
+    auto* optionsRow = new QHBoxLayout;
+    optionsRow->setSpacing(14);
+    m_relockCheck = new QCheckBox(QStringLiteral("回锁"), flashCard);
+    m_relockCheck->setToolTip(QStringLiteral(
+        "重新锁定 Bootloader：使用线刷包内的回锁脚本（flash_all_lock.bat / flash_all_lock_crclist.bat）。\n"
+        "⚠ 回锁后若刷写中断可能变砖，且数据无法恢复"));
+    connect(m_relockCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        if (checked && m_keepDataCheck) {
+            QSignalBlocker blocker(m_keepDataCheck);
+            m_keepDataCheck->setChecked(false);
+        }
+        updateScriptHint();
+    });
+    m_keepDataCheck = new QCheckBox(QStringLiteral("保数据"), flashCard);
+    m_keepDataCheck->setToolTip(QStringLiteral(
+        "保留数据刷写：使用 flash_all_except_data_storage.bat（保留用户数据与内置存储，仅刷写系统分区）。\n"
+        "不能与「回锁」同时勾选（官方回锁脚本会清除全部数据）"));
+    connect(m_keepDataCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        if (checked && m_relockCheck) {
+            QSignalBlocker blocker(m_relockCheck);
+            m_relockCheck->setChecked(false);
+        }
+        updateScriptHint();
+    });
+    m_sanitizeCheck = new QCheckBox(QStringLiteral("清除检测代码"), flashCard);
+    m_sanitizeCheck->setToolTip(QStringLiteral(
+        "刷写前自动清除官方脚本里的机型校验（getvar / findstr）、防回滚、crclist / sparsecrclist 校验\n"
+        "与 `|| ... exit /B 1` 失败中止，只保留刷写命令（含 set_active 切换槽位 / reboot 自动重启）。\n"
+        "取消勾选则按官方脚本原样执行，校验不通过会中途退出"));
+    m_sanitizeCheck->setChecked(
+        QSettings().value(QStringLiteral("xiaomi/sanitizeChecks"), true).toBool());
+    connect(m_sanitizeCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        QSettings().setValue(QStringLiteral("xiaomi/sanitizeChecks"), checked);
+        updateScriptHint();
+    });
+    optionsRow->addWidget(m_relockCheck);
+    optionsRow->addWidget(m_keepDataCheck);
+    optionsRow->addWidget(m_sanitizeCheck);
+    optionsRow->addStretch();
+    flashBody->addLayout(optionsRow);
+
+    // 当前勾选项实际会用到的脚本（清不清数据、回不回锁、清不清检测代码）—— 实时跟着勾选变。
+    m_scriptDescLabel = new QLabel(flashCard);
+    m_scriptDescLabel->setObjectName(QStringLiteral("cardHint"));
+    m_scriptDescLabel->setWordWrap(true);
+    flashBody->addWidget(m_scriptDescLabel);
+
     auto* actionRow = new QHBoxLayout;
     actionRow->setSpacing(10);
-    auto* modeKey = new QLabel(QStringLiteral("刷写方式"), flashCard);
-    modeKey->setObjectName(QStringLiteral("fieldLabel"));
-    actionRow->addWidget(modeKey);
-    m_scriptCombo = new QComboBox(flashCard);
-    m_scriptCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    m_scriptCombo->setMinimumContentsLength(10);
-    for (const auto& s : scriptFiles()) m_scriptCombo->addItem(s.first);
-    actionRow->addWidget(m_scriptCombo);
-    actionRow->addSpacing(12);
-
     m_stopButton = new QPushButton(QStringLiteral("停止"), flashCard);
     setButtonRole(m_stopButton, ButtonRole::Danger);
     m_stopButton->setEnabled(false);
@@ -185,8 +199,9 @@ void XiaomiFastbootPage::buildUi()
     actionRow->addStretch();
     m_startButton = new QPushButton(QStringLiteral("开始刷写"), flashCard);
     setButtonRole(m_startButton.data(), ButtonRole::Primary);
-    m_startButton->setToolTip(QStringLiteral("按当前刷写方式执行官方脚本（切回本页会恢复忙碌态）"));
-    m_startButton->setEnabled(m_busy.loadAcquire() == 0);
+    m_startButton->setToolTip(
+        QStringLiteral("按勾选项执行所选脚本：清除检测代码时只保留刷写命令（含切换槽位 / 重启）"));
+    m_startButton->setEnabled(false);
     actionRow->addWidget(m_startButton.data());
     connect(m_startButton, &QPushButton::clicked, this, [this] { startFlash(); });
     connect(m_stopButton, &QPushButton::clicked, this, [this] { stopFlash(); });
@@ -249,10 +264,14 @@ void XiaomiFastbootPage::setBusy(bool busy)
     for (QPushButton* b : m_busyButtons) {
         if (b) b->setEnabled(!busy);
     }
-    if (m_startButton) m_startButton->setEnabled(!busy);
+    if (m_startButton) m_startButton->setEnabled(!busy && currentScript() != nullptr);
     m_stopButton->setEnabled(busy);
-    m_scriptCombo->setEnabled(!busy);
     m_romPathEdit->setEnabled(!busy);
+    const bool hasLock = kc::tools::hasXiaomiLockScript(m_scripts);
+    const bool hasKeep = kc::tools::hasXiaomiKeepDataScript(m_scripts);
+    if (m_relockCheck) m_relockCheck->setEnabled(!busy && hasLock);
+    if (m_keepDataCheck) m_keepDataCheck->setEnabled(!busy && hasKeep);
+    if (m_sanitizeCheck) m_sanitizeCheck->setEnabled(!busy);
 }
 
 void XiaomiFastbootPage::setProgress(int percent)
@@ -278,7 +297,7 @@ void XiaomiFastbootPage::browseFolder()
 {
     if (m_busy.loadAcquire() != 0) return;
     const QString dir = QFileDialog::getExistingDirectory(
-        this, QStringLiteral("选择线刷包目录（根目录需含 flash_all.bat）"));
+        this, QStringLiteral("选择线刷包目录（根目录需含 flash_all*.bat）"));
     if (dir.isEmpty()) return;
     m_romPathEdit->setText(dir);
 }
@@ -332,10 +351,10 @@ void XiaomiFastbootPage::browseTgz()
                     return;
                 }
                 logSuccess(QStringLiteral("[小米线刷] 解压完成"));
-                // 官方包有的带一层根目录，有的直接铺在根上：根上没有 flash_all.bat
+                // 官方包有的带一层根目录，有的直接铺在根上：根上没有 flash_all*.bat
                 // 且只有唯一子目录时进入子目录。
                 QString root = dest;
-                if (!QFile::exists(root + QStringLiteral("/flash_all.bat"))) {
+                if (kc::tools::discoverXiaomiFlashScripts(root).isEmpty()) {
                     const QStringList dirs = QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
                     const QStringList files = QDir(root).entryList(QDir::Files);
                     if (dirs.size() == 1 && files.isEmpty())
@@ -352,22 +371,22 @@ void XiaomiFastbootPage::detectRom()
     if (!m_romPathEdit) return;
     m_romDir = m_romPathEdit->text().trimmed();
     if (m_romDir.isEmpty()) {
+        m_scripts.clear();
+        refreshScriptOptions();
         m_romInfoLabel->setText(
-            QStringLiteral("请选择解压后的线刷包目录（根目录需含 flash_all.bat），或直接选择官方 .tgz 线刷包自动解压"));
+            QStringLiteral("请选择解压后的线刷包目录（根目录需含 flash_all*.bat），或直接选择官方 .tgz 线刷包自动解压"));
         return;
     }
     if (!QDir(m_romDir).exists()) {
+        m_scripts.clear();
+        refreshScriptOptions();
         m_romInfoLabel->setText(QStringLiteral("目录不存在，请重新选择"));
         return;
     }
 
-    int found = 0;
-    QStringList summary;
-    for (const auto& s : scriptFiles()) {
-        const bool has = QFile::exists(m_romDir + QStringLiteral("/") + s.second);
-        if (has) ++found;
-        summary.append(QStringLiteral("%1 %2").arg(s.second, has ? QStringLiteral("有") : QStringLiteral("缺")));
-    }
+    // 按目录里实际存在的 flash_all*.bat 动态发现（全刷 / 保留数据 / 全刷回锁 ...）。
+    m_scripts = kc::tools::discoverXiaomiFlashScripts(m_romDir);
+    refreshScriptOptions();
 
     const QString imagesDir = m_romDir + QStringLiteral("/images");
     int imageCount = -1;
@@ -378,14 +397,100 @@ void XiaomiFastbootPage::detectRom()
                          .size();
     }
 
-    QString text = found > 0
-        ? QStringLiteral("刷写脚本 %1/3 可用（%2）").arg(found).arg(summary.join(QStringLiteral(" / ")))
-        : QStringLiteral("未找到 flash_all 系列脚本，所选目录可能不是线刷包");
+    QString text;
+    if (m_scripts.isEmpty()) {
+        text = QStringLiteral("未找到 flash_all 系列脚本（flash_all.bat / flash_all_lock.bat 等），所选目录可能不是线刷包");
+    } else {
+        QStringList names;
+        for (const auto& s : m_scripts) names << s.fileName;
+        text = QStringLiteral("可用刷写脚本 %1 个：%2")
+                   .arg(m_scripts.size())
+                   .arg(names.join(QStringLiteral(" / ")));
+    }
     text += imageCount >= 0 ? QStringLiteral(" ｜ images 镜像 %1 个").arg(imageCount)
                             : QStringLiteral(" ｜ 未找到 images 目录");
 
     m_romInfoLabel->setText(text);
     logInfo(QStringLiteral("[小米线刷] ROM 检测: %1").arg(text));
+}
+
+const kc::tools::XiaomiFlashScriptInfo* XiaomiFastbootPage::currentScript() const
+{
+    const bool relock = m_relockCheck && m_relockCheck->isChecked();
+    const bool keepData = m_keepDataCheck && m_keepDataCheck->isChecked();
+    const int idx = kc::tools::pickXiaomiFlashScript(m_scripts, relock, keepData);
+    return idx >= 0 ? &m_scripts.at(idx) : nullptr;
+}
+
+void XiaomiFastbootPage::refreshScriptOptions()
+{
+    if (!m_relockCheck || !m_keepDataCheck || !m_sanitizeCheck) return;
+    const bool busy = m_busy.loadAcquire() != 0;
+    const bool hasLock = kc::tools::hasXiaomiLockScript(m_scripts);
+    const bool hasKeep = kc::tools::hasXiaomiKeepDataScript(m_scripts);
+
+    {
+        QSignalBlocker b1(m_relockCheck);
+        QSignalBlocker b2(m_keepDataCheck);
+        // 包变了：当前勾的档位包里没有 → 取消；只剩回锁脚本 → 自动勾「回锁」，避免没有可用脚本。
+        if (!hasLock) m_relockCheck->setChecked(false);
+        if (!hasKeep) m_keepDataCheck->setChecked(false);
+        if (!m_scripts.isEmpty() && !m_relockCheck->isChecked() &&
+            kc::tools::pickXiaomiFlashScript(m_scripts, false, m_keepDataCheck->isChecked()) < 0) {
+            if (hasLock) {
+                m_keepDataCheck->setChecked(false);
+                m_relockCheck->setChecked(true);
+            }
+        }
+    }
+
+    m_relockCheck->setEnabled(!busy && hasLock);
+    m_keepDataCheck->setEnabled(!busy && hasKeep);
+    m_sanitizeCheck->setEnabled(!busy);
+    m_relockCheck->setToolTip(hasLock
+        ? QStringLiteral("重新锁定 Bootloader：使用线刷包内的回锁脚本（flash_all_lock.bat / flash_all_lock_crclist.bat）。\n"
+                         "⚠ 回锁后若刷写中断可能变砖，且数据无法恢复")
+        : QStringLiteral("线刷包内没有回锁脚本（flash_all_lock*.bat），无法回锁"));
+    m_keepDataCheck->setToolTip(hasKeep
+        ? QStringLiteral("保留数据刷写：使用 flash_all_except_data_storage.bat（保留用户数据与内置存储，仅刷写系统分区）。\n"
+                         "不能与「回锁」同时勾选（官方回锁脚本会清除全部数据）")
+        : QStringLiteral("线刷包内没有保留所有数据的脚本（flash_all_except_data_storage.bat），无法保数据刷写"));
+
+    updateScriptHint();
+    if (m_startButton && !busy)
+        m_startButton->setEnabled(currentScript() != nullptr);
+}
+
+void XiaomiFastbootPage::updateScriptHint()
+{
+    if (!m_scriptDescLabel) return;
+    if (m_scripts.isEmpty()) {
+        m_scriptDescLabel->setText(
+            QStringLiteral("未找到可用的刷写脚本 · 请选择官方线刷包目录（根目录含 flash_all*.bat）或 .tgz"));
+        return;
+    }
+    const auto* info = currentScript();
+    if (!info) {
+        if (m_relockCheck && m_relockCheck->isChecked())
+            m_scriptDescLabel->setText(
+                QStringLiteral("线刷包内没有回锁脚本（flash_all_lock*.bat），请取消勾选「回锁」"));
+        else if (m_keepDataCheck && m_keepDataCheck->isChecked())
+            m_scriptDescLabel->setText(
+                QStringLiteral("线刷包内没有保留所有数据的脚本（flash_all_except_data_storage.bat），请取消勾选「保数据」"));
+        else
+            m_scriptDescLabel->setText(QStringLiteral("线刷包内没有可用的刷写脚本（flash_all*.bat）"));
+        return;
+    }
+    const QString name = info->title == info->fileName
+        ? info->fileName
+        : QStringLiteral("%1（%2）").arg(info->title, info->fileName);
+    QString text = QStringLiteral("将使用：%1 — %2").arg(name, info->description);
+    if (info->locksBl)
+        text += QStringLiteral(" ⚠ 回锁后若刷写中断可能变砖。");
+    const bool sanitize = !m_sanitizeCheck || m_sanitizeCheck->isChecked();
+    if (!sanitize)
+        text += QStringLiteral(" 未勾选「清除检测代码」：按官方脚本原样执行，校验不通过会中途退出。");
+    m_scriptDescLabel->setText(text);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -481,35 +586,49 @@ void XiaomiFastbootPage::startFlash()
 {
     if (m_busy.loadAcquire() != 0) return;
 
-    const int idx = m_scriptCombo->currentIndex();
-    const auto& scripts = scriptFiles();
-    const QPair<QString, QString> option = scripts.value(idx < 0 ? 0 : idx);
-    const QString scriptPath = m_romDir + QStringLiteral("/") + option.second;
-    const bool wipesData = idx != 1;        // 三档里只有「保留用户数据」不清数据
-    const bool locksBl = idx == 2;
-
-    if (m_romDir.isEmpty() || !QDir(m_romDir).exists()) {
+    const QString romDir = m_romPathEdit->text().trimmed();
+    m_romDir = romDir;
+    if (romDir.isEmpty() || !QDir(romDir).exists()) {
         error(QStringLiteral("请先选择线刷包目录"));
         return;
     }
-    if (!QFile::exists(scriptPath)) {
-        error(QStringLiteral("刷写脚本不存在: %1\n请确认所选目录是官方线刷包，或换一种刷写方式")
-                  .arg(option.second));
+
+    const bool relock = m_relockCheck && m_relockCheck->isChecked();
+    const bool keepData = m_keepDataCheck && m_keepDataCheck->isChecked();
+    const auto* picked = currentScript();
+    if (!picked) {
+        if (m_scripts.isEmpty())
+            error(QStringLiteral("未找到可用的刷写脚本，请确认所选目录是官方线刷包（根目录含 flash_all*.bat）"));
+        else if (relock)
+            error(QStringLiteral("线刷包内没有回锁脚本（flash_all_lock*.bat），请取消勾选「回锁」"));
+        else if (keepData)
+            error(QStringLiteral("线刷包内没有保留所有数据的脚本（flash_all_except_data_storage.bat），请取消勾选「保数据」"));
+        else
+            error(QStringLiteral("线刷包内没有可用的刷写脚本（flash_all*.bat）"));
         return;
     }
 
-    // 二次确认（回锁档带砖头警告，与 C# 一致）。
-    QString confirmText;
+    const QString scriptPath = QDir(romDir).filePath(picked->fileName);
+    if (!QFile::exists(scriptPath)) {
+        error(QStringLiteral("刷写脚本不存在: %1\n请重新扫描线刷包目录").arg(picked->fileName));
+        return;
+    }
+
+    // 二次确认：按实际会用到的脚本给出后果（回锁档额外带砖头警告）。
+    const QString title = picked->title;
+    const bool locksBl = picked->locksBl;
+    const bool sanitize = !m_sanitizeCheck || m_sanitizeCheck->isChecked();
+    QString confirmText = picked->description;
     if (locksBl)
-        confirmText = QStringLiteral("「%1」将清除全部用户数据并回锁 Bootloader。\n"
-                                     "回锁后若刷写中断可能变砖，且数据无法恢复。确定继续？")
-                          .arg(option.first);
-    else if (wipesData)
-        confirmText = QStringLiteral("「%1」将清除全部用户数据，确定继续？").arg(option.first);
-    else
-        confirmText = QStringLiteral("「%1」保留用户数据刷写。若系统版本变化仍可能出现异常，"
-                                     "建议提前备份。确定继续？")
-                          .arg(option.first);
+        confirmText += QStringLiteral("\n⚠ 回锁后若刷写中断可能变砖，且数据无法恢复。");
+    if (sanitize) {
+        confirmText += QStringLiteral("\n\n刷写前会自动清除该脚本中的检测 / 校验代码（机型校验、防回滚、"
+                                      "crclist 校验、失败中止），只保留刷写命令（含 set_active 切换槽位与 reboot 重启）。");
+    } else {
+        confirmText += QStringLiteral("\n\n未勾选「清除检测代码」：将按该官方脚本原样执行，"
+                                      "脚本内的机型校验 / 防回滚 / crclist 校验与失败中止都会保留，校验不通过会中途退出。");
+    }
+    confirmText += QStringLiteral("\n确定继续？");
     if (ThemedMessageBox::warning(this, QStringLiteral("确认刷写"), confirmText,
                              QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes)
         return;
@@ -523,14 +642,16 @@ void XiaomiFastbootPage::startFlash()
     setProgress(0);
     setStage(QStringLiteral("准备刷写…"));
     m_cancel.storeRelease(0);
-    logView()->appendSection(QStringLiteral("线刷刷写（%1）").arg(option.first));
-    logInfo(QStringLiteral("[小米线刷] 开始刷写: %1（%2）").arg(option.first, option.second));
-    logInfo(QStringLiteral("[小米线刷] ROM 目录: %1").arg(m_romDir));
+    logView()->appendSection(QStringLiteral("线刷刷写（%1）").arg(title));
+    logInfo(QStringLiteral("[小米线刷] 开始刷写: %1（%2）· %3")
+                .arg(title, picked->fileName,
+                     sanitize ? QStringLiteral("清除检测代码") : QStringLiteral("原样执行")));
+    logInfo(QStringLiteral("[小米线刷] ROM 目录: %1").arg(romDir));
     const qint64 started = QDateTime::currentMSecsSinceEpoch();
     QThreadPool::globalInstance()->start(
-        new LambdaTask([this, scriptPath, title = option.first, romDir = m_romDir, started] {
+        new LambdaTask([this, scriptPath, title, romDir, started, sanitize] {
             ShellStatus::beginTask(QStringLiteral("线刷刷写"));
-            flashCore(scriptPath, title, romDir);
+            flashCore(scriptPath, title, romDir, sanitize);
             ShellStatus::endTask();
             runOnUi([this] { setBusy(false); });
         }));
@@ -545,7 +666,7 @@ void XiaomiFastbootPage::stopFlash()
 }
 
 void XiaomiFastbootPage::flashCore(const QString& scriptPath, const QString& scriptTitle,
-                                   const QString& romDir)
+                                   const QString& romDir, bool sanitizeScript)
 {
     const qint64 started = QDateTime::currentMSecsSinceEpoch();
     const auto cancelled = [this] { return m_cancel.loadAcquire() != 0; };
@@ -570,11 +691,119 @@ void XiaomiFastbootPage::flashCore(const QString& scriptPath, const QString& scr
         return;
     }
 
-    int estSteps = countFlashSteps(scriptPath);
-    if (estSteps <= 0) {
-        logWarning(QStringLiteral("[小米线刷] 未从脚本解析到 fastboot 刷写命令，进度将按完成事件推进"));
-        estSteps = 1;
+    // ── 读取官方脚本 → 勾选「清除检测代码」时生成净化脚本，只保留刷写命令 ──
+    //   官方 flash_all*.bat 里混着机型校验（getvar | findstr）、防回滚校验、
+    //   crclist / sparsecrclist 校验写和 `|| ... exit /B 1`。其中 crclist 排在
+    //   erase boot 之后，降级 / 跨版本时校验失败会直接退出 → boot 已擦、系统没刷完
+    //   → 卡 Fastboot / 黑砖。所以默认生成一份「净化脚本」再执行：
+    //   只留 flash / erase / set_active / reboot（以及回锁的 flashing lock / oem lock）。
+    //   用户取消勾选「清除检测代码」时不改一个字，直接原样执行官方脚本。
+    QString runPath = scriptPath;
+    QString cleanedPath;   // 仅净化模式：刷写结束自动删除
+    int estSteps = 1;
+
+    if (sanitizeScript) {
+        QFile src(scriptPath);
+        if (!src.open(QIODevice::ReadOnly)) {
+            error(QStringLiteral("无法读取刷写脚本: %1").arg(scriptPath));
+            setStage(QStringLiteral("刷写失败"));
+            logView()->appendFooter(QStringLiteral("失败, 耗时: 0.00秒"));
+            return;
+        }
+        const QByteArray rawScript = src.readAll();
+        src.close();
+
+        const kc::tools::XiaomiSanitizeResult san = kc::tools::sanitizeXiaomiFlashScript(
+            kc::tools::decodeXiaomiFlashScript(rawScript));
+
+        if (san.keptCommands <= 0) {
+            logError(QStringLiteral("[小米线刷] 清洗脚本后没有任何可用的刷写命令: %1").arg(scriptPath));
+            error(QStringLiteral("脚本 %1 已清除检测代码，但没有可执行的刷写命令")
+                      .arg(QFileInfo(scriptPath).fileName()));
+            setStage(QStringLiteral("刷写失败"));
+            logView()->appendFooter(QStringLiteral("失败, 耗时: 0.00秒"));
+            return;
+        }
+
+        logInfo(QStringLiteral("[小米线刷] 自动清除脚本检测代码: 移除检测/校验 %1 行"
+                               "（机型校验 %2 · 防回滚 %3 · crclist 校验 %4），剥离失败中止 %5 处；"
+                               "保留刷写命令 %6 条%7（含 set_active 切换槽位 / reboot 自动重启）")
+                    .arg(san.droppedChecks())
+                    .arg(san.droppedModelCheck)
+                    .arg(san.droppedAntiCheck)
+                    .arg(san.droppedCrcCheck)
+                    .arg(san.droppedGuards)
+                    .arg(san.keptCommands)
+                    .arg(san.keptAux > 0 ? QStringLiteral(" + 辅助命令 %1 条").arg(san.keptAux)
+                                         : QString()));
+        for (const QString& sample : san.removedChecks)
+            logInfo(QStringLiteral("[小米线刷] 已清除检测代码: %1")
+                        .arg(sample.size() > 140 ? sample.left(140) + QStringLiteral("…") : sample));
+
+        // 写出净化脚本：优先放线刷包根目录（%~dp0 仍指向 images 所在目录）；
+        // 目录不可写时退回系统临时目录，并把 %~dp0 替换成 ROM 的绝对路径。
+        cleanedPath = QDir(romDir).filePath(QStringLiteral("kun_flash_auto.bat"));
+        QString cleanedText = san.text;
+        bool wroteCleaned = false;
+        {
+            QFile f(cleanedPath);
+            if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                const QByteArray bytes = cleanedText.toLocal8Bit();
+                wroteCleaned = (f.write(bytes) == bytes.size() && f.flush());
+                f.close();
+            }
+            if (!wroteCleaned) {
+                cleanedPath = QDir(QDir::tempPath())
+                                  .filePath(QStringLiteral("kun_flash_auto_%1.bat")
+                                                .arg(QCoreApplication::applicationPid()));
+                QString native = QDir(romDir).absolutePath();
+                native.replace(QLatin1Char('/'), QLatin1Char('\\'));
+                if (!native.endsWith(QLatin1Char('\\'))) native.append(QLatin1Char('\\'));
+                cleanedText.replace(QStringLiteral("%~dp0"), native, Qt::CaseInsensitive);
+                QFile f2(cleanedPath);
+                if (f2.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                    const QByteArray bytes = cleanedText.toLocal8Bit();
+                    wroteCleaned = (f2.write(bytes) == bytes.size() && f2.flush());
+                }
+            }
+        }
+        if (!wroteCleaned) {
+            error(QStringLiteral("无法写出临时净化脚本（线刷包目录与系统临时目录都不可写）"));
+            setStage(QStringLiteral("刷写失败"));
+            logView()->appendFooter(QStringLiteral("失败, 耗时: 0.00秒"));
+            return;
+        }
+        runPath = cleanedPath;
+        estSteps = qMax(1, san.keptCommands);
+        logInfo(QStringLiteral("[小米线刷] 净化脚本: %1（只保留刷写命令）").arg(cleanedPath));
+    } else {
+        // 未勾选「清除检测代码」：原样执行官方脚本（不写临时文件、不改一个字）。
+        QFile src(scriptPath);
+        if (!src.open(QIODevice::ReadOnly)) {
+            error(QStringLiteral("无法读取刷写脚本: %1").arg(scriptPath));
+            setStage(QStringLiteral("刷写失败"));
+            logView()->appendFooter(QStringLiteral("失败, 耗时: 0.00秒"));
+            return;
+        }
+        const QString original = kc::tools::decodeXiaomiFlashScript(src.readAll());
+        src.close();
+        int fastbootLines = 0;
+        const QStringList lines = original.split(QLatin1Char('\n'));
+        for (const QString& line : lines) {
+            if (line.contains(QStringLiteral("fastboot"), Qt::CaseInsensitive)) ++fastbootLines;
+        }
+        estSteps = qMax(1, fastbootLines);
+        logInfo(QStringLiteral("[小米线刷] 未勾选「清除检测代码」：按官方脚本原样执行"
+                               "（保留机型校验 / 防回滚 / crclist 校验与失败中止）"));
     }
+
+    // 刷写结束（成功 / 失败 / 停止）后自动删掉临时净化脚本（原样执行时为空，不删任何东西）。
+    struct TempScriptCleanup {
+        QString path;
+        ~TempScriptCleanup() { if (!path.isEmpty()) QFile::remove(path); }
+    } scriptCleanup{ cleanedPath };
+    (void)scriptCleanup;
+
     logInfo(QStringLiteral("[小米线刷] 预计刷写步骤 %1 步").arg(estSteps));
 
     // 行分类（等价 C# OnScriptLine，LogView append* 线程安全，直接在工作线程调）。
@@ -608,8 +837,10 @@ void XiaomiFastbootPage::flashCore(const QString& scriptPath, const QString& scr
         }
     };
 
-    logInfo(QStringLiteral("[小米线刷] 启动脚本：%1（工作目录 = ROM 目录）").arg(scriptTitle));
-    const auto r = tools.executeScriptStreaming(scriptPath, romDir, onLine, cancelled);
+    logInfo(QStringLiteral("[小米线刷] 启动%1（脚本 %2，工作目录 = ROM 目录）")
+                .arg(sanitizeScript ? QStringLiteral("净化脚本") : QStringLiteral("官方脚本"),
+                     scriptTitle));
+    const auto r = tools.executeScriptStreaming(runPath, romDir, onLine, cancelled);
 
     if (r.cancelled) {
         logWarning(QStringLiteral("[小米线刷] 已手动停止，设备可能处于半刷写状态，建议重新完整刷写"));
@@ -628,8 +859,14 @@ void XiaomiFastbootPage::flashCore(const QString& scriptPath, const QString& scr
         setStage(QStringLiteral("刷写失败"));
         const QString reason = failedSeen ? QStringLiteral("脚本输出含 FAILED")
                                           : QStringLiteral("退出码 %1").arg(r.exitCode);
-        logError(QStringLiteral("[小米线刷] 线刷失败（%1），请检查日志中的红字与镜像/机型是否匹配")
-                     .arg(reason));
+        if (sanitizeScript)
+            logError(QStringLiteral("[小米线刷] 线刷失败（%1）：脚本内的检测代码已清除，不会再因机型 / 防回滚校验中止；"
+                                    "请检查日志红字、镜像是否完整与机型是否匹配")
+                         .arg(reason));
+        else
+            logError(QStringLiteral("[小米线刷] 线刷失败（%1）：未勾选「清除检测代码」，按官方脚本原样执行，"
+                                    "可能因机型 / 防回滚 / crclist 校验中止；请检查日志红字与镜像是否完整")
+                         .arg(reason));
         error(QStringLiteral("线刷失败（%1）").arg(reason));
     }
 

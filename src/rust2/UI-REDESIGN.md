@@ -1,7 +1,27 @@
-# KunClient Rust 版 UI 视觉改版（liquid-refine）
+# KunClient Rust 版 UI 视觉改版
+
+> 当前方向（2026-11-30）：**flat-refine**，去掉玻璃、壁纸渐变、柔光团和漂浮大圆角卡片，
+> 改成扁平、实色、细线的桌面工具界面；下方 liquid-refine 内容保留为历史记录。
+>
+> 实施范围：`crates/kun-ui/ui/**`（Slint），不涉及业务逻辑与 Rust 侧接口。
+
+## 0. 当前落地：flat-refine
+
+- 窗口 / 面板 / 表格 / 日志全部实色：`Theme.bg` 为窗口底色，`Theme.surface` 为面板，1px `card-border` 分层。
+- 圆角压到 4 / 6 / 8px，移除所有 `drop-shadow` 和顶部高光；进度条与状态标签不再用胶囊。
+- 强调色换成中性 Windows 蓝（浅 `#0067C0` / 深 `#1F6FEB`），只用于焦点、当前页签 2px 下划线、主操作按钮。
+- 工作台铺满窗口：工具栏 44px + 最近操作 23px，状态栏 24px；危险按钮默认与中性按钮同款，仅在待确认时变红。
+- 空表提示改为左上角单句操作指引；页脚提示改为灰色弱化，不再滚动红字。
+- 工作台下拉框改为自绘 `SelectBox`，不再用原生 `ComboBox`（原生控件在深色主题下仍是浅色块，破坏一致性）。
+- 令牌名与 `GlassPlate` / `GlassPill` 组件名保留为兼容别名，页面代码无需改名。
+- 交互细节：危险按钮进入「确认?」后 5 秒自动复位；长任务期间主操作按钮压暗并禁用，防止重复排队；分区表整行可点并有 hover 反馈；所有 hover / 焦点变化补 120~140ms 过渡。
+- 验证：`cargo check -p kun-ui` 通过；`KUN_UI_PREVIEW=1` debug 预览深浅色截图均已核对。
+
+---
+
+## 历史方向：liquid-refine（已被上面取代）
 
 > 方向来源：`prototype/liquid-refine/DESIGN.md`（2026-11-01 选定）。
-> 实施范围：`crates/kun-ui/ui/**`（Slint），不涉及业务逻辑与 Rust 侧接口。
 
 ## 1. 核心原则
 
@@ -52,4 +72,4 @@ $env:KUN_UI_PREVIEW='1'
 .\target\debug\kun-ui.exe   # debug 构建跳过登录，直接进工作台
 ```
 
-深/浅两套主题均已截图核对：玻璃顶栏能透出壁纸柔光，表格与读数区保持不透明。
+深/浅两套主题均已截图核对：玻璃顶栏能透出壁纸柔光，表格与读数区保持不透明。（该结论属于已弃用的 liquid-refine 阶段。）

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use axum::extract::{FromRequestParts, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use axum::routing::{delete, get, put};
-use axum::{Json, Router};
+use axum::routing::{get, put};
+use axum::Router;
 use serde_json::json;
 
 use crate::auth::{RequireAdmin, RequireAuth};

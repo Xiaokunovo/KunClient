@@ -1,35 +1,35 @@
-<!-- 下载页（/download）· 正式下载 kunawa.cn，镜像 GitHub / Gitee。
+<!-- 下载页（/download）· 官方社区与项目发布渠道。
      动态插值区：版本号 / 构建日期 / 最新更新文案 / 版本总数 / 最近 5 个版本列表 -->
 <section class="sec" style="padding-top:48px">
   <div class="wrap">
     <div class="sec-head rv">
       <span class="eyebrow"><i>05</i>下载安装</span>
       <h2 class="h-section">下载 KunClient</h2>
-      <p class="lede">正式发行物以官网 <a href="https://kunawa.cn" rel="noreferrer">kunawa.cn</a> 为准；两个镜像发布同一安装包，内容完全一致，网络受限时任选其一。</p>
+      <p class="lede">请选择下列渠道获取客户端。版本、包型和校验信息以各渠道实际发布为准。</p>
     </div>
 
     <div class="channels rv">
-      <a class="channel" href="https://kunawa.cn" target="_blank" rel="noreferrer">
+      <a class="channel" href="#qq-download">
         <span class="channel-ico">官</span>
         <span class="channel-main">
-          <b>官网下载 · kunawa.cn</b>
-          <span>KunClient-Setup-{{LATEST_VERSION}}.exe · 完整版含 platform-tools 与 scrcpy，双击即用</span>
+          <b>官方 QQ 群文件</b>
+          <span>打开 QQ 搜索群号 {{DOWNLOAD_GROUP_NUMBER}}，加入后查看群文件。</span>
         </span>
         <span class="channel-tag">推荐</span>
       </a>
-      <a class="channel" href="https://gitee.com/Xiaokunovoawa/kun-client/raw/mirror/" target="_blank" rel="noreferrer">
+      <a class="channel" href="{{GITEE_URL}}" target="_blank" rel="noreferrer">
         <span class="channel-ico">Gitee</span>
         <span class="channel-main">
-          <b>Gitee 镜像 · 免登录</b>
-          <span>gitee.com/Xiaokunovoawa/kun-client/raw/mirror/ · 适合网络受限环境</span>
+          <b>Gitee · 项目镜像</b>
+          <span>浏览镜像项目与其发布说明</span>
         </span>
         <span class="channel-tag mirror">镜像</span>
       </a>
-      <a class="channel" href="https://github.com/Xiaokunovo/KunClientV1.0.0" target="_blank" rel="noreferrer">
+      <a class="channel" href="{{GITHUB_URL}}/releases" target="_blank" rel="noreferrer">
         <span class="channel-ico">GH</span>
         <span class="channel-main">
-          <b>GitHub · 源码与发行版</b>
-          <span>github.com/Xiaokunovo/KunClientV1.0.0 · 以 MIT 协议开源</span>
+          <b>GitHub · 发行版</b>
+          <span>查看发布记录与可用附件</span>
         </span>
         <span class="channel-tag mirror">镜像</span>
       </a>
@@ -41,7 +41,7 @@
           <span class="step-num">01</span>
           <div>
             <h3>下载并安装</h3>
-            <p>运行 KunClient-Setup-{{LATEST_VERSION}}.exe。安装包内含 platform-tools（adb / fastboot）与 scrcpy 投屏组件及第三方许可证，首启即可用，无需另装运行环境。</p>
+            <p>如果发行版提供 Windows 安装程序，运行安装程序即可。也可选该版本提供的便携包，按发布说明解压使用。</p>
           </div>
         </div>
         <div class="step">
@@ -62,7 +62,7 @@
           <span class="step-num">!</span>
           <div>
             <h3>下载后请核对文件</h3>
-            <p>请确认安装包来自 <a href="https://kunawa.cn" rel="noreferrer">kunawa.cn</a> 或上述镜像，且大小与官网下载区公示一致；来源不明的「破解版 / 绿色版」不要运行。版本过低时登录会提示更新，回到本页下载最新版即可。</p>
+            <p>请通过上述项目渠道取得安装包。如果发布说明提供了校验值，下载后核对再运行。收到程序版本过低提示时，可返回本页查看可用发行版。</p>
           </div>
         </div>
 
@@ -72,14 +72,10 @@
       </div>
 
       <div class="release rv">
-        <div class="release-top">
-          <div class="release-ver"><b>v{{LATEST_VERSION}}</b></div>
+        <div class="release-top" id="qq-download">
+          <div class="release-ver"><b>站点更新记录 v{{LATEST_VERSION}}</b></div>
           <div class="release-meta">发布日期：{{BUILD_DATE}}</div>
-          <a href="https://kunawa.cn" class="btn btn-primary btn-lg btn-block" target="_blank" rel="noreferrer">
-            前往 kunawa.cn 下载
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" width="18" height="18"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4 20h16"/></svg>
-          </a>
-          <p class="release-alt">安装包在官网下载区随版本发布；完整版含 platform-tools + scrcpy 投屏包与第三方许可证，双击即用。嫌体积大可下载 7z 压缩包，内容一致，解压即用。</p>
+          <p class="release-alt">在 QQ 中搜索 <strong>{{DOWNLOAD_GROUP_NUMBER}}</strong>（Kun awa Client qwq），加入后打开群文件，查看可用安装包。</p>
           <p class="release-legal">
             仅限对本人合法拥有、或已获得所有者明确授权的设备使用；
             请勿用于来历不明、遗失或被盗的设备，或用于绕开设备的防盗与账号保护机制。
@@ -95,7 +91,7 @@
     </div>
 
     <p class="lede rv" style="margin-top:36px;font-size:14px">
-      合规提示：本工具采用订阅制，订阅后即可使用全部功能；客户端源码以 <strong>MIT 协议</strong>开源。
+      合规提示：本工具全部功能免费开放，只需注册并登录账号；客户端源码以 <strong>GPL-3.0</strong> 协议开源。
       使用本工具即表示您已阅读并同意<a href="/legal/terms">《用户协议》</a>、<a href="/legal/privacy">《隐私政策》</a>与<a href="/legal/disclaimer">《免责声明》</a>。
     </p>
   </div>

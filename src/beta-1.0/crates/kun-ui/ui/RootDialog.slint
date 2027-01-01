@@ -1,0 +1,349 @@
+// 一键 ROOT 独立小窗：一个窗口完成「选面具 + 选镜像 + 选存放位置 + 选刷入方式（fb / fbd）→ 脱机修补 → 按所选方式刷入 → 开机装面具」。
+// 另带「安装面具」按钮：不刷机，只按当前选中的面具自动下载并安装对应 APK（装到已开机连上 ADB 的手机）。
+// 简单、明了、小巧：只保留 面具 / 镜像 / 存放 / 刷入方式 / 一键按钮 / 结果区 / 安装面具 / 关闭，不切页、不堆参数。
+// 2026-12-31 用户要求：改成和投屏小窗（MirrorDialog）一样的独立顶层窗口，不再嵌在工作台里当覆盖层。
+// 成功只认真实结果（修补校验通过 + 刷入成功 + 开机完成 + 面具安装成功），失败在结果区逐条写明原因与镜像路径。
+import { Theme } from "theme/theme.slint";
+import { ActionBridge } from "action.slint";
+import { AccentButton, GhostButton, SelectChip } from "widgets/buttons.slint";
+
+export component RootDialog inherits Window {
+    title: "KunClient · 一键 ROOT";
+    // 原生标题栏左上角的窗口图标（与主窗 / 登录窗 / 投屏小窗一致）
+    icon: @image-url("assets/logo.png");
+    preferred-width: 468px;
+    preferred-height: 640px;
+    min-width: 468px;
+    min-height: 640px;
+    max-width: 468px;
+    max-height: 640px;
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    callback close-dialog();
+
+    // 用户点过「一键 ROOT」后才显示全局状态 / 结果，避免带出上一次别的命令的残留文字。
+    in-out property <bool> started: false;
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+
+        VerticalLayout {
+            padding: 14px;
+            spacing: 9px;
+
+            // ── 标题 ──
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: "一键 ROOT";
+                    font-size: 16px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: "脱机修补 → "
+                        + (ActionBridge.root-flash-mode == "fbd" ? "FastbootD" : "Fastboot")
+                        + " 刷入 → 装面具";
+                    font-size: 10px;
+                    color: Theme.text-faint;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle { height: 1px; background: Theme.card-border; }
+
+            // ── 面具选择（两行：Magisk 系 + APatch / KernelSU 系）──
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    width: 30px;
+                    text: "面具";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        SelectChip {
+                            label: "Magisk";
+                            active: ActionBridge.root-manager == "magisk";
+                            clicked => {
+                                if !ActionBridge.root-busy { ActionBridge.root-manager = "magisk"; }
+                            }
+                        }
+                        SelectChip {
+                            label: "Magisk Alpha";
+                            active: ActionBridge.root-manager == "magisk_alpha";
+                            clicked => {
+                                if !ActionBridge.root-busy { ActionBridge.root-manager = "magisk_alpha"; }
+                            }
+                        }
+                        SelectChip {
+                            label: "APatch";
+                            active: ActionBridge.root-manager == "apatch";
+                            clicked => {
+                                if !ActionBridge.root-busy { ActionBridge.root-manager = "apatch"; }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        SelectChip {
+                            label: "KernelSU";
+                            active: ActionBridge.root-manager == "kernelsu";
+                            clicked => {
+                                if !ActionBridge.root-busy { ActionBridge.root-manager = "kernelsu"; }
+                            }
+                        }
+                        SelectChip {
+                            label: "KernelSU Next";
+                            active: ActionBridge.root-manager == "kernelsu_next";
+                            clicked => {
+                                if !ActionBridge.root-busy { ActionBridge.root-manager = "kernelsu_next"; }
+                            }
+                        }
+                        SelectChip {
+                            label: "SukiSU";
+                            active: ActionBridge.root-manager == "sukisu";
+                            clicked => {
+                                if !ActionBridge.root-busy { ActionBridge.root-manager = "sukisu"; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 当前面具一句话说明（换面具时跟着变，不做长篇介绍）
+            Text {
+                text: ActionBridge.root-manager == "kernelsu"
+                    ? "KernelSU v3.3.2：按内核 KMI 注入 ksuinit + kernelsu.ko，需 GKI 内核且能读取内核版本。"
+                    : ActionBridge.root-manager == "kernelsu_next"
+                        ? "KernelSU Next v3.4.2：按内核 KMI 注入官方内核模块（仅 arm64），需能读取内核版本。"
+                        : ActionBridge.root-manager == "sukisu"
+                            ? "SukiSU Nova v3.0.1：按内核 KMI 注入官方内核模块（仅 arm64），需能读取内核版本。"
+                            : ActionBridge.root-manager == "magisk_alpha"
+                                ? "Magisk Alpha 31100：Magisk 分支，修补 ramdisk，流程与 Magisk 相同。"
+                                : ActionBridge.root-manager == "apatch"
+                                    ? "APatch 11307：直接修补 boot 内核（需 CONFIG_KALLSYMS），执行后会生成并提示超级密钥。"
+                                    : "Magisk v31.1：修补 ramdisk，兼容最广；有 init_boot 的机型刷 init_boot，旧机型刷 boot。";
+                font-size: 10px;
+                color: Theme.text-faint;
+                wrap: word-wrap;
+            }
+
+            // ── 镜像选择 ──
+            HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Text {
+                    width: 30px;
+                    text: "镜像";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                GhostButton {
+                    width: 96px;
+                    height: 28px;
+                    text: "选择镜像…";
+                    enabled: !ActionBridge.root-busy;
+                    clicked => { ActionBridge.pick-root-image(); }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: ActionBridge.root-image == "" ? "未选择（原厂 boot / init_boot 镜像，或 OTA 包）"
+                        : "已选择 · 点击可更换";
+                    font-size: 10px;
+                    color: Theme.text-faint;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            // 已选镜像摘要：文件名 · 大小 · 类型（未选时给出简洁提示）
+            Text {
+                text: ActionBridge.root-image-info == ""
+                    ? "原厂 boot.img / init_boot.img 可直接选；OTA zip 或 payload.bin 会按设备目标分区自动解出。"
+                    : ActionBridge.root-image-info;
+                font-size: 10.5px;
+                color: ActionBridge.root-image-info == "" ? Theme.text-faint : Theme.text-muted;
+                wrap: word-wrap;
+            }
+
+            // ── 修补后的 boot / init_boot 存放位置（默认 KunClientState/root-patch，可自行选择目录）──
+            HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Text {
+                    width: 30px;
+                    text: "存放";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                GhostButton {
+                    width: 96px;
+                    height: 28px;
+                    text: "选择位置…";
+                    enabled: !ActionBridge.root-busy;
+                    clicked => { ActionBridge.pick-root-output-dir(); }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: "修补好的 boot / init_boot 镜像保存到下面的目录";
+                    font-size: 10px;
+                    color: Theme.text-faint;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            Text {
+                text: ActionBridge.root-output-dir == ""
+                    ? "默认保存到 KunClient 的 root-patch 目录"
+                    : ActionBridge.root-output-dir;
+                font-size: 10px;
+                color: Theme.text-muted;
+                wrap: word-wrap;
+            }
+
+            // ── 刷入方式（用户可选 fb 或 fbd；不再强制自动切换）──
+            HorizontalLayout {
+                spacing: 8px;
+                cross-axis-alignment: center;
+                Text {
+                    width: 30px;
+                    text: "刷入";
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+                SelectChip {
+                    label: "Fastboot（fb）";
+                    active: ActionBridge.root-flash-mode != "fbd";
+                    clicked => {
+                        if !ActionBridge.root-busy { ActionBridge.root-flash-mode = "fb"; }
+                    }
+                }
+                SelectChip {
+                    label: "FastbootD（fbd）";
+                    active: ActionBridge.root-flash-mode == "fbd";
+                    clicked => {
+                        if !ActionBridge.root-busy { ActionBridge.root-flash-mode = "fbd"; }
+                    }
+                }
+            }
+            Text {
+                text: ActionBridge.root-flash-mode == "fbd"
+                    ? "FastbootD（fbd）：重启进 fastbootd 用户态后刷入；init_boot 等分区按机型需要时选它。"
+                    : "Fastboot（fb）：重启进 Bootloader 后 fastboot flash 刷入，兼容最广。";
+                font-size: 10px;
+                color: Theme.text-faint;
+                wrap: word-wrap;
+            }
+
+            // ── 主按钮 ──
+            AccentButton {
+                text: ActionBridge.root-busy ? "一键 ROOT 进行中…" : "一键 ROOT";
+                height: 34px;
+                enabled: !ActionBridge.root-busy;
+                clicked => {
+                    root.started = true;
+                    ActionBridge.root-busy = true;
+                    ActionBridge.status = "一键 ROOT：正在准备…";
+                    ActionBridge.output = "";
+                    ActionBridge.progress = 0.0;
+                    ActionBridge.run("m:one-click-root", "ROOT");
+                }
+            }
+
+            // ── 结果区（内容多了可滚动）──
+            Rectangle {
+                vertical-stretch: 1;
+                border-radius: Theme.r-md;
+                border-width: 1px;
+                border-color: Theme.input-border;
+                background: Theme.input-bg;
+
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+
+                    Text {
+                        text: ActionBridge.root-busy
+                            ? (ActionBridge.status == "" ? "一键 ROOT 执行中…" : ActionBridge.status)
+                            : (!root.started ? "等待执行"
+                                : (ActionBridge.status == "" ? "一键 ROOT 已结束" : ActionBridge.status));
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+
+                    Flickable {
+                        vertical-stretch: 1;
+                        content-width: self.width;
+                        content-height: result-text.preferred-height;
+                        interactive: result-text.preferred-height > self.height;
+
+                        result-text := Text {
+                            width: parent.content-width;
+                            text: ActionBridge.root-busy
+                                ? "正在处理，请勿断开数据线或锁屏；当前阶段会实时显示在上方，完成后这里列出逐步结果。"
+                                : (!root.started
+                                    ? "点「一键 ROOT」开始：脱机修补所选镜像 → 按上方所选方式（fb / fbd）重启并刷入 → 开机安装并打开面具。需要手机已解锁 Bootloader。只想装面具 App 可点下方「安装面具」。"
+                                    : (ActionBridge.output == "" ? "暂无输出" : ActionBridge.output));
+                            font-size: 11px;
+                            color: Theme.text-muted;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+            }
+
+            // ── 底栏 ──
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: "会改写 boot / init_boot：请确保镜像与机型、系统版本严格对应，并保留原厂镜像用于回退";
+                    font-size: 9.5px;
+                    color: Theme.text-faint;
+                    overflow: elide;
+                }
+                GhostButton {
+                    width: 76px;
+                    height: 30px;
+                    text: "安装面具";
+                    tone: "muted";
+                    enabled: !ActionBridge.root-busy;
+                    clicked => {
+                        root.started = true;
+                        ActionBridge.root-busy = true;
+                        ActionBridge.status = "安装面具：正在准备…";
+                        ActionBridge.output = "";
+                        ActionBridge.progress = 0.0;
+                        ActionBridge.run("m:root-install-manager", "ROOT");
+                    }
+                }
+                GhostButton {
+                    width: 68px;
+                    height: 30px;
+                    text: "关闭";
+                    tone: "muted";
+                    clicked => { root.close-dialog(); }
+                }
+            }
+        }
+    }
+}

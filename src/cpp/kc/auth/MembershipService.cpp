@@ -9,8 +9,8 @@ namespace kc {
 
 namespace {
 
-/// CI / 自动化 / 排障总开关。只认 "1"：写成 "true"/"yes" 是常见笔误，
-/// 这里宁可不生效也不要让「看起来设了却和理解不一致」。
+/// 兼容旧脚本的 CI / 排障开关（免费版下已无实际作用，保留以免外部脚本报错）。
+/// 只认 "1"：写成 "true"/"yes" 是常见笔误，这里宁可不生效也不要误解。
 bool skipLicense()
 {
     const QByteArray v = qgetenv("KC_SKIP_LICENSE").trimmed();
@@ -28,7 +28,7 @@ QString MembershipService::userName()
 
 void MembershipService::setUser(const QString&, const QString&, const QString&)
 {
-    // 订阅制下没有本地的会员等级/额度需要同步；账号身份由 AuthSession 持有。
+    // 免费版没有本地的会员等级/额度需要同步；账号身份由 AuthSession 持有。
 }
 
 bool MembershipService::ensureAllowed(const QString& module, const QString& action)

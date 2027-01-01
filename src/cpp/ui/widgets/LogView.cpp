@@ -200,6 +200,7 @@ void LogView::buildUi() {
     m_emptyHint->setAttribute(Qt::WA_TransparentForMouseEvents, true);
     m_emptyHint->setText(QStringLiteral("暂无日志 · 开始操作后这里会逐行记录"));
     m_emptyHint->hide();
+    m_edit->viewport()->installEventFilter(this);
 
     layout->addWidget(m_edit);
     m_edit->document()->setMaximumBlockCount(MaxLines + m_trimSlack);
@@ -415,6 +416,15 @@ void LogView::resizeEvent(QResizeEvent* event)
     QWidget::resizeEvent(event);
     if (m_emptyHint && !m_emptyHint->isHidden())
         m_emptyHint->setGeometry(m_edit->viewport()->geometry());
+}
+
+bool LogView::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == m_edit->viewport() && event->type() == QEvent::Resize &&
+        m_emptyHint && !m_emptyHint->isHidden()) {
+        m_emptyHint->setGeometry(m_edit->viewport()->geometry());
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 // ── 筛选 ──────────────────────────────────────────────────────────────────

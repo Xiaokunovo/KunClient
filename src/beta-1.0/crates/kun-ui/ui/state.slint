@@ -1,0 +1,269 @@
+// 日志行（Rust 侧按真实事件写入，UI 只负责渲染）
+export struct WorkLogLine {
+    time: string,
+    text: string,
+    level: int, // 0=普通(黑) 1=成功(绿) 2=信息(蓝) 3=错误(红)
+    // 结果标记："" = 无标记；"OKAY" = 绿色；"ERROR" = 红色。
+    // 和 level 分开是因为标记要**行尾右对齐**显示，混进 text 后长消息
+    // 换行会把标记挤到中间，扫一眼看不到结论。
+    mark: string,
+}
+
+// 分区表一行 —— 列与 C++ `m_partitionTable` 一致：
+//   [勾选] 分区名 | 文件名 | 大小 | 状态
+// status-tone：0=正常(绿) 1=警告(琥珀，如「双击选择镜像」「保护已开启」) 2=弱化
+export struct PartitionRow {
+    name: string,
+    file: string,
+    size: string,
+    status: string,
+    status-tone: int,
+    checked: bool,
+    /// 树形分组用：所属 LUN / 是否是分组头 / 分组是否展开
+    lun: int,
+    is-group: bool,
+    expanded: bool,
+    /// 对应 PARTITIONS 里的真实下标（分组行是 -1），避免插入分组后索引错位
+    entry-index: int,
+    /// 「查找分区」输入的名字命中了这一行（高亮 + 滚动定位用，不改勾选）
+    found: bool,
+}
+
+// 云端驱动列表的一行（服务端 GET /api/v2/packages/drivers 的真实条目）
+export struct DriverItem {
+    name: string,
+    size: string,
+    updated: string,
+    url: string,
+    downloaded: bool,
+}
+
+// 跨页共享的运行态
+export global FlashBus {
+    in-out property <bool> busy: false;
+    in-out property <float> progress: 0.0;
+    in-out property <string> task: "空闲";
+}
+
+// 真实后端读数（登录态/订阅权益）
+export global BackendBridge {
+    in-out property <string> version-text: "1.0.0-beta · by 小坤ovo";
+    in-out property <string> subscription-text: "未登录";
+    // 🔴 2026-12-12：原来带「（本地预览）」措辞 —— 那是早期做布局预览时的
+    //    临时状态文案，发布版不该出现。现在由 Rust 侧写真实连接状态。
+    in-out property <string> device-text: "● 设备：未连接";
+    in-out property <string> programmer-path: "";
+    in-out property <string> vip-digest: "";
+    in-out property <string> vip-sign: "";
+    in-out property <bool> vip-detected: false;
+    in-out property <string> server-text: "";
+    in-out property <string> online-text: "服务器通信状态：检测中…";
+    in-out property <string> signature-text: "";
+    in-out property <string> username-text: "未登录";
+    // 当前账号角色（用户 / 管理员 / 开发者），由服务器下发后写入。
+    // 界面据此显示身份，并说明哪些功能需要更高权限。
+    in-out property <string> role-text: "未登录";
+    in-out property <string> vip-text: "";
+    in-out property <string> expiry-text: "从服务器获取";
+    /// OCDT 生成窗口里选中的 OSIG 备份镜像路径（可选）
+    in-out property <string> ocdt-osig-path: "";
+
+    // ── 通用提示弹窗（原订阅页面已删除；未订阅时用这个弹窗提示）───────────
+    in-out property <bool> notice-open: false;
+    in-out property <string> notice-text: "";
+
+    // ── 更新弹窗（启动时自动检查 Beta 通道，Rust 侧回填后打开）────────────
+    in-out property <string> update-version: "";
+    in-out property <string> update-note: "";
+    in-out property <string> update-url: "";
+    in-out property <bool> update-force: false;
+    /// 手动「检查更新」的结果弹窗模式（已是最新 / 检查失败），与自动检测共用同一个弹窗
+    in-out property <bool> update-latest: false;
+    /// 正在检查更新（设置页按钮禁用并显示「检查中…」）
+    in-out property <bool> update-checking: false;
+    // ── 应用内云端更新进度（下载更新包 → 验签 → 安装；弹窗与设置窗共用）──────
+    /// -1 = 未在更新；0.0–1.0 = 下载进度（>1 不出现；1.0 = 下载完在验签/安装）
+    in-out property <float> update-progress: -1.0;
+    /// 进度阶段文字（如「正在下载更新包 8.9 / 19.7 MB」「正在校验更新包…」）
+    in-out property <string> update-progress-text: "";
+    /// 结束后的一句话结果（已是最新 / 更新失败原因 / 正在安装并重启）
+    in-out property <string> update-message: "";
+    in-out property <bool> update-message-error: false;
+
+}
+
+// 设备读数 —— 参考图「信息」区的两行四列：
+//   品牌 / 芯片 / CPUID / 储存空间
+//   用户名 / 角色 / 视窗 / （空）
+export global DeviceBridge {
+    in-out property <string> brand: "未连接";
+    in-out property <string> chip: "未连接";
+    in-out property <string> cpu-id: "未连接";
+    in-out property <string> user-area: "未连接";
+    in-out property <string> mode: "未连接";
+    in-out property <string> storage-model: "未连接";
+    in-out property <string> product-name: "未连接";
+    in-out property <string> android: "未连接";
+    // 🔴 2026-12-12：下面几个属性目前**没有任何页面引用**（死属性），
+    //    但默认值不能说谎 —— 尤其 protocol-status 原来恒为「正常」，
+    //    即使通信根本没建立过也这么显示。统一改成诚实的「未连接 / 未就绪」，
+    //    真要显示它们时由 Rust 侧注入真实值。
+    in-out property <string> system-version: "未连接";
+    in-out property <string> security-patch: "未连接";
+    /// 参考图里的「视窗」一格（Windows 版本）
+    ///
+    /// 🔴 2026-12-12：默认值从 "Windows 11" 改成 "检测中"。
+    ///    原来无论用户在 Win10 还是 Win7，这格永远显示 "Windows 11" —— 是假读数。
+    ///    现在由 Rust 侧读宿主机的真实版本注入（见 kun-app::host_os）。
+    in-out property <string> view-text: "检测中";
+
+    /// 日志上方那条状态横幅（C++ `m_stateBanner`）
+    in-out property <string> banner: "连接设备后即可开始操作";
+    /// 显示用的端口 / 引导（C++ 有隐藏 label，这里给「连接并读分区」用）
+    ///
+    /// 2026-12-26：默认**空白**，不再显示「自动识别」—— 用户反馈：
+    /// 「自动识别改成空白，识别到显示 COM 几」；且只有检测到 9008（QDLoader）串口
+    /// 才由 Rust 写入真实 `COM3` 这类端口名，非 9008 串口（如 COM1 通信端口）保持空白。
+    in-out property <string> port-value: "";
+    in-out property <string> programmer-value: "—";
+
+    /// 两条进度（C++：当前任务 / 总体进度）
+    in-out property <float> task-progress: 0.0;
+    in-out property <float> total-progress: 0.0;
+    in-out property <string> task-text: "当前任务  0.0%";
+    in-out property <string> total-text: "总体进度  0.0%";
+    in-out property <string> speed-text: "速率  0.00 MB/s";
+
+    /// 页脚（C++ footer：协议通信状态 + ● 连接状态）
+    /// 🔴 2026-12-12：原来恒为「正常」—— 通信没建立也这么显示。改成「未连接」。
+    in-out property <string> protocol-status: "协议通信状态：未连接";
+    in-out property <bool> protocol-failed: false;
+    in-out property <string> footer-status: "●  等待连接";
+    in-out property <bool> connected: false;
+
+    /// 检测到的串口列表（后台轮询 /「扫描端口」写入；空 = 还没识别到串口）
+    in-out property <[string]> ports: [];
+}
+
+// MTK 分区行。
+//
+// ⚠ struct 必须在**使用它的 global 之前**定义 —— Slint 编译器是顺序解析的，
+//    放后面会报 `Unknown type 'MtkPartitionRow'`。
+export struct MtkPartitionRow {
+    name: string,
+    address: string,
+    size: string,
+    kind: string,
+}
+
+// MTK 设备信息（存储模型 / A/B 槽位 / 安全配置）
+//
+// 这些字段来自 kun-mtk 的 storage / boot_control 模块，经 CLI 解析后回填。
+// 单独一个 global 而不是塞进 DeviceBridge，是因为 MTK 特有的：
+// DeviceBridge 是跨厂商的通用读数，MTK 这些只在 MTK 页用。
+export global MtkBridge {
+    /// 存储类型："EMMC" / "UFS" / "—"（未读）
+    in-out property <string> storage-kind: "—";
+    /// 分区表（MTK 存储层解析出的分区）
+    in-out property <[MtkPartitionRow]> partitions: [];
+    /// 分区表解析状态
+    in-out property <string> partition-status: "尚未读取分区表";
+    /// A/B 槽位数量（0 = 非 A/B 机型或未读取）
+    in-out property <int> slot-count: 0;
+    /// 当前活跃槽位："A" / "B" / "—"
+    in-out property <string> active-slot: "—";
+    /// A 槽优先级
+    in-out property <int> slot-a-priority: 0;
+    /// B 槽优先级
+    in-out property <int> slot-b-priority: 0;
+    /// A 槽剩余启动次数
+    in-out property <int> slot-a-tries: 0;
+    /// B 槽剩余启动次数
+    in-out property <int> slot-b-tries: 0;
+    /// 安全配置版本（0 = 未读）
+    in-out property <int> seccfg-version: 0;
+    /// 安全配置算法："HW" / "HWv3" / "SW" / "—"
+    in-out property <string> seccfg-algo: "—";
+    /// 锁状态："locked" / "unlocked" / "—"
+    in-out property <string> seccfg-lock: "—";
+    /// 关键锁状态
+    in-out property <string> seccfg-critical-lock: "—";
+    /// RPMB 状态（"正常" / 失败原因 / "—"）
+    in-out property <string> rpmb-status: "—";
+}
+
+// 分区表（C++ `m_partitionTable` + `m_checkedCountLabel`）
+export global PartitionBridge {
+    in-out property <[PartitionRow]> rows: [];
+    /// 表格下方那行统计（C++ `m_checkedCountLabel`）
+    in-out property <string> summary: "尚未载入分区 · 先选 rawprogram XML 或连接设备读取分区表";
+    /// 空表时的提示（一句操作指引，不做居中营销式空状态）
+    in-out property <string> empty-hint: "尚未载入分区表 · 选择 rawprogram XML 或连接设备读取";
+    /// 「查找分区」：输入框里的分区名（TextField 双向绑定，Rust 侧实时匹配）
+    in-out property <string> find-query: "";
+    /// 「查找分区」结果提示（「找到 3 个」/「没找到」；空 = 没输入）
+    in-out property <string> find-status: "";
+    /// 「查找分区」当前要滚过去的行号（-1 = 不滚）
+    in-out property <int> find-target: -1;
+    /// 每查一次自增：同一行也能再次触发滚动
+    in-out property <int> find-seq: 0;
+    /// 点「查找分区」按钮时自增：分区表里的输入框拿到焦点（Slint 侧监听）
+    in-out property <int> find-focus-tick: 0;
+}
+
+
+// 操作日志
+export global LogBus {
+    /// 简洁模式：隐藏 level 0 的协议层原始输出，只留关键日志
+    in-out property <bool> compact: false;
+    in-out property <[WorkLogLine]> lines: [];
+    /// 模型更新后自增，UI 据此滚到底部。
+    in-out property <int> revision: 0;
+}
+
+// 云端引导库下拉的一行（品牌分组头 / 具体条目）
+export struct LoaderOption {
+    label: string,
+    value: string,
+    header: bool,
+}
+
+// 云端引导库（EDL 工作台「云端引导」下拉的数据 + 下载状态）
+export global CloudBridge {
+    in-out property <[LoaderOption]> loader-options: [];
+    /// 当前选中的条目 name；`"__manual__"` = 「自选引导」（手动选择本地引导文件，默认）
+    in-out property <string> loader-selected: "__manual__";
+    /// 是否处于「自选引导」模式（空串 / __manual__）——此时上方引导框可手动选择（支持多选）
+    out property <bool> loader-manual: loader-selected == "" || loader-selected == "__manual__";
+    /// 下拉框里显示的选中名（「品牌 · 型号」；空 = 自选引导）
+    in-out property <string> loader-label: "";
+    /// 正在下载整套引导：下拉框禁用并显示「正在下载…」
+    in-out property <bool> loader-busy: false;
+    /// 下载进度 0.0–1.0（下拉框底部细进度条）
+    in-out property <float> loader-progress: 0.0;
+    /// 下载进度文字（如「3/9 · 42%」；空 = 尚未开始）
+    in-out property <string> loader-progress-text: "";
+    /// 选中下拉条目（参数是条目 name；`"__manual__"` = 切回自选引导）
+    callback loader-pick(string);
+}
+
+// 云端驱动页数据 + 操作（真实拉取服务端驱动清单并支持下载/安装）
+export global DriverBridge {
+    in-out property <[DriverItem]> items: [];
+    in-out property <string> status: "正在获取云端驱动列表…";
+    in-out property <bool> loading: false;
+    in-out property <bool> busy: false;
+    in-out property <float> progress: 0.0;
+    in-out property <string> progress-text: "";
+    in-out property <string> active: "";
+    in-out property <string> download-dir: "";
+    in-out property <string> log: "";
+    /// 重新拉取 /api/v2/packages/drivers
+    callback refresh();
+    /// 下载指定 url 对应的驱动到本地缓存目录（参数是 url）
+    callback download(string);
+    /// 打开驱动下载目录
+    callback open-dir();
+    /// 运行已下载的安装包（参数是文件名）
+    callback run-installer(string);
+}

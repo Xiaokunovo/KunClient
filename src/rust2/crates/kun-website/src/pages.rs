@@ -91,6 +91,9 @@ pub fn download_body() -> String {
             ("{{CHANGELOG_LATEST}}", &escape_html(latest.update)),
             ("{{RELEASE_COUNT}}", &releases::count().to_string()),
             ("{{RECENT_LIST}}", &recent_list()),
+            ("{{DOWNLOAD_GROUP_NUMBER}}", site::DOWNLOAD_GROUP_NUMBER),
+            ("{{GITEE_URL}}", site::GITEE_URL),
+            ("{{GITHUB_URL}}", site::GITHUB_URL),
         ],
     )
 }
@@ -98,7 +101,7 @@ pub fn download_body() -> String {
 pub async fn download() -> Response {
     let body = page_standard(
         "下载 - KunClient",
-        "前往 kunawa.cn 下载最新 KunClient：Windows 10 / 11 64 位单文件安装包（含 platform-tools 与 scrcpy），支持高通 EDL 9008 / Fastboot / ADB 与联发科 MTK BROM。另有 GitHub / Gitee 镜像。",
+        "KunClient 的公开发布渠道，包括官方 QQ 群文件、GitHub 发行版和 Gitee 项目镜像。" ,
         "/download",
         &download_body(),
     );
@@ -162,9 +165,12 @@ pub async fn changelog() -> Response {
     html_page(StatusCode::OK, body)
 }
 
+/* ──────────────────────── ROM 下载链接索引 ──────────────────────── */
+
+
 /* ──────────────────────── 法务页 ──────────────────────── */
 
-const LEGAL_UPDATED: &str = "2026-11-16";
+const LEGAL_UPDATED: &str = "2026-12-04";
 
 pub async fn legal_terms() -> Response {
     let body = page_legal(

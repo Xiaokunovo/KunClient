@@ -1,0 +1,218 @@
+// ⚠ 已停用（2027-01-01）：本页不再被 main.slint 引入。
+// 「Payload 提取」已改成独立顶层窗口 ui/PayloadDialog.slint（一键 ROOT 同款），旧页面的
+// 6 个分区勾选框是写死的假数据（与真实 payload 清单无关），已由 PayloadDialog 的
+// `cli storage payload` list 明细 + Rust 侧 PayloadSelection 取代。文件仅留作对照，勿再接回路由。
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { Card, ToolProgressBar, CheckRow } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, TextField, SectionLabel } from "../widgets/buttons.slint";
+import { LogPanel } from "../widgets/panels.slint";
+
+// Payload：解析/检查类操作经 ActionBridge 派发真实 cli storage 命令；提取为真实写盘操作
+export component PayloadPage {
+    in-out property <string> payload: "";
+    in-out property <string> save-dir: "";
+    in-out property <string> sparse-file: "";
+    in-out property <string> gpt-file: "";
+    in-out property <string> fw-dir: "";
+    in-out property <string> status: "空闲";
+    in-out property <float> progress: 0.0;
+
+    in-out property <bool> sel-boot: true;
+    in-out property <bool> sel-vendor-boot: true;
+    in-out property <bool> sel-dtbo: true;
+    in-out property <bool> sel-recovery: true;
+    in-out property <bool> sel-system: true;
+    in-out property <bool> sel-vendor: true;
+
+    in-out property <string> log:
+        "[payload] 就绪：解析/检查经 ActionBridge 派发真实 cli storage 命令\n" +
+        "[payload] 提取：CLI storage payload-extract 真实写盘（请确认输出目录）\n";
+
+    private property <int> selected-count:
+        (root.sel-boot ? 1 : 0) + (root.sel-vendor-boot ? 1 : 0) + (root.sel-dtbo ? 1 : 0) +
+        (root.sel-recovery ? 1 : 0) + (root.sel-system ? 1 : 0) + (root.sel-vendor ? 1 : 0);
+
+    function do-run(cmd: string, label: string) {
+        root.progress = 0.0;
+        root.status = label + "：执行中…";
+        root.log += "[payload] $ " + cmd + "\n";
+        ActionBridge.run(cmd, "Payload");
+        root.status = ActionBridge.status;
+        root.log += "[payload] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+        root.progress = 1.0;
+    }
+
+    function parse-payload() {
+        root.do-run("cli storage payload --file \"" + root.payload + "\"", "解析 payload");
+    }
+
+    function open-dir(path: string) {
+        root.do-run("sys open-dir \"" + (path == "" ? "." : path) + "\"", "打开目录");
+    }
+
+    function extract-payload() {
+        // 「提取选中」必须真的只提取勾选的分区：以前两个按钮都调同一个不带
+        // --partitions 的命令，左侧 6 个勾选框完全无效（点了全提取）。
+        let names = root.selected-names();
+        if (names == "") {
+            root.status = "请至少勾选一个分区";
+            root.log += "[payload] ✗ 没有勾选任何分区，未执行提取\n";
+            return;
+        }
+        root.do-run(
+            "cli storage payload-extract --file \"" + root.payload + "\" --out \"" + root.save-dir +
+            "\" --partitions \"" + names + "\" --yes",
+            "提取选中（" + names + "）"
+        );
+    }
+
+    function extract-all() {
+        root.do-run("cli storage payload-extract --file \"" + root.payload + "\" --out \"" + root.save-dir + "\" --yes", "全部提取");
+    }
+
+    /// 勾选的分区名，逗号分隔（与 CLI 的 --partitions 口径一致）。
+    pure function selected-names() -> string {
+        return (root.sel-boot ? "boot," : "")
+            + (root.sel-vendor-boot ? "vendor_boot," : "")
+            + (root.sel-dtbo ? "dtbo," : "")
+            + (root.sel-recovery ? "recovery," : "")
+            + (root.sel-system ? "system," : "")
+            + (root.sel-vendor ? "vendor," : "");
+    }
+
+    // 真实系统文件对话框（`sys pick-file` / `sys pick-dir` 由 Rust 侧弹 Windows 原生对话框）。
+    // 以前这里是写死的假路径列表，选不出真文件。
+    function browse-payload() {
+        ActionBridge.run("sys pick-file 选择 payload.bin payload.bin (*.bin)|*.bin", "Payload");
+        if (ActionBridge.output != "" && ActionBridge.status != "已取消") {
+            root.payload = ActionBridge.output;
+            root.log += "[payload] payload → " + ActionBridge.output + "\n";
+        }
+    }
+
+    function browse-dir() {
+        ActionBridge.run("sys pick-dir 选择提取输出目录", "Payload");
+        if (ActionBridge.output != "" && ActionBridge.status != "已取消") {
+            root.save-dir = ActionBridge.output;
+            root.log += "[payload] 输出目录 → " + ActionBridge.output + "\n";
+        }
+    }
+
+    Rectangle {
+        background: transparent;
+
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width;
+            content-height: col.preferred-height;
+
+            col := HorizontalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 12px;
+
+                Card {
+                    width: 420px;
+                    title: "Payload";
+                    subtitle: "真实 cli storage 解析 / 检查";
+                    trailing: "ActionBridge";
+
+                    SectionLabel { text: "PAYLOAD.BIN"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.payload; placeholder: "选择 payload.bin …"; horizontal-stretch: 1; }
+                        GhostButton { text: "浏览…"; tone: "muted"; clicked => { root.browse-payload(); } }
+                    }
+                    GhostButton { text: "解析 payload（真实 manifest）"; horizontal-stretch: 1; clicked => root.parse-payload(); }
+
+                    SectionLabel { text: "输出目录（提取将真实写盘）"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.save-dir; placeholder: "提取输出目录…"; horizontal-stretch: 1; }
+                        GhostButton { text: "更改…"; tone: "muted"; clicked => { root.browse-dir(); } }
+                        GhostButton { text: "打开目录"; tone: "muted"; clicked => root.open-dir(root.save-dir); }
+                    }
+
+                    Rectangle {
+                        background: Theme.surface-alt;
+                        border-color: Theme.warning;
+                        border-width: 1px;
+                        border-radius: 8px;
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 4px;
+                            Text { text: "解析 / 提取均支持"; font-size: 11px; font-weight: 700; color: Theme.warning; }
+                            Text { text: "下方提取按钮会真实写出镜像到输出目录，请确认路径与磁盘空间。"; font-size: 10px; color: Theme.text-muted; wrap: word-wrap; }
+                        }
+                    }
+
+                    SectionLabel { text: "其他真实解析工具"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.sparse-file; placeholder: "sparse 镜像路径…"; horizontal-stretch: 1; }
+                        GhostButton { text: "解析 sparse"; tone: "muted"; clicked => { root.do-run("cli storage sparse --file \"" + root.sparse-file + "\"", "解析 sparse"); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.gpt-file; placeholder: "gpt.bin 路径…"; horizontal-stretch: 1; }
+                        GhostButton { text: "解析 GPT"; tone: "muted"; clicked => { root.do-run("cli storage gpt --file \"" + root.gpt-file + "\"", "解析 GPT"); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.fw-dir; placeholder: "固件目录（rawprogram…）"; horizontal-stretch: 1; }
+                        GhostButton { text: "解析 rawprogram"; tone: "muted"; clicked => { root.do-run("cli storage rawprogram --dir \"" + root.fw-dir + "\"", "解析 rawprogram"); } }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    AccentButton {
+                        text: "提取选中（" + root.selected-count + "）";
+                        clicked => root.extract-payload();
+                    }
+                    GhostButton {
+                        text: "全部提取";
+                        tone: "muted";
+                        horizontal-stretch: 1;
+                        clicked => root.extract-all();
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+
+                    Card {
+                        title: "分区列表（来自 payload 解析）";
+                        trailing: "已选 " + root.selected-count + " / 6";
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: "全选"; tone: "muted"; height: 26px; clicked => { root.sel-boot = true; root.sel-vendor-boot = true; root.sel-dtbo = true; root.sel-recovery = true; root.sel-system = true; root.sel-vendor = true; } }
+                            GhostButton { text: "全不选"; tone: "muted"; height: 26px; clicked => { root.sel-boot = false; root.sel-vendor-boot = false; root.sel-dtbo = false; root.sel-recovery = false; root.sel-system = false; root.sel-vendor = false; } }
+                        }
+                        CheckRow { checked <=> root.sel-boot; label: "boot"; size: "64 MB"; detail: "boot_a.img · 偏移 0x400000"; show-action: false; }
+                        CheckRow { checked <=> root.sel-vendor-boot; label: "vendor_boot"; size: "110 MB"; detail: "vendor_boot_a.img · 偏移 0x4400000"; show-action: false; }
+                        CheckRow { checked <=> root.sel-dtbo; label: "dtbo"; size: "28 MB"; detail: "dtbo_a.img · 偏移 0xB400000"; show-action: false; }
+                        CheckRow { checked <=> root.sel-recovery; label: "recovery"; size: "132 MB"; detail: "recovery_a.img · 偏移 0xD400000"; show-action: false; }
+                        CheckRow { checked <=> root.sel-system; label: "system"; size: "2.71 GB"; detail: "system_a.img · ZSTD 压缩"; show-action: false; }
+                        CheckRow { checked <=> root.sel-vendor; label: "vendor"; size: "1.24 GB"; detail: "vendor_a.img · XZ 压缩"; show-action: false; }
+                    }
+
+                    Card {
+                        title: "执行状态 / 日志";
+                        trailing: root.status;
+                        ToolProgressBar { progress: root.progress; }
+                        Text { text: "进度条仅表示命令已返回；真实结果见下方日志（ActionBridge.status / output）"; font-size: 10px; color: Theme.text-faint; }
+                        LogPanel {
+                            panel-height: 200px;
+                            title: "payload 日志";
+                            text <=> root.log;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

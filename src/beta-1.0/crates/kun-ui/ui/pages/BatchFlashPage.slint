@@ -1,0 +1,336 @@
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { Card, Pill, StatTile, ToolProgressBar } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, TextField, SectionLabel } from "../widgets/buttons.slint";
+import { LogPanel } from "../widgets/panels.slint";
+
+// 批量刷机页：逐台设备真实 adb reboot bootloader + fastboot devices 检测，结果由真实命令驱动，无模拟失败
+export component BatchFlashPage {
+    in-out property <bool> show-extra: false;
+    in-out property <string> stage: "等待开始";
+    in-out property <string> status: "空闲";
+    in-out property <string> last-status: "";
+    in-out property <int> stat-done: 0;
+    in-out property <int> stat-failed: 0;
+    in-out property <int> work-index: -1;
+    in-out property <string> work-serial: "";
+    in-out property <string> new-serial: "";
+
+    // 每台设备的状态：等待中 / 重启中 / 成功 / 失败 / 已隐藏 / 尚未就绪（有序列号但 fastboot 未出现，find-next 不再重复选中）
+    in-out property <string> s0: "等待中";
+    in-out property <string> s1: "等待中";
+    in-out property <string> s2: "等待中";
+    in-out property <string> s3: "等待中";
+    in-out property <string> s4: "等待中";
+    in-out property <float> p0: 0.0;
+    in-out property <float> p1: 0.0;
+    in-out property <float> p2: 0.0;
+    in-out property <float> p3: 0.0;
+    in-out property <float> p4: 0.0;
+    // 序列号由用户填写或从扫描结果录入，不再写死假设备
+    in-out property <string> serial0: "";
+    in-out property <string> serial1: "";
+    in-out property <string> serial2: "";
+    in-out property <string> serial3: "";
+    in-out property <string> serial4: "";
+
+    in-out property <string> log:
+        "[批量] 就绪：每台设备经 adb reboot bootloader 重启，再用 fastboot devices 真实检测\n" +
+        "[批量] 请扫描设备或填写真实序列号；成功/失败完全由命令返回结果决定\n";
+
+    private property <int> waiting:
+        (root.serial0 != "" && root.s0 == "等待中" ? 1 : 0) +
+        (root.serial1 != "" && root.s1 == "等待中" ? 1 : 0) +
+        (root.serial2 != "" && root.s2 == "等待中" ? 1 : 0) +
+        (root.serial3 != "" && root.s3 == "等待中" ? 1 : 0) +
+        (root.show-extra && root.serial4 != "" && root.s4 == "等待中" ? 1 : 0);
+
+    pure function tone(s: string) -> string {
+        if (s == "成功") { return "ok"; }
+        if (s == "失败") { return "danger"; }
+        if (s == "重启中") { return "info"; }
+        if (s == "已隐藏") { return "warn"; }
+        if (s == "尚未就绪") { return "warn"; }
+        return "muted";
+    }
+
+    // 后端约定（kun-ui/src/main.rs）：启动失败返回 "adb 失败"；
+    // 子进程返回时返回 "adb 退出码 Some(0)"（成功）/ "Some(N)"、"None"（失败）。
+    // Slint 1.19 的字符串没有 contains()，因此用 starts-with / ends-with 实现等价判定。
+    pure function command-failed(s: string) -> bool {
+        if (s.starts-with("adb 失败") || s.ends-with("失败")) { return true; }
+        if (s.starts-with("adb 退出码") || s.starts-with("fastboot 退出码")) {
+            return !s.ends-with("Some(0)");
+        }
+        return false;
+    }
+
+    function do-run(cmd: string, label: string) {
+        root.status = label + "：执行中…";
+        root.log += "[批量] $ " + cmd + "\n";
+        ActionBridge.run(cmd, "BatchFlash");
+        root.status = ActionBridge.status;
+        root.last-status = ActionBridge.status;
+        root.log += "[批量] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+    }
+
+    function scan-adb() {
+        root.do-run("adb devices", "扫描 adb 设备");
+        root.log += "[批量] 在线 adb 设备（真实输出见上）：\n" + (ActionBridge.output == "" ? "（无设备）" : ActionBridge.output) + "\n";
+    }
+
+    function scan-fastboot() {
+        root.do-run("fastboot devices", "扫描 fastboot 设备");
+    }
+
+    function add-device() {
+        if (root.new-serial == "") {
+            root.status = "请先填写真实设备序列号";
+            root.log += "[批量] ✗ " + root.status + "\n";
+            return;
+        }
+        if (root.serial0 == "") { root.serial0 = root.new-serial; }
+        else if (root.serial1 == "") { root.serial1 = root.new-serial; }
+        else if (root.serial2 == "") { root.serial2 = root.new-serial; }
+        else if (root.serial3 == "") { root.serial3 = root.new-serial; }
+        else if (root.serial4 == "") { root.serial4 = root.new-serial; root.show-extra = true; }
+        else {
+            root.status = "队列已满";
+            root.log += "[批量] ✗ " + root.status + "\n";
+            return;
+        }
+        root.log += "[批量] 已加入队列：" + root.new-serial + "\n";
+        root.new-serial = "";
+    }
+
+    function find-next() -> bool {
+        root.work-index = -1;
+        root.work-serial = "";
+        if (root.serial0 != "" && root.s0 == "等待中") { root.work-index = 0; root.work-serial = root.serial0; return true; }
+        if (root.serial1 != "" && root.s1 == "等待中") { root.work-index = 1; root.work-serial = root.serial1; return true; }
+        if (root.serial2 != "" && root.s2 == "等待中") { root.work-index = 2; root.work-serial = root.serial2; return true; }
+        if (root.serial3 != "" && root.s3 == "等待中") { root.work-index = 3; root.work-serial = root.serial3; return true; }
+        if (root.show-extra && root.serial4 != "" && root.s4 == "等待中") { root.work-index = 4; root.work-serial = root.serial4; return true; }
+        return false;
+    }
+
+    function set-state(i: int, s: string, p: float) {
+        if (i == 0) { root.s0 = s; root.p0 = p; }
+        else if (i == 1) { root.s1 = s; root.p1 = p; }
+        else if (i == 2) { root.s2 = s; root.p2 = p; }
+        else if (i == 3) { root.s3 = s; root.p3 = p; }
+        else if (i == 4) { root.s4 = s; root.p4 = p; }
+    }
+
+    function process-next() {
+        if (!root.find-next()) {
+            root.status = "队列中没有待处理设备";
+            root.log += "[批量] 没有待处理设备（请扫描并录入真实序列号）\n";
+            return;
+        }
+        let i = root.work-index;
+        let sn = root.work-serial;
+        root.stage = "处理 " + sn;
+        root.set-state(i, "重启中", 0.5);
+
+        root.do-run("adb -s " + sn + " reboot bootloader", "重启进 fastboot");
+        let reboot-status = root.last-status;
+        if (root.command-failed(reboot-status)) {
+            root.set-state(i, "失败", 0.0);
+            root.stat-failed += 1;
+            root.stage = sn + " 重启失败";
+            root.log += "[批量] ✗ " + sn + " 重启命令失败（真实 adb 返回结果）\n";
+            return;
+        }
+
+        root.do-run("fastboot devices", "检测 fastboot");
+        let detect-status = root.last-status;
+        if (detect-status.starts-with("发现 0 台") || root.command-failed(detect-status)) {
+            // 独立状态：find-next / waiting 只认「等待中」，故这台不会被反复重新处理
+            root.set-state(i, "尚未就绪", 0.5);
+            root.stage = sn + " 尚未就绪";
+            root.log += "[批量] " + sn + " 未在 fastboot 中检测到（真实 fastboot devices 结果），请稍后重试\n";
+            return;
+        }
+
+        root.set-state(i, "成功", 1.0);
+        root.stat-done += 1;
+        root.stage = sn + " 已进入 fastboot";
+        root.log += "[批量] ✓ " + sn + " 重启完成并进入 fastboot（真实命令结果）\n";
+    }
+
+    function reset-queue() {
+        root.s0 = "等待中"; root.s1 = "等待中"; root.s2 = "等待中"; root.s3 = "等待中"; root.s4 = "等待中";
+        root.p0 = 0; root.p1 = 0; root.p2 = 0; root.p3 = 0; root.p4 = 0;
+        root.stat-done = 0; root.stat-failed = 0;
+        root.work-index = -1; root.work-serial = "";
+        root.stage = "等待开始";
+        root.log += "\n[批量] === 队列状态已重置（保留序列号） ===\n";
+    }
+
+    function clear-done() {
+        if (root.s0 == "成功") { root.s0 = "已隐藏"; }
+        if (root.s1 == "成功") { root.s1 = "已隐藏"; }
+        if (root.s2 == "成功") { root.s2 = "已隐藏"; }
+        if (root.s3 == "成功") { root.s3 = "已隐藏"; }
+        if (root.s4 == "成功") { root.s4 = "已隐藏"; }
+        root.log += "[批量] 已隐藏处理成功的队列项\n";
+    }
+
+    Rectangle {
+        background: transparent;
+
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width;
+            content-height: col.preferred-height;
+
+            col := HorizontalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 12px;
+
+                // ───────── 左列：队列控制 ─────────
+                Card {
+                    width: 380px;
+                    title: "批量刷机";
+                    subtitle: "逐台真实 adb 重启 + fastboot 检测";
+                    trailing: "逐台处理";
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Pill { label: "真实命令"; tone: "info"; }
+                        Pill { label: "不并行"; tone: "warn"; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text { text: "危险操作请备份数据"; font-size: 10px; color: Theme.log-warning; vertical-alignment: center; }
+                    }
+
+                    SectionLabel { text: "汇总"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        StatTile { title: "总数"; value: "" + (root.show-extra ? 5 : 4); horizontal-stretch: 1; }
+                        StatTile { title: "待处理"; value: "" + root.waiting; horizontal-stretch: 1; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        StatTile { title: "成功"; value: "" + root.stat-done; tone: "ok"; horizontal-stretch: 1; }
+                        StatTile { title: "失败"; value: "" + root.stat-failed; tone: "danger"; horizontal-stretch: 1; }
+                    }
+
+                    SectionLabel { text: "设备检测（真实命令）"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        GhostButton { text: "扫描 adb 设备"; horizontal-stretch: 1; clicked => root.scan-adb(); }
+                        GhostButton { text: "扫描 fastboot"; tone: "muted"; horizontal-stretch: 1; clicked => root.scan-fastboot(); }
+                    }
+                    Text { text: "真实输出见下方「队列日志」；把序列号填入右侧队列即可逐台处理"; font-size: 10px; color: Theme.text-faint; wrap: word-wrap; }
+
+                    SectionLabel { text: "录入真实设备序列号"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.new-serial; placeholder: "输入 adb devices 中的序列号…"; horizontal-stretch: 1; }
+                        GhostButton { text: "加入队列"; clicked => root.add-device(); }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    AccentButton {
+                        text: root.waiting == 0 ? "队列已处理完" : "处理下一台（真实重启 + 检测）";
+                        enabled: root.waiting > 0;
+                        clicked => root.process-next();
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        GhostButton { text: "重置队列"; tone: "muted"; horizontal-stretch: 1; clicked => root.reset-queue(); }
+                        GhostButton { text: "清空已完成"; tone: "muted"; horizontal-stretch: 1; clicked => root.clear-done(); }
+                    }
+                }
+
+                // ───────── 右列：队列 + 日志 ─────────
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+
+                    Card {
+                        title: "队列";
+                        trailing: "成功/失败由真实 fastboot devices 结果驱动";
+                        HorizontalLayout {
+                            height: 26px;
+                            cross-axis-alignment: CrossAxisAlignment.center;
+                            Text { text: "设备序列号（可编辑）"; font-size: 10px; font-weight: 700; color: Theme.text-faint; horizontal-stretch: 1; }
+                            Text { text: "状态"; font-size: 10px; font-weight: 700; color: Theme.text-faint; width: 80px; }
+                            Text { text: "进度"; font-size: 10px; font-weight: 700; color: Theme.text-faint; width: 132px; }
+                        }
+
+                        Rectangle {
+                            height: root.s0 == "已隐藏" ? 0px : 38px;
+                            clip: true;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                cross-axis-alignment: CrossAxisAlignment.center;
+                                TextField { text <=> root.serial0; placeholder: "序列号"; horizontal-stretch: 1; }
+                                Pill { label: root.s0; tone: root.tone(root.s0); width: 74px; }
+                                ToolProgressBar { progress: root.p0; width: 132px; show-percent: false; }
+                            }
+                        }
+                        Rectangle {
+                            height: root.s1 == "已隐藏" ? 0px : 38px;
+                            clip: true;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                cross-axis-alignment: CrossAxisAlignment.center;
+                                TextField { text <=> root.serial1; placeholder: "序列号"; horizontal-stretch: 1; }
+                                Pill { label: root.s1; tone: root.tone(root.s1); width: 74px; }
+                                ToolProgressBar { progress: root.p1; width: 132px; show-percent: false; }
+                            }
+                        }
+                        Rectangle {
+                            height: root.s2 == "已隐藏" ? 0px : 38px;
+                            clip: true;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                cross-axis-alignment: CrossAxisAlignment.center;
+                                TextField { text <=> root.serial2; placeholder: "序列号"; horizontal-stretch: 1; }
+                                Pill { label: root.s2; tone: root.tone(root.s2); width: 74px; }
+                                ToolProgressBar { progress: root.p2; width: 132px; show-percent: false; }
+                            }
+                        }
+                        Rectangle {
+                            height: root.s3 == "已隐藏" ? 0px : 38px;
+                            clip: true;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                cross-axis-alignment: CrossAxisAlignment.center;
+                                TextField { text <=> root.serial3; placeholder: "序列号"; horizontal-stretch: 1; }
+                                Pill { label: root.s3; tone: root.tone(root.s3); width: 74px; }
+                                ToolProgressBar { progress: root.p3; width: 132px; show-percent: false; }
+                            }
+                        }
+                        Rectangle {
+                            height: root.s4 == "已隐藏" ? 0px : 38px;
+                            clip: true;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                cross-axis-alignment: CrossAxisAlignment.center;
+                                TextField { text <=> root.serial4; placeholder: "序列号"; horizontal-stretch: 1; }
+                                Pill { label: root.s4; tone: root.tone(root.s4); width: 74px; }
+                                ToolProgressBar { progress: root.p4; width: 132px; show-percent: false; }
+                            }
+                        }
+                    }
+
+                    Card {
+                        title: "队列日志";
+                        trailing: root.stage + " · " + root.status;
+                        LogPanel {
+                            panel-height: 150px;
+                            title: "真实命令输出（ActionBridge.output）";
+                            text <=> root.log;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -7,13 +7,16 @@
 //  C# 原页核心流程：
 //   · 选 ROM：解压后的线刷包目录（根目录含 flash_all.bat + images），或直接选
 //     官方 .tgz（自动 extractTarGz 解压到同目录，解压后处理「带一层根目录」的包）；
-//   · DetectRom：扫 flash_all 三档脚本（有/缺）+ images 目录镜像计数；
-//   · 刷写方式三档（与 MiFlash 一致）：
-//       全部清除 = flash_all.bat（清数据）
-//       保留用户数据 = flash_all_except_storage.bat
-//       全部清除并回锁 = flash_all_lock.bat（清数据 + 回锁 BL，二次确认带砖头警告）
-//   · 开始刷写：确认 → 确保平台工具 → fastboot devices 在位 → 统计脚本里
-//     `fastboot … flash …` 行数作进度分母 → executeScriptStreaming 流式跑 bat，
+//   · DetectRom：按目录里**实际存在**的 flash_all*.bat 动态发现可选脚本
+//     （全部清除 / 保留用户数据 / 保留所有数据 / 全部清除并回锁 ...），
+//     页面用勾选项「回锁」「保数据」挑对应脚本（pickXiaomiFlashScript），
+//     没勾就用全刷；包里没有的档位不摆出来、勾不上；同时统计 images 镜像数；
+//   · 「清除检测代码」勾选项（默认勾选）：开始刷写 → 确认 → 确保平台工具 →
+//     fastboot devices 在位 → 读取所选官方脚本并**自动清除检测 / 校验代码**
+//     （机型 getvar、防回滚、crclist / sparsecrclist 校验写、`|| ... exit /B 1`
+//     失败中止全部去掉），只保留刷写命令（flash / erase）+ set_active 切换槽位
+//     + reboot 自动重启（回锁脚本的 flashing lock / oem lock 也保留）→
+//     生成临时净化脚本流式执行；取消勾选则按官方脚本原样执行，不做清洗。
 //     输出逐行进日志；行内出现 FAILED 判失败；"Finished. Total time" 计一步推进进度；
 //     Sending/Writing 'xxx' 更新当前阶段读数。
 //   · 停止：原子取消标志 → executeScriptStreaming 终止子进程。
@@ -23,6 +26,7 @@
 //  控件更新过 runOnUi。忙碌闸门 + 停止。
 // ─────────────────────────────────────────────────────────────────────────────
 
+#include "kc/tools/XiaomiFlashScript.h"
 #include "ui/pages/BasePage.h"
 
 #include <QAtomicInt>
@@ -31,7 +35,7 @@
 #include <QStringList>
 #include <QVector>
 
-class QComboBox;
+class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QProgressBar;
@@ -55,16 +59,11 @@ public:
     void contributeHeaderActions(QHBoxLayout* actions) override;
 
 private:
-    /// 刷写方式 → 官方脚本映射（与 C# ScriptOptions 三档一致）。
-    struct ScriptOption {
-        QString title;
-        QString file;
-        bool wipesData;
-        bool locksBl;
-    };
-
     void buildUi();
     void detectRom();
+    void refreshScriptOptions();
+    void updateScriptHint();
+    const kc::tools::XiaomiFlashScriptInfo* currentScript() const;
     void browseFolder();
     void browseTgz();
     void detectDevice();
@@ -76,13 +75,17 @@ private:
 
     // ── 线程池执行体（阻塞实现，禁止在 UI 线程调用）────────────────────────
     void detectDeviceCore(qint64 startedMs);
-    void flashCore(const QString& scriptPath, const QString& scriptTitle, const QString& romDir);
+    void flashCore(const QString& scriptPath, const QString& scriptTitle,
+                   const QString& romDir, bool sanitizeScript);
 
     NotificationBar* m_notify = nullptr;
     QLineEdit* m_romPathEdit = nullptr;
     QLabel* m_romInfoLabel = nullptr;
     QLabel* m_deviceInfoLabel = nullptr;
-    QComboBox* m_scriptCombo = nullptr;     // 三档刷写方式（与 C# CmbScript 一致）
+    QCheckBox* m_relockCheck = nullptr;     // 回锁：用 flash_all_lock*.bat
+    QCheckBox* m_keepDataCheck = nullptr;   // 保数据：用 flash_all_except_data_storage.bat
+    QCheckBox* m_sanitizeCheck = nullptr;   // 清除检测代码（取消则原样执行官方脚本）
+    QLabel* m_scriptDescLabel = nullptr;    // 当前勾选项实际会用到的脚本与说明
     QProgressBar* m_progress = nullptr;
     QLabel* m_pctLabel = nullptr;
     QLabel* m_stageLabel = nullptr;
@@ -98,7 +101,7 @@ private:
     /// 忙碌时要禁用的按钮。
     QVector<QPushButton*> m_busyButtons;
 
-    int m_scriptIndex = 0;                  // 当前刷写方式下标（循环切换）
+    QVector<kc::tools::XiaomiFlashScriptInfo> m_scripts;  // detectRom 扫到的可选脚本
     QString m_romDir;
     QAtomicInt m_busy{0};
     QAtomicInt m_cancel{0};

@@ -23,10 +23,10 @@ KunClient 官网的 Rust 重写（axum SSR），是 `_archive/website/`（Next.j
 
 - 正式下载：<https://kunawa.cn>（官网下载区，最新安装包 `KunClient-Setup-<版本>.exe`）
 - Gitee 镜像（完整包，免登录，适合网络受限）：<https://gitee.com/Xiaokunovoawa/kun-client/raw/mirror/>
-- GitHub（源码 + 发行版）：<https://github.com/Xiaokunovo/KunClientV1.0.0>
+- GitHub（源码 + 发行版）：<https://github.com/Xiaokunovo/KunClient>
 - 安装包内含 platform-tools（adb / fastboot）与 scrcpy，无需另装运行环境。
 - 仅限对本人合法拥有、或已获得所有者明确授权的设备使用；刷机有风险，操作前请备份。
-- KunClient 客户端源码以 **MIT 协议**开源（工作区 `[workspace.package] license = "MIT"`）。
+- KunClient 客户端源码以 **GPL-3.0-only** 开源（仓库根 `LICENSE`，SPDX 标识 `GPL-3.0-only`）。
 
 ## 更新日志数据源（构建期读目录）
 
@@ -74,5 +74,5 @@ cargo run -p kun-website      # 默认 127.0.0.1:8790；KUN_WEBSITE_LISTEN=0.0.0
 - 首页视觉/文案 = 原 v7「与客户端一致」版（浅色，对齐客户端主题令牌）；下载入口按任务口径改为 kunawa.cn + GitHub/Gitee 镜像（原站 2026-11-17 起的「QQ 群获取」口径**未**平移）。
 - 原站运行时拉 `/api/app/version`、`/api/site/info`、`/api/app/limits` 渲染版本号与订阅开关；本重写为纯静态 SSR，版本号以 `docs/releases/` 最新一版为准（当前 3.1.7），模块列表使用原站 `MODULES` 静态兜底版。订阅口径文案原样保留（28/月、128/年）。
 - `/console/`、`/admin/` 为同源相对路径（与原站一致）：作为独立进程运行时这两个路径会 404，需要由同一源站的反向代理托管（Rust 版部署到 kunawa.cn 后即与原部署一致）。
-- 订阅制与 MIT 并存是产品现状：客户端源码 MIT 开源，订阅服务端闭源、仅校验/分发；见 FAQ #10。
+- 订阅制与 GPL-3.0 并存是产品现状：客户端源码 GPL-3.0 开源（可自行编译），订阅服务端闭源、仅校验/分发；见 FAQ #10。
 - 原站 `og:image` 用站内 logo；补齐了 `canonical` / `og:url` / `og:locale` / `og:site_name`。

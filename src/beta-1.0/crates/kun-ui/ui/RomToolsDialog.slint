@@ -1,0 +1,668 @@
+// ROM 工具箱（独立顶层窗口）
+//
+// 只做本地固件解析 / 解包 / 打包，不连接手机、不写设备。
+// 两个常用能力（Meta Super 合成、MTK OFP 解包）用页签切换，默认只展示必需项；
+// 配置文件和输出路径放进可展开的高级选项。按钮仍全部落到真实 CLI 命令，
+// 生成 super.img 由 Rust 侧后台线程执行，不阻塞界面。
+//
+// 2027-01-01 用户要求：和「一键 ROOT」小窗（RootDialog）一样，从主窗覆盖层改成独立顶层窗口
+// （以前嵌在 main.slint 里当 Rectangle 弹层；现在 Rust 侧 RomToolsDialog::new() 单独 show，
+// 入口「ROM 工具箱」/ Meta Super 合成 / OFP 解包走 ActionBridge.show-rom-tools()）。
+// 🔴 独立 Window 的 ActionBridge / Theme 是另一份 global：on_run 等回调必须挂在小窗自己的
+//    global 上（见 main.rs 的 rom_tools_dialog 接线），状态 / 输出也回写小窗自己的 global。
+import { Theme } from "theme/theme.slint";
+import { ActionBridge } from "action.slint";
+import { AccentButton, GhostButton, TextField } from "widgets/buttons.slint";
+
+// 底部文字链：比普通描边按钮更轻，不抢主操作焦点。
+component QuickLink inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+
+    height: 26px;
+    width: lbl.preferred-width + 16px;
+    border-radius: 6px;
+    background: touch.has-hover ? Theme.quiet-hover : transparent;
+    animate background { duration: 100ms; }
+    lbl := Text {
+        x: 8px;
+        y: 0;
+        height: 100%;
+        text: root.label;
+        font-size: 11px;
+        font-weight: 500;
+        color: Theme.btn-text;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => root.clicked();
+    }
+}
+
+// 弹窗内的页签：当前项用实色小卡片承托，未选项保持安静。
+component ModeTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 28px;
+    horizontal-stretch: 1;
+    border-radius: Theme.r-sm;
+    background: root.active ? Theme.surface : transparent;
+    border-width: root.active ? 1px : 0px;
+    border-color: Theme.card-border;
+    animate background { duration: 120ms; }
+    Text {
+        text: root.label;
+        width: 100%;
+        height: 100%;
+        font-size: 12px;
+        font-weight: root.active ? 600 : 400;
+        color: root.active ? Theme.btn-text : Theme.text-muted;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => root.clicked();
+    }
+}
+
+export component RomToolsDialog inherits Window {
+    title: "KunClient · ROM 工具箱";
+    // 原生标题栏左上角的窗口图标（与主窗 / 一键 ROOT / 投屏小窗一致）
+    icon: @image-url("assets/logo.png");
+    // 高级选项收起 620×456；展开后窗口自动长高到 512（Rust 侧按 (620, 456) 居中）。
+    preferred-width: 620px;
+    preferred-height: root.advanced-open ? 512px : 456px;
+    min-width: 620px;
+    min-height: root.advanced-open ? 512px : 456px;
+    max-width: 620px;
+    max-height: root.advanced-open ? 512px : 456px;
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+    default-font-size: 12px;
+
+    callback close-dialog();
+    callback navigate(string);
+
+    in-out property <string> rom-dir: "";
+    in-out property <string> def-name: "";
+    in-out property <string> out-file: "";
+    in-out property <string> ofp-file: "";
+    in-out property <string> ofp-out: "";
+    in-out property <string> active-tab: "meta";
+    in-out property <bool> advanced-open: false;
+    in-out property <bool> building: false;
+
+    // Slint 不能在 global 的属性上直接写 `changed`；镜像到本地属性再观察。
+    private property <string> bridge-status: ActionBridge.status;
+    private property <string> current-status:
+        root.building ? "正在后台生成 super.img…"
+        : (root.bridge-status == "" || root.bridge-status == "空闲" || root.bridge-status == "就绪")
+            ? "就绪" : root.bridge-status;
+    private property <bool> status-failed:
+        root.bridge-status.starts-with("失败") || root.bridge-status.starts-with("错误")
+        || root.bridge-status.starts-with("请选择");
+    private property <color> status-dot-color:
+        root.building ? Theme.btn-text
+        : root.status-failed ? Theme.danger
+        : (root.bridge-status.starts-with("成功") || root.bridge-status.starts-with("完成") || root.bridge-status.starts-with("已选择"))
+            ? Theme.success : Theme.text-faint;
+    private property <color> status-text-color:
+        root.status-failed ? Theme.danger
+        : root.building ? Theme.btn-text : Theme.text-muted;
+
+    init => {
+        // 创建时若写盘已在后台进行则接续「生成中」态；之后每次打开由 Rust 侧复位状态（见
+        // show_rom_tools_dialog_window：不在生成中就把状态 / 输出清干净）。
+        root.building = ActionBridge.status.starts-with("正在后台生成");
+    }
+
+    changed bridge-status => {
+        if root.building && !root.bridge-status.starts-with("正在后台生成") {
+            root.building = false;
+        }
+    }
+
+    function has-rom-dir() -> bool {
+        if (root.rom-dir == "") {
+            ActionBridge.status = "请选择 ROM 根目录";
+            ActionBridge.output = "";
+            return false;
+        }
+        return true;
+    }
+
+    function run-cmd(cmd: string) {
+        ActionBridge.run(cmd, "ROM");
+    }
+
+    function browse-rom-dir() {
+        ActionBridge.run("sys pick-dir 选择官方 ROM 解压后的根目录", "ROM");
+        if (ActionBridge.output != "" && ActionBridge.status != "已取消") {
+            root.rom-dir = ActionBridge.output;
+            ActionBridge.status = "已选择 ROM 目录，可以扫描";
+            ActionBridge.output = "";
+        }
+    }
+
+    function scan-meta() {
+        if (root.has-rom-dir()) {
+            let extra = root.def-name == "" ? "" : " --def \"" + root.def-name + "\"";
+            root.run-cmd("cli storage rom-scan --dir \"" + root.rom-dir + "\"" + extra);
+        }
+    }
+
+    function plan-meta() {
+        if (root.has-rom-dir()) {
+            let extra = root.def-name == "" ? "" : " --def \"" + root.def-name + "\"";
+            let out = root.out-file == "" ? "" : " --out \"" + root.out-file + "\"";
+            root.run-cmd("cli storage rom-build --dir \"" + root.rom-dir + "\"" + extra + out + " --dry-run");
+        }
+    }
+
+    function build-meta() {
+        if (root.has-rom-dir() && !root.building) {
+            let extra = root.def-name == "" ? "" : " --def \"" + root.def-name + "\"";
+            let out = root.out-file == "" ? "" : " --out \"" + root.out-file + "\"";
+            root.building = true;
+            root.run-cmd("cli storage rom-build --dir \"" + root.rom-dir + "\"" + extra + out + " --yes");
+        }
+    }
+
+    function browse-ofp() {
+        ActionBridge.run("sys pick-file 选择 MTK OFP 固件 ofp (*.ofp)|*.ofp", "ROM");
+        if (ActionBridge.output != "" && ActionBridge.status != "已取消") {
+            root.ofp-file = ActionBridge.output;
+            ActionBridge.status = "已选择 OFP 文件，可以查看条目";
+            ActionBridge.output = "";
+        }
+    }
+
+    function browse-ofp-out() {
+        ActionBridge.run("sys pick-dir 选择 OFP 解包输出目录", "ROM");
+        if (ActionBridge.output != "" && ActionBridge.status != "已取消") {
+            root.ofp-out = ActionBridge.output;
+            ActionBridge.status = "已选择 OFP 输出目录";
+            ActionBridge.output = "";
+        }
+    }
+
+    function list-ofp() {
+        if (root.ofp-file == "") {
+            ActionBridge.status = "请选择 OFP 文件";
+            ActionBridge.output = "";
+            return;
+        }
+        root.run-cmd("cli storage ofp --file \"" + root.ofp-file + "\" --list");
+    }
+
+    function extract-ofp() {
+        if (root.ofp-file == "") {
+            ActionBridge.status = "请选择 OFP 文件";
+            ActionBridge.output = "";
+            return;
+        }
+        if (root.ofp-out == "") {
+            ActionBridge.status = "请选择 OFP 输出目录";
+            ActionBridge.output = "";
+            return;
+        }
+        root.run-cmd("cli storage ofp --file \"" + root.ofp-file + "\" --out \"" + root.ofp-out + "\"");
+    }
+
+    // 独立窗口的底色走 Window.background；内容层用 surface 铺满整窗（与旧弹窗卡片同色）。
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.surface;
+        clip: true;
+
+        VerticalLayout {
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: 15px;
+            padding-bottom: 14px;
+            spacing: 9px;
+
+        // ── 标题行 ───────────────────────────────────────────────────
+        HorizontalLayout {
+            height: 40px;
+            spacing: 10px;
+            cross-axis-alignment: center;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 10px;
+                background: Theme.accent-subtle;
+                border-color: Theme.cta-border;
+                border-width: 1px;
+                Text {
+                    text: "ROM";
+                    width: 100%;
+                    height: 100%;
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.btn-text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 1px;
+                Text {
+                    text: "ROM 工具箱";
+                    font-size: 17px;
+                    font-weight: 600;
+                    color: Theme.text;
+                }
+                Text {
+                    text: "本地解析 / 解包 / 合成，不操作设备；不含 IMEI 改写等修补";
+                    font-size: 11px;
+                    color: Theme.text-muted;
+                }
+            }
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 8px;
+                background: close-touch.has-hover ? Theme.quiet-hover : transparent;
+                Text {
+                    text: "×";
+                    width: 100%;
+                    height: 100%;
+                    font-size: 18px;
+                    font-weight: 400;
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                close-touch := TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
+                    clicked => root.close-dialog();
+                }
+            }
+        }
+
+        // ── 两个常用能力：页签切换，避免整页堆叠 ───────────────────────
+        Rectangle {
+            height: 34px;
+            border-radius: 10px;
+            background: Theme.surface-alt;
+            border-color: Theme.card-border;
+            border-width: 1px;
+            HorizontalLayout {
+                padding: 3px;
+                spacing: 3px;
+                ModeTab {
+                    label: "Meta Super 合成";
+                    active: root.active-tab == "meta";
+                    clicked => { root.active-tab = "meta"; }
+                }
+                ModeTab {
+                    label: "OFP 解包";
+                    active: root.active-tab == "ofp";
+                    clicked => { root.active-tab = "ofp"; }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.card-border; }
+
+        // ── Meta Super ───────────────────────────────────────────────
+        if root.active-tab == "meta" : VerticalLayout {
+            height: root.advanced-open ? 222px : 162px;
+            spacing: 8px;
+            VerticalLayout {
+                height: 52px;
+                spacing: 4px;
+                Text {
+                    text: "ROM 根目录";
+                    font-size: 11px;
+                    font-weight: 500;
+                    color: Theme.text;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    TextField {
+                        text <=> root.rom-dir;
+                        placeholder: "选择线刷包解压后的根目录（含 MY_MANIFEST、META、IMAGES）";
+                        box-height: 32px;
+                        horizontal-stretch: 1;
+                        enabled: !root.building;
+                    }
+                    GhostButton {
+                        text: "选择…";
+                        tone: "muted";
+                        height: 32px;
+                        enabled: !root.building;
+                        clicked => root.browse-rom-dir();
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 24px;
+                border-radius: 6px;
+                background: adv-touch.has-hover && !root.building ? Theme.quiet-hover : transparent;
+                HorizontalLayout {
+                    padding-left: 2px;
+                    padding-right: 2px;
+                    spacing: 6px;
+                    Text {
+                        text: "高级选项 · 指定 super_def 配置 / 输出路径";
+                        font-size: 11px;
+                        color: Theme.text-muted;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: root.advanced-open ? "收起" : "展开";
+                        font-size: 11px;
+                        font-weight: 500;
+                        color: Theme.btn-text;
+                        vertical-alignment: center;
+                    }
+                }
+                adv-touch := TouchArea {
+                    enabled: !root.building;
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
+                    clicked => { root.advanced-open = !root.advanced-open; }
+                }
+            }
+
+            if root.advanced-open : HorizontalLayout {
+                height: 52px;
+                spacing: 10px;
+                VerticalLayout {
+                    height: 100%;
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text {
+                        text: "配置文件（可选）";
+                        font-size: 11px;
+                        font-weight: 500;
+                        color: Theme.text;
+                    }
+                    TextField {
+                        text <=> root.def-name;
+                        placeholder: "META/super_def.<NV>.json";
+                        box-height: 32px;
+                        enabled: !root.building;
+                    }
+                }
+                VerticalLayout {
+                    height: 100%;
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    Text {
+                        text: "输出文件（可选）";
+                        font-size: 11px;
+                        font-weight: 500;
+                        color: Theme.text;
+                    }
+                    TextField {
+                        text <=> root.out-file;
+                        placeholder: "留空 → ROM_OUT\\super.img";
+                        box-height: 32px;
+                        enabled: !root.building;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 30px;
+                background: Theme.surface-alt;
+                border-color: Theme.card-border;
+                border-width: 1px;
+                border-radius: Theme.r-sm;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    Text {
+                        text: "只读取原镜像，写入独立的 super.img；不会修改 IMAGES，已有输出默认不覆盖。";
+                        font-size: 11px;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                height: 32px;
+                spacing: 8px;
+                GhostButton {
+                    text: "扫描配置";
+                    tone: "muted";
+                    height: 32px;
+                    horizontal-stretch: 1;
+                    enabled: !root.building;
+                    clicked => root.scan-meta();
+                }
+                GhostButton {
+                    text: "预检计划";
+                    tone: "muted";
+                    height: 32px;
+                    horizontal-stretch: 1;
+                    enabled: !root.building;
+                    clicked => root.plan-meta();
+                }
+                AccentButton {
+                    text: root.building ? "正在生成…" : "生成 super.img";
+                    height: 32px;
+                    horizontal-stretch: 1;
+                    enabled: !root.building;
+                    clicked => root.build-meta();
+                }
+            }
+        }
+
+        // ── OFP 解包 ──────────────────────────────────────────────────
+        if root.active-tab == "ofp" : VerticalLayout {
+            height: 190px;
+            spacing: 8px;
+            VerticalLayout {
+                height: 52px;
+                spacing: 4px;
+                Text {
+                    text: "OFP 线刷包（*.ofp）";
+                    font-size: 11px;
+                    font-weight: 500;
+                    color: Theme.text;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    TextField {
+                        text <=> root.ofp-file;
+                        placeholder: "选择 OPPO / 一加 MTK OFP 固件";
+                        box-height: 32px;
+                        horizontal-stretch: 1;
+                    }
+                    GhostButton {
+                        text: "选择…";
+                        tone: "muted";
+                        height: 32px;
+                        clicked => root.browse-ofp();
+                    }
+                }
+            }
+            VerticalLayout {
+                height: 52px;
+                spacing: 4px;
+                Text {
+                    text: "解包输出目录";
+                    font-size: 11px;
+                    font-weight: 500;
+                    color: Theme.text;
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    TextField {
+                        text <=> root.ofp-out;
+                        placeholder: "选择保存解包内容的目录";
+                        box-height: 32px;
+                        horizontal-stretch: 1;
+                    }
+                    GhostButton {
+                        text: "选择…";
+                        tone: "muted";
+                        height: 32px;
+                        clicked => root.browse-ofp-out();
+                    }
+                }
+            }
+            Rectangle {
+                height: 30px;
+                background: Theme.surface-alt;
+                border-color: Theme.card-border;
+                border-width: 1px;
+                border-radius: Theme.r-sm;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    Text {
+                        text: "本地 AES 解密；先「查看条目」确认包内容，再选择输出目录解包。";
+                        font-size: 11px;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+            HorizontalLayout {
+                height: 32px;
+                spacing: 8px;
+                GhostButton {
+                    text: "查看条目";
+                    tone: "muted";
+                    height: 32px;
+                    horizontal-stretch: 1;
+                    clicked => root.list-ofp();
+                }
+                AccentButton {
+                    text: "开始解包";
+                    height: 32px;
+                    horizontal-stretch: 1;
+                    clicked => root.extract-ofp();
+                }
+            }
+        }
+
+        // ── 结果区：状态 + 可滚动原始输出 ─────────────────────────────
+        VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 4px;
+            HorizontalLayout {
+                height: 20px;
+                spacing: 6px;
+                cross-axis-alignment: center;
+                Text {
+                    text: "运行输出";
+                    font-size: 11px;
+                    font-weight: 500;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: root.status-dot-color;
+                }
+                Text {
+                    text: root.current-status;
+                    font-size: 11px;
+                    color: root.status-text-color;
+                    vertical-alignment: center;
+                    horizontal-alignment: right;
+                    overflow: elide;
+                }
+            }
+            Rectangle {
+                vertical-stretch: 1;
+                background: Theme.surface-alt;
+                border-color: Theme.card-border;
+                border-width: 1px;
+                border-radius: Theme.r-md;
+                clip: true;
+
+                if ActionBridge.output == "" : Text {
+                    x: 11px;
+                    y: 9px;
+                    width: parent.width - 22px;
+                    text: root.building ? "正在后台生成 super.img，完成后这里会显示结果…"
+                        : "扫描配置、预检或解包后，结果会显示在这里。";
+                    font-size: 11px;
+                    color: Theme.text-faint;
+                    wrap: word-wrap;
+                }
+
+                out-flick := Flickable {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    interactive: true;
+                    content-width: self.width;
+                    content-height: Math.max(self.height, out-text.preferred-height + 18px);
+
+                    out-text := TextInput {
+                        x: 11px;
+                        y: 8px;
+                        width: out-flick.width - 22px;
+                        text: ActionBridge.output;
+                        read-only: true;
+                        single-line: false;
+                        wrap: word-wrap;
+                        font-family: Theme.mono-font-family;
+                        font-size: 11px;
+                        color: Theme.text;
+                        vertical-alignment: top;
+                    }
+                }
+            }
+        }
+
+        // ── 底栏：继续用其它已有工具 / 关闭 ────────────────────────────
+        HorizontalLayout {
+            height: 30px;
+            spacing: 6px;
+            cross-axis-alignment: center;
+            Text {
+                text: "其它工具";
+                font-size: 11px;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+            }
+            QuickLink { label: "Payload 提取"; clicked => root.navigate("Payload"); }
+            QuickLink { label: "Super 合并"; clicked => root.navigate("SuperMerge"); }
+            QuickLink { label: "安卓工具箱"; clicked => root.navigate("AndroidTools"); }
+            Rectangle { horizontal-stretch: 1; }
+            GhostButton {
+                text: "关闭";
+                tone: "muted";
+                height: 28px;
+                min-width: 56px;
+                clicked => root.close-dialog();
+            }
+        }
+    }
+}
+}

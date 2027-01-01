@@ -118,6 +118,9 @@ public:
 protected:
     /// 尺寸变化时重摆空态浮层（它不参与布局，位置得手动跟）。
     void resizeEvent(QResizeEvent* event) override;
+    /// 监听编辑框视口自身的尺寸变化：QTextEdit 的视口布局可能晚于 LogView
+    /// 的 resizeEvent 一步更新，只跟外层尺寸会把浮层留在旧宽度上。
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     /// 一行日志的结构化记录（只记字段，不记渲染结果 —— 筛选取时整篇重放）。

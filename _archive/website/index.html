@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>KunClient - 高通 / 联发科刷机工具</title>
+    <meta
+      name="description"
+      content="KunClient 是面向高通与联发科设备的刷机工具，支持 ADB / Fastboot / EDL 9008 / MTK BROM，欧加与小米线刷、可视分区管理与投屏控制。"
+    />
+    <meta
+      name="keywords"
+      content="KunClient,刷机工具,高通刷机,联发科刷机,MTK,EDL,9008,Fastboot,OFP,救砖"
+    />
+    <meta name="theme-color" content="#f7f1e6" />
+    <script>
+      /* 默认浅色「晨光暖纸」；localStorage 记住手动选择，?theme=light|dark 可直接预览并记住 */
+      (function () {
+        var q = null;
+        var s = null;
+        try {
+          q = new URLSearchParams(location.search).get('theme');
+          s = localStorage.getItem('kun_theme');
+        } catch (e) {}
+        var t = q === 'dark' || q === 'light' ? q : s === 'dark' ? 'dark' : 'light';
+        document.documentElement.dataset.theme = t;
+        try {
+          if (q) localStorage.setItem('kun_theme', q);
+        } catch (e) {}
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', t === 'dark' ? '#07090c' : '#f7f1e6');
+      })();
+    </script>
+    <meta property="og:title" content="KunClient - 高通 / 联发科刷机工具" />
+    <meta
+      property="og:description"
+      content="支持 ADB / Fastboot / EDL / MTK BROM 多模式刷写的桌面工具：登录并开通订阅后解锁全部设备与刷机功能。"
+    />
+    <meta property="og:type" content="website" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="alternate icon" href="/favicon.ico" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

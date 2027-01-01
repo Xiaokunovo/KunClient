@@ -1,0 +1,218 @@
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { Card, Pill, ToolProgressBar, CheckRow } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, TextField, SectionLabel } from "../widgets/buttons.slint";
+import { LogPanel } from "../widgets/panels.slint";
+
+// 可视刷写：GPT / rawprogram / payload 经 ActionBridge 派发真实 cli 命令；写分区与 payload 需二次确认
+export component VisualFlashPage {
+    in-out property <string> gpt-file: "";
+    in-out property <string> fw-dir: "";
+    in-out property <string> payload-file: "";
+    in-out property <string> image: "";
+    in-out property <string> target: "";
+    in-out property <float> progress: 0.0;
+    in-out property <bool> gpt-loaded: false;
+    in-out property <string> status: "空闲";
+    in-out property <string> pending: "";
+    in-out property <string> log:
+        "[可视] 就绪：cli storage gpt / rawprogram / payload 经 ActionBridge 派发真实命令\n" +
+        "[可视] 请填写真实文件路径；写分区、写 payload 为危险操作，请备份数据\n";
+
+    in-out property <bool> sel-boot: true;
+    in-out property <bool> sel-init-boot: true;
+    in-out property <bool> sel-dtbo: true;
+    in-out property <bool> sel-vbmeta: true;
+    in-out property <bool> sel-recovery: false;
+    in-out property <bool> sel-system: true;
+    in-out property <bool> sel-vendor: false;
+    in-out property <bool> sel-userdata: false;
+
+    private property <int> selected-count:
+        (root.sel-boot ? 1 : 0) + (root.sel-init-boot ? 1 : 0) + (root.sel-dtbo ? 1 : 0) +
+        (root.sel-vbmeta ? 1 : 0) + (root.sel-recovery ? 1 : 0) + (root.sel-system ? 1 : 0) +
+        (root.sel-vendor ? 1 : 0) + (root.sel-userdata ? 1 : 0);
+
+    function do-run(cmd: string, label: string) {
+        root.pending = "";
+        root.progress = 0.0;
+        root.status = label + "：执行中…";
+        root.log += "[可视] $ " + cmd + "\n";
+        ActionBridge.run(cmd, "VisualFlash");
+        root.status = ActionBridge.status;
+        root.log += "[可视] " + ActionBridge.status + "\n" + ActionBridge.output + "\n";
+        root.progress = 1.0;
+    }
+
+    function confirm-danger(label: string) -> bool {
+        if (root.pending != label) {
+            root.pending = label;
+            root.status = "再次点击确认：" + label + "（危险操作请备份数据）";
+            root.log += "[可视] " + root.status + "\n";
+            return false;
+        }
+        root.pending = "";
+        return true;
+    }
+
+    function open-dir(path: string) {
+        root.do-run("sys open-dir \"" + (path == "" ? "." : path) + "\"", "打开目录");
+    }
+
+    function read-table() {
+        if (root.gpt-file == "") {
+            root.pending = "";
+            root.status = "请先填写 gpt.bin 路径（真实路径）";
+            root.log += "[可视] ✗ " + root.status + "\n";
+            return;
+        }
+        root.do-run("cli storage gpt --file \"" + root.gpt-file + "\"", "读取 GPT");
+        root.gpt-loaded = ActionBridge.status.starts-with("CLI 执行完成");
+    }
+
+    function write-selected() {
+        if (!root.confirm-danger("写入分区")) { return; }
+        if (root.target == "" || root.image == "") {
+            root.pending = "";
+            root.status = "请先指定目标分区与镜像路径";
+            root.log += "[可视] ✗ " + root.status + "\n";
+            return;
+        }
+        // 目标分区与镜像路径都加双引号，含空格路径才不会被拆成多个参数
+        root.do-run("fastboot flash \"" + root.target + "\" \"" + root.image + "\"", "写入 " + root.target);
+    }
+
+    function gen-rawprogram() {
+        if (root.fw-dir == "") {
+            // 任何校验失败都清 pending，避免别处残留的待确认状态让一次单击直接执行
+            root.pending = "";
+            root.status = "请先填写固件目录（真实路径）";
+            root.log += "[可视] ✗ " + root.status + "\n";
+            return;
+        }
+        root.do-run("cli storage rawprogram --dir \"" + root.fw-dir + "\"", "生成 rawprogram");
+    }
+
+    function write-payload() {
+        if (!root.confirm-danger("写入 payload")) { return; }
+        if (root.payload-file == "") {
+            root.pending = "";
+            root.status = "请先填写 payload.bin 路径（真实路径）";
+            root.log += "[可视] ✗ " + root.status + "\n";
+            return;
+        }
+        root.do-run("cli storage payload --file \"" + root.payload-file + "\"", "写入 payload");
+    }
+
+    Rectangle {
+        background: transparent;
+
+        Flickable {
+            width: 100%;
+            height: 100%;
+            content-width: self.width;
+            content-height: col.preferred-height;
+
+            col := HorizontalLayout {
+                width: parent.width;
+                padding: 14px;
+                spacing: 12px;
+
+                // ── 左列：GPT 分区表 ──
+                Card {
+                    width: 480px;
+                    title: "GPT 分区表";
+                    subtitle: "由所选 gpt.bin 解析，分配由真实文件决定";
+                    trailing: root.gpt-loaded ? "GPT 已解析" : "未解析";
+
+                    SectionLabel { text: "GPT 文件（gpt.bin）"; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        TextField { text <=> root.gpt-file; placeholder: "输入 gpt.bin 路径（真实路径）…"; horizontal-stretch: 1; }
+                        GhostButton { text: "打开目录"; clicked => { root.open-dir(root.gpt-file); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        GhostButton { text: "读取分区表"; horizontal-stretch: 1; clicked => root.read-table(); }
+                        Pill { label: "已选 " + root.selected-count; tone: "info"; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "分区"; font-size: 10px; font-weight: 700; color: Theme.text-faint; width: 120px; vertical-alignment: center; }
+                        Text { text: "大小"; font-size: 10px; font-weight: 700; color: Theme.text-faint; width: 70px; vertical-alignment: center; }
+                        Text { text: "类型 / 起始 LBA"; font-size: 10px; font-weight: 700; color: Theme.text-faint; horizontal-stretch: 1; vertical-alignment: center; }
+                    }
+                    CheckRow { checked <=> root.sel-boot; label: "boot_a"; detail: "由 gpt.bin 解析结果决定"; show-action: false; }
+                    CheckRow { checked <=> root.sel-init-boot; label: "init_boot_a"; detail: "由 gpt.bin 解析结果决定"; show-action: false; }
+                    CheckRow { checked <=> root.sel-dtbo; label: "dtbo_a"; detail: "由 gpt.bin 解析结果决定"; show-action: false; }
+                    CheckRow { checked <=> root.sel-vbmeta; label: "vbmeta_a"; detail: "由 gpt.bin 解析结果决定"; show-action: false; }
+                    CheckRow { checked <=> root.sel-recovery; label: "recovery_a"; detail: "由 gpt.bin 解析结果决定"; show-action: false; }
+                    CheckRow { checked <=> root.sel-system; label: "system_a"; detail: "由 gpt.bin 解析结果决定"; show-action: false; }
+                    CheckRow { checked <=> root.sel-vendor; label: "vendor_a"; detail: "由 gpt.bin 解析结果决定"; show-action: false; }
+                    CheckRow { checked <=> root.sel-userdata; label: "userdata"; detail: "由 gpt.bin 解析结果决定"; show-action: false; }
+                }
+
+                // ── 右列：写入 + GPT 操作 ──
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 12px;
+
+                    Card {
+                        title: "写入分区";
+                        trailing: "fastboot flash <目标> <镜像>";
+                        SectionLabel { text: "镜像文件"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            TextField { text <=> root.image; placeholder: "输入镜像路径（真实路径）…"; horizontal-stretch: 1; }
+                            GhostButton { text: "打开目录"; clicked => { root.open-dir(root.image); } }
+                        }
+                        SectionLabel { text: "目标分区"; }
+                        TextField { text <=> root.target; placeholder: "如 boot_a …"; }
+                        AccentButton {
+                            text: root.pending == "写入分区" ? "再次点击确认写入…" : "写入";
+                            horizontal-stretch: 1;
+                            clicked => root.write-selected();
+                        }
+                        ToolProgressBar { progress: root.progress; }
+                        Text { text: "进度条仅表示命令已返回，真实结果见日志"; font-size: 10px; color: Theme.text-faint; }
+                    }
+
+                    Card {
+                        title: "GPT / 固件操作";
+                        trailing: "cli storage 真实命令";
+                        SectionLabel { text: "固件目录（rawprogram）"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            TextField { text <=> root.fw-dir; placeholder: "输入固件目录（真实路径）…"; horizontal-stretch: 1; }
+                            GhostButton { text: "打开目录"; clicked => { root.open-dir(root.fw-dir); } }
+                        }
+                        GhostButton { text: "生成 rawprogram.xml"; tone: "muted"; horizontal-stretch: 1; clicked => root.gen-rawprogram(); }
+
+                        SectionLabel { text: "payload.bin"; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            TextField { text <=> root.payload-file; placeholder: "输入 payload.bin 路径…"; horizontal-stretch: 1; }
+                            GhostButton { text: "打开目录"; clicked => { root.open-dir(root.payload-file); } }
+                        }
+                        GhostButton {
+                            text: root.pending == "写入 payload" ? "再次点击确认写入 payload…" : "写入 payload";
+                            tone: "danger";
+                            horizontal-stretch: 1;
+                            clicked => root.write-payload();
+                        }
+                    }
+
+                    Card {
+                        title: "可视日志";
+                        trailing: root.status;
+                        LogPanel {
+                            panel-height: 190px;
+                            title: "命令输出（ActionBridge.output）";
+                            text <=> root.log;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

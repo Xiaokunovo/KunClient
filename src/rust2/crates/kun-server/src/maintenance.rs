@@ -196,15 +196,10 @@ pub fn sweep_rows(state: &Arc<AppState>) -> SweepReport {
         )
         .unwrap_or(0) as i64;
 
-    // 过期待支付订单：先关单（把 pending 且已过支付窗口的置为 closed）
-    let pending_before = state
-        .db
-        .count("SELECT COUNT(*) FROM subscription_orders WHERE status = 'pending'", vec![]);
-    crate::subscription::close_expired_orders(state);
-    let pending_after = state
-        .db
-        .count("SELECT COUNT(*) FROM subscription_orders WHERE status = 'pending'", vec![]);
-    rep.closed_orders = (pending_before - pending_after).max(0);
+    // 过期待支付订单清理已随订阅/支付体系一并移除（2026-12-05）。
+    // `subscription_orders` 表若在旧库里存在，已不再被任何代码读写；
+    // 维护报告里对应字段保持 0。
+    rep.closed_orders = 0;
 
     // 客户端日志包：复用既有逻辑（删行 + 删磁盘文件），返回删了几行
     let before = state.db.count("SELECT COUNT(*) FROM client_logs", vec![]);

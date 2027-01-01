@@ -3,13 +3,13 @@
  *
  * 把 server/server.js 复制成 _selftest_modules_server.js：端口改为 3125、数据库指向
  * 临时目录，启动后打真实 HTTP，验证「模块功能归属可配置」这条链路的每一环：
- *   ① 默认归属：m1=9 / m2=4 / m3=7，无幽灵 key（edl.oneclick 已删）、含 xiaomi.flash；
+ *   ① 默认归属：m1=9 / m2=4 / m3=6，无幽灵 key（edl.oneclick 已删）、含 xiaomi.flash；
  *   ② 控制台保存 features：迁移（app.manage m3→m1）与取消归属（driver.cloud）即时生效；
  *   ③ 陌生 key（不在 FEATURE_CATALOG）一律丢弃；
  *   ④ 同一功能配进两个模块 → 先到先得（按 MODULE_CATALOG 顺序）；
  *   ⑤ 显式空数组 = 空模块；
  *   ⑥ 显式配置优先于别模块的默认值（m1 显式去掉 mtk.flash、m2 显式加上 → mtk.flash 归 m2）；
- *   ⑦ includedLevels 与 features 互不干扰；
+ *   ⑦ 模块不再按等级售卖，includedLevels 恒为 normal/vip/svip，与 features 互不干扰；
  *   ⑧ 恢复默认（写 '{}'）回到代码默认分类。
  * 结束后自动清理，不碰正式数据库。
  *
@@ -22,7 +22,7 @@ const { spawn } = require('child_process');
 
 const PORT = 3125;
 const BASE = `http://127.0.0.1:${PORT}`;
-const SERVER_DIR = path.join(__dirname, '..', 'server');
+const SERVER_DIR = require('./paths').serverDir();
 const TMP_COPY = path.join(SERVER_DIR, '_selftest_modules_server.js');
 const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'kunmodules-'));
 const TMP_DB = path.join(TMP_DIR, 'test.sqlite');
@@ -103,12 +103,12 @@ async function main() {
     let d = await getModules();
     ok('limits 接口可用', !!d, JSON.stringify(d).slice(0, 120));
     const keys = (d.features || []).map(f => f.key);
-    ok('功能目录 20 项', keys.length === 20, `实际 ${keys.length}`);
+    ok('功能目录 19 项', keys.length === 19, `实际 ${keys.length}`);
     ok('幽灵 key edl.oneclick 已删除', !keys.includes('edl.oneclick'));
     ok('补登 xiaomi.flash', keys.includes('xiaomi.flash'));
     ok('m1 默认 9 项', featsOf(d, 'm1').length === 9, JSON.stringify(featsOf(d, 'm1')));
     ok('m2 默认 4 项', featsOf(d, 'm2').length === 4, JSON.stringify(featsOf(d, 'm2')));
-    ok('m3 默认 7 项', featsOf(d, 'm3').length === 7, JSON.stringify(featsOf(d, 'm3')));
+    ok('m3 默认 6 项', featsOf(d, 'm3').length === 6, JSON.stringify(featsOf(d, 'm3')));
     ok('三模块默认都被三等级包含',
       d.modules.every(m => (m.includedLevels || []).join(',') === 'normal,vip,svip'),
       JSON.stringify(d.modules.map(m => m.includedLevels)));
@@ -179,24 +179,26 @@ async function main() {
     ok('保存成功', await save({ modules: {
       m1: { features: ['edl.write', 'edl.erase', 'edl.gpt', 'fastboot.flash', 'fastboot.erase', 'fastboot.bl', 'oneplus.flash', 'xiaomi.flash'] },
       m2: { features: ['edl.readtable', 'edl.backup', 'payload.extract', 'mtk.read', 'mtk.flash'] },
-      // m3 不配 features → 用代码默认（7 项），且不该把 mtk.flash 从 m2 反咬走
+      // m3 不配 features → 用代码默认（6 项），且不该把 mtk.flash 从 m2 反咬走
     } }));
     d = await getModules();
     ok('mtk.flash 归 m2（显式迁移生效）', featsOf(d, 'm2').includes('mtk.flash') && !featsOf(d, 'm1').includes('mtk.flash'));
-    ok('m3 仍为代码默认 7 项', featsOf(d, 'm3').length === 7, JSON.stringify(featsOf(d, 'm3')));
+    ok('m3 仍为代码默认 6 项', featsOf(d, 'm3').length === 6, JSON.stringify(featsOf(d, 'm3')));
 
-    // ── ⑦ includedLevels 与 features 互不干扰 ────────────────────────────
-    console.log('\n[8] includedLevels 不受 features 改动影响');
+    // ── ⑦ 模块不再按等级售卖：includedLevels 恒为三等级 ─────────────────────
+    console.log('\n[8] includedLevels 恒为三等级，与 features 改动互不干扰');
     ok('保存成功', await save({ modules: {
       m1: { features: ['edl.write'], includedLevels: ['vip', 'svip'] },
       m2: { features: ['edl.readtable'] },
       m3: { features: ['cmd.shell'] },
     } }));
     d = await getModules();
-    ok('m1 只含 vip/svip', (featsOf(d, 'm1') || true) && JSON.stringify((d.modules.find(m => m.id === 'm1') || {}).includedLevels) === '["vip","svip"]',
+    ok('显式 includedLevels 不会把 m1 锁给高等级（全开）',
+      ((d.modules.find(m => m.id === 'm1') || {}).includedLevels || []).join(',') === 'normal,vip,svip',
       JSON.stringify((d.modules.find(m => m.id === 'm1') || {}).includedLevels));
-    ok('m2/m3 缺省 includedLevels 仍为三等级',
-      ['m2', 'm3'].every(id => ((d.modules.find(m => m.id === id) || {}).includedLevels || []).join(',') === 'normal,vip,svip'));
+    ok('features 仍按显式配置生效', featsOf(d, 'm1').join(',') === 'edl.write', JSON.stringify(featsOf(d, 'm1')));
+    ok('三个模块都包含全部等级',
+      d.modules.every(m => (m.includedLevels || []).join(',') === 'normal,vip,svip'));
 
     // ── ⑧ 恢复默认 ───────────────────────────────────────────────────────
     console.log('\n[9] 恢复默认（写空对象）');
@@ -204,7 +206,7 @@ async function main() {
     d = await getModules();
     ok('m1 回到 9 项', featsOf(d, 'm1').length === 9, JSON.stringify(featsOf(d, 'm1')));
     ok('m2 回到 4 项', featsOf(d, 'm2').length === 4);
-    ok('m3 回到 7 项', featsOf(d, 'm3').length === 7);
+    ok('m3 回到 6 项', featsOf(d, 'm3').length === 6);
     ok('三模块重新包含全部等级', d.modules.every(m => (m.includedLevels || []).length === 3));
 
     // ── ⑨ 脏 JSON 回落 ───────────────────────────────────────────────────
@@ -212,7 +214,7 @@ async function main() {
     r = await api('/api/admin/settings', 'PUT', { member_modules: 'not-json{{' }, token);
     ok('脏 JSON 也能存进去（读时兜底）', r.json.success, r.json.message || '');
     d = await getModules();
-    ok('读出的仍是完整默认结构', featsOf(d, 'm1').length === 9 && featsOf(d, 'm2').length === 4 && featsOf(d, 'm3').length === 7);
+    ok('读出的仍是完整默认结构', featsOf(d, 'm1').length === 9 && featsOf(d, 'm2').length === 4 && featsOf(d, 'm3').length === 6);
   } catch (e) {
     fail++; failures.push('异常: ' + e.message);
     console.error('  [ERROR]', e);

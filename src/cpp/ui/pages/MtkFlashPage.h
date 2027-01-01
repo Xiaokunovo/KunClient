@@ -38,12 +38,17 @@
 //  UI 只投递作业、取消走原子标志。所有异步回调都经 QPointer 守卫。
 // ─────────────────────────────────────────────────────────────────────────────
 
+#include "kc/mtk/MtkBackup.h"
+#include "kc/mtk/MtkFirmware.h"
 #include "kc/mtk/MtkTypes.h"
 #include "ui/pages/BasePage.h"
 
 #include <QByteArray>
+#include <QHash>
 #include <QPointer>
 #include <QVector>
+
+#include <memory>
 
 class QCheckBox;
 class QComboBox;
@@ -155,6 +160,20 @@ private:
     void pruneSources();
     /// 按 m_sources 重建「来源」筛选下拉。
     void rebuildSourceCombo();
+
+    // ── MTK9400-Pro 深度功能（2026-11-27 移植）───────────────────────────
+    // 全部从「高级功能 ▾」入口触发；纯文件操作在当前线程，设备操作走 worker。
+    void openFirmwarePackage();                    ///< scatter / ZIP / OFP / payload → 分区表
+    void backupGpt();                              ///< 保存主 GPT + 重建的备份 GPT
+    void verifyGptBackup();                        ///< 校验 pgpt/sgpt + gpt.json
+    void restoreGptBackup();                       ///< 把备份的 pgpt/sgpt 写回设备
+    void rebuildGptFromScatter();                  ///< 由 scatter 生成 GPT 并写回
+    void deepBackupSelected();                     ///< 读回勾选分区 + 生成清单
+    void finalizeDeepBackup(const QString& directory);
+    void deepRestore();                            ///< 校验清单 + 按分组恢复
+    void customAddressJob(const QString& action);  ///< ro / wo / e（addr,size 手工输入）
+    void expandSparseImage();                      ///< sparse → raw（内置 simg2img）
+    void unpackSuperImage();                       ///< super.img → 逻辑分区（内置 lpunpack）
 
     // ── DA ─────────────────────────────────────────────────────────────
     void pickDaFile();
@@ -343,6 +362,16 @@ private:
     QString m_scatterPath;
     QString m_daPath;
     QString m_imageDir;
+
+    // ── 深度功能运行态 ───────────────────────────────────────────────────
+    /// 已载入的固件包（持有 sparse 展开 / payload 解包用的临时目录）。
+    std::shared_ptr<kc::mtk::FirmwarePackage> m_firmwarePackage;
+    /// 每个 LUN 最近一次读回的 1 MiB GPT 原始块（备份 GPT 从这里重建）。
+    QHash<quint32, QByteArray> m_gptRawByLun;
+    /// 深度备份：读回作业完成后要落清单的目录 / 分区几何。
+    QString m_pendingBackupDir;
+    QVector<kc::mtk::BackupPartitionInput> m_pendingBackupParts;
+    kc::mtk::BackupTarget m_pendingBackupTarget;
     QString m_connectedComPort;
     QString m_deviceStageName;
     QString m_daVersion;

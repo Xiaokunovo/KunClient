@@ -10,11 +10,13 @@
 pub mod chip;
 pub mod firehose;
 pub mod sahara;
+pub mod storage_brand;
 #[cfg(feature = "serial")]
 pub mod serial;
 pub mod transport;
+pub mod vip;
 pub mod xml;
-pub(crate) mod vip;
+pub mod xiaomi_sig;
 
 #[cfg(feature = "serial")]
 pub use serial::SerialPortTransport;

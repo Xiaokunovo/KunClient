@@ -149,7 +149,7 @@ void FastbootFlashPage::buildUi()
     //   现在：配置卡收进顶部（设备 / 固件 / 分区操作），分区表是主内容，
     //   快速刷写与常用命令改成 4 列网格，日志粘底；中段内容可滚动。
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 12, 16, 10);
+    layout->setContentsMargins(12, 8, 12, 8);
     layout->setSpacing(16);
 
     m_notify = new NotificationBar(this);

@@ -49,6 +49,13 @@ public:
                           bool querySaharaIdentity, QString* error,
                           quint32* endTransferStatus = nullptr);
 
+    /// 多镜像 Programmer 上传（Y700 五代/无极的 8 镜像 Sahara 引导）。
+    /// 设备按顺序请求 image_id/offset/length，按映射表逐个回发；
+    /// programmerImageId 传完即视为引导结束（与 QSaharaServer 行为一致）。
+    bool uploadFirmwareImages(const QVector<QPair<quint32, QString>>& images,
+                              DeviceInfo* deviceInfo, bool querySaharaIdentity,
+                              QString* error, quint32 programmerImageId = 13);
+
     bool finishPendingTransfer(QString* error);
 
 private:
@@ -64,6 +71,9 @@ private:
                         QByteArray* nextHello, QString* error);
     bool sendProgrammerRange(QFile& file, quint64 offset, quint64 length,
                              quint64* transferred, QString* error);
+    bool sendFileRange(QFile& file, quint64 offset, quint64 length,
+                       quint64* sessionTransferred, quint64 sessionTotal,
+                       QString* error);
     SerialTransport& m_transport;
     std::atomic_bool& m_cancelled;
     LogCallback m_log;

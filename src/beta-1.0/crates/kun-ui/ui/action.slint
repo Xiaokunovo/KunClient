@@ -1,0 +1,130 @@
+// UI → Rust 真实动作桥。所有需要外部工具/网络的按钮都经这里派发。
+
+// Payload 提取小窗的分区清单一行（Rust 侧解析 `cli storage payload` 的 list 后投影过来）。
+// ⚠ struct 必须在**使用它的 global 之前**定义 —— Slint 编译器顺序解析。
+export struct PayloadPart {
+    name: string,
+    size: string,
+    detail: string,
+    selected: bool,
+}
+
+export global ActionBridge {
+    /// command: 形如 "adb reboot edl" / "scrcpy" / "adb devices"；source 为页面 key
+    callback run(string, string);
+    in-out property <string> status: "空闲";
+    in-out property <string> output: "";
+    /// **小进度条**：当前步骤（单个分区刷写/擦除）的进度 0.0~1.0。
+    in-out property <float> progress: 0;
+    /// 小进度条上方文字：当前分区名 + 百分比（如「system 62%」）。
+    in-out property <string> progress-text: "";
+    /// **大进度条**：整个任务（所有分区）的总进度 0.0~1.0。
+    ///
+    /// 🔴 2026-12-13 用户反馈「现在的进度条很奇怪」：原来只有一条，
+    ///    分区级进度刷到 100% 就归零，用户看不出「刷到第几个分区了」。
+    ///    两个进度条分工明确：小=当前分区，大=整个任务。
+    in-out property <float> total-progress: 0;
+    /// 大进度条旁边的文字（如「3 / 12 分区」）。
+    in-out property <string> total-progress-text: "";
+    /// 有可停止的长任务在跑（底部「停止」按钮据此启用）
+    in-out property <bool> cancelable: false;
+    /// 请求停止当前长任务
+    callback stop();
+    /// 复制全部日志到剪贴板（日志区改成结构化列表后仍保留复制能力）
+    callback copy-log();
+    /// 直接打开一个命令行（辅助功能用），cwd 为空表示用户主目录
+    callback open-console(string, string);
+    /// 打开独立的投屏弹窗（ADB / OTG 鼠标 / 纯 OTG）
+    callback show-mirror();
+    /// 打开独立的一键 ROOT 小窗（与投屏小窗同为顶层窗口，不再嵌在工作台里）
+    callback show-root();
+    /// 打开独立的 ROM 工具箱子窗（Meta Super 合成 / OFP 解包；2027-01-01 起不再用主窗覆盖层）
+    callback show-rom-tools();
+    /// 打开独立的「镜像与 ROM 工具」子窗（不做卡片，与一键 ROOT 小窗同款独立顶层窗口）。
+    /// key = avb-info | avb-sign | image-ls | xiaomi-ota | oplus-rom | scatter-xml
+    callback show-image-tools(string);
+    /// 分区表勾选变化（row 索引），Rust 侧回写 PartitionBridge.summary
+    callback toggle-partition(int);
+    /// 表头全选 / 全不选
+    callback select-all-partitions(bool);
+    /// 双击某行 → 选该分区的镜像
+    callback pick-partition-image(int);
+    /// 展开/收起某个 LUN 分组
+    callback toggle-lun-group(int);
+    /// 「查找分区」：输入框文字变了（参数 = 当前输入的分区名，空串 = 清空查找）
+    callback find-partition(string);
+    /// 「查找分区」按回车：把匹配到的分区勾选出来，并跳到下一个匹配
+    callback find-partition-next();
+    /// 一键 ROOT 小窗：当前选中的面具（"magisk" | "kernelsu" | "apatch"）
+    in-out property <string> root-manager: "magisk";
+    /// 已选择的原厂镜像 / OTA 包路径（空 = 未选）
+    in-out property <string> root-image: "";
+    /// 镜像选择后的摘要（文件名 · 大小 · 类型）
+    in-out property <string> root-image-info: "";
+    /// 一键 ROOT 是否正在执行（执行期间禁用选择与主按钮）
+    in-out property <bool> root-busy: false;
+    /// 一键 ROOT 刷入方式："fb" = Fastboot（Bootloader），"fbd" = FastbootD（用户态）
+    in-out property <string> root-flash-mode: "fb";
+    /// 一键 ROOT 修补后的 boot / init_boot 镜像存放目录（空 = 默认 root-patch 目录；启动时由 Rust 填入默认路径）
+    in-out property <string> root-output-dir: "";
+    /// 「选择镜像…」按钮：打开文件选择器，选原厂 boot / init_boot 镜像或 OTA 包
+    callback pick-root-image();
+    /// 「选择位置…」按钮：打开目录选择器，选修补后镜像的存放位置
+    callback pick-root-output-dir();
+    /// 镜像与 ROM 工具窗：当前选中的工具（"avb-info" | "avb-sign" | "image-ls" | "xiaomi-ota" | "oplus-rom" | "scatter-xml"）
+    in-out property <string> image-tool: "avb-info";
+    /// 镜像与 ROM 工具窗：正在执行（后台线程跑 CLI，执行期间禁用主按钮）
+    in-out property <bool> it-busy: false;
+    /// 镜像与 ROM 工具窗各工具的输入字段（每个工具各自独立，切换工具不串值）
+    in-out property <string> it-avb-file: "";
+    in-out property <string> it-sign-image: "";
+    in-out property <string> it-sign-key: "";
+    in-out property <string> it-sign-partition: "";
+    in-out property <string> it-ls-file: "";
+    in-out property <string> it-ls-dir: "";
+    in-out property <string> it-ota-codename: "";
+    in-out property <string> it-ota-version: "";
+    in-out property <string> it-ota-android: "";
+    in-out property <string> it-rom-query: "";
+    in-out property <string> it-scatter-file: "";
+    /// 镜像与 ROM 工具窗「选择…」按钮：kind = avb | sign-image | sign-key | ls-file | scatter
+    callback pick-image-tool-file(string);
+
+    // ── Payload 提取（独立顶层小窗 PayloadDialog）──────────────────────────
+    /// 打开独立的「Payload 提取」小窗（工作台 ROM功能菜单 / 安卓工具箱卡片 / 其它小窗底栏）
+    callback show-payload();
+    /// 已选择的 payload.bin 路径
+    in-out property <string> payload-file: "";
+    /// 已选择的输出目录（每个分区写出为 <分区名>.img）
+    in-out property <string> payload-out: "";
+    /// 正在解析 / 提取中（期间禁用输入与按钮）
+    in-out property <bool> payload-busy: false;
+    /// 清单是否已解析成功（不能提取前必须为 true）
+    in-out property <bool> payload-parsed: false;
+    /// 已解析的真实分区清单（来自 `cli storage payload` 的 list 明细）
+    in-out property <[PayloadPart]> payload-parts: [];
+    in-out property <int> payload-part-count: 0;
+    in-out property <int> payload-selected: 0;
+    /// 列表下方的统计：「已选 4 / 6 个分区 · 合计 2.10 GB」
+    in-out property <string> payload-summary: "";
+    /// 「选择…」payload.bin（系统文件对话框；换文件会清空旧清单）
+    callback pick-payload-file();
+    /// 「选择…」输出目录（系统目录对话框）
+    callback pick-payload-output();
+    /// 「打开」：在系统资源管理器里打开已选的输出目录（sys open-dir）
+    callback payload-open-output();
+    /// 「解析清单」：cli storage payload --file <payload-file>
+    callback payload-parse();
+    /// 勾选 / 取消勾选第 index 个分区
+    callback payload-toggle(int);
+    /// 全选 / 全不选
+    callback payload-select-all(bool);
+    /// 提取：all = true 全部提取（不带 --partitions），false 只提取勾选的分区
+    callback payload-extract(bool);
+
+    // ── Super 合并（独立顶层小窗 SuperMergeDialog）─────────────────────────
+    /// 打开独立的「Super 合并」小窗（工作台 ROM功能菜单 / 安卓工具箱卡片）
+    callback show-super-merge();
+    /// Super 合并是否正在预演 / 写盘（Rust 侧后台线程，期间禁用按钮与输入）
+    in-out property <bool> sm-busy: false;
+}

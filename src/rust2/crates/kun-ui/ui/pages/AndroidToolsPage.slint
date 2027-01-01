@@ -44,7 +44,7 @@ component ToolDialog {
 
         Rectangle {
             width: 520px;
-            height: 300px;
+            height: 380px;
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             background: Theme.surface;
@@ -62,13 +62,198 @@ component ToolDialog {
                 SectionLabel { text: root.field-label; }
                 TextField { text <=> root.field-value; }
                 Text { text: "状态：" + root.status; font-size: 10px; color: Theme.text-faint; }
-                if root.result != "" : Text {
-                    text: root.result;
-                    font-size: 11px;
-                    color: Theme.log-success;
-                    wrap: word-wrap;
+                // 结果区可滚动：ROM 目录 / 镜像目录这类输出可能有几十行，固定 Text 会溢出弹窗。
+                if root.result != "" : Flickable {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: result-text.preferred-height;
+                    interactive: result-text.preferred-height > self.height;
+                    result-text := Text {
+                        width: parent.content-width;
+                        text: root.result;
+                        font-size: 11px;
+                        color: Theme.log-success;
+                        wrap: word-wrap;
+                    }
                 }
-                Rectangle { vertical-stretch: 1; }
+                if root.result == "" : Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: LayoutAlignment.end;
+                    spacing: 10px;
+                    GhostButton { text: "关闭"; tone: "muted"; clicked => root.close(); }
+                    AccentButton { text: root.action-label; clicked => root.execute(); }
+                }
+            }
+        }
+    }
+}
+
+// 双字段工具对话框：一条命令需要两个输入时用（镜像路径 + 镜像内目录 等）。
+component TwoFieldDialog {
+    in property <bool> open;
+    in property <string> title;
+    in property <string> desc;
+    in property <string> field1-label;
+    in-out property <string> field1-value;
+    in property <string> field2-label;
+    in-out property <string> field2-value;
+    in property <string> action-label: "执行";
+    in property <string> command-prefix: "";
+    in property <string> command-middle: " ";
+    in property <string> command-suffix: "";
+    callback close();
+
+    in-out property <string> status: "未执行";
+    in-out property <string> result: "";
+
+    changed open => {
+        if (root.open) {
+            root.status = "未执行";
+            root.result = "";
+        }
+    }
+
+    function execute() {
+        let cmd = root.command-prefix + root.field1-value + root.command-middle + root.field2-value + root.command-suffix;
+        ActionBridge.run(cmd, "AndroidTools");
+        root.status = ActionBridge.status;
+        root.result = ActionBridge.output;
+    }
+
+    if root.open : Rectangle {
+        z: 100;
+        width: 100%;
+        height: 100%;
+        background: Theme.overlay;
+        TouchArea { }
+
+        Rectangle {
+            width: 540px;
+            height: 420px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-color: Theme.card-border;
+            border-width: 1px;
+            border-radius: 8px;
+            drop-shadow-color: Theme.shadow;
+            drop-shadow-blur: 30px;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text { text: root.title; font-size: 16px; font-weight: 700; color: Theme.text; }
+                Text { text: root.desc; font-size: 11px; color: Theme.text-faint; wrap: word-wrap; }
+                SectionLabel { text: root.field1-label; }
+                TextField { text <=> root.field1-value; }
+                SectionLabel { text: root.field2-label; }
+                TextField { text <=> root.field2-value; }
+                Text { text: "状态：" + root.status; font-size: 10px; color: Theme.text-faint; }
+                if root.result != "" : Flickable {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: result-text.preferred-height;
+                    interactive: result-text.preferred-height > self.height;
+                    result-text := Text {
+                        width: parent.content-width;
+                        text: root.result;
+                        font-size: 11px;
+                        color: Theme.log-success;
+                        wrap: word-wrap;
+                    }
+                }
+                if root.result == "" : Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: LayoutAlignment.end;
+                    spacing: 10px;
+                    GhostButton { text: "关闭"; tone: "muted"; clicked => root.close(); }
+                    AccentButton { text: root.action-label; clicked => root.execute(); }
+                }
+            }
+        }
+    }
+}
+
+// 三字段工具对话框：机型代号 + 版本 + Android 版本 / 镜像 + 私钥 + 分区名 等。
+component ThreeFieldDialog {
+    in property <bool> open;
+    in property <string> title;
+    in property <string> desc;
+    in property <string> field1-label;
+    in-out property <string> field1-value;
+    in property <string> field2-label;
+    in-out property <string> field2-value;
+    in property <string> field3-label;
+    in-out property <string> field3-value;
+    in property <string> action-label: "执行";
+    in property <string> command-prefix: "";
+    in property <string> command-middle1: " ";
+    in property <string> command-middle2: " ";
+    in property <string> command-suffix: "";
+    callback close();
+
+    in-out property <string> status: "未执行";
+    in-out property <string> result: "";
+
+    changed open => {
+        if (root.open) {
+            root.status = "未执行";
+            root.result = "";
+        }
+    }
+
+    function execute() {
+        let cmd = root.command-prefix + root.field1-value + root.command-middle1 + root.field2-value + root.command-middle2 + root.field3-value + root.command-suffix;
+        ActionBridge.run(cmd, "AndroidTools");
+        root.status = ActionBridge.status;
+        root.result = ActionBridge.output;
+    }
+
+    if root.open : Rectangle {
+        z: 100;
+        width: 100%;
+        height: 100%;
+        background: Theme.overlay;
+        TouchArea { }
+
+        Rectangle {
+            width: 560px;
+            height: 500px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-color: Theme.card-border;
+            border-width: 1px;
+            border-radius: 8px;
+            drop-shadow-color: Theme.shadow;
+            drop-shadow-blur: 30px;
+
+            VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                Text { text: root.title; font-size: 16px; font-weight: 700; color: Theme.text; }
+                Text { text: root.desc; font-size: 11px; color: Theme.text-faint; wrap: word-wrap; }
+                SectionLabel { text: root.field1-label; }
+                TextField { text <=> root.field1-value; }
+                SectionLabel { text: root.field2-label; }
+                TextField { text <=> root.field2-value; }
+                SectionLabel { text: root.field3-label; }
+                TextField { text <=> root.field3-value; }
+                Text { text: "状态：" + root.status; font-size: 10px; color: Theme.text-faint; }
+                if root.result != "" : Flickable {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    content-height: result-text.preferred-height;
+                    interactive: result-text.preferred-height > self.height;
+                    result-text := Text {
+                        width: parent.content-width;
+                        text: root.result;
+                        font-size: 11px;
+                        color: Theme.log-success;
+                        wrap: word-wrap;
+                    }
+                }
+                if root.result == "" : Rectangle { vertical-stretch: 1; }
                 HorizontalLayout {
                     alignment: LayoutAlignment.end;
                     spacing: 10px;
@@ -90,6 +275,9 @@ component ToolCard {
 
     Rectangle {
         height: 128px;
+        // 🔴 2026-12-19：只写 height 时 HorizontalLayout 的行高是按内容估的（约 100px），
+        // 卡片会向下溢出、盖住下一行的分组标题。min-height 让布局按 128px 预留行高。
+        min-height: 128px;
         border-radius: 8px;
         background: touch.has-hover ? Theme.hover : Theme.card-bg;
         border-color: Theme.card-border;
@@ -99,7 +287,7 @@ component ToolCard {
         animate background { duration: 120ms; }
 
         VerticalLayout {
-            padding: 14px;
+            padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px;
             spacing: 6px;
             HorizontalLayout {
                 spacing: 10px;
@@ -110,6 +298,8 @@ component ToolCard {
                     background: Theme.accent-subtle;
                     Text {
                         text: root.glyph;
+                        width: 100%;
+                        height: 100%;
                         font-size: 18px;
                         color: Theme.accent-2;
                         horizontal-alignment: center;
@@ -152,13 +342,35 @@ export component AndroidToolsPage {
     in-out property <bool> show-ofp: false;
     in-out property <bool> show-ocdt: false;
     in-out property <bool> show-checksum: false;
-    in-out property <string> super-dir: "D:\\roms\\aurora_super\\";
-    in-out property <string> ofp-file: "D:\\roms\\oplus_ofp\\PLQ110_11.A.12_ota.ofp";
-    in-out property <string> ocdt-code: "PLQ110";
-    in-out property <string> checksum-file: "D:\\roms\\aurora_3.0.9_ota\\images\\system.img";
+    // 镜像与 ROM 工具（AVB / 镜像浏览 / 小米 OTA / 欧加 ROM / scatter → rawprogram）
+    in-out property <bool> show-avb-info: false;
+    in-out property <bool> show-avb-sign: false;
+    in-out property <bool> show-image-ls: false;
+    in-out property <bool> show-xiaomi-ota: false;
+    in-out property <bool> show-oplus-rom: false;
+    in-out property <bool> show-scatter-xml: false;
+    // 🔴 2026-12-12：清掉写死的假路径与假机型代号。
+    //    原来这四个字段带着别人的开发机路径（D:\roms\aurora_*）与虚构机型（PLQ110），
+    //    用户一打开就以为「工具已经找到了我的固件」—— 实际点下去全是错。
+    //    现在一律留空，由用户选文件（原生对话框）或自己填代号。
+    in-out property <string> super-dir: "";
+    in-out property <string> ofp-file: "";
+    in-out property <string> ocdt-code: "";
+    in-out property <string> checksum-file: "";
+    in-out property <string> avb-info-file: "";
+    in-out property <string> avb-sign-image: "";
+    in-out property <string> avb-sign-key: "";
+    in-out property <string> avb-sign-partition: "";
+    in-out property <string> image-file: "";
+    in-out property <string> image-dir: "";
+    in-out property <string> ota-codename: "";
+    in-out property <string> ota-version: "";
+    in-out property <string> ota-android: "";
+    in-out property <string> oplus-query: "";
+    in-out property <string> scatter-file: "";
 
     Rectangle {
-        background: Theme.bg;
+        background: transparent;
 
         Flickable {
             width: 100%;
@@ -168,22 +380,14 @@ export component AndroidToolsPage {
 
             col := VerticalLayout {
                 width: parent.width;
-                padding: 14px;
-                spacing: 12px;
+                padding-left: 12px; padding-right: 12px; padding-top: 8px; padding-bottom: 8px;
+                spacing: 10px;
 
-                VerticalLayout {
-                    spacing: 4px;
-                    Text {
-                        text: "安卓工具箱";
-                        font-size: 20px;
-                        font-weight: 700;
-                        color: Theme.text;
-                    }
-                    Text {
-                        text: "Super 合并 · OFP/OPS 解包 · OCDT 生成 · 字库 · CDT · 固件校验 —— 按分组直达，不堆一屏按钮";
-                        font-size: 11px;
-                        color: Theme.text-faint;
-                    }
+                // 标题已由外壳页头承担，这句说明保留在页内（它解释「为什么不堆一屏按钮」）
+                Text {
+                    text: "Super 合并 · OFP/OPS 解包 · OCDT 生成 · 字库 · CDT · 固件校验 · AVB · 镜像浏览 · OTA / ROM —— 按分组直达，不堆一屏按钮";
+                    font-size: 11px;
+                    color: Theme.text-faint;
                 }
 
                 SectionLabel { text: "常用通道"; }
@@ -200,18 +404,35 @@ export component AndroidToolsPage {
                     ToolCard { glyph: "≡"; name: "日志诊断"; tag: "export / report"; desc: "分级日志视图、导出诊断信息、一键体检（平台工具 / 驱动 / 端口）"; opened => root.navigate("Logs"); }
                 }
 
-                SectionLabel { text: "固件专用（OCDT / 校验已实现，Super / OFP 未开放）"; }
+                SectionLabel { text: "固件专用（Super / OFP / OCDT / 校验均已实现）"; }
                 HorizontalLayout {
                     spacing: 12px;
-                    ToolCard { glyph: "⚒"; name: "Super 合并"; tag: "未开放"; desc: "Super 分区合并：测试版未接入 lpmake / simg2img，点击后 ActionBridge 返回未开放提示"; opened => { root.show-super = true; } }
-                    ToolCard { glyph: "▤"; name: "OFP / OPS 解包"; tag: "未开放"; desc: "OFP/OPS 解包：测试版未接入解包后端，点击后返回未开放提示"; opened => { root.show-ofp = true; } }
+                    ToolCard { glyph: "⚒"; name: "Super 合并"; tag: "cli/storage"; desc: "按 super_def 合并动态分区，纯 Rust 直接写出 super.img（先预演再落盘）"; opened => { root.show-super = true; } }
+                    // 🔴 2026-12-12：这张卡原来标着「未开放」，但后端其实早就通了
+                    //    （unpack-ofp → kun_storage::oppackage::inspect，有单测）。
+                    //    文案与实际能力不符会让用户以为功能不存在。
+                    ToolCard { glyph: "▤"; name: "OFP / OPS 解包"; tag: "已实现"; desc: "解析 OFP / OPS / OZIP 容器，列出条目与镜像清单（真实解析，非占位）"; opened => { root.show-ofp = true; } }
                     ToolCard { glyph: "◔"; name: "OCDT 生成"; tag: "cli/storage"; desc: "OCDT 容器生成：输入机型代号，真实生成 OCDT 镜像到状态目录"; opened => { root.show-ocdt = true; } }
                 }
                 HorizontalLayout {
                     spacing: 12px;
                     ToolCard { glyph: "Σ"; name: "固件校验"; tag: "certutil"; desc: "SHA-256 计算：输入目标文件路径，真实计算校验值"; opened => { root.show-checksum = true; } }
                     ToolCard { glyph: "▦"; name: "云端驱动"; tag: "/packages/drivers"; desc: "云端驱动库：高通 9008、MTK VCOM、scrcpy、精简 adb，下载与本地缓存"; opened => root.navigate("CloudDriver"); }
-                    ToolCard { glyph: "§"; name: "关于反馈"; tag: "version / credits"; desc: "版本信息、鸣谢与反馈人员、免责声明、检查更新"; opened => root.navigate("About"); }
+                    // 2026-12-16 用户要求删除「关于」入口：原「关于反馈」卡片随 About 弹窗一起移除。
+                }
+
+                SectionLabel { text: "镜像与 ROM（AVB / 镜像浏览 / 小米 OTA / 欧加 ROM / scatter）"; }
+                HorizontalLayout {
+                    spacing: 12px;
+                    ToolCard { glyph: "A"; name: "AVB 信息"; tag: "avb-info"; desc: "解析 boot / vbmeta 等镜像的 AVB footer 与描述符（算法、回滚索引、哈希）"; opened => { root.show-avb-info = true; } }
+                    ToolCard { glyph: "K"; name: "AVB 签名"; tag: "avb-hash-footer"; desc: "给镜像追加 AVB hash footer，用你自己的 RSA 私钥 PEM 签名（输出 .avb）"; opened => { root.show-avb-sign = true; } }
+                    ToolCard { glyph: "F"; name: "镜像浏览"; tag: "ext4 / erofs"; desc: "只读浏览 EXT4 / EROFS 镜像（system / vendor / product 等）的目录结构"; opened => { root.show-image-ls = true; } }
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    ToolCard { glyph: "M"; name: "小米 OTA 查询"; tag: "miotaV3"; desc: "按机型代号 + 当前系统版本 + Android 版本查询小米官方 OTA 直链"; opened => { root.show-xiaomi-ota = true; } }
+                    ToolCard { glyph: "R"; name: "欧加 ROM 直链"; tag: "318 机型 / 4050 条"; desc: "内置 OPPO / 一加 / realme 官方 ROM 直链目录，按机型关键词搜索"; opened => { root.show-oplus-rom = true; } }
+                    ToolCard { glyph: "S"; name: "scatter 转 XML"; tag: "mtk → qcom"; desc: "把 MTK scatter.txt 分区表转换成高通 rawprogram.xml（默认写到 scatter 同目录）"; opened => { root.show-scatter-xml = true; } }
                 }
             }
         }
@@ -219,12 +440,14 @@ export component AndroidToolsPage {
         // 无 lpmake/simg2img 后端时保留诚实提示；其余能力全部派发真实 cli 命令。
         ToolDialog {
             open: root.show-super;
-            title: "Super 合并（需外部工具）";
-            desc: "合并需要 lpmake / simg2img，本版本未随包提供。可先用下方「解包 super.img」读取布局；需要合并时请安装这两个工具后使用 C++ 客户端。";
-            field-label: "ROM 目录（仅作记录）";
+            title: "Super 合并";
+            desc: "按固件目录里的 super_def.*.json 校验 LP 元数据并写出 super.img（纯 Rust，无需外部 lpmake / simg2img）。";
+            field-label: "固件目录（含 rawprogram*.xml 与 META/）";
             field-value <=> root.super-dir;
-            action-label: "查看提示";
-            command-prefix: "placeholder:Super 合并需要外部 lpmake / simg2img 工具（本版本未随包）";
+            action-label: "预演计划";
+            use-field: true;
+            command-prefix: "cli storage super-merge --dir \"";
+            command-suffix: "\" --dry-run";
             close => { root.show-super = false; }
         }
         ToolDialog {
@@ -262,6 +485,90 @@ export component AndroidToolsPage {
             command-prefix: "sys hash \"";
             command-suffix: "\"";
             close => { root.show-checksum = false; }
+        }
+
+        // ── 镜像与 ROM 工具（全部走真实 kunclient-cli 子命令）────────────
+        ToolDialog {
+            open: root.show-avb-info;
+            title: "AVB 信息";
+            desc: "解析带 AVB footer 的镜像（boot / vbmeta 等）或裸 vbmeta blob：签名算法、回滚索引、hash 与 property 描述符。";
+            field-label: "镜像文件路径";
+            field-value <=> root.avb-info-file;
+            action-label: "解析";
+            use-field: true;
+            command-prefix: "cli tools avb-info --file \"";
+            command-suffix: "\"";
+            close => { root.show-avb-info = false; }
+        }
+        ThreeFieldDialog {
+            open: root.show-avb-sign;
+            title: "AVB 签名（hash footer）";
+            desc: "给镜像追加 AVB hash footer 并用 RSA 私钥 PEM 签名；输出写到「镜像路径.avb」，原镜像不改。";
+            field1-label: "镜像文件路径";
+            field1-value <=> root.avb-sign-image;
+            field2-label: "RSA 私钥（PKCS#8 PEM 文件路径）";
+            field2-value <=> root.avb-sign-key;
+            field3-label: "分区名（如 boot / vendor_boot / system）";
+            field3-value <=> root.avb-sign-partition;
+            action-label: "签名";
+            command-prefix: "cli tools avb-hash-footer --image \"";
+            command-middle1: "\" --key \"";
+            command-middle2: "\" --partition ";
+            close => { root.show-avb-sign = false; }
+        }
+        TwoFieldDialog {
+            open: root.show-image-ls;
+            title: "镜像浏览（EXT4 / EROFS）";
+            desc: "只读浏览镜像目录结构；输入的镜像内目录留空则列根目录（/）。";
+            field1-label: "镜像文件路径（ext4 / erofs 分区镜像）";
+            field1-value <=> root.image-file;
+            field2-label: "镜像内目录（留空 = 根目录 /）";
+            field2-value <=> root.image-dir;
+            action-label: "列出目录";
+            command-prefix: "cli tools image-ls --file \"";
+            command-middle: "\" --path \"";
+            command-suffix: "\"";
+            close => { root.show-image-ls = false; }
+        }
+        ThreeFieldDialog {
+            open: root.show-xiaomi-ota;
+            title: "小米 OTA 查询";
+            desc: "按机型代号 + 当前系统版本 + Android 版本查询小米官方 OTA 直链（miotaV3）。";
+            field1-label: "机型代号（如 aurora / houji）";
+            field1-value <=> root.ota-codename;
+            field2-label: "当前系统版本（如 OS2.0.5.0.VNCCNXM）";
+            field2-value <=> root.ota-version;
+            field3-label: "Android 版本（如 14 / 15）";
+            field3-value <=> root.ota-android;
+            action-label: "查询";
+            command-prefix: "cli tools xiaomi-ota --codename ";
+            command-middle1: " --version ";
+            command-middle2: " --android ";
+            close => { root.show-xiaomi-ota = false; }
+        }
+        ToolDialog {
+            open: root.show-oplus-rom;
+            title: "欧加 ROM 直链";
+            desc: "内置 318 机型 / 4050 条 OPPO · 一加 · realme 官方 ROM 直链，按机型名或代号搜索。";
+            field-label: "搜索关键词（如一加13 / 真我GT / OPPO Reno）";
+            field-value <=> root.oplus-query;
+            action-label: "搜索";
+            use-field: true;
+            command-prefix: "cli tools oplus-rom --search \"";
+            command-suffix: "\"";
+            close => { root.show-oplus-rom = false; }
+        }
+        ToolDialog {
+            open: root.show-scatter-xml;
+            title: "scatter 转 rawprogram.xml";
+            desc: "解析 MTK scatter.txt 分区表，转换成高通 rawprogram.xml（默认写到 scatter 同目录）。";
+            field-label: "scatter.txt 文件路径";
+            field-value <=> root.scatter-file;
+            action-label: "转换";
+            use-field: true;
+            command-prefix: "cli mtk scatter-xml --file \"";
+            command-suffix: "\"";
+            close => { root.show-scatter-xml = false; }
         }
     }
 }

@@ -131,16 +131,26 @@ async fn v1_login_route_is_dispatched_not_404() {
 }
 
 #[tokio::test]
-async fn console_root_with_trailing_slash_is_served() {
+async fn console_root_redirects_to_trailing_slash_then_serves() {
     let s = test_server();
     let console_dir = s.state.config.server_root.join("console");
     std::fs::create_dir_all(&console_dir).unwrap();
     std::fs::write(console_dir.join("index.html"), "<html>console</html>").unwrap();
-    for path in ["/console", "/console/"] {
-        let req = Request::builder().uri(path).body(Body::empty()).unwrap();
-        let resp = s.app.clone().oneshot(req).await.unwrap();
-        assert_eq!(resp.status(), StatusCode::OK, "{}", path);
-    }
+
+    // /console 必须重定向到 /console/：控制台用相对路径引 JS/CSS，
+    // 少了斜杠会让 assets 解析到站点根目录（实测 404）。
+    let req = Request::builder().uri("/console").body(Body::empty()).unwrap();
+    let resp = s.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::PERMANENT_REDIRECT, "/console 应跳到 /console/");
+    assert_eq!(
+        resp.headers().get(header::LOCATION).unwrap(),
+        "/console/",
+        "重定向目标必须是 /console/"
+    );
+
+    let req = Request::builder().uri("/console/").body(Body::empty()).unwrap();
+    let resp = s.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "/console/");
 }
 
 #[tokio::test]
@@ -241,14 +251,27 @@ async fn login_success_then_profile_with_bearer() {
     assert_eq!(v["data"]["role"], "admin");
 }
 
+/// 订阅接口已整体移除（2026-12-05）：`/api/v2/subscription/*` 必须返回 404。
+///
+/// 以前这个测试断言「未登录访问 /subscription/me 返回 401」。订阅体系移除后
+/// 路由不存在，401 变成 404 是**预期行为**，不是回归。
 #[tokio::test]
-async fn subscription_me_without_token_is_401() {
+async fn subscription_endpoints_are_gone() {
     let s = test_server();
     let sig = handshake(&s.app).await;
-    let req = signed_request(&sig, "GET", "/api/v2/subscription/me", Vec::new());
-    let (status, v, _) = send(&s.app, req).await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED, "{v}");
-    assert_eq!(v["code"], "NO_TOKEN");
+    for path in [
+        "/api/v2/subscription/me",
+        "/api/v2/subscription/plans",
+        "/api/v2/subscription/orders",
+    ] {
+        let req = signed_request(&sig, "GET", path, Vec::new());
+        let (status, v, _) = send(&s.app, req).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "{path} 应已移除，但返回了 {status}：{v}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -844,4 +867,375 @@ async fn packages_meta_reports_sha256_and_missing_returns_404() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "未部署 scrcpy.zip 时 meta 应为 404");
+}
+
+
+/// 兑换码接口已随订阅体系移除（2026-12-05）：`/api/v2/subscription/redeem`
+/// 必须返回 404。兑换码是「开通会员天数」的载体，免费版下不再有意义。
+#[tokio::test]
+async fn redeem_endpoint_is_gone() {
+    let s = test_server();
+    let sig = handshake(&s.app).await;
+    let body = json!({ "code": "KS-TEST-TEST-TEST-TEST" }).to_string().into_bytes();
+    let req = signed_request(&sig, "POST", "/api/v2/subscription/redeem", body);
+    let (status, v, _) = send(&s.app, req).await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "兑换码接口应已移除，但返回了 {status}：{v}"
+    );
+}
+
+// ─────────────────── 刷机操作记录（上报 + 回溯） ───────────────────
+
+/// 上报一条记录后，用户能在自己的列表里查到。
+#[tokio::test]
+async fn flash_record_is_stored_and_visible_to_owner() {
+    let s = test_server();
+    let uid = seed_user(&s.state, "flasher", "pw-test-123", "f@example.com");
+    let token = token_of(&s.state, uid, "flasher");
+
+    let body = json!({
+        "operation": "刷写 boot",
+        "device": "SN-ABC123",
+        "package": "D:\\firmware\\pkg",
+        "partitions": "boot",
+        "success": true,
+        "message": "1 个分区全部完成",
+        "durationMs": 1234,
+        "timeMs": 1700000000000i64,
+        "appVersion": "1.0.0-beta",
+        // 刷机记录只接受 Rust 客户端上报（服务端硬闸门）
+        "clientKind": "rust"
+    });
+    let (status, v) =
+        authed(&s.app, "POST", "/api/v2/client/flash-records", &token, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "上报失败：{v}");
+    assert_eq!(v["data"]["stored"], true);
+
+    let (status, v) = authed(
+        &s.app,
+        "GET",
+        "/api/v2/client/flash-records?limit=10",
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let items = v["data"]["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "应该有 1 条记录：{v}");
+    assert_eq!(items[0]["operation"], "刷写 boot");
+    assert_eq!(items[0]["device"], "SN-ABC123");
+    assert_eq!(items[0]["success"], 1);
+    assert_eq!(items[0]["duration_ms"], 1234);
+    assert_eq!(v["data"]["total"], 1);
+}
+
+/// 用户只能看到自己的记录，不能看别人的。
+#[tokio::test]
+async fn flash_records_are_isolated_per_user() {
+    let s = test_server();
+    let alice_id = seed_user(&s.state, "alice", "pw-test-123", "a@example.com");
+    let alice = token_of(&s.state, alice_id, "alice");
+    let bob_id = seed_user(&s.state, "bob", "pw-test-123", "b@example.com");
+    let bob = token_of(&s.state, bob_id, "bob");
+
+    let body = json!({ "operation": "刷写 system", "device": "SN-ALICE", "success": true, "clientKind": "rust" });
+    let (status, _) =
+        authed(&s.app, "POST", "/api/v2/client/flash-records", &alice, Some(body)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // bob 看不到 alice 的记录
+    let (status, v) =
+        authed(&s.app, "GET", "/api/v2/client/flash-records", &bob, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        v["data"]["items"].as_array().map(|a| a.len()).unwrap_or(0),
+        0,
+        "bob 不该看到 alice 的记录：{v}"
+    );
+    assert_eq!(v["data"]["total"], 0);
+}
+
+/// 未登录也能上报（匿名记录），但不能查列表。
+#[tokio::test]
+async fn anonymous_can_report_but_not_list() {
+    let s = test_server();
+    let body = json!({ "operation": "读取分区表", "success": true, "clientKind": "rust" });
+    let payload = serde_json::to_vec(&body).unwrap();
+    let req = Request::builder()
+        .method("POST")
+        .uri("/api/v2/client/flash-records")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(payload))
+        .unwrap();
+    let (status, v, _) = send(&s.app, req).await;
+    assert_eq!(status, StatusCode::OK, "匿名上报应成功：{v}");
+
+    // 但查列表要登录
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/v2/client/flash-records")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, _) = send(&s.app, req).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "未登录不该能查列表");
+}
+
+/// 管理员能看全部记录，普通用户不能进管理接口。
+#[tokio::test]
+async fn admin_sees_all_records_but_user_is_denied() {
+    let s = test_server();
+    let uid = seed_user(&s.state, "ordinary", "pw-test-123", "o@example.com");
+    let user = token_of(&s.state, uid, "ordinary");
+    let body = json!({ "operation": "刷写 boot", "success": true, "clientKind": "rust" });
+    let (_, _) = authed(&s.app, "POST", "/api/v2/client/flash-records", &user, Some(body)).await;
+
+    // 普通用户进不了管理接口
+    let (status, _) =
+        authed(&s.app, "GET", "/api/v2/admin/flash-records", &user, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "普通用户不该能看全部记录");
+
+    // 管理员可以（admin seed 的账号 id 由 bootstrap 决定，这里直接签一个 admin 角色）
+    let admin = kun_server::auth::sign_token(s.state.as_ref(), 1, "admin", "admin");
+    let (status, v) =
+        authed(&s.app, "GET", "/api/v2/admin/flash-records", &admin, None).await;
+    assert_eq!(status, StatusCode::OK, "管理员应能查看：{v}");
+    let rows = v["data"].as_array().expect("data 应为数组");
+    assert!(!rows.is_empty(), "管理员应看到至少一条记录：{v}");
+}
+
+/// 管理接口支持按账号 / 成败筛选。
+#[tokio::test]
+async fn admin_can_filter_records() {
+    let s = test_server();
+    let admin = kun_server::auth::sign_token(s.state.as_ref(), 1, "admin", "admin");
+    let u1_id = seed_user(&s.state, "alpha", "pw-test-123", "al@example.com");
+    let u1 = token_of(&s.state, u1_id, "alpha");
+    let u2_id = seed_user(&s.state, "beta", "pw-test-123", "be@example.com");
+    let u2 = token_of(&s.state, u2_id, "beta");
+
+    for (tok, ok) in [(&u1, true), (&u1, false), (&u2, true)] {
+        let body = json!({ "operation": "刷写 boot", "success": ok, "clientKind": "rust" });
+        authed(&s.app, "POST", "/api/v2/client/flash-records", tok, Some(body)).await;
+    }
+
+    // 按账号筛
+    let (status, v) = authed(
+        &s.app,
+        "GET",
+        "/api/v2/admin/flash-records?username=alpha",
+        &admin,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = v["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "alpha 应有 2 条：{v}");
+    assert!(rows.iter().all(|r| r["username"] == "alpha"));
+
+    // 只筛失败
+    let (status, v) = authed(
+        &s.app,
+        "GET",
+        "/api/v2/admin/flash-records?success=0",
+        &admin,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let rows = v["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 1, "应只有 1 条失败记录：{v}");
+    assert_eq!(rows[0]["success"], 0);
+}
+
+/// 统计接口给出总数/失败数/今日数。
+#[tokio::test]
+async fn flash_stats_are_consistent() {
+    let s = test_server();
+    let admin = kun_server::auth::sign_token(s.state.as_ref(), 1, "admin", "admin");
+    let sid = seed_user(&s.state, "stat-user", "pw-test-123", "s@example.com");
+    let user = token_of(&s.state, sid, "stat-user");
+    for ok in [true, true, false] {
+        let body = json!({ "operation": "刷写 boot", "success": ok, "clientKind": "rust" });
+        authed(&s.app, "POST", "/api/v2/client/flash-records", &user, Some(body)).await;
+    }
+    let (status, v) =
+        authed(&s.app, "GET", "/api/v2/admin/flash-records/stats", &admin, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(v["data"]["total"], 3);
+    assert_eq!(v["data"]["failed"], 1);
+    assert_eq!(v["data"]["today"], 3);
+}
+
+/// 超长字段被截断而不是报错 —— 上报不该因为某个字段过长而失败。
+#[tokio::test]
+async fn oversized_fields_are_truncated_not_rejected() {
+    let s = test_server();
+    let lid = seed_user(&s.state, "longtext", "pw-test-123", "l@example.com");
+    let token = token_of(&s.state, lid, "longtext");
+    let body = json!({
+        "operation": "x".repeat(5000),
+        "message": "y".repeat(10000),
+        "success": false,
+        "clientKind": "rust"
+    });
+    let (status, v) =
+        authed(&s.app, "POST", "/api/v2/client/flash-records", &token, Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "超长字段不该导致上报失败：{v}");
+
+    let (_, v) = authed(
+        &s.app,
+        "GET",
+        "/api/v2/client/flash-records",
+        &token,
+        None,
+    )
+    .await;
+    let items = v["data"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    // operation 截到 120 字符，message 截到 2000
+    let op = items[0]["operation"].as_str().unwrap();
+    let msg = items[0]["message"].as_str().unwrap();
+    assert!(op.chars().count() <= 120, "operation 未截断：{}", op.len());
+    assert!(msg.chars().count() <= 2000, "message 未截断：{}", msg.len());
+}
+
+/// 非 Rust 来源的上报一律拒收 —— 「只支持 Rust」是服务端硬闸门，不依赖客户端自觉。
+///
+/// 覆盖三种情况：缺 clientKind、clientKind 不是 rust、clientKind 是 cpp。
+/// 拒收后库里不能留下任何行。
+#[tokio::test]
+async fn non_rust_reports_are_rejected() {
+    let s = test_server();
+    let uid = seed_user(&s.state, "kindcheck", "pw-test-123", "k@example.com");
+    let token = token_of(&s.state, uid, "kindcheck");
+
+    for body in [
+        json!({ "operation": "刷写 boot", "success": true }),                 // 缺字段
+        json!({ "operation": "刷写 boot", "success": true, "clientKind": "" }), // 空值
+        json!({ "operation": "刷写 boot", "success": true, "clientKind": "cpp" }),
+    ] {
+        let (status, _) =
+            authed(&s.app, "POST", "/api/v2/client/flash-records", &token, Some(body)).await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "非 Rust 来源的上报应被拒收"
+        );
+    }
+
+    // 库里必须一条都没有
+    let (status, v) = authed(
+        &s.app,
+        "GET",
+        "/api/v2/client/flash-records",
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        v["data"]["total"], 0,
+        "被拒收的上报不该落库：{v}"
+    );
+}
+
+/// 匿名环境上报全链路（与 Rust 客户端 `env_report::report_anonymous` 的组包逐字节一致）：
+/// handshake → challenge-anon → 解 puzzle → HMAC 签名 → anonymous → 信号落库。
+#[tokio::test]
+async fn env_anonymous_roundtrip_accepts_client_payload() {
+    let s = test_server();
+    let sig = handshake(&s.app).await;
+
+    // ① 取 nonce + puzzle（匿名挑战也要签名会话，只是不要登录）
+    let req = signed_request(&sig, "POST", "/api/v2/client/env/challenge-anon", b"{}".to_vec());
+    let (status, v, _) = send(&s.app, req).await;
+    assert_eq!(status, StatusCode::OK, "challenge-anon: {v}");
+    let nonce = v["data"]["nonce"].as_str().expect("nonce").to_string();
+    let puzzle = v["data"]["puzzle"].as_str().expect("puzzle").to_string();
+
+    // ② 解防伪题：与客户端同口径 = 运算结果 + puzzle_salt
+    let parts: Vec<&str> = puzzle.split_whitespace().collect();
+    assert_eq!(parts.len(), 3, "puzzle 形状应为 `a op b`：{puzzle}");
+    let a: i64 = parts[0].parse().unwrap();
+    let b: i64 = parts[2].parse().unwrap();
+    let r = match parts[1] {
+        "+" => a + b,
+        "-" => a - b,
+        "*" => a * b,
+        other => panic!("未知运算符 {other}"),
+    };
+    let answer = format!("{}{}", r, kun_server::util::puzzle_salt());
+
+    // ③ 客户端同款手工拼串（键序固定）
+    let payload = "{\"build\":\"4.0.0\",\"signals\":[{\"signal\":\"intercept_tool\",\"detail\":\"抓包/中间人工具进程: fiddler.exe\"}]}".to_string();
+    let sig_hex = kun_server::util::env_sign(&nonce, &payload);
+    assert_eq!(sig_hex.len(), 64);
+
+    let body = json!({ "nonce": nonce, "payload": payload, "sig": sig_hex, "answer": answer });
+    let req = signed_request(
+        &sig,
+        "POST",
+        "/api/v2/client/env/anonymous",
+        serde_json::to_vec(&body).unwrap(),
+    );
+    let (status, v, _) = send(&s.app, req).await;
+    assert_eq!(status, StatusCode::OK, "anonymous: {v}");
+    assert_eq!(v["data"]["accepted"], true, "应被接收：{v}");
+    let results = v["data"]["results"].as_array().expect("results");
+    assert!(!results.is_empty(), "accepted=true 时应有信号处理结果：{v}");
+    assert_eq!(results[0]["level"], "mid", "intercept_tool 应为 mid 级：{v}");
+    assert!(
+        !results.iter().any(|x| x["banned"] == true),
+        "单条 intercept_tool 不该直接封 IP：{v}"
+    );
+
+    // ④ 信号确实落库（env_reports 有 intercept_tool 一条）
+    let count = s
+        .state
+        .db
+        .query_one("SELECT COUNT(*) AS c FROM env_reports WHERE signal = 'intercept_tool'", vec![])
+        .ok()
+        .flatten()
+        .and_then(|row| row.get("c").and_then(|v| v.as_i64()))
+        .unwrap_or(-1);
+    assert_eq!(count, 1, "intercept_tool 应落库 1 条");
+}
+
+/// 匿名上报签名不对：返回 accepted=true 但结果里判 bad_hmac，不把信号当命中落库。
+#[tokio::test]
+async fn env_anonymous_rejects_tampered_signature() {
+    let s = test_server();
+    let sig = handshake(&s.app).await;
+
+    let req = signed_request(&sig, "POST", "/api/v2/client/env/challenge-anon", b"{}".to_vec());
+    let (_, v, _) = send(&s.app, req).await;
+    let nonce = v["data"]["nonce"].as_str().expect("nonce").to_string();
+
+    let payload = "{\"build\":\"4.0.0\",\"signals\":[{\"signal\":\"known_tool\",\"detail\":\"进程: x64dbg.exe\"}]}".to_string();
+    let body = json!({ "nonce": nonce, "payload": payload, "sig": "0".repeat(64) });
+    let req = signed_request(
+        &sig,
+        "POST",
+        "/api/v2/client/env/anonymous",
+        serde_json::to_vec(&body).unwrap(),
+    );
+    let (status, v, _) = send(&s.app, req).await;
+    assert_eq!(status, StatusCode::OK, "anonymous: {v}");
+    assert_eq!(v["data"]["accepted"], true, "{v}");
+    let results = v["data"]["results"].as_array().expect("results");
+    assert!(
+        results.iter().any(|x| x["level"] == "mid"),
+        "bad_hmac 应被判 mid：{v}"
+    );
+    let known = s
+        .state
+        .db
+        .query_one("SELECT COUNT(*) AS c FROM env_reports WHERE signal = 'known_tool'", vec![])
+        .ok()
+        .flatten()
+        .and_then(|row| row.get("c").and_then(|v| v.as_i64()))
+        .unwrap_or(-1);
+    assert_eq!(known, 0, "签名不对时 payload 里的信号不应落库");
 }

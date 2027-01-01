@@ -22,10 +22,7 @@ fn b64url_decode(s: &str) -> Option<Vec<u8>> {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    crate::util::now_ms()
 }
 
 pub fn sign_download_ticket(state: &AppState, file: &str) -> String {
@@ -68,16 +65,7 @@ pub fn verify_download_ticket(state: &AppState, ticket: &str) -> Option<(String,
 }
 
 fn timing_safe_eq(a: &str, b: &str) -> bool {
-    let ba = a.as_bytes();
-    let bb = b.as_bytes();
-    if ba.len() != bb.len() {
-        return false;
-    }
-    let mut acc = 0u8;
-    for i in 0..ba.len() {
-        acc |= ba[i] ^ bb[i];
-    }
-    acc == 0
+    crate::util::timing_safe_eq(a, b)
 }
 
 /// 允许下载的文件名白名单 —— 只认 app_settings.download_url 指向的 exe 与其同名 7z

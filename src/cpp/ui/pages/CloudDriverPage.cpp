@@ -130,7 +130,7 @@ CloudDriverPage::~CloudDriverPage() = default;
 void CloudDriverPage::buildUi()
 {
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(16, 12, 16, 10);
+    root->setContentsMargins(12, 8, 12, 8);
     root->setSpacing(16);
 
     m_notify = new NotificationBar(this);

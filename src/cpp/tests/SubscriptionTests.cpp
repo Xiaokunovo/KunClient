@@ -531,12 +531,12 @@ void SubscriptionTests::gateStates()
     copy.licensed = false;
     QVERIFY(gate.isActive());
 
-    // 过期（超过 72h 宽限）→ 拒绝。
+    // 免费版：过期权益不再影响闸门，已登录仍然放行。
     Entitlement expired = activeEntitlement(nowMs());
     expired.periodEndMs = nowMs() - Entitlement::kOfflineGraceMs - 1000;
     gate.sync(expired, true);
-    QVERIFY(!gate.isActive());
-    QVERIFY(!gate.ensure(QStringLiteral("MTK"), QStringLiteral("刷写")));
+    QVERIFY(gate.isActive());
+    QVERIFY(gate.ensure(QStringLiteral("MTK"), QStringLiteral("刷写")));
 
     // 试用 → 放行。
     gate.sync(trialEntitlement(nowMs()), true);
@@ -565,19 +565,15 @@ void SubscriptionTests::gateNotice()
     // 取走一次就没了。
     QVERIFY(!gate.takeBlockedNotice(&module, &reason, &loggedOut));
 
-    // 已登录但未订阅：notice.loggedOut=false，reason 非空。
+    // 免费版：已登录即放行，未订阅快照也不再产生拦截记录。
     Entitlement none;
     none.licensed = true;
     none.status = QStringLiteral("none");
     gate.sync(none, /*loggedIn=*/true);
-    QVERIFY(!gate.ensure(QStringLiteral("批量"), QStringLiteral("开始")));
-    QVERIFY(gate.takeBlockedNotice(&module, &reason, &loggedOut));
-    QCOMPARE(module, QStringLiteral("批量"));
-    QVERIFY(!loggedOut);
-    QVERIFY(!reason.isEmpty());
+    QVERIFY(gate.ensure(QStringLiteral("批量"), QStringLiteral("开始")));
+    QVERIFY(!gate.takeBlockedNotice(&module, &reason, &loggedOut));
 
-    // 权益恢复后，排队中的旧 notice 应当失效（避免「刚订阅成功却弹请订阅」）。
-    QVERIFY(!gate.ensure(QStringLiteral("EDL"), QStringLiteral("写入")));
+    // 登录后的 notice 同步时就清空。
     gate.sync(activeEntitlement(nowMs()), true);
     QVERIFY(!gate.takeBlockedNotice(&module, &reason, &loggedOut));
 }
@@ -595,16 +591,15 @@ void SubscriptionTests::gateStaffAndTrial()
     QVERIFY(gate.isActive());
     QVERIFY(gate.ensure(QStringLiteral("命令行"), QStringLiteral("执行")));
 
-    // 服务端拒绝的 staff（licensed=false）仍然被拦。
+    // 免费版：已登录即放行，服务端旧的拒绝字段不再参与裁决。
     staff.licensed = false;
     staff.reason = QStringLiteral("工具授权已到期");
     gate.sync(staff, true);
-    QVERIFY(!gate.isActive());
-    QVERIFY(!gate.ensure(QStringLiteral("命令行"), QStringLiteral("执行")));
+    QVERIFY(gate.isActive());
+    QVERIFY(gate.ensure(QStringLiteral("命令行"), QStringLiteral("执行")));
     QString module, reason;
     bool loggedOut = false;
-    QVERIFY(gate.takeBlockedNotice(&module, &reason, &loggedOut));
-    QCOMPARE(reason, QStringLiteral("工具授权已到期"));
+    QVERIFY(!gate.takeBlockedNotice(&module, &reason, &loggedOut));
 }
 
 void SubscriptionTests::gateLoggedOutAlwaysBlocks()
@@ -768,13 +763,13 @@ void SubscriptionTests::primeGateCacheWithTokenAllows()
     QVERIFY(SubscriptionGate::instance().isActive());
     QVERIFY(MembershipService::ensureAllowed(QStringLiteral("EDL"), QStringLiteral("写入")));
 
-    // 缓存里的到期时间仍被尊重：把缓存换成已过期快照后不再放行。
+    // 免费版：缓存里的到期时间不再影响闸门，仍已登录就继续放行。
     Entitlement expired = activeEntitlement(nowMs());
     expired.periodEndMs = nowMs() - Entitlement::kOfflineGraceMs - kDayMs;
     QVERIFY(writeSubscriptionCache(dir.path(), expired));
     SubscriptionService::primeGateFromCache();
-    QVERIFY(!SubscriptionGate::instance().isActive());
-    QVERIFY(!MembershipService::ensureAllowed(QStringLiteral("EDL"), QStringLiteral("写入")));
+    QVERIFY(SubscriptionGate::instance().isActive());
+    QVERIFY(MembershipService::ensureAllowed(QStringLiteral("EDL"), QStringLiteral("写入")));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -593,7 +593,8 @@ fn get_storage_info_clears_stale_frames_on_failure() {
     let mut client = FirehoseClient::new(&mut transport, &cancelled, callbacks);
     let err = client.get_storage_info(0).expect_err("耗尽 rx 必须失败");
     assert!(!err.message.is_empty());
-    assert_eq!(transport.clear_calls, 1, "首次失败必须 clear 丢迟到帧");
+    // transact 失败自身会 clear（两次尝试各一次），中间重试前再显式 clear 一次。
+    assert_eq!(transport.clear_calls, 3, "失败路径必须丢迟到帧后再重试");
 }
 
 #[test]
@@ -666,6 +667,97 @@ fn ping_ok() {
     let (callbacks, _, _) = collecting();
     let mut client = FirehoseClient::new(&mut transport, &cancelled, callbacks);
     client.ping(1000).expect("ping 应成功");
+}
+
+/// 与 C++ `transact` 一致：读失败必须清掉串口残留，否则迟到的帧会污染下一条命令。
+#[test]
+fn failed_transaction_clears_stale_input() {
+    let mut transport = VecTransport::new(&[]);
+    let cancelled = AtomicBool::new(false);
+    let (callbacks, _, _) = collecting();
+    let mut client = FirehoseClient::new(&mut transport, &cancelled, callbacks);
+    client.ping(50).expect_err("没有响应必须失败");
+    assert_eq!(transport.clear_calls, 1, "读失败后必须 clear 残留帧");
+}
+
+/// 模拟「programmer 还没启动完」：前 N 次 NOP 不应答，之后才回 ACK。
+struct ReadyAfterTransport {
+    fail_pings: usize,
+    pings: usize,
+    pending: Vec<u8>,
+    tx: Vec<u8>,
+}
+
+impl ReadyAfterTransport {
+    fn new(fail_pings: usize) -> Self {
+        Self { fail_pings, pings: 0, pending: Vec::new(), tx: Vec::new() }
+    }
+    fn pushed(&self) -> &[u8] {
+        &self.tx
+    }
+}
+
+impl Transport for ReadyAfterTransport {
+    fn is_open(&self) -> bool { true }
+    fn clear(&mut self) { self.pending.clear(); }
+    fn write_all(&mut self, data: &[u8], _timeout_ms: u64) -> kun_core::Result<()> {
+        self.tx.extend_from_slice(data);
+        if data.windows(5).any(|w| w == b"<nop ") {
+            self.pings += 1;
+            if self.pings > self.fail_pings {
+                self.pending = frame(r#"<response value="ACK" />"#);
+            }
+        }
+        Ok(())
+    }
+    fn peek_exactly(&mut self, _size: usize, _timeout_ms: u64) -> kun_core::Result<Vec<u8>> {
+        Err(kun_core::Error::timeout("等待设备数据超时"))
+    }
+    fn read_exactly(&mut self, _size: usize, _timeout_ms: u64) -> kun_core::Result<Vec<u8>> {
+        Err(kun_core::Error::timeout("等待设备数据超时"))
+    }
+    fn read_until(&mut self, _marker: &[u8], _max_size: usize, _timeout_ms: u64) -> kun_core::Result<Vec<u8>> {
+        if self.pending.is_empty() {
+            Err(kun_core::Error::timeout("等待设备数据超时（未见帧结束标记）"))
+        } else {
+            Ok(std::mem::take(&mut self.pending))
+        }
+    }
+    fn buffered_bytes(&self) -> usize { self.pending.len() }
+}
+
+#[test]
+fn wait_until_ready_retries_nop_until_device_answers() {
+    let mut transport = ReadyAfterTransport::new(2);
+    let cancelled = AtomicBool::new(false);
+    let (callbacks, _, logs) = collecting();
+    {
+        let mut client = FirehoseClient::new(&mut transport, &cancelled, callbacks);
+        client
+            .wait_until_ready(&[10, 10, 10, 10])
+            .expect("第 3 次 NOP 应成功");
+    }
+    assert_eq!(transport.pings, 3, "前两次超时后必须继续探测");
+    assert!(transport.pushed().windows(5).any(|w| w == b"<nop "));
+    let logs = logs.lock().unwrap();
+    assert!(
+        logs.iter().any(|line| line.contains("Firehose 已就绪（第 3 次 NOP")),
+        "应记录就绪探测成功的档位：{logs:?}"
+    );
+}
+
+#[test]
+fn wait_until_ready_fails_with_clear_message_when_never_answers() {
+    let mut transport = ReadyAfterTransport::new(usize::MAX);
+    let cancelled = AtomicBool::new(false);
+    let (callbacks, _, _) = collecting();
+    let mut client = FirehoseClient::new(&mut transport, &cancelled, callbacks);
+    let err = client
+        .wait_until_ready(&[10, 10, 10])
+        .expect_err("设备始终不应答必须失败");
+    assert_eq!(err.kind, ErrorKind::Timeout);
+    assert!(err.to_string().contains("Firehose 启动检查失败"), "{err}");
+    assert_eq!(transport.pings, 3);
 }
 
 #[test]
@@ -793,4 +885,109 @@ fn upload_firmware_images_serves_requested_image_ids() {
 
     let _ = std::fs::remove_file(&a);
     let _ = std::fs::remove_file(&b);
+}
+
+/// 1.0.0 beta 真机日志形态：设备只请求了 image 59（sequencer_ram）就 END_TRANSFER，
+/// 从未请求 programmer（13）。传输按协议算成功，但必须留下可定位的日志，提醒核对清单。
+#[test]
+fn upload_firmware_images_warns_when_programmer_never_served() {
+    let sequencer = [0x59u8; 32];
+    let path = temp_programmer(&sequencer);
+
+    let mut read_data = Vec::with_capacity(20);
+    read_data.extend_from_slice(&3u32.to_le_bytes()); // READ_DATA
+    read_data.extend_from_slice(&20u32.to_le_bytes());
+    read_data.extend_from_slice(&59u32.to_le_bytes());
+    read_data.extend_from_slice(&0u32.to_le_bytes());
+    read_data.extend_from_slice(&(sequencer.len() as u32).to_le_bytes());
+
+    let mut rx = hello_packet(2);
+    rx.extend_from_slice(&read_data);
+    rx.extend_from_slice(&end_transfer_packet(0));
+    rx.extend_from_slice(&done_response_packet());
+
+    let mut transport = VecTransport::new(&rx);
+    let cancelled = AtomicBool::new(false);
+    let (callbacks, _, logs) = collecting();
+    let mut device_info = kun_core::DeviceInfo::default();
+    let images: Vec<(u32, &std::path::Path)> = vec![(59, path.as_path())];
+    {
+        let mut client = SaharaClient::new(&mut transport, &cancelled, callbacks);
+        client
+            .upload_firmware_images(&images, &mut device_info, false, 13)
+            .expect("只请求 sequencer 的传输本身仍应按协议成功");
+    }
+
+    let logs = logs.lock().unwrap();
+    assert!(
+        logs.iter().any(|line| line.contains("从未请求引导镜像 13")),
+        "programmer 未被请求时必须留下诊断日志：{logs:?}"
+    );
+    let _ = std::fs::remove_file(&path);
+}
+
+/// 1.0.0 beta 真机日志的**真实**形态：9008devprg 是两阶段引导。
+///
+/// 第 1 阶段设备只请求 sequencer_ram（59）→ END_TRANSFER → DONE_RESPONSE；
+/// 随后设备在 RAM 里执行它、重新发 Hello，第 2 阶段才请求 programmer（13）。
+/// 旧实现第 1 阶段结束就 `return Ok(())`，上层拿失效句柄发 `<configure>`，
+/// 于是「Sahara 多镜像传输完成」之后必然「等待 Firehose ACK 超时」。
+#[test]
+fn upload_firmware_images_continues_into_second_stage() {
+    let sequencer = [0x59u8; 32];
+    let programmer = [0x13u8; 48];
+    let seq_path = temp_programmer(&sequencer);
+    let prog_path = temp_programmer(&programmer);
+
+    let read_data_for = |image_id: u32, length: u32| {
+        let mut packet = Vec::with_capacity(20);
+        packet.extend_from_slice(&3u32.to_le_bytes()); // READ_DATA
+        packet.extend_from_slice(&20u32.to_le_bytes());
+        packet.extend_from_slice(&image_id.to_le_bytes());
+        packet.extend_from_slice(&0u32.to_le_bytes());
+        packet.extend_from_slice(&length.to_le_bytes());
+        packet
+    };
+
+    let mut rx = hello_packet(2);
+    // 第 1 阶段：只要 sequencer，然后结束
+    rx.extend_from_slice(&read_data_for(59, sequencer.len() as u32));
+    rx.extend_from_slice(&end_transfer_packet(0));
+    rx.extend_from_slice(&done_response_packet());
+    // 第 2 阶段：设备执行完前置镜像，重新 Hello 并要 programmer
+    rx.extend_from_slice(&hello_packet(3));
+    rx.extend_from_slice(&read_data_for(13, programmer.len() as u32));
+    rx.extend_from_slice(&end_transfer_packet(0));
+    rx.extend_from_slice(&done_response_packet());
+
+    let mut transport = VecTransport::new(&rx);
+    let cancelled = AtomicBool::new(false);
+    let (callbacks, _, logs) = collecting();
+    let mut device_info = kun_core::DeviceInfo::default();
+    let images: Vec<(u32, &std::path::Path)> =
+        vec![(59, seq_path.as_path()), (13, prog_path.as_path())];
+    {
+        let mut client = SaharaClient::new(&mut transport, &cancelled, callbacks);
+        client
+            .upload_firmware_images(&images, &mut device_info, false, 13)
+            .expect("两阶段引导应一路传完 programmer");
+    }
+
+    let tx = transport.pushed();
+    assert!(
+        tx.windows(programmer.len()).any(|w| w == programmer),
+        "第 2 阶段必须真的把 programmer 发出去（否则上层 configure 必然超时）"
+    );
+    assert!(
+        tx.windows(sequencer.len()).any(|w| w == sequencer),
+        "第 1 阶段的 sequencer 也必须发出"
+    );
+    let logs = logs.lock().unwrap();
+    assert!(
+        logs.iter().any(|line| line.contains("第 2 阶段")),
+        "进入第 2 阶段要留下可定位的日志：{logs:?}"
+    );
+
+    let _ = std::fs::remove_file(&seq_path);
+    let _ = std::fs::remove_file(&prog_path);
 }

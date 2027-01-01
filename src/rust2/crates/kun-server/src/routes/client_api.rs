@@ -7,7 +7,7 @@ use axum::extract::{FromRequestParts, Request, State};
 use axum::http::{header, StatusCode};
 use axum::response::Response;
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::Router;
 use serde_json::{json, Value};
 
 use crate::auth::{self, RequireAuth};
@@ -40,6 +40,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/v2/client/env/challenge-anon", post(env_challenge_anon))
         .route("/api/v2/client/env/anonymous", post(env_anonymous))
         .route("/api/v2/client/logs", post(client_logs))
+        // 刷机操作记录上报：客户端每次动作自动 POST 一条
+        .route("/api/v2/client/flash-records", post(flash_records_report))
+        // 用户自查：只返回自己的记录
+        .route("/api/v2/client/flash-records", get(flash_records_mine))
         .route("/api/v2/appeal", post(appeal))
         // 安装包 / 工具（binary 优先 + base64 兜底）
         .route("/api/v2/packages/tools/file", get(packages_tools_file))
@@ -840,6 +844,156 @@ async fn client_logs(State(state): State<Arc<AppState>>, req: Request) -> Respon
     }
 }
 
+// ──────────────────── 刷机操作记录（自动上报 + 自查） ────────────────────
+
+/// 客户端上报一次刷机操作。
+///
+/// 设计取舍：
+///   · **不校验也不拒绝**异常字段，只做长度截断 —— 上报日志不该因为
+///     某个字段超长就让用户的操作流程报错；
+///   · 限流按账号做（每分钟 120 条），正常刷机一次最多产生几十条事件，
+///     不会误伤；异常客户端也不会把库写爆；
+///   · 未登录也允许（只读操作时用户可能还没登录），此时 user_id 为空。
+async fn flash_records_report(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    let ip = crate::auth::client_ip_from_request(&req);
+    let raw = raw_body(&req).unwrap_or_default();
+    let body = parse_body_json(&raw);
+
+    // 🔴 硬闸门：刷机记录**只支持 Rust 客户端**上报（2026-12-12 用户要求）。
+    //    缺 clientKind 或值不是 'rust' 一律拒收 —— 不依赖客户端自觉，
+    //    将来若有人给 C++ 客户端补上报点，不会静默混进 Rust 的记录里。
+    //    与 Node 服务端（server.js 的 flashRecordsReport）同一套契约。
+    let client_kind = body
+        .get("clientKind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if client_kind != "rust" {
+        return respond::err(
+            StatusCode::BAD_REQUEST,
+            "刷机记录目前只支持 Rust 客户端上报".to_string(),
+        );
+    }
+
+    // 鉴权可选：带了 token 就记账号，没带就记匿名。
+    let (user_id, username) = {
+        let (mut parts, _) = req.into_parts();
+        match RequireAuth::from_request_parts(&mut parts, &state).await {
+            Ok(a) => (Some(a.id()), a.username().to_string()),
+            Err(_) => (None, String::new()),
+        }
+    };
+
+    let take = |key: &str, max: usize| -> String {
+        body.get(key)
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .chars()
+            .take(max)
+            .collect()
+    };
+
+    // 限流：同账号（或同 IP）每分钟最多 120 条，防刷库。
+    let recent = if let Some(uid) = user_id {
+        state.db.count(
+            "SELECT COUNT(*) FROM flash_records WHERE user_id = ? AND datetime(created_at) > datetime('now', '-1 minute')",
+            vec![uid.into()],
+        )
+    } else {
+        state.db.count(
+            "SELECT COUNT(*) FROM flash_records WHERE ip = ? AND datetime(created_at) > datetime('now', '-1 minute')",
+            vec![ip.clone().into()],
+        )
+    };
+    if recent >= 120 {
+        // 返回 200 但不再入库：客户端不该因为限流而中断刷机流程。
+        return respond::json_ok(json!({ "success": true, "data": { "stored": false } }));
+    }
+
+    let operation = take("operation", 120);
+    let device = take("device", 120);
+    let package = take("package", 400);
+    let partitions = take("partitions", 2000);
+    let message = take("message", 2000);
+    let app_version = take("appVersion", 40);
+    // 整个操作日志（最多 2000 行，客户端会带上），上限给足避免截断。
+    let log = take("log", 1_500_000);
+    let success = body.get("success").and_then(|v| v.as_bool()).unwrap_or(false);
+    let duration_ms = body.get("durationMs").and_then(|v| v.as_i64()).unwrap_or(0);
+    let client_time_ms = body.get("timeMs").and_then(|v| v.as_i64()).unwrap_or(0);
+
+    let _ = state.db.run(
+        "INSERT INTO flash_records \
+         (user_id, username, operation, device, package, partitions, success, message, duration_ms, client_time_ms, ip, app_version, log) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        vec![
+            user_id.into(),
+            username.into(),
+            operation.into(),
+            device.into(),
+            package.into(),
+            partitions.into(),
+            (success as i64).into(),
+            message.into(),
+            duration_ms.into(),
+            client_time_ms.into(),
+            ip.into(),
+            app_version.into(),
+            log.into(),
+        ],
+    );
+    // 插入之后再取 rowid，顺序不能颠倒（先取会拿到上一条的 id）。
+    let id = state.db.last_insert_rowid();
+    crate::db::save_db();
+    respond::json_ok(json!({ "success": true, "data": { "id": id, "stored": true } }))
+}
+
+/// 用户查自己的刷机记录（后台/客户端「刷机记录」页用）。
+///
+/// 只返回**当前登录账号**的记录，靠 user_id 过滤，不接受任何「查别人」的参数。
+async fn flash_records_mine(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    let (mut parts, _) = req.into_parts();
+    let auth = match RequireAuth::from_request_parts(&mut parts, &state).await {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    let query = parts.uri.query().unwrap_or("");
+    let limit = local_query_param(query, "limit")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(100)
+        .clamp(1, 500);
+    let offset = local_query_param(query, "offset")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0)
+        .max(0);
+
+    let rows = state
+        .db
+        .query_all(
+            "SELECT id, operation, device, package, partitions, success, message, \
+                    duration_ms, client_time_ms, app_version, created_at \
+             FROM flash_records WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?",
+            vec![auth.id().into(), limit.into(), offset.into()],
+        )
+        .unwrap_or_default();
+    let total = state.db.count(
+        "SELECT COUNT(*) FROM flash_records WHERE user_id = ?",
+        vec![auth.id().into()],
+    );
+    respond::json_ok(json!({
+        "success": true,
+        "data": { "items": rows, "total": total, "limit": limit, "offset": offset }
+    }))
+}
+
+/// 取查询串里的某个参数（本模块自用，避免和 admin_api 的同名函数耦合）。
+fn local_query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=')?;
+        (k == key).then_some(v)
+    })
+}
+
 // ─────────────────────────── appeal ───────────────────────────
 
 async fn appeal(State(state): State<Arc<AppState>>, req: Request) -> Response {
@@ -920,7 +1074,7 @@ async fn appeal(State(state): State<Arc<AppState>>, req: Request) -> Response {
 // ─────────────────────────── packages / tools / loaders / firmware ───────────────────────────
 
 /// 资源包元数据：客户端下载前先拿 SHA-256 / 大小，下载后校验，失败即删除。
-async fn packages_meta(state: &AppState, path: &PathBuf, file_name: &str) -> Response {
+async fn packages_meta(_state: &AppState, path: &PathBuf, file_name: &str) -> Response {
     let Ok(bytes) = std::fs::read(path) else {
         return respond::json_status(StatusCode::NOT_FOUND, json!({ "success": false, "message": "资源包不存在" }));
     };

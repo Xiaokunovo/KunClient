@@ -45,7 +45,7 @@ private:
     /// 回显已存字体（启动时 + 选择/恢复后刷新标签与 tooltip）。
     void syncFontValueLabel();
     void refreshAccountRow();
-    /// 账号卡里的「订阅状态」行：状态文案 + 配色全部来自 SubscriptionService。
+    /// 账号卡里的「授权状态」行：免费版只显示登录态。
     void refreshSubscriptionRow();
     /// 「诊断与日志」：环境检测上报开关（显式同意）。默认关。
     QCheckBox* m_envCheck = nullptr;
@@ -76,10 +76,11 @@ private:
 
     // 账号
     QLabel* m_accountName = nullptr;
-    QLabel* m_subState = nullptr;      ///< 订阅状态（订阅中 / 试用中 / 已过期 / 未订阅 / 未登录）
-    QPushButton* m_manageSub = nullptr; ///< 「管理订阅」→ MainShell::openSubscriptionDialog()
+    QLabel* m_subState = nullptr;      ///< 授权状态（免费版 · 全部功能可用 / 未登录）
     QPushButton* m_loginButton = nullptr;
     QPushButton* m_logoutButton = nullptr;
+    // 云端更新：是否接收 Beta 测试版推送（默认关闭，仅正式版通道）
+    QCheckBox* m_betaUpdates = nullptr;
     // 法务
     QLabel* m_legalState = nullptr;
 

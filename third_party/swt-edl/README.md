@@ -101,7 +101,10 @@ KunClient 的 `src/cpp/` 是本引擎的**超集**：
 
 ## 协议
 
-MIT License（同 KunClient 主项目）。
+GNU GPL v3.0（GPL-3.0-only，同 KunClient 主项目；见仓库根目录 `LICENSE`）。
+
+> 来源说明：本目录为项目早期引入的第三方参考引擎（现已不是构建依赖）；原始上游出处与许可证文件缺失。
+> 如您是权利人，请通过仓库 issue 联系我们更正署名或移除。
 
 ---
 

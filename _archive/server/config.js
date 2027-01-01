@@ -47,14 +47,15 @@ const DEFAULTS = {
     // authType='oauth2' 时使用。accessToken 可留空，nodemailer 会用 refreshToken 自动换取。
     oauth2: { clientId: '', clientSecret: '', refreshToken: '', accessToken: '' }
   },
-  // ====== 订阅系统（2026-11）=======
-  // 口径见 docs/subscription-system.md。价格存「分」，月 2800 / 年 12800。
-  // 注意：plans 只是**首次种子**；管理员在控制台改过的套餐不会被重启覆盖。
+  // ====== 订阅系统（2026-12-18 恢复订阅制）=======
+  // 账号登录仍然必填；订阅到期后客户端锁定**设备与刷机功能**，
+  // 登录/浏览/日志/更新/设置等非设备功能不受影响。
+  // subscription_enforced=0 是紧急回滚开关（DB app_settings 优先）。
   subscription: {
     enabled: true,
-    enforced: true,          // false 等价 subscription_enforced=0（紧急回滚：全放行）
+    enforced: true,
     trial_days: 7,
-    trial_enabled: true,
+    trial_enabled: false,
     plans: [
       { code: 'monthly', name: '月度订阅', price_cents: 2800, duration_days: 30, badge: '', sort: 10 },
       { code: 'yearly', name: '年度订阅', price_cents: 12800, duration_days: 365, badge: '', sort: 20 }
@@ -64,12 +65,46 @@ const DEFAULTS = {
   // sandbox=true 时只有沙箱确认按钮可用（NODE_ENV=production 会被强制禁用）。
   // 真实商户号/证书只放 config.local.json（已 gitignore），本文件不写任何密钥。
   payment: {
-    sandbox: true,
+    // 生产环境必须 false —— 沙箱支付等于「点一下免费开通」。
+    sandbox: false,
     currency: 'CNY',
     order_ttl_minutes: 15,
     wechat: { enabled: false, appId: '', mchId: '', notifyUrl: '' },
     alipay: { enabled: false, appId: '', notifyUrl: '' },
-    afdian: { enabled: false, campaignId: '', campaignUrl: '', notifyUrl: '', webhookPublicKey: '' }
+    // 果仔支付（彩虹易支付 V1 · MD5）：支付宝/微信收银台 + 异步通知 + 主动查单对账。
+    // 商户后台：https://pay.lnnwxhn.cn/  → API 信息里的 商户ID / MD5 商户密钥 填到 config.local.json。
+    epay: {
+      enabled: false,
+      baseUrl: 'https://pay.lnnwxhn.cn',
+      pid: '',
+      key: '',
+      channels: ['alipay', 'wxpay'],
+      notifyUrl: '', // 留空 = {publicUrl}/api/v2/payment/epay/notify
+      returnUrl: ''  // 留空 = {publicUrl}/pay/epay/return
+    },
+    // 爱发电：产品页直接付款 + webhook 自动到账（备注用户名可自动认人，
+    // 没写备注的在客户端凭订单号认领，见 subscription.js afdian_* 表）。
+    afdian: {
+      enabled: true,
+      campaignId: '9c65d9cc617011ed81c352540025c377',
+      campaignUrl: 'https://afdian.com/item/15c370d8fad111f19c4a525400c8052f',
+      // 各套餐对应的爱发电商品页（官网 / 控制台按套餐分别跳转）。
+      planUrls: {
+        monthly: 'https://afdian.com/item/15c370d8fad111f19c4a525400c8052f',
+        yearly: 'https://afdian.com/item/f0747b86db6011f1be6b52540025c377'
+      },
+      notifyUrl: '',
+      webhookPublicKey: '',
+      // Webhook 共享密钥：爱发电后台填 https://kunawa.cn/api/v2/afdian/webhook?token=<这个值>。
+      // 没配 RSA 公钥时它是唯一能挡住伪造推送的东西，生产必须设。
+      webhookSecret: '',
+      // 爱发电开放 API（2026-12-29）：自动开通失败时，把自动生成的兑换码**私信**发给买家。
+      // 在爱发电开发者后台（/dashboard/dev）拿 API Token，连同你的爱发电 user_id 填这里；
+      // 不填也能用：兑换码会生成并显示在控制台「待认领」里，可复制发买家 / 买家可凭订单号认领。
+      apiUserId: '',
+      apiToken: '',
+      apiBase: '' // 留空默认 https://afdian.com（环境变量 PAYMENT_AFDIAN_API_BASE 可覆盖，测试用假服务）
+    }
   },
   // ====== API 报文体加密（2026-11）=======
   // mode:
@@ -152,6 +187,11 @@ function load() {
     ...((file.payment && file.payment.alipay) || {}),
     ...((local.payment && local.payment.alipay) || {})
   };
+  c.payment.epay = {
+    ...DEFAULTS.payment.epay,
+    ...((file.payment && file.payment.epay) || {}),
+    ...((local.payment && local.payment.epay) || {})
+  };
   c.payment.afdian = {
     ...DEFAULTS.payment.afdian,
     ...((file.payment && file.payment.afdian) || {}),
@@ -198,6 +238,12 @@ function load() {
   if (env.PAYMENT_AFDIAN_CAMPAIGN_ID) c.payment.afdian.campaignId = String(env.PAYMENT_AFDIAN_CAMPAIGN_ID);
   if (env.PAYMENT_AFDIAN_CAMPAIGN_URL) c.payment.afdian.campaignUrl = String(env.PAYMENT_AFDIAN_CAMPAIGN_URL);
   if (env.PAYMENT_AFDIAN_WEBHOOK_PUBLIC_KEY) c.payment.afdian.webhookPublicKey = String(env.PAYMENT_AFDIAN_WEBHOOK_PUBLIC_KEY);
+  if (env.PAYMENT_AFDIAN_WEBHOOK_SECRET) c.payment.afdian.webhookSecret = String(env.PAYMENT_AFDIAN_WEBHOOK_SECRET);
+  // 果仔支付（彩虹易支付 V1 · MD5）
+  if (env.PAYMENT_EPAY_ENABLED) c.payment.epay.enabled = env.PAYMENT_EPAY_ENABLED !== '0' && env.PAYMENT_EPAY_ENABLED !== 'false';
+  if (env.PAYMENT_EPAY_BASE_URL) c.payment.epay.baseUrl = String(env.PAYMENT_EPAY_BASE_URL);
+  if (env.PAYMENT_EPAY_PID) c.payment.epay.pid = String(env.PAYMENT_EPAY_PID);
+  if (env.PAYMENT_EPAY_KEY) c.payment.epay.key = String(env.PAYMENT_EPAY_KEY);
   // API 报文体加密模式（off / optional / enforce）；测试与灰度切换用。
   if (env.API_ENC_MODE) c.enc.mode = String(env.API_ENC_MODE).toLowerCase();
   if (!['off', 'optional', 'enforce'].includes(c.enc.mode)) c.enc.mode = 'optional';

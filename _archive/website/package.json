@@ -1,33 +1,24 @@
 {
-  "name": "website",
-  "version": "0.1.0",
+  "name": "kunclient-website",
+  "version": "2.0.0",
   "private": true,
+  "type": "module",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build && node ../../tools/hash-assets.js",
-    "start": "next start",
-    "lint": "eslint"
+    "dev": "vite",
+    "build": "vite build && node ../../tools/inline-css.js && node scripts/prerender.mjs",
+    "preview": "vite preview --outDir out"
   },
-  "//browserslist": "2026-12-12：Next 16 用 Lightning CSS 压缩 CSS。没有 browserslist 时它按老目标编译，把未加前缀的 backdrop-filter 丢掉、只留 -webkit-backdrop-filter —— 而当前 Edge/Chrome 并不支持那个前缀，于是磨砂导航实际不生效（computed backdropFilter = none）。显式声明现代目标即可让标准属性原样保留。",
-  "browserslist": [
-    "chrome >= 111",
-    "edge >= 111",
-    "firefox >= 128",
-    "safari >= 17.4"
-  ],
   "dependencies": {
-    "next": "16.3.5",
-    "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "gsap": "^3.15.1",
+    "motion-v": "^2.15.0",
+    "vue": "^3.5.48"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4",
-    "@types/node": "^20",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "16.3.5",
-    "tailwindcss": "^4",
-    "typescript": "^5"
+    "@types/node": "^26.6.12",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "playwright-core": "^1.66.1",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.6",
+    "vue-tsc": "^3.4.5"
   }
 }

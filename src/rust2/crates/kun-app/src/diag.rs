@@ -39,7 +39,7 @@ impl Default for FlashRecord {
 }
 
 fn str_field(v: &Value, key: &str) -> String {
-    v.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+    crate::json_util::str_field(v, key)
 }
 
 pub fn format_record_line(r: &FlashRecord) -> String {

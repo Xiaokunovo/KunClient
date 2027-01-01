@@ -116,16 +116,16 @@ void SettingsPage::buildUi()
     // 阈值见 resizeEvent()：冒烟最窄档 1152（页面可用宽约 900）仍是两列，
     // 1280/1440 也照旧 —— 测试行为与改前完全一致，窄于此才上下堆叠。
     m_cols = new QHBoxLayout(body);
-    m_cols->setContentsMargins(28, 4, 28, 16);
-    m_cols->setSpacing(16);
+    m_cols->setContentsMargins(16, 4, 16, 10);
+    m_cols->setSpacing(12);
 
     // 两列布局：左列「外观 + 刷机引擎」，右列「校验 + 诊断 + 账号 + 法务」。
     // 设置项多而单列会拉得很长，两列在 1280 宽下正好一屏；窄窗口由 resizeEvent()
     // 把 m_cols 翻成上下堆叠，而不是让 grid 把两列各自压扁。
     auto* leftCol = new QVBoxLayout;
-    leftCol->setSpacing(16);
+    leftCol->setSpacing(12);
     auto* rightCol = new QVBoxLayout;
-    rightCol->setSpacing(16);
+    rightCol->setSpacing(12);
 
     // ── 外观 ───────────────────────────────────────────────────────────────
     {
@@ -397,26 +397,17 @@ void SettingsPage::buildUi()
         card->bodyLayout()->addWidget(
             settingRow(QString::fromUtf8(u8"当前账号"), m_accountName, QString(), card));
 
-        // 订阅状态：与订阅页同源（SubscriptionService::entitlement），只读展示。
+        // 授权状态：免费版只显示账号登录态，登录后全部功能可用。
         m_subState = new QLabel(QString::fromUtf8(u8"未登录"), card);
         m_subState->setObjectName(QStringLiteral("subStateText"));
         m_subState->setProperty("tone", "idle");
         card->bodyLayout()->addWidget(settingRow(
-            QString::fromUtf8(u8"订阅状态"), m_subState,
-            QString::fromUtf8(u8"订阅方案、续费与兑换码在「订阅」页管理"), card));
+            QString::fromUtf8(u8"授权状态"), m_subState,
+            QString::fromUtf8(u8"免费版：登录账号后即可使用全部功能，无需订阅"), card));
 
         m_loginButton = new QPushButton(QString::fromUtf8(u8"登录"), card);
         setButtonRole(m_loginButton, ButtonRole::Primary, /*small=*/true);
         connect(m_loginButton, &QPushButton::clicked, this, &SettingsPage::openLoginDialog);
-
-        m_manageSub = new QPushButton(QString::fromUtf8(u8"管理订阅"), card);
-        setButtonRole(m_manageSub, ButtonRole::Secondary, /*small=*/true);
-        connect(m_manageSub, &QPushButton::clicked, this, [] {
-            // 订阅页已删除：改为弹订阅操作窗（同一入口，不再切页）。
-            if (auto* shell = MainShell::instance()) {
-                QMetaObject::invokeMethod(shell, "openSubscriptionDialog", Qt::DirectConnection);
-            }
-        });
 
         m_logoutButton = new QPushButton(QString::fromUtf8(u8"退出登录"), card);
         setButtonRole(m_logoutButton, ButtonRole::Secondary, /*small=*/true);
@@ -444,11 +435,43 @@ void SettingsPage::buildUi()
         auto* ah2 = new QHBoxLayout(accountBtns);
         ah2->setContentsMargins(0, 0, 0, 0);
         ah2->setSpacing(8);
-        ah2->addWidget(m_manageSub);
         ah2->addWidget(m_loginButton);
         ah2->addWidget(m_logoutButton);
         ah2->addStretch(1);
         card->bodyLayout()->addWidget(accountBtns);
+
+        rightCol->addWidget(card);
+    }
+
+    // ── 云端更新 ───────────────────────────────────────────────────────────
+    {
+        auto* card = new Card(QString::fromUtf8(u8"云端更新"), body);
+        card->setSubtitle(QString::fromUtf8(u8"控制版本推送通道，改完立即生效"));
+
+        m_betaUpdates = new QCheckBox(QString::fromUtf8(u8"接收 Beta 测试版更新推送"), card);
+        m_betaUpdates->setObjectName(QStringLiteral("betaUpdateToggle"));
+        m_betaUpdates->setToolTip(QString::fromUtf8(
+            u8"默认关闭：只检查并推送正式版。\n"
+            u8"勾选后：检查更新时请求 Beta 通道，可能收到尚未稳定的测试版本。"));
+        card->bodyLayout()->addWidget(m_betaUpdates);
+
+        auto* betaHint = new QLabel(QString::fromUtf8(
+            u8"默认只推送正式版；勾选后会提前收到 Beta 测试版（可能不稳定，可随时取消）。"), card);
+        betaHint->setObjectName(QStringLiteral("cardHint"));
+        betaHint->setWordWrap(true);
+        card->bodyLayout()->addWidget(betaHint);
+
+        connect(m_betaUpdates, &QCheckBox::toggled, this, [this](bool on) {
+            if (m_loading) return;
+            auto& s = kc::AppSettings::current();
+            s.receiveBetaUpdates = on;
+            s.save();
+            if (m_notify) {
+                m_notify->notify(on ? QString::fromUtf8(u8"已开启 Beta 测试版推送")
+                                    : QString::fromUtf8(u8"已切回正式版更新通道"),
+                                 NotifyLevel::Success, 2000);
+            }
+        });
 
         rightCol->addWidget(card);
     }
@@ -466,7 +489,7 @@ void SettingsPage::buildUi()
     auto* footer = new QFrame(this);
     footer->setObjectName(QStringLiteral("pageFooter"));
     auto* fl = new QHBoxLayout(footer);
-    fl->setContentsMargins(28, 10, 28, 10);
+    fl->setContentsMargins(16, 8, 16, 8);
     fl->setSpacing(10);
 
     auto* footerHint = new QLabel(
@@ -527,6 +550,7 @@ void SettingsPage::loadFromSettings()
     if (m_flashCelebration) m_flashCelebration->setChecked(s.flashCelebration);
     if (m_petEnabled) m_petEnabled->setChecked(s.petEnabled);
     if (m_envCheck) m_envCheck->setChecked(s.envCheckEnabled);
+    if (m_betaUpdates) m_betaUpdates->setChecked(s.receiveBetaUpdates);
     if (m_edlPostVerify) {
         const int idx = m_edlPostVerify->findData(s.edlPostFlashVerify.trimmed().toLower());
         m_edlPostVerify->setCurrentIndex(idx >= 0 ? idx : 1);   // 缺省 = 抽样
@@ -549,6 +573,7 @@ void SettingsPage::persist()
     if (m_flashCelebration) s.flashCelebration = m_flashCelebration->isChecked();
     if (m_petEnabled) s.petEnabled = m_petEnabled->isChecked();
     if (m_envCheck) s.envCheckEnabled = m_envCheck->isChecked();
+    if (m_betaUpdates) s.receiveBetaUpdates = m_betaUpdates->isChecked();
     if (m_edlPostVerify) {
         const QString mode = m_edlPostVerify->currentData().toString();
         if (mode == QLatin1String("off") || mode == QLatin1String("sample") ||
@@ -650,33 +675,11 @@ void SettingsPage::refreshSubscriptionRow()
 {
     if (!m_subState) return;
 
+    // 免费版：登录即全部功能可用，不再读订阅/试用/到期状态。
     const bool loggedIn = kc::auth::AuthSession::instance().isLoggedIn();
-    const auto entitlement = kc::billing::SubscriptionService::instance().entitlement();
-
-    QString text;
-    const char* tone = "idle";
-    if (!loggedIn) {
-        text = QString::fromUtf8(u8"未登录");
-    } else if (entitlement.isTrial()) {
-        text = QString::fromUtf8(u8"试用中");
-        if (entitlement.daysLeft > 0) text += QString::fromUtf8(u8"（剩 %1 天）").arg(entitlement.daysLeft);
-        tone = "accent";
-    } else if (entitlement.isActive()) {
-        text = QString::fromUtf8(u8"订阅中");
-        if (!entitlement.planName.isEmpty()) text += QStringLiteral(" · ") + entitlement.planName;
-        if (entitlement.daysLeft > 0) text += QString::fromUtf8(u8"（剩 %1 天）").arg(entitlement.daysLeft);
-        tone = "ok";
-    } else if (entitlement.status == QLatin1String("expired")
-               || (entitlement.periodEndMs > 0
-                   && entitlement.periodEndMs <= QDateTime::currentMSecsSinceEpoch())) {
-        text = QString::fromUtf8(u8"已过期");
-        tone = "warn";
-    } else {
-        text = QString::fromUtf8(u8"未订阅");
-    }
-
-    m_subState->setText(text);
-    m_subState->setProperty("tone", QString::fromLatin1(tone));
+    m_subState->setText(loggedIn ? QString::fromUtf8(u8"免费版 · 全部功能可用")
+                                 : QString::fromUtf8(u8"未登录"));
+    m_subState->setProperty("tone", QString::fromLatin1(loggedIn ? "ok" : "idle"));
     m_subState->style()->unpolish(m_subState);
     m_subState->style()->polish(m_subState);
     m_subState->update();

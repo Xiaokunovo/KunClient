@@ -6,13 +6,14 @@
 //   1) 云端 ROM / 模块功能已整体删除 —— 相关接口必须 404。
 //      这条断言能挡住两类回归：有人把接口加回来；或部署时漏传 server.js
 //      导致线上还是旧版本（旧版本会返回 200/401，不会 404）。
-//   2) site_stage 开关 —— 官网「公测免费 / 正式收费」口径由控制台决定。
+//   2) 官网对外口径 —— 2026-10-20 付费下线后固定为 free，site_stage
+//      仍可保存但不影响公开接口（官网不必重新构建）。回归断言守住这个口径。
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
 
-const SERVER_DIR = path.resolve(__dirname, '..', 'server');
+const SERVER_DIR = require('./paths').serverDir();
 const PORT = Number(process.env.SELFTEST_PORT) || 3124;
 const TMP_DB = path.join(SERVER_DIR, '.runtime', `selftest-content-${process.pid}.sqlite`);
 
@@ -116,24 +117,26 @@ function cleanup() {
     }
   }
 
-  console.log('\n[2] 官网对外口径开关（site_stage）');
+  console.log('\n[2] 官网对外口径（付费下线后恒为 free）');
   {
     const anon = await req('GET', '/api/site/info');
     check(anon.status === 200 && anon.json?.success, '未登录也能读 /api/site/info');
-    check(anon.json.data.stage === 'beta', `默认口径 beta（实际 ${anon.json.data.stage}）`);
-    check(anon.json.data.freeNow === true, 'beta 阶段 freeNow=true');
+    check(anon.json.data.stage === 'free', `默认口径 free（实际 ${anon.json.data.stage}）`);
+    check(anon.json.data.freeNow === true, '免费口径 freeNow=true');
 
+    // site_stage 保留在设置里（官网 STAGE_COPY 仍认识 free），但公开接口不再跟随它。
+    // 这样即使库里残留 paid 历史值，也不会把对外口径改回收费。
     for (const stage of ['paid', 'free', 'beta']) {
       const put = await req('PUT', '/api/admin/settings', { body: JSON.stringify({ site_stage: stage }), token });
-      check(put.json?.success === true, `切换 ${stage} 保存成功`);
+      check(put.json?.success === true, `保存 site_stage=${stage} 成功`);
       const got = await req('GET', '/api/site/info');
-      check(got.json.data.stage === stage, `  /api/site/info 立即返回 ${stage}`);
-      check(got.json.data.freeNow === (stage !== 'paid'), `  freeNow 与阶段一致（${stage} -> ${got.json.data.freeNow}）`);
+      check(got.json.data.stage === 'free', `  /api/site/info 仍返回 free（${stage} -> ${got.json.data.stage}）`);
+      check(got.json.data.freeNow === true, `  freeNow 恒为 true（${stage} -> ${got.json.data.freeNow}）`);
     }
 
     await req('PUT', '/api/admin/settings', { body: JSON.stringify({ site_stage: 'garbage' }), token });
     const badStage = await req('GET', '/api/site/info');
-    check(badStage.json.data.stage === 'beta', '非法 stage 回落到 beta');
+    check(badStage.json.data.stage === 'free', '非法 stage 不影响公开口径（仍为 free）');
 
     // 普通用户不能改口径
     const uname = 'selftest_normal_' + Math.floor(Math.random() * 100000);

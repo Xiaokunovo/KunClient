@@ -153,24 +153,51 @@ pub fn parse_da_file(path: &Path) -> Result<Vec<DaEntry>> {
     let legacy = legacy_probe + 2 <= file_size
         && data.get(legacy_probe as usize) == Some(&0xDA)
         && data.get(legacy_probe as usize + 1) == Some(&0xDA);
-    let entry_size = if legacy { K_DA_ENTRY_SIZE_LEGACY } else { K_DA_ENTRY_SIZE };
+    let fixed_size = if legacy { K_DA_ENTRY_SIZE_LEGACY } else { K_DA_ENTRY_SIZE };
 
+    // 🔴 条目**不是**等长的：每条后面跟着 `entry_region_count × 20` 字节的 region 表
+    //    （见下方 `DA_ENTRY_REGION_BYTES`）。真实 AllInOne DA 里不同芯片的 region
+    //    数量不同（1~5 个），所以必须按实际长度逐条推进。
+    //
+    //    历史 bug（2026-12-06 真机）：这里用固定 `fixed_size` 步进，第二个条目起
+    //    全部错位 → magic 读不到 0xDADA → 被当「空槽」跳过 → 整包只解析出 1 个
+    //    条目（日志里的「现有：0x6893」）。设备是 0x0950，于是永远匹配不上，
+    //    表现为「BROM 握手成功但找不到 DA 条目」。
+    //
+    //    兜底：若按可变长度推进后 magic 对不上（文件布局异常），退回固定步进，
+    //    保证畸形包仍能按老行为解析出部分条目，而不是整个失败。
     let mut parsed = Vec::with_capacity(count_da as usize);
-    for index in 0..count_da {
-        let offset = K_DA_ENTRY_TABLE_OFFSET as u64 + index as u64 * entry_size as u64;
-        if offset + entry_size as u64 > file_size {
+    let mut cursor = K_DA_ENTRY_TABLE_OFFSET as u64;
+    for _index in 0..count_da {
+        if cursor + 0x0C > file_size {
             break;
         }
-        let record = &data[offset as usize..(offset + entry_size as u64) as usize];
+        // 先读固定头（0x00..0x0C），拿到 entry_region_count 才能知道本条多长。
+        let head_end = (cursor + fixed_size as u64).min(file_size) as usize;
+        let head = &data[cursor as usize..head_end];
+
+        let magic = rd_u16(head, 0x00);
+        if magic != K_DA_ENTRY_MAGIC {
+            // 错位或空槽：退回固定步进试一次，再不行就停（避免死循环）。
+            let next = cursor + fixed_size as u64;
+            if next + 2 > file_size
+                || data.get(next as usize) != Some(&0xDA)
+                || data.get(next as usize + 1) != Some(&0xDA)
+            {
+                break;
+            }
+            cursor = next;
+            continue;
+        }
 
         let mut entry = DaEntry {
             legacy,
             v6,
-            magic: rd_u16(record, 0x00),
-            hw_code: rd_u16(record, 0x02),
-            hw_sub_code: rd_u16(record, 0x04),
-            hw_version: rd_u16(record, 0x06),
-            sw_version: if legacy { 0 } else { rd_u16(record, 0x08) },
+            magic,
+            hw_code: rd_u16(head, 0x02),
+            hw_sub_code: rd_u16(head, 0x04),
+            hw_version: rd_u16(head, 0x06),
+            sw_version: if legacy { 0 } else { rd_u16(head, 0x08) },
             pagesize: 0,
             entry_region_index: 0,
             entry_region_count: 0,
@@ -178,24 +205,28 @@ pub fn parse_da_file(path: &Path) -> Result<Vec<DaEntry>> {
         };
 
         let mut pos = if legacy { 0x08 } else { 0x0C };
-        entry.pagesize = rd_u16(record, pos);
+        entry.pagesize = rd_u16(head, pos);
         pos += 2;
         // 跳过 reserved3
         pos += 2;
-        entry.entry_region_index = rd_u16(record, pos);
+        entry.entry_region_index = rd_u16(head, pos);
         pos += 2;
-        entry.entry_region_count = rd_u16(record, pos);
+        entry.entry_region_count = rd_u16(head, pos);
         pos += 2;
 
-        if entry.magic != K_DA_ENTRY_MAGIC {
-            continue; // 空槽 / 错位，跳过
-        }
         if entry.entry_region_count == 0 {
+            // 没有 region 表 → 本条目只占固定头，直接跳到下一条。
+            cursor += fixed_size as u64;
             continue;
         }
-        if pos + entry.entry_region_count as usize * DA_ENTRY_REGION_BYTES as usize > record.len() {
-            continue; // region 表越界 → 条目损坏，跳过而不是判死整包
+
+        // 本条实际长度 = 固定头 + region_count × 20。变量 —— 这就是不能固定步进的原因。
+        let region_bytes = entry.entry_region_count as usize * DA_ENTRY_REGION_BYTES as usize;
+        let entry_len = (pos + region_bytes) as u64;
+        if cursor + entry_len > file_size {
+            break; // 越界，停止（不判整包失败）
         }
+        let record = &data[cursor as usize..(cursor + entry_len) as usize];
 
         entry.regions.reserve(entry.entry_region_count as usize);
         for r in 0..entry.entry_region_count {
@@ -209,6 +240,8 @@ pub fn parse_da_file(path: &Path) -> Result<Vec<DaEntry>> {
             });
         }
         parsed.push(entry);
+        // 推进到下一条：按**实际**长度，不是固定长度。
+        cursor += entry_len;
     }
 
     if parsed.is_empty() {
@@ -575,6 +608,117 @@ mod tests {
         assert_eq!(entries[0].hw_code, 0x6781);
         // region len==0 → da1() 仍然 Some（regions 数组有 1 项），只是 is_sane=false
         assert_eq!(entries[0].entry_region_count, 1);
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// 构造一个含 `region_counts` 指定各条目 region 数的多条目 DA 文件。
+    ///
+    /// 每个区域的 region 数不同 —— 这正是真实 AllInOne DA 的形态，
+    /// 也是「固定步进」解析器必然踩雷的地方。
+    fn build_multi_entry_da(hw_codes: &[(u16, u16)]) -> Vec<u8> {
+        let table = K_DA_ENTRY_TABLE_OFFSET as usize;
+        let mut entries_blob: Vec<u8> = Vec::new();
+        // 先占位算出每个条目长度，再回填 region 的 buf 偏移。
+        let mut offsets: Vec<usize> = Vec::new();
+        for (i, _) in hw_codes.iter().enumerate() {
+            offsets.push(entries_blob.len());
+            // 交替 2 / 4 个 region —— 长度不同才能暴露固定步进的 bug
+            let region_count = if i % 2 == 0 { 2usize } else { 4usize };
+            let entry_len = 0x14 + region_count * DA_ENTRY_REGION_BYTES as usize;
+            entries_blob.resize(offsets[i] + entry_len, 0);
+        }
+        let payload_base = table + entries_blob.len();
+        let mut payload: Vec<u8> = Vec::new();
+
+        for (i, (hw_code, hw_version)) in hw_codes.iter().enumerate() {
+            let base = offsets[i];
+            let region_count = if i % 2 == 0 { 2usize } else { 4usize };
+            let e = &mut entries_blob[base..];
+            e[0x00..0x02].copy_from_slice(&K_DA_ENTRY_MAGIC.to_le_bytes());
+            e[0x02..0x04].copy_from_slice(&hw_code.to_le_bytes());
+            e[0x06..0x08].copy_from_slice(&hw_version.to_le_bytes());
+            e[0x08..0x0A].copy_from_slice(&0x0100u16.to_le_bytes()); // sw_version
+            e[0x0C..0x0E].copy_from_slice(&0x0200u16.to_le_bytes()); // pagesize
+            e[0x12..0x14].copy_from_slice(&(region_count as u16).to_le_bytes());
+            for r in 0..region_count {
+                let rb = 0x14 + r * DA_ENTRY_REGION_BYTES as usize;
+                // 每个 region 给一段独立 payload，方便断言 buf 偏移正确
+                let body = vec![(i as u8).wrapping_add(r as u8); 16];
+                let buf = (payload_base + payload.len()) as u32;
+                payload.extend_from_slice(&body);
+                e[rb..rb + 4].copy_from_slice(&buf.to_le_bytes());
+                e[rb + 4..rb + 8].copy_from_slice(&(body.len() as u32).to_le_bytes());
+                e[rb + 8..rb + 12].copy_from_slice(&0x1000u32.to_le_bytes());
+            }
+        }
+
+        let mut file = vec![0u8; table];
+        file[..b"MTK_DA_v6".len()].copy_from_slice(b"MTK_DA_v6");
+        file[0x10..0x10 + b"MTK_DOWNLOAD_AGENT".len()].copy_from_slice(b"MTK_DOWNLOAD_AGENT");
+        file[0x68..0x6C].copy_from_slice(&(hw_codes.len() as u32).to_le_bytes());
+        file.extend_from_slice(&entries_blob);
+        file.extend_from_slice(&payload);
+        file
+    }
+
+    /// 🔴 回归（2026-12-06 真机）：条目长度**可变**，必须逐条推进。
+    ///
+    /// 现场日志：设备 HW code 0x0950，但解析只报出「现有：0x6893」一个条目，
+    /// 于是永远匹配不上 —— 因为旧实现按固定 0xDC 步进，第二个条目起全部错位，
+    /// magic 读不到 0xDADA 就被当空槽跳过。
+    #[test]
+    fn parses_multiple_entries_with_different_region_counts() {
+        let codes = [(0x6893u16, 0x8A00u16), (0x0950, 0x8B00), (0x1234, 0x8C00)];
+        let file = build_multi_entry_da(&codes);
+        let path = write_temp("multi_entry.bin", &file);
+        let entries = parse_da_file(&path).unwrap_or_else(|e| {
+            panic!("多条目 DA 解析失败：{}", e.message)
+        });
+
+        assert_eq!(
+            entries.len(),
+            codes.len(),
+            "只解析出 {} / {} 个条目 —— 说明又退回了固定步进。hw_codes={:?}",
+            entries.len(),
+            codes.len(),
+            entries.iter().map(|e| format!("0x{:04X}", e.hw_code)).collect::<Vec<_>>()
+        );
+        for (i, (code, ver)) in codes.iter().enumerate() {
+            assert_eq!(entries[i].hw_code, *code, "第 {i} 个条目 hw_code 错位");
+            assert_eq!(entries[i].hw_version, *ver, "第 {i} 个条目 hw_version 错位");
+        }
+
+        // 关键：能用 0x0950 选到条目（这就是现场失败的那一步）
+        let picked = pick_for_hw_code(&entries, 0x0950).expect("应该能选到 0x0950 的条目");
+        assert_eq!(picked.hw_code, 0x0950);
+
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// 固定步进会误判：只有 1 个 region 的短条目后面紧跟长条目时不能错位。
+    #[test]
+    fn short_entry_does_not_desync_following_entries() {
+        // 故意构造「短 → 长 → 短」，长度交替最容易暴露步进错误
+        let codes = [(0x1111u16, 0x1u16), (0x2222, 0x2), (0x3333, 0x3)];
+        let file = build_multi_entry_da(&codes);
+        let path = write_temp("desync.bin", &file);
+        let entries = parse_da_file(&path).unwrap();
+        assert_eq!(entries.len(), 3, "条目数不对：{:?}",
+            entries.iter().map(|e| format!("0x{:04X}", e.hw_code)).collect::<Vec<_>>());
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// 找不到 hw code 时，错误信息要列出**全部**可用条目（方便用户判断 DA 选错没）。
+    #[test]
+    fn missing_hw_code_lists_all_available() {
+        let codes = [(0x6893u16, 0x1u16), (0x0950, 0x2), (0x7777, 0x3)];
+        let file = build_multi_entry_da(&codes);
+        let path = write_temp("missing.bin", &file);
+        let entries = parse_da_file(&path).unwrap();
+        let err = pick_for_hw_code(&entries, 0xABCD).unwrap_err();
+        assert!(err.message.contains("0x6893"), "错误信息应列出 0x6893：{}", err.message);
+        assert!(err.message.contains("0x0950"), "错误信息应列出 0x0950：{}", err.message);
+        assert!(err.message.contains("0x7777"), "错误信息应列出 0x7777：{}", err.message);
         std::fs::remove_file(&path).ok();
     }
 }

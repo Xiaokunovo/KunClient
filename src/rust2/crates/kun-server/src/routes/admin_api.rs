@@ -7,10 +7,10 @@ use axum::extract::{FromRequestParts, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::routing::{delete, get, post, put};
-use axum::{Json, Router};
-use serde_json::json;
+use axum::Router;
+use serde_json::{json, Value};
 
-use crate::auth::{self, RequireAdmin, RequireDeveloper};
+use crate::auth::{self, RequireAdmin, RequireDeveloper, RequireStaff};
 use crate::fileserve::send_binary_file;
 use crate::mail::{self, AccountMailInfo};
 use crate::respond;
@@ -31,6 +31,10 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/api/v2/admin/client-logs", get(client_logs_list))
         .route("/api/v2/admin/client-logs/{id}", get(client_logs_detail).delete(client_logs_delete))
         .route("/api/v2/admin/client-logs/{id}/download", get(client_logs_download))
+        // 刷机操作记录：后台可按账号 / 设备 / 时间 / 成败回溯
+        .route("/api/v2/admin/flash-records", get(flash_records_list))
+        .route("/api/v2/admin/flash-records/stats", get(flash_records_stats))
+        .route("/api/v2/admin/flash-records/{id}", delete(flash_records_delete))
         // 仅开发者：申诉
         .route("/api/v2/admin/appeals", get(appeals_list))
         .route("/api/v2/admin/appeals/{id}/resolve", post(appeals_resolve))
@@ -138,7 +142,7 @@ async fn bans_accounts(State(state): State<Arc<AppState>>, req: Request) -> Resp
 }
 
 async fn bans_account(State(state): State<Arc<AppState>>, req: Request) -> Response {
-    let ip = crate::auth::client_ip_from_request(&req);
+    let _ip = crate::auth::client_ip_from_request(&req);
     let raw = raw_body(&req).unwrap_or_default();
     let body = parse_body_json(&raw);
     let (mut parts, _body) = req.into_parts();
@@ -273,8 +277,155 @@ async fn client_logs_list(State(state): State<Arc<AppState>>, req: Request) -> R
     respond::json_ok(json!({ "success": true, "data": rows, "retentionDays": retention_days, "newCount": new_count }))
 }
 
+// ───────────────────── 刷机操作记录（后台回溯） ─────────────────────
+
+/// 列出刷机记录。staff（管理员/开发者）可看全部，支持多维筛选。
+///
+/// 支持的查询参数：
+///   `limit` / `offset` 分页；`username` 按账号；`device` 按设备（模糊）；
+///   `success` = 0/1；`since` / `until` = `YYYY-MM-DD`；`operation` 模糊匹配。
+///
+/// 为什么用**动态拼条件**而不是固定 SQL：后台需要「这个用户的失败记录」这类
+/// 组合查询，写死一个 SQL 就只能全表拉回来再在内存里筛，数据一多就卡。
+/// 所有拼接都走 `?` 占位符，参数值不参与 SQL 文本。
+async fn flash_records_list(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    let (mut parts, _body) = req.into_parts();
+    // staff 即可查看（管理员 + 开发者）。
+    if let Err(r) = RequireStaff::from_request_parts(&mut parts, &state).await {
+        return r;
+    }
+    let query = parts.uri.query().unwrap_or("");
+    let limit = query_param(Some(query), "limit")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(100)
+        .clamp(1, 500);
+    let offset = query_param(Some(query), "offset")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0)
+        .max(0);
+
+    let mut where_parts: Vec<String> = Vec::new();
+    let mut params: Vec<crate::db::Param> = Vec::new();
+
+    if let Some(name) = query_param(Some(query), "username").filter(|v| !v.is_empty()) {
+        where_parts.push("username = ?".to_string());
+        params.push(name.to_string().into());
+    }
+    if let Some(dev) = query_param(Some(query), "device").filter(|v| !v.is_empty()) {
+        // 设备号允许模糊匹配（客户端可能上报序列号或型号）
+        where_parts.push("device LIKE ?".to_string());
+        params.push(format!("%{dev}%").into());
+    }
+    if let Some(op) = query_param(Some(query), "operation").filter(|v| !v.is_empty()) {
+        where_parts.push("operation LIKE ?".to_string());
+        params.push(format!("%{op}%").into());
+    }
+    if let Some(ok) = query_param(Some(query), "success").filter(|v| !v.is_empty()) {
+        if let Ok(n) = ok.parse::<i64>() {
+            where_parts.push("success = ?".to_string());
+            params.push(n.into());
+        }
+    }
+    if let Some(since) = query_param(Some(query), "since").filter(|v| !v.is_empty()) {
+        where_parts.push("datetime(created_at) >= datetime(?)".to_string());
+        params.push(since.to_string().into());
+    }
+    if let Some(until) = query_param(Some(query), "until").filter(|v| !v.is_empty()) {
+        where_parts.push("datetime(created_at) <= datetime(?)".to_string());
+        params.push(until.to_string().into());
+    }
+
+    let where_sql = if where_parts.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", where_parts.join(" AND "))
+    };
+
+    // 分页参数接在条件参数后面，顺序必须与占位符出现顺序一致。
+    let mut page_params = params.clone();
+    page_params.push(limit.into());
+    page_params.push(offset.into());
+
+    let rows = state
+        .db
+        .query_all(
+            &format!(
+                "SELECT id, user_id, username, operation, device, package, partitions, \
+                        success, message, duration_ms, client_time_ms, ip, app_version, created_at \
+                 FROM flash_records{where_sql} ORDER BY id DESC LIMIT ? OFFSET ?"
+            ),
+            page_params,
+        )
+        .unwrap_or_default();
+
+    let total = state.db.count(
+        &format!("SELECT COUNT(*) FROM flash_records{where_sql}"),
+        params,
+    );
+    respond::json_ok(json!({
+        "success": true,
+        "data": rows,
+        "total": total,
+        "limit": limit,
+        "offset": offset
+    }))
+}
+
+/// 刷机记录的统计摘要，用于后台首页/概览。
+async fn flash_records_stats(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    let (mut parts, _body) = req.into_parts();
+    if let Err(r) = RequireStaff::from_request_parts(&mut parts, &state).await {
+        return r;
+    }
+    let total = state.db.count("SELECT COUNT(*) FROM flash_records", vec![]);
+    let failed = state.db.count("SELECT COUNT(*) FROM flash_records WHERE success = 0", vec![]);
+    let today = state.db.count(
+        "SELECT COUNT(*) FROM flash_records WHERE datetime(created_at) >= date('now')",
+        vec![],
+    );
+    let users = state.db.count(
+        "SELECT COUNT(DISTINCT user_id) FROM flash_records WHERE user_id IS NOT NULL",
+        vec![],
+    );
+    // 最近 7 天按天聚合，前端画趋势用
+    let daily = state
+        .db
+        .query_all(
+            "SELECT date(created_at) AS day, COUNT(*) AS total, \
+                    SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) AS failed \
+             FROM flash_records WHERE datetime(created_at) >= datetime('now', '-7 days') \
+             GROUP BY day ORDER BY day",
+            vec![],
+        )
+        .unwrap_or_default();
+    respond::json_ok(json!({
+        "success": true,
+        "data": {
+            "total": total,
+            "failed": failed,
+            "today": today,
+            "users": users,
+            "daily": daily
+        }
+    }))
+}
+
+/// 删除一条刷机记录（后台清理用）。
+async fn flash_records_delete(State(state): State<Arc<AppState>>, req: Request) -> Response {
+    let id = extract_path_id(req.uri().path(), "/api/v2/admin/flash-records/", None);
+    let (mut parts, _body) = req.into_parts();
+    // 删除是破坏性操作，只给开发者。
+    if let Err(r) = RequireDeveloper::from_request_parts(&mut parts, &state).await {
+        return r;
+    }
+    let _ = state
+        .db
+        .run("DELETE FROM flash_records WHERE id = ?", vec![id.into()]);
+    crate::db::save_db();
+    respond::json_ok(json!({ "success": true }))
+}
+
 fn client_log_file(state: &AppState, file: &str) -> std::path::PathBuf {
-    // 防御路径穿越：只取 basename
     let name = std::path::Path::new(file)
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -953,44 +1104,5 @@ fn query_param<'a>(query: Option<&'a str>, key: &str) -> Option<&'a str> {
 }
 
 fn extract_path_id(path: &str, prefix: &str, suffix: Option<&str>) -> Option<i64> {
-    let rest = path.strip_prefix(prefix)?;
-    let rest = match suffix {
-        Some(s) => rest.strip_suffix(s)?,
-        None => rest,
-    };
-    rest.trim_matches('/').parse::<i64>().ok()
+    crate::routes::extract_path_id(path, prefix, suffix)
 }
-
-fn percent_decode_str(s: &str) -> String {
-    let mut out = Vec::with_capacity(s.len());
-    let bytes = s.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' if i + 2 < bytes.len() => {
-                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
-                match u8::from_str_radix(hex, 16) {
-                    Ok(v) => {
-                        out.push(v);
-                        i += 3;
-                    }
-                    Err(_) => {
-                        out.push(b'%');
-                        i += 1;
-                    }
-                }
-            }
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            b => {
-                out.push(b);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-use serde_json::Value;

@@ -1,0 +1,284 @@
+import { Theme } from "../theme/theme.slint";
+import { ActionBridge } from "../action.slint";
+import { Card, Pill } from "../widgets/widgets.slint";
+import { AccentButton, GhostButton, SectionLabel, SelectChip } from "../widgets/buttons.slint";
+import { BackendBridge, LogBus, WorkLogLine } from "../state.slint";
+
+// 日志 / 诊断：分级日志视图 + 导出 + 真实工具体检（tools check / adb info-all）
+export component LogsPage {
+    in-out property <int> filter: -1; // -1 全部 · 0/1/2/3 指定级别
+    callback clear-logs();
+    callback export-logs();
+    callback export-diag();
+
+    in-out property <string> status-text: "运行日志来自真实事件（由 Rust 写入 LogBus）";
+    in-out property <string> check-status: "未开始";
+    in-out property <string> tools-output: "";
+    in-out property <string> device-output: "";
+    callback refresh-history();
+    /// 拉取云端刷机记录（跟账号走，跨设备可查）
+    callback remote-history();
+
+    /// 清空历史需要二次确认（不可恢复）
+    in-out property <bool> clear-history-armed: false;
+    function confirm-clear-history() {
+        if (!root.clear-history-armed) {
+            root.clear-history-armed = true;
+            root.status-text = "再次点击「清空记录」确认删除全部刷机历史（不可恢复）";
+            return;
+        }
+        root.clear-history-armed = false;
+        ActionBridge.run("history clear", "Logs");
+        root.refresh-history();
+    }
+
+    function tools-check() {
+        root.status-text = "工具检测执行中…";
+        ActionBridge.run("tools check", "Logs");
+        root.check-status = ActionBridge.status;
+        root.status-text = ActionBridge.status;
+        root.tools-output = ActionBridge.output;
+    }
+
+    function device-info() {
+        root.status-text = "读取设备信息中…";
+        ActionBridge.run("adb info-all", "Logs");
+        root.check-status = ActionBridge.status;
+        root.status-text = ActionBridge.status;
+        root.device-output = ActionBridge.output;
+    }
+
+    /// 该行在当前筛选下是否可见。
+    pure function log-visible(line: WorkLogLine) -> bool {
+        return root.filter == -1 || line.level == root.filter;
+    }
+
+    /// 时间戳只显示 HH:MM:SS。
+    ///
+    /// Slint 的 `string` 没有 length / slice / 下标切片，截取只能在 Rust 侧做。
+    /// 这里直接展示 `WorkLogLine.time`（Rust 写入时已保证是 `HH:MM:SS` 短格式）。
+    pure function short-time(t: string) -> string {
+        return t;
+    }
+
+    /// 级别 → 正文颜色。
+    //
+    // level 0 = 普通信息（正常前景色），1 = 成功，2 = 进行中/提示（跟随主题色），
+    // 3 = 错误。2 之前被当作「警告」染成琥珀色，和主界面日志的蓝色不一致；
+    // 用户要求「主题色包括日志」，所以提示级别统一走 Theme.log-info。
+    pure function level-color(l: int) -> color {
+        if (l == 1) { return Theme.log-success; }
+        if (l == 2) { return Theme.log-info; }
+        if (l == 3) { return Theme.log-error; }
+        return Theme.text;
+    }
+    pure function level-name(l: int) -> string {
+        if (l == 1) { return "成功"; }
+        if (l == 2) { return "提示"; }
+        if (l == 3) { return "错误"; }
+        return "信息";
+    }
+
+    Rectangle {
+        background: transparent;
+
+        VerticalLayout {
+            padding: 14px;
+            spacing: 12px;
+
+            VerticalLayout {
+                spacing: 4px;
+                Text { text: "日志 / 诊断"; font-size: 20px; font-weight: 700; color: Theme.text; }
+                Text { text: "分级日志视图 · 导出诊断信息 · 工具体检（tools check / adb info-all 真实执行）"; font-size: 11px; color: Theme.text-faint; }
+            }
+
+            HorizontalLayout {
+                spacing: 12px;
+                vertical-stretch: 1;
+
+                // ───── 左列：日志视图 ─────
+                Card {
+                    horizontal-stretch: 1;
+                    title: "运行日志";
+                    trailing: root.status-text;
+                    vertical-stretch: 1;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        GhostButton { text: "全部"; tone: root.filter == -1 ? "accent" : "muted"; height: 26px; clicked => { root.filter = -1; } }
+                        GhostButton { text: "信息"; tone: root.filter == 0 ? "accent" : "muted"; height: 26px; clicked => { root.filter = 0; } }
+                        GhostButton { text: "成功"; tone: root.filter == 1 ? "accent" : "muted"; height: 26px; clicked => { root.filter = 1; } }
+                        GhostButton { text: "提示"; tone: root.filter == 2 ? "accent" : "muted"; height: 26px; clicked => { root.filter = 2; } }
+                        GhostButton { text: "错误"; tone: root.filter == 3 ? "accent" : "muted"; height: 26px; clicked => { root.filter = 3; } }
+                        Rectangle { horizontal-stretch: 1; }
+                        GhostButton { text: "导出日志"; tone: "muted"; height: 26px; clicked => { root.export-logs(); } }
+                        GhostButton { text: "清空"; tone: "danger"; height: 26px; clicked => { root.clear-logs(); root.status-text = "日志已清空"; } }
+                    }
+
+                    Rectangle {
+                        vertical-stretch: 1;
+                        background: Theme.surface-alt;
+                        border-color: Theme.border-subtle;
+                        border-width: 1px;
+                        border-radius: 8px;
+                        clip: true;
+
+                        Flickable {
+                            // 右侧留 12px 给滚动条，否则日志正文会被滚动条压住
+                            // （长行贴边时尤其明显）。
+                            x: 1px;
+                            y: 1px;
+                            width: parent.width - 14px;
+                            height: parent.height - 2px;
+                            content-width: self.width;
+                            content-height: lines-col.preferred-height + 12px;
+
+                            lines-col := VerticalLayout {
+                                x: 9px;
+                                y: 6px;
+                                width: parent.width - 18px;
+                                spacing: 4px;
+                                for line in LogBus.lines : HorizontalLayout {
+                                    visible: root.log-visible(line);
+                                    spacing: 8px;
+                                    // 时间：等宽、弱化。Rust 侧已写成 HH:MM:SS 短格式。
+                                    Text {
+                                        text: line.time;
+                                        width: 66px;
+                                        font-size: 12px;
+                                        font-family: Theme.mono-font-family;
+                                        color: Theme.text-faint;
+                                        vertical-alignment: top;
+                                    }
+                                    // 级别条：2px 竖线，不单靠颜色区分。
+                                    Rectangle {
+                                        width: 2px;
+                                        horizontal-stretch: 0;
+                                        border-radius: 1px;
+                                        background: root.level-color(line.level);
+                                    }
+                                    // 正文用界面字体（中文在等宽字体下发虚，只有时间戳需要等宽）。
+                                    // 2026-12-17 用户要求 OKAY / ERROR 放到行尾：直接拼在正文后面，
+                                    // 随正文自然折行，保证结论永远在最后。
+                                    Text {
+                                        text: line.text + (line.mark != "" ? "  " + line.mark : "");
+                                        horizontal-stretch: 1;
+                                        font-size: 12px;
+                                        color: root.level-color(line.level);
+                                        wrap: word-wrap;
+                                        vertical-alignment: top;
+                                    }
+                                }
+                                if LogBus.lines.length == 0 : Text {
+                                    text: "（暂无日志）";
+                                    font-size: 12px;
+                                    color: Theme.text-faint;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ───── 右列：诊断信息 + 体检 ─────
+                VerticalLayout {
+                    width: 400px;
+                    spacing: 12px;
+
+                    Card {
+                        title: "诊断信息";
+                        trailing: "只读 · 来自真实读数";
+                        VerticalLayout {
+                            spacing: 4px;
+                            HorizontalLayout {
+                                Text { text: "版本"; font-size: 11px; color: Theme.text-faint; width: 128px; }
+                                Text { text: BackendBridge.version-text; font-size: 11px; color: Theme.text; horizontal-stretch: 1; overflow: elide; }
+                            }
+                            HorizontalLayout {
+                                Text { text: "工具状态"; font-size: 11px; color: Theme.text-faint; width: 128px; }
+                                Text { text: root.tools-output == "" ? "未检测（点「一键体检」）" : root.tools-output; font-size: 11px; color: Theme.text; horizontal-stretch: 1; overflow: elide; }
+                            }
+                            HorizontalLayout {
+                                Text { text: "设备信息"; font-size: 11px; color: Theme.text-faint; width: 128px; }
+                                Text { text: root.device-output == "" ? "未检测（点「设备信息」）" : root.device-output; font-size: 11px; color: Theme.text; horizontal-stretch: 1; overflow: elide; }
+                            }
+                        }
+                    }
+
+                    Card {
+                        title: "一键体检";
+                        trailing: root.check-status;
+                        VerticalLayout {
+                            spacing: 8px;
+                            Text { text: "真实执行 tools check / adb info-all，结果与工具状态见下方（ActionBridge.status / output）。"; font-size: 10px; color: Theme.text-faint; wrap: word-wrap; }
+                            AccentButton {
+                                text: "一键体检（tools check）";
+                                clicked => { root.tools-check(); }
+                            }
+                            GhostButton {
+                                text: "设备信息（adb info-all）";
+                                tone: "muted";
+                                clicked => { root.device-info(); }
+                            }
+                            Text { text: "状态：" + root.check-status; font-size: 11px; color: Theme.accent-2; wrap: word-wrap; }
+                            Flickable {
+                                height: 120px;
+                                width: 100%;
+                                content-width: self.width;
+                                content-height: out-col.preferred-height;
+                                out-col := VerticalLayout {
+                                    x: 4px;
+                                    y: 2px;
+                                    width: parent.width - 8px;
+                                    spacing: 4px;
+                                    Text { text: "工具检测输出："; font-size: 10px; color: Theme.text-faint; }
+                                    Text { text: root.tools-output == "" ? "（未检测）" : root.tools-output; font-size: 10px; color: Theme.text; font-family: Theme.mono-font-family; wrap: word-wrap; }
+                                    Text { text: "设备信息输出："; font-size: 10px; color: Theme.text-faint; }
+                                    Text { text: root.device-output == "" ? "（未检测）" : root.device-output; font-size: 10px; color: Theme.text; font-family: Theme.mono-font-family; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                    }
+
+                    Card {
+                        title: "刷机记录";
+                        trailing: ActionBridge.status;
+                        VerticalLayout {
+                            spacing: 8px;
+                            Text { text: "本地：flash-history.jsonl（真实落盘，重启不丢），只记录动设备的动作，最多 500 条。"; font-size: 10px; color: Theme.text-faint; wrap: word-wrap; }
+                            Text { text: "云端：跟账号走，换电脑登录同一账号也能查到完整历史（需登录）。"; font-size: 10px; color: Theme.text-faint; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                AccentButton { text: "刷新本地"; clicked => { root.refresh-history(); } }
+                                GhostButton { text: "云端记录"; tone: "accent"; clicked => { root.remote-history(); } }
+                                GhostButton { text: "导出 CSV"; tone: "muted"; clicked => { ActionBridge.run("history export", "Logs"); root.status-text = ActionBridge.status; } }
+                                GhostButton { text: "清空记录"; tone: "danger"; clicked => { root.confirm-clear-history(); } }
+                            }
+                            Flickable {
+                                height: 130px;
+                                width: 100%;
+                                content-width: self.width;
+                                content-height: hist-col.preferred-height;
+                                hist-col := VerticalLayout {
+                                    x: 4px;
+                                    y: 2px;
+                                    width: parent.width - 8px;
+                                    spacing: 2px;
+                                    Text { text: ActionBridge.output == "" ? "（点「刷新记录」读取）" : ActionBridge.output; font-size: 10px; color: Theme.text; font-family: Theme.mono-font-family; wrap: word-wrap; }
+                                }
+                            }
+                        }
+                    }
+
+                    Card {
+                        title: "快速导出";
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GhostButton { text: "导出全部日志"; horizontal-stretch: 1; clicked => { root.export-logs(); } }
+                            GhostButton { text: "导出诊断包"; horizontal-stretch: 1; clicked => { root.export-diag(); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -20,17 +20,17 @@
         </p>
 
         <div class="hero-cta">
-          <a href="https://kunawa.cn" class="btn btn-primary btn-lg" target="_blank" rel="noreferrer">
-            前往 kunawa.cn 下载 · v{{LATEST_VERSION}}
+          <a href="/download" class="btn btn-primary btn-lg">
+            查看下载渠道
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4 20h16"/></svg>
           </a>
           <a href="/console/" class="btn btn-lg">进入控制台</a>
         </div>
 
-        <p class="hero-note">单文件免安装 · Windows 10 / 11 64 位 · 无需额外运行时 · MIT 开源</p>
+        <p class="hero-note">单文件免安装 · Windows 10 / 11 64 位 · 无需额外运行时 · GPL-3.0 开源</p>
         <p class="hero-note hero-mirrors">
-          下载镜像：<a href="https://gitee.com/Xiaokunovoawa/kun-client/raw/mirror/" rel="noreferrer">Gitee 镜像</a>　·　
-          <a href="https://github.com/Xiaokunovo/KunClientV1.0.0" rel="noreferrer">GitHub</a>　·　
+          下载镜像：<a href="https://gitee.com/Xiaokunovoawa/kun-client" rel="noreferrer">Gitee 镜像</a>　·　
+          <a href="https://github.com/Xiaokunovo/KunClient/releases" rel="noreferrer">GitHub</a>　·　
           <a href="/download">全部下载渠道</a>　·　<a href="/changelog">更新日志</a>
         </p>
       </div>
@@ -41,7 +41,7 @@
                alt="KunClient 设备主页界面：左侧导航、中间设备读数与就绪检查、右侧最近刷机记录"
                width="1280" height="820" loading="eager" fetchpriority="high">
         </div>
-        <p class="hero-caption">设备主页 · v{{LATEST_VERSION}} 实际界面</p>
+        <p class="hero-caption">设备主页 · 界面示意</p>
       </div>
     </div>
   </div>
@@ -110,7 +110,7 @@
     <div class="sec-head rv">
       <span class="eyebrow"><i>02</i>能力全景</span>
       <h2 class="h-section">三块模块，覆盖全部功能</h2>
-      <p class="lede">刷写与擦除、读取与备份、专项与工具 —— 客户端十七个页面按这三块组织，订阅后即时解锁全部功能，无需会员或卡密，官网、控制台与程序里看到的分类是同一套。</p>
+      <p class="lede">刷写与擦除、读取与备份、专项与工具 —— 客户端十七个页面按这三块组织，登录后即可使用全部功能，没有订阅、会员等级或卡密，官网、控制台与程序里看到的分类是同一套。</p>
     </div>
 
     <div class="mods">
@@ -131,7 +131,7 @@
           <li>小米线刷 · flash_all 三档脚本</li>
           <li>MTK · BROM 握手与 scatter 刷写</li>
         </ul>
-        <div class="mod-foot">归入模块 01 · 会员授权按模块开通</div>
+        <div class="mod-foot">归入模块 01 · 登录后全部可用</div>
       </article>
 
       <article class="mod rv">
@@ -146,7 +146,7 @@
           <li>Payload · 超级镜像分区提取</li>
           <li>MTK · BROM 直读分区</li>
         </ul>
-        <div class="mod-foot">归入模块 02 · 会员授权按模块开通</div>
+        <div class="mod-foot">归入模块 02 · 登录后全部可用</div>
       </article>
 
       <article class="mod rv">
@@ -163,7 +163,7 @@
           <li>命令行 · ADB 与 Fastboot 指令台</li>
           <li>云端驱动 · USB / ADB / MTK 驱动下载</li>
         </ul>
-        <div class="mod-foot">归入模块 03 · 会员授权按模块开通</div>
+        <div class="mod-foot">归入模块 03 · 登录后全部可用</div>
       </article>
     </div>
   </div>
@@ -249,7 +249,7 @@
     <div class="sec-head rv">
       <span class="eyebrow"><i>05</i>下载安装</span>
       <h2 class="h-section">三步开始使用</h2>
-      <p class="lede">正式下载以官网 <a href="https://kunawa.cn" rel="noreferrer">kunawa.cn</a> 为准；网络受限可用 GitHub / Gitee 镜像获取同一安装包。</p>
+      <p class="lede">下载页汇总官方 QQ 群、GitHub 发行版和 Gitee 项目入口。</p>
     </div>
 
     <div class="dl">
@@ -258,7 +258,7 @@
           <span class="step-num">01</span>
           <div>
             <h3>前往官网下载安装包</h3>
-            <p>打开 <a href="https://kunawa.cn" rel="noreferrer">kunawa.cn</a> 下载 <strong>KunClient-Setup-{{LATEST_VERSION}}.exe</strong>（完整版含 platform-tools 与 scrcpy 投屏包、双击即用）；网络受限可选 <a href="https://gitee.com/Xiaokunovoawa/kun-client/raw/mirror/" rel="noreferrer">Gitee 镜像</a>（免登录）。</p>
+            <p>在<a href="/download">下载页</a>选择渠道，按发布说明选择适合的 Windows 安装包或压缩包。</p>
           </div>
         </div>
         <div class="step">
@@ -288,20 +288,20 @@
         <div class="release-top">
           <div class="release-ver"><b>v{{LATEST_VERSION}}</b></div>
           <div class="release-meta">发布日期：{{BUILD_DATE}}</div>
-          <a href="https://kunawa.cn" class="btn btn-primary btn-lg btn-block" target="_blank" rel="noreferrer">
-            前往 kunawa.cn 下载
+          <a href="/download" class="btn btn-primary btn-lg btn-block" target="_blank" rel="noreferrer">
+            查看下载渠道
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" width="18" height="18"><path d="M12 4v11m0 0l-4-4m4 4l4-4M4 20h16"/></svg>
           </a>
           <p class="release-alt">
-            镜像：<a href="https://gitee.com/Xiaokunovoawa/kun-client/raw/mirror/" rel="noreferrer">Gitee 镜像（免登录，适合网络受限）</a>　·　
-            <a href="https://github.com/Xiaokunovo/KunClientV1.0.0" rel="noreferrer">GitHub 仓库</a>　·　
+            镜像：<a href="https://gitee.com/Xiaokunovoawa/kun-client" rel="noreferrer">Gitee 镜像</a>　·　
+            <a href="https://github.com/Xiaokunovo/KunClient/releases" rel="noreferrer">GitHub 发行版</a>　·　
             <a href="/changelog">全部版本 →</a>
           </p>
-          <p class="release-alt">嫌体积大可下载 <strong>7z 压缩包</strong>，内容一致，解压即用；安装包校验信息见官网下载区。</p>
+          <p class="release-alt">包型与校验信息以对应渠道的发布说明为准。</p>
           <p class="release-legal">
             仅限对本人合法拥有、或已获得所有者明确授权的设备使用；
             请勿用于来历不明、遗失或被盗的设备，或用于绕开设备的防盗与账号保护机制。
-            KunClient 客户端源码以 MIT 协议开源。
+            KunClient 客户端源码以 GPL-3.0 协议开源。
           </p>
         </div>
 
@@ -328,7 +328,7 @@
       <div class="spec"><dt>当前版本</dt><dd class="mono">v{{LATEST_VERSION}}</dd></div>
       <div class="spec"><dt>芯片支持</dt><dd>高通 Qualcomm · 联发科 MTK</dd></div>
       <div class="spec"><dt>设备模式</dt><dd>ADB · Fastboot · EDL 9008 · MTK BROM</dd></div>
-      <div class="spec"><dt>使用许可</dt><dd>MIT 开源协议</dd></div>
+      <div class="spec"><dt>使用许可</dt><dd>GPL-3.0 开源协议</dd></div>
     </dl>
   </div>
 </section>
@@ -343,8 +343,8 @@
 
     <div class="faq-list rv">
       <div class="faq-item open">
-        <button type="button" class="faq-q" aria-expanded="true"><span class="qno">01</span><span class="qt">KunClient 需要订阅吗？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-        <div class="faq-a"><div><p>需要。全部功能需要订阅才可使用：没有会员等级、没有卡密、没有每日次数限制，订阅后即可使用并获得技术支持。订阅方案为￥28/月或￥128/年（年付相当于￥10.67/月，性价比更高）。订阅后即刻解锁全部功能并获得技术支持。</p></div></div>
+        <button type="button" class="faq-q" aria-expanded="true"><span class="qno">01</span><span class="qt">KunClient 收费吗？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+        <div class="faq-a"><div><p>不收费。全部功能免费开放，只需要注册并登录账号：没有订阅、没有会员等级、没有卡密、没有试用期限，也没有每日次数限制。登录仅用于账号体系与技术支持，不影响您在本地刷写。</p></div></div>
       </div>
       <div class="faq-item">
         <button type="button" class="faq-q" aria-expanded="false"><span class="qno">02</span><span class="qt">需要安装额外的运行环境吗？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
@@ -352,11 +352,11 @@
       </div>
       <div class="faq-item">
         <button type="button" class="faq-q" aria-expanded="false"><span class="qno">03</span><span class="qt">安装包在哪里下载？有哪些镜像？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-        <div class="faq-a"><div><p>正式下载以官网 kunawa.cn 为准。网络受限环境可使用 Gitee 镜像（免登录，链接见下载页）或 GitHub 仓库获取同一安装包；三处内容一致。</p></div></div>
+        <div class="faq-a"><div><p>打开<a href="/download">下载页</a>查看官方 QQ 群、GitHub 发行版和 Gitee 项目入口。各渠道的包型与版本以实际发布为准。</p></div></div>
       </div>
       <div class="faq-item">
         <button type="button" class="faq-q" aria-expanded="false"><span class="qno">04</span><span class="qt">文件太大，有没有更小的下载？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-        <div class="faq-a"><div><p>有。官网 kunawa.cn 下载区会同步发布最新安装包；嫌体积大可以下载 7z 压缩包，内容与安装版一致，解压即用。</p></div></div>
+        <div class="faq-a"><div><p>如果对应发行版提供 7z 压缩包，可以选择解压使用。请先阅读该版本的发布说明。</p></div></div>
       </div>
       <div class="faq-item">
         <button type="button" class="faq-q" aria-expanded="false"><span class="qno">05</span><span class="qt">支持哪些设备？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
@@ -380,7 +380,7 @@
       </div>
       <div class="faq-item">
         <button type="button" class="faq-q" aria-expanded="false"><span class="qno">10</span><span class="qt">KunClient 是开源的吗？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-        <div class="faq-a"><div><p>客户端源码以 MIT 协议开源（GitHub 仓库见页面底部「邮箱联系」旁的链接，或下载页的 GitHub 卡片）；本地刷写不经过服务器。账号、订阅校验与云端驱动分发由服务器提供，相关服务端代码不在开源范围内。</p></div></div>
+        <div class="faq-a"><div><p>客户端源码以 GPL-3.0 协议开源（<a href="https://github.com/Xiaokunovo/KunClient/releases" rel="noreferrer">GitHub</a> / <a href="https://gitee.com/Xiaokunovoawa/kun-client" rel="noreferrer">Gitee</a> 镜像）；本地刷写不经过服务器。账号登录与云端驱动分发由服务器提供。</p></div></div>
       </div>
       <div class="faq-item">
         <button type="button" class="faq-q" aria-expanded="false"><span class="qno">11</span><span class="qt">刷机有风险吗？</span><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
@@ -396,7 +396,7 @@
     <div class="sec-head rv">
       <span class="eyebrow"><i>08</i>关于</span>
       <h2 class="h-section">由爱好者维护的工具</h2>
-      <p class="lede">KunClient 由刷机爱好者一起开发维护，服务器、界面与测试都由社区成员志愿投入；客户端源码以 MIT 协议开源。</p>
+      <p class="lede">KunClient 由刷机爱好者一起开发维护，服务器、界面与测试都由社区成员志愿投入；客户端源码以 GPL-3.0 协议开源。</p>
     </div>
 
     <div class="team">

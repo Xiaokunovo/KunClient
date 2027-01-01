@@ -1573,6 +1573,86 @@ bool FirehoseClient::patch(quint32 sectorSize, quint64 byteOffset, quint32 lun,
     return checkAck(response, QStringLiteral("应用 GPT Patch"), error);
 }
 
+bool FirehoseClient::fixGpt(int lun, bool growLastPartition, QString* error)
+{
+    // 部分 loader 的 fixgpt 响应较慢（UFS 全 LUN 复写）；单条给 30 秒。
+    constexpr int kFixGptTimeoutMs = 30000;
+    const auto tryTag = [&](const QString& inner) {
+        if (m_cancelled.load(std::memory_order_relaxed)) {
+            if (error) *error = QStringLiteral("操作已停止");
+            return false;
+        }
+        // 上一次尝试若留下迟到 ACK，会让本次把旧响应当成新命令的结果。
+        m_transport.clear();
+        FirehoseResponse response;
+        if (!transact(xmlEnvelope(inner), &response, kFixGptTimeoutMs, error)) return false;
+        return checkAck(response, QStringLiteral("修复 GPT"), error);
+    };
+
+    if (lun >= 0) {
+        const QString tag = QStringLiteral("<fixgpt lun=\"%1\" grow_last_partition=\"%2\" />")
+                                .arg(lun).arg(growLastPartition ? 1 : 0);
+        if (m_log) m_log(QStringLiteral("修复 GPT（主备同步 + CRC，lun=%1）…").arg(lun));
+        if (tryTag(tag)) {
+            if (m_log) m_log(QStringLiteral("GPT 修复成功"));
+            return true;
+        }
+        if (m_log) m_log(QStringLiteral("GPT 修复失败"));
+        return false;
+    }
+
+    // lun=all：不要抢先 setbootablestoragedrive(0)。UFS 可启动 LUN 常是 1/2
+    // （A/B 槽位），强行 LUN0 会导致刷完开不了机；激活由上层在回读 GPT 后决策。
+    if (m_log) m_log(QStringLiteral("修复 GPT（主备同步 + CRC，lun=all）…"));
+    static const QStringList allTries{
+        QStringLiteral("<fixgpt lun=\"all\" grow_last_partition=\"1\" />"),
+        QStringLiteral("<fixgpt lun=\"all\" grow_last_partition=\"0\" />"),
+        QStringLiteral("<fixgpt lun=\"all\" />"),
+        QStringLiteral("<fixgpt />"),
+    };
+    for (const QString& tag : allTries) {
+        if (tryTag(tag)) {
+            if (m_log) m_log(QStringLiteral("GPT 修复成功（%1）").arg(tag));
+            return true;
+        }
+        if (m_log) m_log(QStringLiteral("fixgpt 尝试失败：%1").arg(tag));
+    }
+
+    const int maxLun = detectedStorageType().compare(QLatin1String("emmc"),
+                                                     Qt::CaseInsensitive) == 0 ? 1 : 6;
+    if (m_log) m_log(QStringLiteral("fixgpt lun=all 不可用，按 LUN 逐次修复…"));
+    int okCount = 0;
+    for (int index = 0; index < maxLun; ++index) {
+        if (m_cancelled.load(std::memory_order_relaxed)) {
+            if (error) *error = QStringLiteral("操作已停止");
+            return false;
+        }
+        if (tryTag(QStringLiteral("<fixgpt lun=\"%1\" />").arg(index))) {
+            ++okCount;
+            if (m_log) m_log(QStringLiteral("GPT 修复成功（lun=%1，无 grow 属性）").arg(index));
+            continue;
+        }
+        for (int grow = 0; grow <= 1; ++grow) {
+            const QString tag = QStringLiteral("<fixgpt lun=\"%1\" grow_last_partition=\"%2\" />")
+                                    .arg(index).arg(grow);
+            if (tryTag(tag)) {
+                ++okCount;
+                if (m_log) m_log(QStringLiteral("GPT 修复成功（%1）").arg(tag));
+                break;
+            }
+        }
+    }
+    if (okCount > 0) {
+        if (m_log) m_log(QStringLiteral("GPT 修复完成：已对 %1 个 LUN 成功执行 fixgpt").arg(okCount));
+        return true;
+    }
+    if (error) {
+        *error = QStringLiteral("本 Firehose 不支持 fixgpt（Realme/OPPO 常见）；分区数据已写入，"
+                                "若启动异常可换官方 Programmer 后重试");
+    }
+    return false;
+}
+
 bool FirehoseClient::setBootableStorageDrive(quint32 value, QString* error)
 {
     FirehoseResponse response;

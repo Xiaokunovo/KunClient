@@ -1,0 +1,43 @@
+[package]
+name = "kun-ui"
+description = "KunClient Rust 重写：Slint 桌面壳（M0 占位，页面逐步迁移）"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kun-app = { path = "../kun-app" }
+# GKI 拆解 / OFP 解包直接复用解析层（不在 UI 里重写一遍）
+kun-storage = { path = "../kun-storage" }
+# MTK 刷写：scatter 解析与作业清单生成
+kun-mtk = { path = "../kun-mtk" }
+# VIP digest 解析：签名弹窗要把「标签 → 文件名」摊给用户看，
+# 解析逻辑已在 kun-edl::vip 里（与真正发送给设备的完全同一份），不能在 UI 里重写一遍。
+kun-edl = { path = "../kun-edl" }
+# 内嵌 CLI：让这一个 exe 既能开界面、也能当命令行用（单文件发布）。
+kun-cli = { path = "../kun-cli" }
+ureq = "3"
+serde_json = "1"
+# 串口列表轮询（进程内直接枚举，供端口下拉「识别到就显示 COM 口」；不再每次拉 CLI）
+serialport = "4"
+chrono = "0.4"
+slint = { version = "1", default-features = false, features = ["std", "backend-winit", "renderer-femtovg", "compat-1-18", "raw-window-handle-06"] }
+# 单文件分发：运行时要解压 exe 末尾内嵌的资源 ZIP（见 src/embedded_bundle.rs）。
+# 以前只在 dev-dependencies 里（测试造 OFP 包用），单文件方案把它提到了正式依赖。
+zip = { version = "2", default-features = false, features = ["deflate"] }
+# 官方打包在编译期固定资源包 SHA-256，展开前核对实际内嵌字节。
+sha2 = "0.10"
+# 顶部任务栏手动拖拽：用屏幕坐标取鼠标位置算差分（相对坐标会被窗口移动反馈污染）
+# 另加 JobObjects：EDL 子进程挂「父死子亡」作业对象（见 edl_bridge.rs child_job），
+# 防止 UI 被强杀后 CLI 孤儿进程一直占着串口（「串口打不开」5 秒重试的根因）。
+# 另加 Gdi（显示器工作区/监视器信息）+ HiDpi（每屏 DPI、按 DPI 估算标题栏边框）：
+# 窗口跨设备居中见 main.rs `center_window_on_work_area`。
+windows-sys = { version = "0.59", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_Graphics_Gdi", "Win32_UI_HiDpi"] }
+# 取 Slint 窗口的原生 HWND（最大化 / 最小化直接走 Win32 ShowWindow，2026-12-20）
+raw-window-handle = "0.6"
+
+[build-dependencies]
+slint-build = "1"
+
+[dev-dependencies]
+tempfile = "3"

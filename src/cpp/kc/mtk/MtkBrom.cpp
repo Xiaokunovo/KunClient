@@ -2,8 +2,11 @@
 
 #include "kc/mtk/MtkTransport.h"
 
+#include <QIODevice>
 #include <QThread>
 #include <QtEndian>
+
+#include <cstring>
 
 namespace kc::mtk {
 namespace {
@@ -18,6 +21,11 @@ QByteArray be32(uint32_t value)
 
 uint16_t readBe16(const char* p) { return qFromBigEndian<uint16_t>(p); }
 uint32_t readBe32(const char* p) { return qFromBigEndian<uint32_t>(p); }
+uint16_t readLe16(const char* p)
+{
+    return static_cast<uint16_t>(static_cast<uchar>(p[0]) |
+                                 (static_cast<uint16_t>(static_cast<uchar>(p[1])) << 8));
+}
 
 // 超时预算：BROM 口是 CDC 链路，字节级等待都在毫秒量级。
 constexpr int kEchoTimeoutMs = 250;    // 单个回显字节
@@ -219,6 +227,203 @@ bool BromSession::getTargetConfig(uint32_t* targetConfig, uint16_t* status, QStr
     return true;
 }
 
+bool BromSession::getBlVer(uint8_t* version, bool* isBrom, QString* error)
+{
+    if (error) error->clear();
+    if (!isOpen()) {
+        if (error) *error = QStringLiteral("GET_BL_VER：会话未打开");
+        return false;
+    }
+    // C# GetBlVer：写 0xFE → 读 1 字节；回显恰为 0xFE 即 BROM 模式。
+    if (!m_tp->write(QByteArray(1, static_cast<char>(kCmdGetBlVer)))) {
+        if (error) *error = QStringLiteral("GET_BL_VER 写入失败：%1").arg(m_tp->lastError());
+        return false;
+    }
+    const QByteArray raw = m_tp->readExact(1, kCmdTimeoutMs);
+    if (raw.size() != 1) {
+        if (error) *error = QStringLiteral("GET_BL_VER 无应答");
+        return false;
+    }
+    const uint8_t value = static_cast<uint8_t>(raw.at(0));
+    if (version) *version = value;
+    if (isBrom) *isBrom = value == kCmdGetBlVer;
+    return true;
+}
+
+bool BromSession::getPlCap(uint32_t* caps, QString* error)
+{
+    if (error) error->clear();
+    if (!isOpen()) {
+        if (error) *error = QStringLiteral("GET_PL_CAP：会话未打开");
+        return false;
+    }
+    if (!echo(QByteArray(1, static_cast<char>(kCmdGetPlCap)))) {
+        if (error) *error = QStringLiteral("设备未应答 0xFB（该命令可能不被支持）");
+        return false;
+    }
+    const QByteArray raw = m_tp->readExact(8, kCmdTimeoutMs);
+    if (raw.size() != 8) {
+        if (error) *error = QStringLiteral("GET_PL_CAP 应答长度不足（%1/8）").arg(raw.size());
+        return false;
+    }
+    if (caps) {
+        caps[0] = readBe32(raw.constData());
+        caps[1] = readBe32(raw.constData() + 4);
+    }
+    return true;
+}
+
+bool BromSession::getVariableId(BromCmd command, QByteArray* data, QString* error)
+{
+    if (error) error->clear();
+    if (!isOpen()) {
+        if (error) *error = QStringLiteral("可变长 ID 查询：会话未打开");
+        return false;
+    }
+    constexpr quint32 kMaxIdBytes = 2 * 1024 * 1024;
+    if (!echo(QByteArray(1, static_cast<char>(command)))) {
+        if (error) *error = QStringLiteral("设备未应答命令 0x%1").arg(static_cast<int>(command), 2, 16);
+        return false;
+    }
+    const QByteArray lengthRaw = m_tp->readExact(4, kCmdTimeoutMs);
+    if (lengthRaw.size() != 4) {
+        if (error) *error = QStringLiteral("ID 长度字段不完整（%1/4）").arg(lengthRaw.size());
+        return false;
+    }
+    const quint32 length = readBe32(lengthRaw.constData());
+    if (length > kMaxIdBytes) {
+        if (error) *error = QStringLiteral("ID 长度 0x%1 超过 2 MiB，已拒绝").arg(length, 0, 16);
+        return false;
+    }
+    const QByteArray payload = m_tp->readExact(static_cast<qsizetype>(length),
+                                               length > 4096 ? 10000 : kCmdTimeoutMs);
+    if (payload.size() != static_cast<qsizetype>(length)) {
+        if (error) *error = QStringLiteral("ID 数据不完整（%1/%2）").arg(payload.size()).arg(length);
+        return false;
+    }
+    const QByteArray status = m_tp->readExact(2, kStatusTimeoutMs);
+    if (status.size() != 2 || readLe16(status.constData()) != 0) {
+        if (error) *error = QStringLiteral("ID 查询返回非零状态");
+        return false;
+    }
+    if (data) *data = payload;
+    return true;
+}
+
+bool BromSession::read16A2(uint32_t addr, int words, QVector<uint16_t>* out, QString* error)
+{
+    if (error) error->clear();
+    if (words < 0) words = 0;
+    if (!isOpen()) {
+        if (error) *error = QStringLiteral("READ16_A2：会话未打开");
+        return false;
+    }
+    if (!echo(QByteArray(1, static_cast<char>(kCmdRead16A2))) || !echoU32(addr) ||
+        !echoU32(static_cast<uint32_t>(words))) {
+        if (error) *error = QStringLiteral("READ16_A2 未被确认");
+        return false;
+    }
+    const QByteArray raw = m_tp->readExact(2 * words, kCmdTimeoutMs);
+    if (raw.size() != 2 * words) {
+        if (error) *error = QStringLiteral("READ16_A2 应答长度不足");
+        return false;
+    }
+    if (out) {
+        out->clear();
+        for (int i = 0; i < words; ++i) out->append(readBe16(raw.constData() + i * 2));
+    }
+    return true;
+}
+
+bool BromSession::bromRegisterAccess(uint32_t address, int length,
+                                     const QByteArray* writeData, QByteArray* readData,
+                                     QString* error)
+{
+    if (error) error->clear();
+    if (length <= 0 || length > 0x100000) {
+        if (error) *error = QStringLiteral("BROM 寄存器访问长度非法");
+        return false;
+    }
+    if (!isOpen()) {
+        if (error) *error = QStringLiteral("BROM 寄存器访问：会话未打开");
+        return false;
+    }
+    const uint32_t mode = writeData ? 1U : 0U;
+    if (!echo(QByteArray(1, static_cast<char>(kCmdBromRegisterAccess))) ||
+        !echoU32(mode) || !echoU32(address) || !echoU32(static_cast<uint32_t>(length))) {
+        if (error) *error = QStringLiteral("BROM 寄存器访问命令未被确认");
+        return false;
+    }
+    const QByteArray firstStatus = m_tp->readExact(2, kStatusTimeoutMs);
+    if (firstStatus.size() != 2) {
+        if (error) *error = QStringLiteral("BROM 寄存器访问无状态应答");
+        return false;
+    }
+    const uint16_t status = readLe16(firstStatus.constData());
+    if (status != 0) {
+        if (error) {
+            *error = status == 0x1A1D
+                ? QStringLiteral("BROM 寄存器访问失败（0x1A1D：Kamakiri2 cache 问题）")
+                : QStringLiteral("BROM 寄存器访问失败：0x%1").arg(status, 4, 16, QLatin1Char('0'));
+        }
+        return false;
+    }
+    if (writeData) {
+        QByteArray out(length, '\0');
+        std::memcpy(out.data(), writeData->constData(),
+                    static_cast<size_t>(qMin<qsizetype>(writeData->size(), length)));
+        if (!m_tp->write(out)) {
+            if (error) *error = QStringLiteral("BROM 寄存器写入失败：%1").arg(m_tp->lastError());
+            return false;
+        }
+    } else {
+        const QByteArray raw = m_tp->readExact(length, kCmdTimeoutMs);
+        if (raw.size() != length) {
+            if (error) *error = QStringLiteral("BROM 寄存器读取长度不足");
+            return false;
+        }
+        if (readData) *readData = raw;
+    }
+    const QByteArray secondStatus = m_tp->readExact(2, kStatusTimeoutMs);
+    if (secondStatus.size() == 2 && readLe16(secondStatus.constData()) != 0) {
+        if (error) *error = QStringLiteral("BROM 寄存器访问收尾状态非零");
+        return false;
+    }
+    return true;
+}
+
+bool BromSession::disableWatchdog(uint32_t watchdogAddr, uint32_t value, QString* error)
+{
+    return write32(watchdogAddr, QVector<uint32_t>{value}, error);
+}
+
+bool BromSession::resetToBrom(uint32_t miscLock, bool enable, int timeoutMs, QString* error)
+{
+    constexpr uint32_t kUsbdlBitEn = 0x00000001U;
+    constexpr uint32_t kUsbdlBrom = 0x00000002U;
+    constexpr uint32_t kUsbdlTimeoutMask = 0x0000FFFCU;
+    constexpr uint32_t kUsbdlTimeoutMax = kUsbdlTimeoutMask >> 2;
+    constexpr uint32_t kUsbdlMagic = 0x444C0000U;
+    constexpr uint32_t kMiscLockKeyMagic = 0xAD98U;
+
+    const uint32_t timeout = timeoutMs <= 0 ? kUsbdlTimeoutMax
+                                            : (static_cast<uint32_t>(timeoutMs / 1000) << 2);
+    uint32_t usbdl = timeout & kUsbdlTimeoutMask;
+    if (enable) usbdl |= kUsbdlBitEn;
+    usbdl &= ~kUsbdlBrom;
+    usbdl |= kUsbdlMagic;
+
+    QString localError;
+    if (!write32(miscLock, QVector<uint32_t>{kMiscLockKeyMagic}, &localError) ||
+        !write32(miscLock + 8, QVector<uint32_t>{1}, &localError) ||
+        !write32(miscLock, QVector<uint32_t>{0}, &localError) ||
+        !write32(miscLock - 0x20, QVector<uint32_t>{usbdl}, &localError)) {
+        if (error) *error = localError;
+        return false;
+    }
+    return true;
+}
+
 bool BromSession::getHwCode(uint16_t* hwCode, QString* error)
 {
     if (!isOpen()) {
@@ -255,6 +460,42 @@ bool BromSession::getHwCode(uint16_t* hwCode, QString* error)
 }
 
 // ── 内存读写（BROM 的 0xD1/0xD4 只作用于 RAM，不是存储分区）────────────────
+
+bool BromSession::dumpMemory(uint32_t startAddress, int dwords, QIODevice* output,
+                             QString* error, int chunkDwords)
+{
+    if (!output || dwords <= 0 || chunkDwords <= 0) {
+        if (error) *error = QStringLiteral("内存转储参数错误");
+        return false;
+    }
+    int done = 0;
+    while (done < dwords) {
+        if (cancelled()) {
+            if (error) *error = QStringLiteral("操作已停止");
+            return false;
+        }
+        const int count = qMin(chunkDwords, dwords - done);
+        QVector<uint32_t> words;
+        QString chunkError;
+        if (!read32(startAddress + static_cast<uint32_t>(done) * 4, count, &words, &chunkError)) {
+            if (error) *error = QStringLiteral("内存转储在 0x%1 失败：%2")
+                                    .arg(startAddress + static_cast<uint32_t>(done) * 4, 8, 16,
+                                         QLatin1Char('0'))
+                                    .arg(chunkError);
+            return false;
+        }
+        for (uint32_t value : std::as_const(words)) {
+            QByteArray raw(4, '\0');
+            qToBigEndian<uint32_t>(value, raw.data());
+            if (output->write(raw) != raw.size()) {
+                if (error) *error = QStringLiteral("内存转储写入输出失败");
+                return false;
+            }
+        }
+        done += count;
+    }
+    return true;
+}
 
 bool BromSession::read32(uint32_t addr, int dwords, QVector<uint32_t>* out, QString* error)
 {

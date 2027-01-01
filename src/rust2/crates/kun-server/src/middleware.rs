@@ -9,7 +9,7 @@ use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use tower::ServiceExt;
 use bytes::Bytes;
 use http_body_util::BodyExt;
@@ -42,7 +42,7 @@ pub struct EncSession {
     pub s2c: [u8; 32],
 }
 
-const GLOBAL_BODY_LIMIT: usize = 1 * 1024 * 1024;
+const GLOBAL_BODY_LIMIT: usize = 1024 * 1024;
 const LOGS_BODY_LIMIT: usize = 8 * 1024 * 1024;
 
 fn body_limit_for(path: &str) -> usize {
@@ -280,7 +280,7 @@ const SIG_TS_WINDOW_MS: i64 = 120 * 1000;
 const SIG_SESSION_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 const SIG_NONCE_TTL_MS: i64 = 5 * 60 * 1000;
 
-const SIG_REQUIRED_PATHS: [&str; 15] = [
+const SIG_REQUIRED_PATHS: [&str; 14] = [
     "/api/v2/login",
     "/api/v2/register",
     "/api/v2/auth/key-login",
@@ -295,15 +295,10 @@ const SIG_REQUIRED_PATHS: [&str; 15] = [
     "/api/v2/usage/log",
     "/api/v2/feedback",
     "/api/v2/client/logs",
-    "/api/v2/subscription/me",
-    // 注：SIG_REQUIRED_PREFIXES 另含 /api/v2/subscription/orders/
 ];
-const SIG_REQUIRED_PATHS_EXTRA: [&str; 3] =
-    ["/api/v2/subscription/orders", "/api/v2/subscription/redeem", "/api/v2/subscription/trial"];
-const SIG_REQUIRED_PREFIXES: [&str; 1] = ["/api/v2/subscription/orders/"];
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    crate::util::now_ms()
 }
 
 fn sig_session_prune(state: &AppState) {
@@ -338,16 +333,7 @@ pub fn sig_issue_session(state: &AppState) -> (String, String, i64) {
 }
 
 fn timing_safe_eq(a: &str, b: &str) -> bool {
-    let ba = a.as_bytes();
-    let bb = b.as_bytes();
-    if ba.len() != bb.len() {
-        return false;
-    }
-    let mut acc = 0u8;
-    for i in 0..ba.len() {
-        acc |= ba[i] ^ bb[i];
-    }
-    acc == 0
+    crate::util::timing_safe_eq(a, b)
 }
 
 pub async fn sig_guard_mw(State(state): State<Arc<AppState>>, req: Request, next: Next) -> Response {
@@ -368,10 +354,7 @@ pub async fn sig_guard_mw(State(state): State<Arc<AppState>>, req: Request, next
     }
 
     let x_enc = req.headers().get("x-enc").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let need = SIG_REQUIRED_PATHS.contains(&path.as_str())
-        || SIG_REQUIRED_PATHS_EXTRA.contains(&path.as_str())
-        || SIG_REQUIRED_PREFIXES.iter().any(|p| path.starts_with(p))
-        || !x_enc.is_empty();
+    let need = SIG_REQUIRED_PATHS.contains(&path.as_str()) || !x_enc.is_empty();
 
     let sid = req.headers().get("x-sig-sid").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let ts = req.headers().get("x-sig-ts").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();

@@ -6,11 +6,11 @@ use std::sync::Arc;
 use axum::extract::{FromRequestParts, Request, State};
 use axum::http::StatusCode;
 use axum::response::Response;
-use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::routing::post;
+use axum::Router;
 use serde_json::{json, Value};
 
-use crate::auth::{self, RequireAdmin, RequireAuth, RequireDeveloper, RequireStaff};
+use crate::auth::{self, RequireAdmin, RequireAuth};
 use crate::mail::{self, AccountMailInfo};
 use crate::respond::{self, login_rate_limited, rate_limited};
 use crate::routes::*;
@@ -288,15 +288,8 @@ async fn register(State(state): State<Arc<AppState>>, req: Request) -> Response 
         .ok()
         .flatten()
         .unwrap_or_else(|| json!({ "id": state.db.last_insert_rowid(), "username": username, "role": "user" }));
-    crate::catalog::apply_trial_days(&state, &user);
-    let fresh = state
-        .db
-        .query_one("SELECT * FROM users WHERE id = ?", vec![user.get("id").and_then(|v| v.as_i64()).unwrap_or(0).into()])
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| user.clone());
     let token = auth::sign_token(&state, user.get("id").and_then(|v| v.as_i64()).unwrap_or(0), &username, user.get("role").and_then(|v| v.as_str()).unwrap_or("user"));
-    let entitlement = crate::catalog::entitlement_of(&state, &fresh);
+    let entitlement = crate::catalog::entitlement_of(&state, &user);
     respond::json_ok(json!({
         "success": true,
         "message": "注册成功",
@@ -312,23 +305,6 @@ async fn register(State(state): State<Arc<AppState>>, req: Request) -> Response 
 
 // ─────────────────────────── POST /api/v2/auth/key-login ───────────────────────────
 
-/// 卡密核销后的统一收尾：授予会员等级（只升不降）
-fn apply_key_entitlement(state: &AppState, user_id: i64, key_row: &Value, grant_days: i64) {
-    let user = state
-        .db
-        .query_one("SELECT id, vip_level, vip_expire_at, agent_id FROM users WHERE id = ?", vec![user_id.into()])
-        .ok()
-        .flatten();
-    let Some(user) = user else { return };
-    if grant_days > 0 {
-        let granted = normalize_vip_level(key_row.get("grant_level").and_then(|v| v.as_str()).unwrap_or("vip"));
-        let cur = normalize_vip_level(user.get("vip_level").and_then(|v| v.as_str()).unwrap_or("normal"));
-        if vip_level_rank(granted) > vip_level_rank(cur) {
-            let _ = state.db.run("UPDATE users SET vip_level = ? WHERE id = ?", vec![granted.to_string().into(), user_id.into()]);
-        }
-    }
-    // 代理角色已删除：agent_id 不再写入
-}
 
 async fn key_login(State(state): State<Arc<AppState>>, req: Request) -> Response {
     let ip = crate::auth::client_ip_from_request(&req);
@@ -431,27 +407,16 @@ async fn key_login(State(state): State<Arc<AppState>>, req: Request) -> Response
     }
 
     // 消费卡密
+    //
+    // 🔴 2026-12-05：卡密曾经用于开通会员天数（`subscription::activate`）。
+    // 订阅体系已整体移除，这里只把卡密标记为已使用，不再授予任何权益 ——
+    // 免费版下所有功能本来就对已登录账号开放，无需卡密开通。
     let grant_days = key_row.get("days").and_then(|v| v.as_i64()).unwrap_or(0);
     let _ = state.db.run(
         "UPDATE license_keys SET status = 'used', user_id = ? WHERE id = ?",
         vec![uid.into(), key_row.get("id").cloned().unwrap_or(json!(0)).into()],
     );
-    if grant_days > 0 {
-        crate::subscription::activate(
-            &state,
-            uid,
-            &crate::subscription::ActivateOpts {
-                days: grant_days,
-                plan_code: Some("key".into()),
-                source: Some("key".into()),
-                source_id: key_row.get("id").and_then(|v| v.as_i64()),
-                event_kind: Some("key_activate".into()),
-                note: Some(format!("卡密 {} 激活 {} 天", normalized, grant_days)),
-                ..Default::default()
-            },
-        );
-    }
-    apply_key_entitlement(&state, uid, &key_row, grant_days);
+    let _ = grant_days; // 保留读取仅为兼容旧卡密记录
     let _ = state.db.run("UPDATE users SET last_login = datetime('now') WHERE id = ?", vec![uid.into()]);
     insert_login_log(&state, Some(uid), user.get("username").and_then(|v| v.as_str()).unwrap_or(""), "success", &ip, login_app_name(&body));
     crate::db::save_db();
@@ -747,12 +712,9 @@ async fn code_register(State(state): State<Arc<AppState>>, req: Request) -> Resp
     if !agree {
         return respond::err(StatusCode::BAD_REQUEST, format!("请先阅读并同意{}", LEGAL_DOCS));
     }
-    let ascii_re = regex::Regex::new(r"^[a-zA-Z0-9_]{3,20}$").unwrap();
-    if !ascii_re.is_match(&username) {
-        return respond::err(StatusCode::BAD_REQUEST, "用户名需3-20个字符");
-    }
-    if is_all_digits_username(&username) {
-        return respond::err(StatusCode::BAD_REQUEST, USERNAME_ALL_DIGITS_MSG);
+    let username = username.trim().to_string();
+    if let Some(msg) = username_error(&username) {
+        return respond::err(StatusCode::BAD_REQUEST, msg);
     }
     if password.len() < 6 {
         return respond::err(StatusCode::BAD_REQUEST, "密码至少6个字符");
@@ -1150,22 +1112,9 @@ async fn two_fa_verify(State(state): State<Arc<AppState>>, req: Request) -> Resp
                     "UPDATE license_keys SET status = 'used', user_id = ? WHERE id = ?",
                     vec![uid.into(), key_id.into()],
                 );
-                if grant_days > 0 {
-                    crate::subscription::activate(
-                        &state,
-                        uid,
-                        &crate::subscription::ActivateOpts {
-                            days: grant_days,
-                            plan_code: Some("key".into()),
-                            source: Some("key".into()),
-                            source_id: Some(key_id),
-                            event_kind: Some("key_activate".into()),
-                            note: Some(format!("卡密 {} 激活 {} 天（2FA 通过后消费）", key_row.get("key_code").and_then(|v| v.as_str()).unwrap_or(""), grant_days)),
-                            ..Default::default()
-                        },
-                    );
-                }
-                apply_key_entitlement(&state, uid, &key_row, grant_days);
+                // 🔴 2026-12-05：不再用卡密授予会员天数（订阅体系已移除）。
+                // 卡密只作为「一次性登录凭证」被消费，免费版下功能本就全开。
+                let _ = grant_days;
             }
 
             insert_login_log(&state, Some(uid), user.get("username").and_then(|v| v.as_str()).unwrap_or(""), "success", &ip, auth::login_app_name_from_raw(claims.app.as_deref()));

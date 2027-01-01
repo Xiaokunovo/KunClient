@@ -1,0 +1,751 @@
+// ── 2027 新岁 · 新年元素组件（2026-12-22 增强版）──────────────────────────
+//
+// 设计约束：
+//   · 保留原 UI 的布局、控件密度与 13 套强调色；新岁模式叠加「朱红标题栏 +
+//     暖纸底 + 红金装饰」（背景、表头、状态栏都染节日色，功能按钮仍走主题色）；
+//   · 元素：灯笼 / 印章 / 倒福 / 梅花枝 / 回纹 / 窗花团花 / 祥云 / 飘落花瓣；
+//   · 无模糊、无投影、无 emoji；浅色深色各一套朱砂 / 泥金令牌。
+import { Theme } from "../theme/theme.slint";
+
+// ── 梅花（12×12 五瓣 + 泥金花心）：分区 / 标题 / 卡片前的小标记 ─────────────
+export component NewYearPlum {
+    in property <length> size: 12px;
+
+    width: root.size;
+    height: root.size;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        fill: Theme.fest-red;
+        stroke: transparent;
+        commands: "M 6 0.25 A 2.25 2.25 0 1 0 6 4.75 A 2.25 2.25 0 1 0 6 0.25 Z M 9.35 2.65 A 2.25 2.25 0 1 0 9.35 7.15 A 2.25 2.25 0 1 0 9.35 2.65 Z M 8.1 6.55 A 2.25 2.25 0 1 0 8.1 11.05 A 2.25 2.25 0 1 0 8.1 6.55 Z M 3.9 6.55 A 2.25 2.25 0 1 0 3.9 11.05 A 2.25 2.25 0 1 0 3.9 6.55 Z M 2.65 2.65 A 2.25 2.25 0 1 0 2.65 7.15 A 2.25 2.25 0 1 0 2.65 2.65 Z";
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 12;
+        viewbox-height: 12;
+        fill: Theme.fest-gold;
+        stroke: transparent;
+        commands: "M 6 4.65 A 1.35 1.35 0 1 0 6 7.35 A 1.35 1.35 0 1 0 6 4.65 Z";
+    }
+}
+
+// ── 回纹横线（34×8）：贴在标题后做古典窗格收边 ─────────────────────────────
+export component NewYearFret {
+    in property <color> tone: Theme.fest-gold;
+    in property <length> glyph-width: 34px;
+
+    width: root.glyph-width;
+    height: 8px;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 34;
+        viewbox-height: 8;
+        fill: transparent;
+        stroke: root.tone;
+        stroke-width: 1.1px;
+        commands: "M 0 7 H 4 V 1 H 11 V 7 H 16 V 1 H 23 V 7 H 28 V 1 H 34";
+    }
+}
+
+// ── 回纹角花（28×28）：新年问候卡四角，可旋转 0/90/180/270 ───────────────────
+export component NewYearCorner {
+    in property <angle> turn: 0deg;
+    in property <color> tone: Theme.fest-gold;
+
+    width: 28px;
+    height: 28px;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 28;
+        viewbox-height: 28;
+        fill: transparent;
+        stroke: root.tone;
+        stroke-width: 1.2px;
+        commands: "M 1 27 V 5 Q 1 1 5 1 H 27 M 5 27 V 9 Q 5 5 9 5 H 27 M 9 22 V 13 H 13 V 9 H 22 V 18 H 13 V 22";
+        transform-origin: { x: 14px, y: 14px };
+        transform-rotation: root.turn;
+    }
+}
+
+// ── 印章「新岁」：横幅式朱文小印，纸底红字 / 朱底纸字 ──────────────────────
+export component NewYearSeal {
+    in property <length> size: 22px;
+    /// 反白款：纸底红字（用在朱红标题栏上，保证对比度）
+    in property <bool> bright: false;
+    in property <bool> interactive: false;
+    callback clicked();
+
+    width: root.size * 1.8;
+    height: root.size;
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        border-radius: 3px;
+        background: root.bright ? Theme.fest-paper : Theme.fest-red-solid;
+        border-width: 1px;
+        border-color: Theme.fest-red-deep;
+
+        // 印面内框：细金线 / 细纸线
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: parent.width - 4px;
+            height: parent.height - 4px;
+            border-radius: 1.5px;
+            border-width: 1px;
+            border-color: root.bright ? Theme.fest-gold : Theme.fest-paper;
+            opacity: 0.7;
+            background: transparent;
+        }
+        Text {
+            text: "新岁";
+            width: 100%;
+            height: 100%;
+            // 字号取 size 的 0.54（24px 印章 → ≈13px）：11px 700 的微软雅黑笔画挤在一起、
+            // 抗锯齿发虚，肉眼看字像歪的；放大到 13px 并留 0.5px 字距后「新岁」笔画分明、横平竖直。
+            font-size: root.size * 0.54;
+            font-weight: 700;
+            letter-spacing: 0.5px;
+            color: root.bright ? Theme.fest-red-deep : Theme.fest-paper;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    if root.interactive : TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// ── 倒福（菱形福字）：可带挂绳，titlebar 金底款 / 内容区朱砂款 ───────────────
+export component NewYearFu {
+    in property <length> size: 40px;
+    in property <length> rope: 0px;
+    in property <bool> inverted: true;
+    /// 金底红字款（朱红标题栏上更醒目）
+    in property <bool> bright: false;
+
+    width: root.size;
+    height: root.size + root.rope;
+
+    if root.rope > 0px : Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 0px;
+        width: 1.5px;
+        height: root.rope;
+        background: Theme.fest-gold;
+    }
+    Path {
+        y: root.rope;
+        width: root.size;
+        height: root.size;
+        viewbox-width: 40;
+        viewbox-height: 40;
+        fill: root.bright ? Theme.bar-pill-bg : Theme.fest-red-solid;
+        stroke: Theme.fest-red-deep;
+        stroke-width: 1.6px;
+        commands: "M 20 1.5 L 38.5 20 L 20 38.5 L 1.5 20 Z";
+    }
+    Path {
+        x: root.size * 0.12;
+        y: root.rope + root.size * 0.12;
+        width: root.size * 0.76;
+        height: root.size * 0.76;
+        viewbox-width: 40;
+        viewbox-height: 40;
+        fill: transparent;
+        stroke: root.bright ? Theme.fest-red-deep : Theme.fest-gold;
+        stroke-width: 1px;
+        opacity: 0.55;
+        commands: "M 20 3.4 L 36.6 20 L 20 36.6 L 3.4 20 Z";
+    }
+    Text {
+        y: root.rope;
+        width: root.size;
+        height: root.size;
+        text: "福";
+        font-size: root.size * 0.5;
+        font-weight: 700;
+        color: root.bright ? Theme.fest-red-deep : Theme.fest-paper;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        transform-origin: { x: root.size / 2, y: root.size / 2 };
+        transform-rotation: root.inverted ? 180deg : 0deg;
+    }
+}
+
+// ── 灯笼（24×44 线描比例）：挂在朱红标题栏两端，轻微摇摆 ───────────────────
+// 标题栏已是朱红底，灯身改用暖金实色 + 深朱粗描边 + 清楚的灯骨与流苏。
+export component NewYearLantern {
+    property <bool> sway: false;
+
+    width: 22px;
+    height: 36px;
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        transform-origin: { x: root.width / 2, y: 0px };
+        transform-rotation: root.sway ? 2deg : -2deg;
+        animate transform-rotation { duration: 2800ms; }
+
+        // 挂绳
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 24;
+            viewbox-height: 44;
+            fill: transparent;
+            stroke: Theme.fest-gold;
+            stroke-width: 1.4px;
+            commands: "M 12 0 V 5.6";
+        }
+        // 灯身：暖金实色 + 深朱描边
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 24;
+            viewbox-height: 44;
+            fill: Theme.fest-lantern-fill;
+            stroke: Theme.fest-red-deep;
+            stroke-width: 1.7px;
+            commands: "M 12 8 C 4.6 8 2 13 2 20.5 C 2 28 4.6 33 12 33 C 19.4 33 22 28 22 20.5 C 22 13 19.4 8 12 8 Z";
+        }
+        // 灯骨：朱红细线（中间 + 两侧弧线）
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 24;
+            viewbox-height: 44;
+            fill: transparent;
+            stroke: Theme.fest-red-deep;
+            stroke-width: 1px;
+            opacity: 0.55;
+            commands: "M 12 8.5 C 6.8 13.5 6.8 27.5 12 32.6 M 12 8.5 C 17.2 13.5 17.2 27.5 12 32.6 M 12 8.5 V 32.6";
+        }
+        // 上下灯托（深朱实色、加宽）
+        Rectangle {
+            x: 6.6px;
+            y: 5.2px;
+            width: 10.8px;
+            height: 3.6px;
+            border-radius: 1.2px;
+            background: Theme.fest-red-deep;
+        }
+        Rectangle {
+            x: 6.6px;
+            y: 31.2px;
+            width: 10.8px;
+            height: 3.6px;
+            border-radius: 1.2px;
+            background: Theme.fest-red-deep;
+        }
+        // 流苏：结 + 三缕
+        Rectangle {
+            x: 10.4px;
+            y: 35.4px;
+            width: 3.2px;
+            height: 3.2px;
+            border-radius: 1.6px;
+            background: Theme.fest-gold;
+        }
+        Path {
+            width: 100%;
+            height: 100%;
+            viewbox-width: 24;
+            viewbox-height: 44;
+            fill: transparent;
+            stroke: Theme.fest-gold;
+            stroke-width: 1.1px;
+            commands: "M 12 38.4 V 42.8 M 10.2 39.4 L 9.3 43 M 13.8 39.4 L 14.7 43";
+        }
+    }
+
+    Timer {
+        interval: 2800ms;
+        running: Theme.newyear;
+        triggered => { root.sway = !root.sway; }
+    }
+}
+
+// ── 梅花枝（150×78）：弯枝 + 五朵梅花，放在空白区的角上 ────────────────────
+export component NewYearBranch {
+    in property <color> branch-tone: Theme.fest-red-deep;
+
+    width: 150px;
+    height: 78px;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 150;
+        viewbox-height: 78;
+        fill: transparent;
+        stroke: root.branch-tone;
+        stroke-width: 1.7px;
+        stroke-line-cap: round;
+        opacity: 0.68;
+        commands: "M 4 74 C 30 64 46 54 66 46 C 86 38 104 34 126 14 M 42 56 C 58 64 74 66 92 72 M 78 40 C 86 32 92 26 96 16 M 108 26 C 116 30 124 34 136 36";
+    }
+    NewYearPlum { x: 24px; y: 44px; size: 16px; }
+    NewYearPlum { x: 58px; y: 28px; size: 13px; }
+    NewYearPlum { x: 102px; y: 6px; size: 18px; }
+    NewYearPlum { x: 82px; y: 58px; size: 13px; }
+    NewYearPlum { x: 124px; y: 30px; size: 11px; }
+    NewYearPlum { x: 40px; y: 51px; size: 9px; }
+}
+
+// ── 祥云（48×18 线描）：背景与卡片角落的祥云纹 ─────────────────────────────
+export component NewYearCloud {
+    in property <color> tone: Theme.fest-gold;
+
+    width: 48px;
+    height: 18px;
+
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 48;
+        viewbox-height: 18;
+        fill: transparent;
+        stroke: root.tone;
+        stroke-width: 1.2px;
+        stroke-line-cap: round;
+        commands: "M 2 15 H 38 C 44 15 46 11 43 8 C 41 5 36 6 35 9 C 34 3 26 1 22 5 C 19 0 9 1 9 7 C 3 6 0 11 3 14 M 12 12 C 14 9 19 10 19 13 M 25 12 C 27 9 32 10 32 13";
+    }
+}
+
+// ── 窗花团花（120×120 线描剪纸）：八瓣 + 梅花点 + 中心「福」字金框 ──────────
+export component NewYearMedallion {
+    width: 120px;
+    height: 120px;
+
+    // 外圈实线
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 120;
+        viewbox-height: 120;
+        fill: transparent;
+        stroke: Theme.fest-red;
+        stroke-width: 1.2px;
+        commands: "M 60 5 A 55 55 0 1 0 60 115 A 55 55 0 1 0 60 5 Z";
+    }
+    // 内圈虚线
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 120;
+        viewbox-height: 120;
+        fill: transparent;
+        stroke: Theme.fest-red;
+        stroke-width: 1.1px;
+        stroke-dash-array: [1.4px, 4.6px];
+        commands: "M 60 11.5 A 48.5 48.5 0 1 0 60 108.5 A 48.5 48.5 0 1 0 60 11.5 Z";
+    }
+    // 八瓣梅花
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 120;
+        viewbox-height: 120;
+        fill: transparent;
+        stroke: Theme.fest-red;
+        stroke-width: 1.1px;
+        commands: "M 60.0 14.5 C 68.6 24.5 68.6 35.5 60.0 45.5 C 51.4 35.5 51.4 24.5 60.0 14.5 Z M 92.2 27.8 C 91.2 41.0 83.4 48.8 70.3 49.7 C 71.2 36.6 79.0 28.8 92.2 27.8 Z M 105.5 60.0 C 95.5 68.6 84.5 68.6 74.5 60.0 C 84.5 51.4 95.5 51.4 105.5 60.0 Z M 92.2 92.2 C 79.0 91.2 71.2 83.4 70.3 70.3 C 83.4 71.2 91.2 79.0 92.2 92.2 Z M 60.0 105.5 C 51.4 95.5 51.4 84.5 60.0 74.5 C 68.6 84.5 68.6 95.5 60.0 105.5 Z M 27.8 92.2 C 28.8 79.0 36.6 71.2 49.7 70.3 C 48.8 83.4 41.0 91.2 27.8 92.2 Z M 14.5 60.0 C 24.5 51.4 35.5 51.4 45.5 60.0 C 35.5 68.6 24.5 68.6 14.5 60.0 Z M 27.8 27.8 C 41.0 28.8 48.8 36.6 49.7 49.7 C 36.6 48.8 28.8 41.0 27.8 27.8 Z";
+    }
+    // 花瓣叶脉
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 120;
+        viewbox-height: 120;
+        fill: transparent;
+        stroke: Theme.fest-red;
+        stroke-width: 0.8px;
+        opacity: 0.62;
+        commands: "M 60.0 22.5 L 60.0 38.0 M 86.5 33.5 L 75.6 44.4 M 97.5 60.0 L 82.0 60.0 M 86.5 86.5 L 75.6 75.6 M 60.0 97.5 L 60.0 82.0 M 33.5 86.5 L 44.4 75.6 M 22.5 60.0 L 38.0 60.0 M 33.5 33.5 L 44.4 44.4";
+    }
+    // 泥金梅花小点
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 120;
+        viewbox-height: 120;
+        fill: Theme.fest-gold;
+        stroke: transparent;
+        commands: "M 86.4 32.1 A 1.5 1.5 0 1 0 86.4 35.1 A 1.5 1.5 0 1 0 86.4 32.1 Z M 93.2 58.5 A 1.5 1.5 0 1 0 93.2 61.5 A 1.5 1.5 0 1 0 93.2 58.5 Z M 86.4 84.9 A 1.5 1.5 0 1 0 86.4 87.9 A 1.5 1.5 0 1 0 86.4 84.9 Z M 60 91.7 A 1.5 1.5 0 1 0 60 94.7 A 1.5 1.5 0 1 0 60 91.7 Z M 33.6 84.9 A 1.5 1.5 0 1 0 33.6 87.9 A 1.5 1.5 0 1 0 33.6 84.9 Z M 26.8 58.5 A 1.5 1.5 0 1 0 26.8 61.5 A 1.5 1.5 0 1 0 26.8 58.5 Z M 33.6 32.1 A 1.5 1.5 0 1 0 33.6 35.1 A 1.5 1.5 0 1 0 33.6 32.1 Z M 60 25.3 A 1.5 1.5 0 1 0 60 28.3 A 1.5 1.5 0 1 0 60 25.3 Z";
+    }
+    // 中心泥金双环 + 菱形印框
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 120;
+        viewbox-height: 120;
+        fill: transparent;
+        stroke: Theme.fest-gold;
+        stroke-width: 1.1px;
+        commands: "M 60 37 A 23 23 0 1 0 60 83 A 23 23 0 1 0 60 37 Z M 60 39.6 A 20.4 20.4 0 1 0 60 80.4 A 20.4 20.4 0 1 0 60 39.6 Z";
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 120;
+        viewbox-height: 120;
+        fill: transparent;
+        stroke: Theme.fest-red;
+        stroke-width: 1px;
+        commands: "M 60 40.5 L 79.5 60 L 60 79.5 L 40.5 60 Z";
+    }
+    Text {
+        x: 0px;
+        y: 0px;
+        width: 100%;
+        height: 100%;
+        text: "福";
+        font-size: 21px;
+        font-weight: 700;
+        color: Theme.fest-red;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// ── 整窗节日背景：暖纸底上的大团花 / 祥云 / 回纹细线（垫在页面与卡片后面）──
+export component NewYearBackdrop {
+    width: 100%;
+    height: 100%;
+
+    // 左下 / 右上大团花（只露出边缘，像铺了一张窗花纸）
+    NewYearMedallion {
+        x: -46px;
+        y: root.height - 150px;
+        width: 190px;
+        height: 190px;
+        opacity: 0.16;
+    }
+    NewYearMedallion {
+        x: root.width - 128px;
+        y: 32px;
+        width: 168px;
+        height: 168px;
+        opacity: 0.13;
+    }
+    // 祥云
+    NewYearCloud { x: root.width * 0.32; y: 48px; opacity: 0.45; }
+    NewYearCloud { x: root.width * 0.62; y: root.height - 46px; width: 58px; height: 22px; opacity: 0.4; }
+    NewYearCloud { x: 28px; y: root.height - 58px; width: 42px; height: 16px; opacity: 0.35; }
+    // 顶部金色回纹细带
+    NewYearFret { x: 14px; y: 42px; width: 42px; height: 8px; opacity: 0.5; }
+    NewYearFret { x: root.width - 56px; y: 42px; width: 42px; height: 8px; opacity: 0.5; }
+}
+
+// ── 飘落花瓣：红瓣 + 金瓣共 10 片，慢速飘落，不挡鼠标 ──────────────────────
+export component NewYearPetals {
+    property <float> phase: 0.0;
+
+    width: 100%;
+    height: 100%;
+
+    Timer {
+        interval: 60ms;
+        running: Theme.newyear;
+        triggered => { root.phase = Math.mod(root.phase + 0.0036, 1.0); }
+    }
+
+    // 第 1 片 · 红
+    Path {
+        width: 7px; height: 9px;
+        x: root.width * 0.06 + Math.mod(root.phase * 0.9 + 0.12, 1.0) * 26px;
+        y: Math.mod(root.phase * 0.82 + 0.05, 1.0) * (root.height + 24px) - 12px;
+        viewbox-width: 8; viewbox-height: 11;
+        fill: Theme.fest-red; stroke: transparent; opacity: 0.42;
+        transform-origin: { x: 3.5px, y: 4.5px };
+        transform-rotation: Math.mod(root.phase * 0.82 + 0.05, 1.0) * 320 * 1deg;
+        commands: "M 4 0.4 C 6.8 3 7.6 7 4 10.6 C 0.4 7 1.2 3 4 0.4 Z";
+    }
+    // 第 2 片 · 红
+    Path {
+        width: 9px; height: 11px;
+        x: root.width * 0.19 + Math.mod(root.phase * 1.1 + 0.48, 1.0) * 22px;
+        y: Math.mod(root.phase * 1.05 + 0.36, 1.0) * (root.height + 24px) - 12px;
+        viewbox-width: 8; viewbox-height: 11;
+        fill: Theme.fest-red; stroke: transparent; opacity: 0.36;
+        transform-origin: { x: 4.5px, y: 5.5px };
+        transform-rotation: Math.mod(root.phase * 1.05 + 0.36, 1.0) * 280 * 1deg;
+        commands: "M 4 0.4 C 6.8 3 7.6 7 4 10.6 C 0.4 7 1.2 3 4 0.4 Z";
+    }
+    // 第 3 片 · 红
+    Path {
+        width: 6px; height: 8px;
+        x: root.width * 0.35 + Math.mod(root.phase * 0.7 + 0.25, 1.0) * 20px;
+        y: Math.mod(root.phase * 0.94 + 0.7, 1.0) * (root.height + 24px) - 12px;
+        viewbox-width: 8; viewbox-height: 11;
+        fill: Theme.fest-red; stroke: transparent; opacity: 0.44;
+        transform-origin: { x: 3px, y: 4px };
+        transform-rotation: Math.mod(root.phase * 0.94 + 0.7, 1.0) * 340 * 1deg;
+        commands: "M 4 0.4 C 6.8 3 7.6 7 4 10.6 C 0.4 7 1.2 3 4 0.4 Z";
+    }
+    // 第 4 片 · 红
+    Path {
+        width: 8px; height: 10px;
+        x: root.width * 0.53 + Math.mod(root.phase * 1.15 + 0.58, 1.0) * 24px;
+        y: Math.mod(root.phase * 1.12 + 0.18, 1.0) * (root.height + 24px) - 12px;
+        viewbox-width: 8; viewbox-height: 11;
+        fill: Theme.fest-red; stroke: transparent; opacity: 0.38;
+        transform-origin: { x: 4px, y: 5px };
+        transform-rotation: Math.mod(root.phase * 1.12 + 0.18, 1.0) * 300 * 1deg;
+        commands: "M 4 0.4 C 6.8 3 7.6 7 4 10.6 C 0.4 7 1.2 3 4 0.4 Z";
+    }
+    // 第 5 片 · 红
+    Path {
+        width: 7px; height: 9px;
+        x: root.width * 0.71 + Math.mod(root.phase * 0.85 + 0.36, 1.0) * 22px;
+        y: Math.mod(root.phase * 0.9 + 0.52, 1.0) * (root.height + 24px) - 12px;
+        viewbox-width: 8; viewbox-height: 11;
+        fill: Theme.fest-red; stroke: transparent; opacity: 0.42;
+        transform-origin: { x: 3.5px, y: 4.5px };
+        transform-rotation: Math.mod(root.phase * 0.9 + 0.52, 1.0) * 330 * 1deg;
+        commands: "M 4 0.4 C 6.8 3 7.6 7 4 10.6 C 0.4 7 1.2 3 4 0.4 Z";
+    }
+    // 第 6 片 · 红
+    Path {
+        width: 8px; height: 10px;
+        x: root.width * 0.89 + Math.mod(root.phase * 1.0 + 0.15, 1.0) * 18px;
+        y: Math.mod(root.phase * 1.18 + 0.85, 1.0) * (root.height + 24px) - 12px;
+        viewbox-width: 8; viewbox-height: 11;
+        fill: Theme.fest-red; stroke: transparent; opacity: 0.34;
+        transform-origin: { x: 4px, y: 5px };
+        transform-rotation: Math.mod(root.phase * 1.18 + 0.85, 1.0) * 290 * 1deg;
+        commands: "M 4 0.4 C 6.8 3 7.6 7 4 10.6 C 0.4 7 1.2 3 4 0.4 Z";
+    }
+    // 第 7 片 · 红
+    Path {
+        width: 6px; height: 8px;
+        x: root.width * 0.12 + Math.mod(root.phase * 0.92 + 0.82, 1.0) * 20px;
+        y: Math.mod(root.phase * 0.88 + 0.82, 1.0) * (root.height + 24px) - 12px;
+        viewbox-width: 8; viewbox-height: 11;
+        fill: Theme.fest-red; stroke: transparent; opacity: 0.40;
+        transform-origin: { x: 3px, y: 4px };
+        transform-rotation: Math.mod(root.phase * 0.88 + 0.82, 1.0) * 310 * 1deg;
+        commands: "M 4 0.4 C 6.8 3 7.6 7 4 10.6 C 0.4 7 1.2 3 4 0.4 Z";
+    }
+    // 第 8 片 · 金
+    Path {
+        width: 6px; height: 8px;
+        x: root.width * 0.44 + Math.mod(root.phase * 1.02 + 0.28, 1.0) * 22px;
+        y: Math.mod(root.phase * 1.02 + 0.28, 1.0) * (root.height + 24px) - 12px;
+        viewbox-width: 8; viewbox-height: 11;
+        fill: Theme.fest-gold; stroke: transparent; opacity: 0.55;
+        transform-origin: { x: 3px, y: 4px };
+        transform-rotation: Math.mod(root.phase * 1.02 + 0.28, 1.0) * 300 * 1deg;
+        commands: "M 4 0.4 C 6.8 3 7.6 7 4 10.6 C 0.4 7 1.2 3 4 0.4 Z";
+    }
+    // 第 9 片 · 红（大）
+    Path {
+        width: 10px; height: 12px;
+        x: root.width * 0.62 + Math.mod(root.phase * 0.78 + 0.62, 1.0) * 24px;
+        y: Math.mod(root.phase * 0.78 + 0.62, 1.0) * (root.height + 24px) - 12px;
+        viewbox-width: 8; viewbox-height: 11;
+        fill: Theme.fest-red; stroke: transparent; opacity: 0.42;
+        transform-origin: { x: 5px, y: 6px };
+        transform-rotation: Math.mod(root.phase * 0.78 + 0.62, 1.0) * 260 * 1deg;
+        commands: "M 4 0.4 C 6.8 3 7.6 7 4 10.6 C 0.4 7 1.2 3 4 0.4 Z";
+    }
+    // 第 10 片 · 金
+    Path {
+        width: 7px; height: 9px;
+        x: root.width * 0.80 + Math.mod(root.phase * 0.96 + 0.02, 1.0) * 20px;
+        y: Math.mod(root.phase * 0.96 + 0.02, 1.0) * (root.height + 24px) - 12px;
+        viewbox-width: 8; viewbox-height: 11;
+        fill: Theme.fest-gold; stroke: transparent; opacity: 0.5;
+        transform-origin: { x: 3.5px, y: 4.5px };
+        transform-rotation: Math.mod(root.phase * 0.96 + 0.02, 1.0) * 340 * 1deg;
+        commands: "M 4 0.4 C 6.8 3 7.6 7 4 10.6 C 0.4 7 1.2 3 4 0.4 Z";
+    }
+}
+
+// ── 节日红主按钮（问候卡用）：朱砂实底 + 纸色字，比主题描边按钮更喜庆 ────────
+component FestButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+
+    width: 150px;
+    height: 34px;
+    border-radius: Theme.r-sm;
+    border-width: 1px;
+    border-color: Theme.fest-red-deep;
+    background: touch.pressed ? Theme.fest-red-deep
+        : touch.has-hover ? Theme.fest-red-solid.darker(0.12)
+        : Theme.fest-red-solid;
+    animate background { duration: 120ms; }
+
+    Text {
+        text: root.text;
+        width: 100%;
+        height: 100%;
+        font-size: 13px;
+        font-weight: 700;
+        color: Theme.fest-paper;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// ── 新岁启封问候覆盖层：朱红横幅 + 纸面卡片 + 四角回纹 + 窗花团花 ────────────
+export component NewYearGreeting {
+    callback close();
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #00000066;
+
+        TouchArea {
+            width: 100%;
+            height: 100%;
+            clicked => { root.close(); }
+        }
+
+        card := Rectangle {
+            width: 440px;
+            height: body.preferred-height + 74px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Theme.surface;
+            border-radius: Theme.r-lg;
+            border-width: 1px;
+            border-color: Theme.fest-gold;
+            clip: true;
+
+            // 拦住卡片区域的点击（放最底层：不能盖住下面的「进入工作台」按钮）
+            TouchArea {
+                width: 100%;
+                height: 100%;
+                clicked => { }
+            }
+
+            // 顶部朱红横幅
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 40px;
+                background: Theme.fest-red-solid;
+            }
+            Text {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 40px;
+                text: "2027 · 新岁";
+                font-size: 13px;
+                font-weight: 700;
+                letter-spacing: 4px;
+                color: Theme.fest-paper;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                x: 0px;
+                y: 40px;
+                width: 100%;
+                height: 1px;
+                background: Theme.fest-gold;
+            }
+
+            // 卡片四角回纹（上角压在红幅上，下角落在纸面）
+            NewYearCorner { x: 8px; y: 8px; }
+            NewYearCorner { x: parent.width - self.width - 8px; y: 8px; turn: 90deg; }
+            NewYearCorner { x: parent.width - self.width - 8px; y: parent.height - self.height - 8px; turn: 180deg; }
+            NewYearCorner { x: 8px; y: parent.height - self.height - 8px; turn: 270deg; }
+
+            body := VerticalLayout {
+                x: 0px;
+                y: 56px;
+                width: 100%;
+                padding-left: 34px;
+                padding-right: 34px;
+                spacing: 0px;
+                alignment: LayoutAlignment.start;
+                cross-axis-alignment: CrossAxisAlignment.center;
+
+                NewYearMedallion { width: 112px; height: 112px; }
+
+                Rectangle { height: 8px; }
+                Text {
+                    text: "新岁启封 · 万事顺遂";
+                    font-size: 21px;
+                    font-weight: 700;
+                    letter-spacing: 1.5px;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                }
+                Rectangle { height: 4px; }
+                Text {
+                    text: "KunClient 1.0.0 Beta · 新年特别版";
+                    font-size: 11px;
+                    color: Theme.text-faint;
+                    horizontal-alignment: center;
+                }
+                Rectangle { height: 12px; }
+
+                // 泥金细线 + 梅花分隔
+                HorizontalLayout {
+                    width: 100%;
+                    spacing: 8px;
+                    cross-axis-alignment: CrossAxisAlignment.center;
+                    Rectangle { horizontal-stretch: 1; height: 1px; background: Theme.fest-hairline; }
+                    NewYearPlum { size: 11px; }
+                    Rectangle { horizontal-stretch: 1; height: 1px; background: Theme.fest-hairline; }
+                }
+
+                Rectangle { height: 12px; }
+                Text {
+                    width: 100%;
+                    text: "愿新的一年，每一次刷写都顺利，\n每一份数据都平安。";
+                    font-size: 12px;
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+                Rectangle { height: 16px; }
+
+                FestButton {
+                    text: "进入工作台";
+                    clicked => { root.close(); }
+                }
+                Rectangle { height: 9px; }
+                Text {
+                    width: 100%;
+                    height: 14px;
+                    text: "点击标题栏印章 / 福字可随时再看 · 设置 → 外观 可开关新年元素";
+                    font-size: 10px;
+                    color: Theme.text-faint;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                Rectangle { height: 20px; }
+            }
+        }
+    }
+}

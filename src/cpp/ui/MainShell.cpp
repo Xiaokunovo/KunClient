@@ -8,7 +8,6 @@
 #include "kc/version.h"
 #include "ui/ShellStatus.h"
 #include "ui/dialogs/GlassDialog.h"
-#include "ui/dialogs/SubscriptionUpsellDialog.h"
 #include "ui/pages/AboutPage.h"
 #include "ui/pages/AndroidToolsPage.h"
 #include "ui/pages/AppManagerPage.h"
@@ -36,8 +35,8 @@
 #include "ui/widgets/UiKit.h"
 
 #include <QAbstractButton>
+#include <QAction>
 #include <QApplication>
-#include <QButtonGroup>
 #include <QDateTime>
 #include <QEvent>
 #include <QFrame>
@@ -46,10 +45,13 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
 #include <QPushButton>
+#include <QResizeEvent>
+#include <QScreen>
 #include <QScrollArea>
 #include <QSettings>
 #include <QShortcut>
@@ -69,7 +71,7 @@ namespace {
 
 QIcon navIcon(AppIcon icon, const QColor& color)
 {
-    return QIcon(appIconPixmap(icon, color, 18));
+    return QIcon(appIconPixmap(icon, color, 16));
 }
 
 QColor navIconColor(bool active)
@@ -78,28 +80,12 @@ QColor navIconColor(bool active)
                   : ThemeManager::instance().color(ColorToken::TextFaint);
 }
 
-/// 侧栏导航项：图标 + 文字，选中态是强调色淡底药丸（见 app.qss #navItem）。
-class NavButton final : public QToolButton {
-public:
-    explicit NavButton(const QString& text, QWidget* parent = nullptr) : QToolButton(parent)
-    {
-        setText(text);
-        setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        setCheckable(true);
-        setCursor(Qt::PointingHandCursor);
-        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        setFixedHeight(34);
-        setIconSize(QSize(18, 18));
-        setObjectName(QStringLiteral("navItem"));
-    }
-};
-
 QFrame* vline(const char* objectName)
 {
     auto* f = new QFrame;
     f->setObjectName(QString::fromLatin1(objectName));
     f->setFixedWidth(1);
-    f->setFixedHeight(14);
+    f->setFixedHeight(12);
     return f;
 }
 
@@ -125,12 +111,16 @@ MainShell::MainShell(QWidget* parent) : QMainWindow(parent)
 {
     s_instance = this;
     setWindowTitle(QStringLiteral("KunClient by小坤ovo"));
-    resize(1280, 820);
-    // 🔴 最小窗口不是随便定的：240 导航 + 2×28 页边距 + 各页最小内容宽。
-    //    以前定 1024×680，而 EDL / MTK 这类双栏页的最小内容宽就有 1000+，
-    //    于是「窗口能拖到的最小尺寸」以下全是裁切与横向滚动条 —— 用户看到的是
-    //    「右侧按钮少一半」，而不是「窗口太小」。宁可把窗口卡大一点。
-    setMinimumSize(1152, 740);
+    // 初始尺寸跟随实际可用屏幕：1366×768 @125% 的逻辑工作区只有约 1093×614，
+    // 固定 1280×820 会直接超出屏幕、底部状态栏被切掉（用户感觉「UI 没适配」）。
+    const QRect avail = QGuiApplication::primaryScreen()
+                            ? QGuiApplication::primaryScreen()->availableGeometry()
+                            : QRect(0, 0, 1280, 820);
+    const int initW = qMin(1200, qMax(920, avail.width() - 24));
+    const int initH = qMin(760, qMax(600, avail.height() - 24));
+    resize(initW, initH);
+    // 顶部菜单不再占 240px 侧栏，最小宽度按内容区 1000px + 边距即可。
+    setMinimumSize(1040, 600);
 
     buildUi();
     registerPages();
@@ -182,27 +172,13 @@ MainShell::MainShell(QWidget* parent) : QMainWindow(parent)
     });
     refreshSubChip();
 
-    // 右下角剩余时间每秒重算：天数不会天天变，但「最后一天」要能看到小时/分钟在走，
-    // 而且跨过到期点必须立刻切成「已过期」——否则用户会以为还能用。
-    m_subTick = new QTimer(this);
-    m_subTick->setInterval(1000);
-    connect(m_subTick, &QTimer::timeout, this, [this] {
-        // 只在有明确到期时间时才需要每秒刷（未登录/作者/未订阅都是静态文案）。
-        const auto ent = kc::billing::SubscriptionService::instance().entitlement();
-        if (ent.periodEndMs > 0) refreshSubChip();
-    });
-    m_subTick->start();
+    // 免费版：右下角读数只有「免费版 / 未登录」两种静态态，无需每秒重算到期时间。
 
-    // 闸门轮询：250ms 取一次「刚才被拦了什么」，2 秒防抖后弹订阅引导。
+    // 闸门轮询：现在唯一拦截原因是「未登录」，轮询到就直接弹登录窗。
     m_blockedPoll = new QTimer(this);
-    m_blockedPoll->setInterval(250);
+    m_blockedPoll->setInterval(50);
     connect(m_blockedPoll, &QTimer::timeout, this, &MainShell::pollBlockedNotices);
     m_blockedPoll->start();
-
-    m_upsellDebounce = new QTimer(this);
-    m_upsellDebounce->setSingleShot(true);
-    m_upsellDebounce->setInterval(2000);
-    connect(m_upsellDebounce, &QTimer::timeout, this, &MainShell::showUpsell);
 
     // 默认落在第一页（组顺序里排最前的那组）。
     if (!m_pages.isEmpty()) showPage(0);
@@ -211,7 +187,7 @@ MainShell::MainShell(QWidget* parent) : QMainWindow(parent)
     // 启动时 main.cpp 已完成 restore()，这里直接读一次即可。
     refreshBrandSignature();
 
-    // Ctrl+K 命令面板：22 页全塞进侧栏之后，「找页」比「点页」快得多。
+    // Ctrl+K 命令面板：顶部菜单按组收纳 22 页，搜索仍是最快的直达入口。
     auto* paletteShortcut = new QShortcut(QKeySequence(QStringLiteral("Ctrl+K")), this);
     connect(paletteShortcut, &QShortcut::activated, this, [this] { openCommandPalette(); });
 }
@@ -237,14 +213,11 @@ void MainShell::buildUi()
 
     auto* body = new QWidget(central);
     body->setObjectName(QStringLiteral("shellBody"));
-    auto* bodyLay = new QHBoxLayout(body);
+    auto* bodyLay = new QVBoxLayout(body);
     bodyLay->setContentsMargins(0, 0, 0, 0);
     bodyLay->setSpacing(0);
 
-    m_navPane = buildNavPane();
-    bodyLay->addWidget(m_navPane);
-
-    // 内容列 = 页面栈。
+    // 内容区直接铺满：导航已经收进顶栏菜单，不再保留左侧栏。
     auto* content = new QWidget(body);
     content->setObjectName(QStringLiteral("contentArea"));
     auto* contentLay = new QVBoxLayout(content);
@@ -275,31 +248,40 @@ QWidget* MainShell::buildTopBar()
 {
     auto* bar = new QFrame(this);
     bar->setObjectName(QStringLiteral("shellTopBar"));
-    bar->setFixedHeight(54);
+    bar->setFixedHeight(44);
 
     auto* lay = new QHBoxLayout(bar);
-    lay->setContentsMargins(16, 0, 16, 0);
-    lay->setSpacing(10);
+    lay->setContentsMargins(12, 0, 12, 0);
+    lay->setSpacing(8);
 
-    // 品牌：KunClient by小坤ovo —— 控制台个性签名（登录响应下发，落盘缓存，
-    // 离线可见最后一次签名）跟在后面，见 refreshBrandSignature()。
-    m_brandName = new QLabel(QStringLiteral("KunClient by小坤ovo"), bar);
-    m_brandName->setObjectName(QStringLiteral("navBrand"));
+    // 品牌：KunClient by小坤ovo —— 控制台个性签名跟在后面，见 refreshBrandSignature()。
+    m_brandName = new QLabel(QStringLiteral("KunClient"), bar);
+    m_brandName->setObjectName(QStringLiteral("shellBrandName"));
     lay->addWidget(m_brandName);
 
     m_brandVersion = new QLabel(QString::fromLatin1(kc::kVersionString), bar);
-    m_brandVersion->setObjectName(QStringLiteral("navBrandVersion"));
+    m_brandVersion->setObjectName(QStringLiteral("shellBrandVersion"));
     lay->addWidget(m_brandVersion);
 
     m_brandSignature = new QLabel(bar);
-    m_brandSignature->setObjectName(QStringLiteral("navBrandSignature"));
+    m_brandSignature->setObjectName(QStringLiteral("shellBrandSignature"));
     m_brandSignature->setVisible(false);   // 无签名不占位
     lay->addWidget(m_brandSignature);
 
-    // 面包屑：分组 / 页名 —— 工具型界面要能一眼看出「我在哪」。
-    lay->addSpacing(8);
+    lay->addWidget(vline("topBarSep"));
+
+    // 顶部菜单：概览直达，其余四组用下拉菜单收纳，替代原 240px 侧栏。
+    auto* menuHost = new QWidget(bar);
+    menuHost->setObjectName(QStringLiteral("topMenuBar"));
+    m_menuLayout = new QHBoxLayout(menuHost);
+    m_menuLayout->setContentsMargins(0, 0, 0, 0);
+    m_menuLayout->setSpacing(2);
+    lay->addWidget(menuHost);
+
     m_breadcrumb = new QLabel(bar);
     m_breadcrumb->setObjectName(QStringLiteral("shellCrumb"));
+    m_breadcrumb->setMaximumWidth(150);
+    lay->addSpacing(4);
     lay->addWidget(m_breadcrumb);
 
     lay->addStretch(1);
@@ -308,11 +290,11 @@ QWidget* MainShell::buildTopBar()
     m_deviceChip = new QFrame(bar);
     m_deviceChip->setObjectName(QStringLiteral("deviceChip"));
     m_deviceChip->setCursor(Qt::PointingHandCursor);
-    m_deviceChip->setFixedHeight(30);
+    m_deviceChip->setFixedHeight(26);
     {
         auto* chip = new QHBoxLayout(m_deviceChip);
-        chip->setContentsMargins(10, 0, 11, 0);
-        chip->setSpacing(8);
+        chip->setContentsMargins(8, 0, 9, 0);
+        chip->setSpacing(6);
         m_chipMode = new QLabel(QStringLiteral("未连接"), m_deviceChip);
         m_chipMode->setObjectName(QStringLiteral("deviceChipMode"));
         m_chipState = new StatusPill(QString(), Tone::Idle, m_deviceChip);
@@ -327,61 +309,24 @@ QWidget* MainShell::buildTopBar()
 
     // 命令面板入口
     m_paletteButton = new QPushButton(QStringLiteral("⌘K"), bar);
-    m_paletteButton->setObjectName(QStringLiteral("navCollapseBtn"));
+    m_paletteButton->setObjectName(QStringLiteral("topBarAction"));
     m_paletteButton->setToolTip(QStringLiteral("搜索页面（Ctrl+K）"));
     m_paletteButton->setCursor(Qt::PointingHandCursor);
-    m_paletteButton->setFixedHeight(28);
+    m_paletteButton->setFixedHeight(24);
     connect(m_paletteButton, &QPushButton::clicked, this, &MainShell::openCommandPalette);
     lay->addWidget(m_paletteButton);
 
     m_themeToggle = new QPushButton(bar);
-    m_themeToggle->setObjectName(QStringLiteral("navCollapseBtn"));
+    m_themeToggle->setObjectName(QStringLiteral("topBarAction"));
     m_themeToggle->setCursor(Qt::PointingHandCursor);
-    m_themeToggle->setFixedHeight(28);
+    m_themeToggle->setFixedHeight(24);
+    m_themeToggle->setFixedWidth(28);
     connect(m_themeToggle, &QPushButton::clicked, this, [this] {
         applyTheme(!m_darkTheme);
     });
     lay->addWidget(m_themeToggle);
 
     return bar;
-}
-
-QWidget* MainShell::buildNavPane()
-{
-    auto* pane = new QFrame(this);
-    pane->setObjectName(QStringLiteral("navPane"));
-    pane->setFixedWidth(240);
-
-    auto* lay = new QVBoxLayout(pane);
-    lay->setContentsMargins(10, 10, 10, 10);
-    lay->setSpacing(4);
-
-    m_navScroll = new QScrollArea(pane);
-    m_navScroll->setObjectName(QStringLiteral("navScroll"));
-    m_navScroll->setWidgetResizable(true);
-    m_navScroll->setFrameShape(QFrame::NoFrame);
-    m_navScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    m_navBody = new QWidget(m_navScroll);
-    m_navBody->setObjectName(QStringLiteral("navBody"));
-    new QVBoxLayout(m_navBody);
-    m_navBody->layout()->setContentsMargins(0, 0, 0, 0);
-    m_navBody->layout()->setSpacing(2);
-    m_navScroll->setWidget(m_navBody);
-    lay->addWidget(m_navScroll, 1);
-
-    m_navGroup = new QButtonGroup(this);
-    m_navGroup->setExclusive(true);
-
-    m_navCollapseBtn = new QPushButton(QStringLiteral("«  收起"), pane);
-    m_navCollapseBtn->setObjectName(QStringLiteral("navCollapseBtn"));
-    m_navCollapseBtn->setCursor(Qt::PointingHandCursor);
-    m_navCollapseBtn->setFixedHeight(30);
-    connect(m_navCollapseBtn, &QPushButton::clicked, this, [this] {
-        setNavCollapsed(!m_navCollapsed);
-    });
-    lay->addWidget(m_navCollapseBtn);
-
-    return pane;
 }
 
 QWidget* MainShell::buildStatusBar()
@@ -396,8 +341,8 @@ QWidget* MainShell::buildStatusBar()
     m_progressRow = new QFrame(bar);
     m_progressRow->setObjectName(QStringLiteral("statusProgressRow"));
     auto* pr = new QHBoxLayout(m_progressRow);
-    pr->setContentsMargins(16, 6, 16, 2);
-    pr->setSpacing(8);
+    pr->setContentsMargins(12, 4, 12, 1);
+    pr->setSpacing(6);
     m_barTotal = new ToolProgressBar(m_progressRow);
     m_barTotal->setObjectName(QStringLiteral("statusBarTotal"));
     m_barTotal->setFixedHeight(14);
@@ -415,8 +360,8 @@ QWidget* MainShell::buildStatusBar()
     auto* row = new QFrame(bar);
     row->setObjectName(QStringLiteral("statusInfoRow"));
     auto* h = new QHBoxLayout(row);
-    h->setContentsMargins(16, 6, 16, 7);
-    h->setSpacing(10);
+    h->setContentsMargins(12, 4, 12, 5);
+    h->setSpacing(8);
 
     m_statusDevice = statusValue(QStringLiteral("-"), "statusMono");
     m_statusLink = statusValue(QStringLiteral("等待连接"));
@@ -482,63 +427,113 @@ QWidget* MainShell::buildStatusBar()
 // ─────────────────────────────────────────────────────────────────────────────
 //  导航
 // ─────────────────────────────────────────────────────────────────────────────
-void MainShell::addNavSection(QVBoxLayout* lay, const QString& label)
+void MainShell::rebuildTopMenus()
 {
-    auto* l = new QLabel(label, m_navBody);
-    l->setObjectName(QStringLiteral("navSection"));
-    lay->addSpacing(10);
-    lay->addWidget(l);
-    m_navGroupLabels.insert(label, label);
+    if (!m_menuLayout) return;
+    while (QLayoutItem* item = m_menuLayout->takeAt(0)) {
+        if (QWidget* w = item->widget()) w->deleteLater();
+        delete item;
+    }
+    m_menuGroupButtons.clear();
+    m_menuGroupOrder.clear();
+    m_navActions.clear();
+    m_actionIconKey.clear();
+
+    struct GroupSpec { const char* tag; const char* label; };
+    const GroupSpec specs[] = {
+        {"overview", "概览"},
+        {"flash", "刷机"},
+        {"device", "设备"},
+        {"tools", "工具"},
+        {"system", "系统"},
+    };
+    auto* host = qobject_cast<QWidget*>(m_menuLayout->parentWidget());
+
+    for (const GroupSpec& spec : specs) {
+        const QString tag = QString::fromLatin1(spec.tag);
+        QVector<int> indexes;
+        for (int i = 0; i < m_pages.size(); ++i) {
+            if (!m_pages[i].hidden && m_pages[i].group == tag) indexes.append(i);
+        }
+        if (indexes.isEmpty()) continue;
+
+        auto* btn = new QToolButton(host);
+        btn->setObjectName(QStringLiteral("topMenuButton"));
+        btn->setCursor(Qt::PointingHandCursor);
+        btn->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        btn->setFixedHeight(28);
+        btn->setProperty("navGroup", tag);
+        btn->setToolTip(QString::fromUtf8(spec.label));
+
+        if (tag == QLatin1String("overview")) {
+            // 概览就是设备主页：一次点击直达，不绕下拉。
+            btn->setText(QString::fromUtf8(spec.label));
+            const int homeIndex = indexes.first();
+            connect(btn, &QToolButton::clicked, this, [this, homeIndex] { showPage(homeIndex); });
+        } else {
+            btn->setText(QString::fromUtf8(spec.label) + QStringLiteral(" ▾"));
+            btn->setPopupMode(QToolButton::InstantPopup);
+            auto* menu = new QMenu(btn);
+            menu->setObjectName(QStringLiteral("topNavMenu"));
+            for (int idx : indexes) {
+                const auto& e = m_pages[idx];
+                const AppIcon ic = appIconForKey(e.key);
+                auto* act = menu->addAction(navIcon(ic, navIconColor(false)), e.title);
+                act->setCheckable(true);
+                act->setProperty("navIcon", static_cast<int>(ic));
+                act->setData(idx);
+                connect(act, &QAction::triggered, this, [this, idx] { showPage(idx); });
+                m_navActions.insert(e.key, act);
+                m_actionIconKey.insert(e.key, e.key);
+            }
+            btn->setMenu(menu);
+        }
+
+        m_menuLayout->addWidget(btn);
+        m_menuGroupButtons.insert(tag, btn);
+        m_menuGroupOrder.append(tag);
+    }
+    m_menuLayout->addStretch(1);
+    updateTopMenuState(m_stack ? m_stack->currentIndex() : -1);
 }
 
-QToolButton* MainShell::addNavItem(QVBoxLayout* lay, const QString& key,
-                                   const QString& title, int pageIndex)
+void MainShell::updateTopMenuState(int pageIndex)
 {
-    auto* btn = new NavButton(title, m_navBody);
-    btn->setProperty("navKey", key);
-    btn->setProperty("pageIndex", pageIndex);
-    btn->setToolTip(title);
-    // 按分组/key 选图标（与 appIconForKey 同一张表，不再另抄一份）。
-    const AppIcon ic = appIconForKey(key);
-    btn->setIcon(navIcon(ic, navIconColor(false)));
-    btn->setProperty("navIcon", static_cast<int>(ic));
-    // 激活时图标同步换成强调色，避免「蓝底 + 灰图标」的割裂感。
-    connect(btn, &QToolButton::toggled, btn, [btn, ic](bool active) {
-        btn->setIcon(navIcon(ic, navIconColor(active)));
-    });
-    connect(btn, &QToolButton::clicked, this, [this, pageIndex] { showPage(pageIndex); });
-    m_navGroup->addButton(btn);
-    lay->addWidget(btn);
-    return btn;
+    const bool valid = pageIndex >= 0 && pageIndex < m_pages.size();
+    const QString currentKey = valid ? m_pages[pageIndex].key : QString();
+    const QString currentGroup = valid ? m_pages[pageIndex].group : QString();
+
+    for (auto it = m_menuGroupButtons.begin(); it != m_menuGroupButtons.end(); ++it) {
+        QToolButton* btn = it.value();
+        if (!btn) continue;
+        const bool active = valid && it.key() == currentGroup;
+        if (btn->property("active").toBool() == active) continue;
+        btn->setProperty("active", active);
+        btn->style()->unpolish(btn);
+        btn->style()->polish(btn);
+    }
+
+    for (auto it = m_navActions.begin(); it != m_navActions.end(); ++it) {
+        QAction* act = it.value();
+        if (!act) continue;
+        const bool checked = it.key() == currentKey;
+        act->setChecked(checked);
+        const QVariant raw = act->property("navIcon");
+        if (raw.isValid()) {
+            act->setIcon(navIcon(static_cast<AppIcon>(raw.toInt()), navIconColor(checked)));
+        }
+    }
 }
 
 void MainShell::refreshNavIcons()
 {
-    if (!m_navGroup) return;
-    for (QAbstractButton* btn : m_navGroup->buttons()) {
-        const QVariant raw = btn->property("navIcon");
+    for (auto it = m_navActions.begin(); it != m_navActions.end(); ++it) {
+        QAction* act = it.value();
+        if (!act) continue;
+        const QVariant raw = act->property("navIcon");
         if (!raw.isValid()) continue;
-        const auto ic = static_cast<AppIcon>(raw.toInt());
-        btn->setIcon(navIcon(ic, navIconColor(btn->isChecked())));
+        act->setIcon(navIcon(static_cast<AppIcon>(raw.toInt()), navIconColor(act->isChecked())));
     }
-}
-
-void MainShell::setNavCollapsed(bool collapsed)
-{
-    m_navCollapsed = collapsed;
-    if (!m_navPane) return;
-    m_navPane->setFixedWidth(collapsed ? 64 : 240);
-    if (m_navCollapseBtn) m_navCollapseBtn->setText(collapsed ? QStringLiteral("»")
-                                                              : QStringLiteral("«  收起"));
-    // 折叠态：只留图标，隐藏文字与分组标题（tooltip 顶替文字）。
-    for (auto* btn : m_navGroup->buttons()) {
-        auto* tb = qobject_cast<QToolButton*>(btn);
-        if (!tb) continue;
-        tb->setToolButtonStyle(collapsed ? Qt::ToolButtonIconOnly
-                                         : Qt::ToolButtonTextBesideIcon);
-    }
-    const auto sections = m_navBody->findChildren<QLabel*>(QStringLiteral("navSection"));
-    for (QLabel* label : sections) label->setVisible(!collapsed);
 }
 
 QString MainShell::groupDisplayName(const QString& group) const
@@ -550,6 +545,7 @@ QString MainShell::groupDisplayName(const QString& group) const
     if (group == QLatin1String("cloud")) return QStringLiteral("工具");
     if (group == QLatin1String("advanced")) return QStringLiteral("工具");
     if (group == QLatin1String("settings")) return QStringLiteral("系统");
+    if (group == QLatin1String("system")) return QStringLiteral("系统");
     return group;
 }
 
@@ -597,7 +593,7 @@ void MainShell::registerPages()
     addPage(QStringLiteral("OnePlusFlash"), QStringLiteral("欧加线刷"), QStringLiteral("flash"),
             new OnePlusFlashPage(this), false, QStringLiteral("OPPO / 一加官方线刷包"));
     addPage(QStringLiteral("XiaomiFastboot"), QStringLiteral("小米线刷"), QStringLiteral("flash"),
-            new XiaomiFastbootPage(this), false, QStringLiteral("官方 tgz 线刷包与 flash_all 脚本"));
+            new XiaomiFastbootPage(this), false, QStringLiteral("官方线刷包 · 回锁 / 保数据 / 清除检测代码"));
     addPage(QStringLiteral("MtkFlash"), QStringLiteral("MTK"), QStringLiteral("flash"),
             new MtkFlashPage(this), false, QStringLiteral("BROM 握手、DA 直写与 scatter 分区表"));
     // 全部页面默认可见：不再按订阅 / 会员状态隐藏页面。
@@ -636,27 +632,8 @@ void MainShell::registerPages()
     addPage(QStringLiteral("About"), QStringLiteral("关于"), QStringLiteral("system"),
             new AboutPage(this), false, QStringLiteral("版本、开源信息与联系"));
 
-    // ── 构建导航树 ─────────────────────────────────────────────────────────
-    auto* lay = qobject_cast<QVBoxLayout*>(m_navBody->layout());
-    if (!lay) return;
-    const auto addGroup = [&](const QString& tag) {
-        bool any = false;
-        for (const auto& e : m_pages) if (!e.hidden && e.group == tag) { any = true; break; }
-        if (!any) return;
-        addNavSection(lay, groupDisplayName(tag));
-        for (int i = 0; i < m_pages.size(); ++i) {
-            const auto& e = m_pages[i];
-            if (e.hidden || e.group != tag) continue;
-            auto* btn = addNavItem(lay, e.key, e.title, i);
-            m_navButtons.insert(e.key, btn);
-        }
-    };
-    addGroup(QStringLiteral("overview"));
-    addGroup(QStringLiteral("flash"));
-    addGroup(QStringLiteral("device"));
-    addGroup(QStringLiteral("tools"));
-    addGroup(QStringLiteral("system"));
-    lay->addStretch(1);
+    // ── 构建顶部菜单（概览直达 + 四组下拉）──────────────────────────────────
+    rebuildTopMenus();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -707,7 +684,7 @@ void MainShell::showPage(int pageIndex)
         m_pages[prev].page->onDeactivated();
     m_stack->setCurrentIndex(stackIndex);
     if (m_pages[pageIndex].page) m_pages[pageIndex].page->onActivated();
-    if (auto btn = m_navButtons.value(m_pages[pageIndex].key)) btn->setChecked(true);
+    updateTopMenuState(pageIndex);
     refreshPageHeader();
     refreshBreadcrumb();
 }
@@ -741,7 +718,24 @@ void MainShell::refreshBrandSignature()
     m_brandSignature->setText(m_brandSignature->fontMetrics().elidedText(
         sig, Qt::ElideRight, 170));
     m_brandSignature->setToolTip(sig);
-    m_brandSignature->setVisible(true);
+    updateTopBarCompact();
+}
+
+void MainShell::updateTopBarCompact()
+{
+    // 1040–1200 的窄窗里，签名/面包屑会让顶栏最小宽度超过窗口，
+    // 把 ⌘K 与主题按钮裁掉 —— 窄窗优先保证菜单与右侧操作完整。
+    const int w = width();
+    if (m_brandSignature)
+        m_brandSignature->setVisible(!m_brandSignature->text().isEmpty() && w >= 1160);
+    if (m_breadcrumb)
+        m_breadcrumb->setVisible(!m_breadcrumb->text().isEmpty() && w >= 1180);
+}
+
+void MainShell::resizeEvent(QResizeEvent* event)
+{
+    QMainWindow::resizeEvent(event);
+    updateTopBarCompact();
 }
 
 void MainShell::refreshBreadcrumb()
@@ -750,8 +744,10 @@ void MainShell::refreshBreadcrumb()
     const int idx = m_stack ? m_stack->currentIndex() : -1;
     if (idx < 0 || idx >= m_pages.size()) return;
     const auto& entry = m_pages[idx];
-    m_breadcrumb->setText(
-        QStringLiteral("%1  /  %2").arg(groupDisplayName(entry.group), entry.title));
+    const QString full = QStringLiteral("%1 / %2").arg(groupDisplayName(entry.group), entry.title);
+    m_breadcrumb->setText(m_breadcrumb->fontMetrics().elidedText(full, Qt::ElideRight, 144));
+    m_breadcrumb->setToolTip(full);
+    updateTopBarCompact();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -849,86 +845,17 @@ void MainShell::refreshSubChip()
     if (!m_subChip || !m_subChipState || !m_subChipText) return;
 
     const bool loggedIn = kc::auth::AuthSession::instance().isLoggedIn();
-    const auto entitlement = kc::billing::SubscriptionService::instance().entitlement();
 
-    QString pill;
-    QString text;
-    Tone tone = Tone::Idle;
-
-    // 用「有效当前时间」算剩余量：时钟回拨时不会倒着走（与闸门口径一致）。
-    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
-    const qint64 effNow = entitlement.effectiveNowMs(nowMs);
-    const qint64 leftMs = entitlement.periodEndMs > 0 ? entitlement.periodEndMs - effNow : -1;
-
-    // 剩余量分档：>1 天说「天」，<1 天说「时:分」，已过期说「已过期」。
-    // 为什么不统一到秒：状态栏只有几十像素宽，秒在跳动时像计时器一样抢注意力，
-    // 而订阅到期是「天」级事件；最后一小时才精确到分钟是有意义的提醒。
-    const auto remainingText = [leftMs]() -> QString {
-        if (leftMs < 0) return QString();
-        const qint64 totalMin = leftMs / 60000;
-        if (totalMin <= 0) return QStringLiteral("不足 1 分钟");
-        if (totalMin >= 24 * 60) {
-            const qint64 days = totalMin / (24 * 60);
-            return QStringLiteral("%1 天").arg(days);
-        }
-        const qint64 h = totalMin / 60;
-        const qint64 m = totalMin % 60;
-        return QStringLiteral("%1:%2").arg(h, 2, 10, QLatin1Char('0')).arg(m, 2, 10, QLatin1Char('0'));
-    };
-
-    if (!loggedIn) {
-        pill = QStringLiteral("未登录");
-        text = QStringLiteral("订阅 -");
-        tone = Tone::Idle;
-    } else if (entitlement.isStaff) {
-        // 管理员 / 开发者：不受订阅限制，统一显示「免订阅」，不再显示倒计时。
-        pill = QStringLiteral("免订阅");
-        text = QStringLiteral("不受限");
-        tone = Tone::Accent;
-    } else if (!entitlement.enforced) {
-        pill = QStringLiteral("免费");
-        text = QStringLiteral("校验已关闭");
-        tone = Tone::Ok;
-    } else if (entitlement.isTrial()) {
-        pill = QStringLiteral("试用");
-        text = leftMs > 0 ? remainingText() : QStringLiteral("已结束");
-        tone = leftMs > 0 ? Tone::Accent : Tone::Warn;
-    } else if (entitlement.isActive() || (entitlement.periodEndMs > 0 && leftMs <= 0)) {
-        // 订阅记录还在但已过到期点：服务端下次刷新前 status 可能仍是 active，
-        // 所以**以剩余量为准**判定，否则会出现「订阅 · 已到期」这种自相矛盾的读数。
-        const bool over = leftMs <= 0;
-        pill = over ? QStringLiteral("已过期") : QStringLiteral("订阅");
-        text = over ? QStringLiteral("去续费") : remainingText();
-        // 最后 3 天转警告色：续费是用户唯一需要「现在做」的动作。
-        tone = over ? Tone::Warn
-                    : (leftMs > 3LL * 24 * 3600 * 1000 ? Tone::Ok : Tone::Warn);
-    } else if (entitlement.periodEndMs > 0 && leftMs <= 0) {
-        pill = QStringLiteral("已过期");
-        text = QStringLiteral("去续费");
-        tone = Tone::Warn;
-    } else {
-        pill = QStringLiteral("未订阅");
-        text = QStringLiteral("去开通");
-        tone = Tone::Idle;
-    }
+    // 免费版：状态栏只反映账号登录态；登录后所有功能开放，不再读订阅/到期读数。
+    const QString pill = loggedIn ? QStringLiteral("免费版") : QStringLiteral("未登录");
+    const QString text = loggedIn ? QStringLiteral("全部功能可用") : QStringLiteral("点击登录");
+    const Tone tone = loggedIn ? Tone::Ok : Tone::Idle;
 
     m_subChipState->updateText(pill);
     m_subChipState->setTone(tone);
     m_subChipText->setText(text);
-
-    QString tip = QStringLiteral("订阅状态 · 点击续费 / 兑换");
-    if (loggedIn && !entitlement.planName.isEmpty()) {
-        tip = QStringLiteral("%1").arg(entitlement.planName);
-        if (entitlement.periodEndMs > 0) {
-            tip += QStringLiteral(" · 到期 %1").arg(
-                QDateTime::fromMSecsSinceEpoch(entitlement.periodEndMs)
-                    .toString(QStringLiteral("yyyy-MM-dd HH:mm")));
-        }
-        tip += QStringLiteral(" · 点击续费 / 兑换");
-    } else if (!loggedIn) {
-        tip = QStringLiteral("未登录 · 点击登录");
-    }
-    m_subChip->setToolTip(tip);
+    m_subChip->setToolTip(loggedIn ? QStringLiteral("免费版 · 所有功能无需订阅")
+                                   : QStringLiteral("未登录 · 点击登录"));
 }
 
 void MainShell::pollBlockedNotices()
@@ -939,46 +866,10 @@ void MainShell::pollBlockedNotices()
     if (!kc::billing::SubscriptionGate::instance().takeBlockedNotice(&module, &reason, &loggedOut))
         return;
 
-    // 只保留最新一条：连续被拦（同一次点击链里可能触发多层闸门）不该弹一串窗。
-    m_upsellModule = module;
-    m_upsellReason = reason;
-    m_upsellLoggedOut = loggedOut;
-    if (m_upsellActive) return;
-    if (!m_upsellPending) {
-        m_upsellPending = true;
-        if (m_upsellDebounce) m_upsellDebounce->start();
-    }
-}
-
-void MainShell::showUpsell()
-{
-    m_upsellPending = false;
-    if (m_upsellActive) return;
-    m_upsellActive = true;
-
-    const QString module = m_upsellModule;
-    const QString reason = m_upsellReason;
-    const bool loggedOut = m_upsellLoggedOut;
-    m_upsellModule.clear();
-    m_upsellReason.clear();
-    m_upsellLoggedOut = false;
-    m_upsellWantsUpgrade = false;
-    m_upsellWantsLogin = false;
-
-    // 未登录先开登录框：闸门对「没登录」的统一结论也是拒绝，先登录才有意义。
-    if (loggedOut && !kc::auth::AuthSession::instance().isLoggedIn()) openLoginFlow();
-    const bool stillLoggedOut = loggedOut && !kc::auth::AuthSession::instance().isLoggedIn();
-
-    SubscriptionUpsellDialog dialog(module, reason, stillLoggedOut, this);
-    connect(&dialog, &SubscriptionUpsellDialog::upgradeRequested, this,
-            [this] { m_upsellWantsUpgrade = true; });
-    connect(&dialog, &SubscriptionUpsellDialog::loginRequested, this,
-            [this] { m_upsellWantsLogin = true; });
-    dialog.exec();
-
-    m_upsellActive = false;
-    if (m_upsellWantsLogin) openLoginFlow();
-    if (m_upsellWantsUpgrade) openSubscriptionDialog();
+    // 免费版唯一拦截原因是「未登录」：直接引导登录，不再弹付费引导窗。
+    Q_UNUSED(module);
+    Q_UNUSED(reason);
+    if (loggedOut) openLoginFlow();
 }
 
 void MainShell::openLoginFlow()
@@ -1022,10 +913,8 @@ bool MainShell::eventFilter(QObject* watched, QEvent* event)
     if (watched == m_subChip && event->type() == QEvent::MouseButtonRelease) {
         auto* mouse = static_cast<QMouseEvent*>(event);
         if (mouse->button() == Qt::LeftButton) {
-            // 订阅页已删除（2026-11 用户要求），入口改为就地弹操作窗：
-            // 未登录先登录，登录后给「套餐 / 兑换 / 试用 / 订单」。
+            // 免费版：这块读数只负责在未登录时提供登录入口；已登录无需操作。
             if (!kc::auth::AuthSession::instance().isLoggedIn()) openLoginFlow();
-            else openSubscriptionDialog();
             return true;
         }
     }
@@ -1040,15 +929,19 @@ void MainShell::setFocusFlashMode(bool on)
 
 void MainShell::refreshFocusFilter()
 {
+    const auto allowed = [this](const QString& group) {
+        return !m_focusFlash || group == QLatin1String("flash")
+               || group == QLatin1String("device") || group == QLatin1String("overview");
+    };
     for (int i = 0; i < m_pages.size(); ++i) {
         const auto& e = m_pages[i];
-        auto it = m_navButtons.find(e.key);
-        if (it == m_navButtons.end() || !it.value()) continue;
-        if (e.hidden) { it.value()->setVisible(false); continue; }
-        if (!m_focusFlash) { it.value()->setVisible(true); continue; }
-        it.value()->setVisible(e.group == QLatin1String("flash")
-                               || e.group == QLatin1String("device")
-                               || e.group == QLatin1String("overview"));
+        auto it = m_navActions.find(e.key);
+        if (it != m_navActions.end() && it.value()) {
+            it.value()->setVisible(!e.hidden && allowed(e.group));
+        }
+    }
+    for (auto it = m_menuGroupButtons.begin(); it != m_menuGroupButtons.end(); ++it) {
+        if (it.value()) it.value()->setVisible(allowed(it.key()));
     }
 }
 

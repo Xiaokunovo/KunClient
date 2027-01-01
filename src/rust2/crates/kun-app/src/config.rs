@@ -329,6 +329,20 @@ pub mod settings {
         pub accent_color: String,
         pub font_file_path: String,
 
+        /// 界面主题："light" / "dark"。
+        ///
+        /// 以前主题只存在于 Slint 的运行时属性里，切换后提示「本次会话生效」，
+        /// 重启就回默认浅色 —— 用户每次开软件都要重设一遍。这里落盘。
+        pub theme: String,
+
+        /// 界面字体档位："system" / "yahei" / "simhei" / "mono"。
+        ///
+        /// 与 `theme` 同理：字体切换以前也是「本次会话生效」。
+        pub ui_font: String,
+
+        /// 界面强调色："blue" / "green" / "purple" / "orange" / "rose"。
+        pub ui_accent: String,
+
         pub glass_preset: String,
         pub glass_tint: f64,
         pub glass_frost: f64,
@@ -343,6 +357,12 @@ pub mod settings {
 
         pub legal_accepted_version: i64,
         pub env_check_enabled: bool,
+
+        /// 云端更新是否接收 Beta 推送（设置 → 维护 → 云端更新）。
+        ///
+        /// 默认 false：正式版只走 stable 通道。开启后检查更新会带
+        /// `channel=beta`，服务端按 beta_push_enabled + beta_version 决定是否下发。
+        pub receive_beta_updates: bool,
 
         pub engine_mtk_baud: i64,
         pub engine_threads: i64,
@@ -387,6 +407,12 @@ pub mod settings {
                 accent_color: String::new(),
                 font_file_path: String::new(),
 
+                theme: "light".to_string(),
+                ui_font: "system".to_string(),
+                /// 界面强调色："blue" / "green" / "purple" / "orange" / "rose"。
+                /// 用户在 设置 → 外观 → 界面配色 里选；重启后由 main() 恢复。
+                ui_accent: "blue".to_string(),
+
                 glass_preset: "standard".to_string(),
                 glass_tint: 0.58,
                 glass_frost: 22.0,
@@ -401,6 +427,7 @@ pub mod settings {
 
                 legal_accepted_version: 0,
                 env_check_enabled: false, // 默认关闭（个人信息单独同意）
+                receive_beta_updates: false, // 默认只收正式版
 
                 engine_mtk_baud: 115200,
                 engine_threads: 0,
@@ -557,5 +584,53 @@ pub mod settings {
         }
         let lcs = prev[b.len()] as f64;
         2.0 * lcs / (a.len() + b.len()) as f64
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// 主题 / 字体要能落盘并读回。
+        ///
+        /// 回归：这两个字段以前压根不存在，主题和字体只活在 Slint 运行时属性里，
+        /// 用户每次重启都要重设一遍。字段加进 `AppSettings` 后必须能往返序列化，
+        /// 否则 `save()` 静默丢掉、`load()` 读回默认值，问题会以「设置没保存」
+        /// 的形式重新出现。
+        #[test]
+        fn theme_and_font_roundtrip_through_json() {
+            let mut settings = AppSettings::default();
+            settings.theme = "dark".to_string();
+            settings.ui_font = "yahei".to_string();
+
+            let text = serde_json::to_string(&settings).expect("序列化失败");
+            assert!(text.contains("\"theme\""), "theme 必须出现在 JSON 里：{text}");
+            assert!(text.contains("\"uiFont\""), "uiFont 必须出现在 JSON 里：{text}");
+
+            let back: AppSettings = serde_json::from_str(&text).expect("反序列化失败");
+            assert_eq!(back.theme, "dark");
+            assert_eq!(back.ui_font, "yahei");
+        }
+
+        /// 老配置没有 theme / uiFont 字段：必须用默认值补齐，不能整份配置读失败。
+        #[test]
+        fn legacy_settings_without_theme_still_loads() {
+            let legacy = r#"{"settingsVersion": 4, "engineMtkBaud": 460800}"#;
+            let settings: AppSettings = serde_json::from_str(legacy).expect("老配置必须能读");
+            assert_eq!(settings.theme, "light", "缺省主题应为浅色");
+            assert_eq!(settings.ui_font, "system", "缺省字体应为系统字体");
+            assert_eq!(settings.engine_mtk_baud, 460800, "老字段不能被丢");
+        }
+
+        /// 迁移不能改动这两个新字段。
+        #[test]
+        fn migrate_keeps_theme_and_font() {
+            let mut settings = AppSettings::default();
+            settings.settings_version = 1;
+            settings.theme = "dark".to_string();
+            settings.ui_font = "mono".to_string();
+            settings.migrate();
+            assert_eq!(settings.theme, "dark");
+            assert_eq!(settings.ui_font, "mono");
+        }
     }
 }

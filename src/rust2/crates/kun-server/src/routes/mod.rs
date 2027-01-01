@@ -1,4 +1,4 @@
-//! 路由注册与共享 helper。
+﻿//! 路由注册与共享 helper。
 
 pub mod admin_api;
 pub mod auth;
@@ -6,7 +6,6 @@ pub mod client_api;
 pub mod feedback;
 pub mod keys;
 pub mod static_assets;
-pub mod subscription_api;
 pub mod users;
 
 use std::sync::Arc;
@@ -15,7 +14,6 @@ use axum::body::Bytes;
 use axum::Router;
 use serde_json::{json, Value};
 
-use crate::db::Db;
 use crate::state::AppState;
 use crate::util::is_valid_email;
 
@@ -52,6 +50,54 @@ pub fn email_of(body: &Value) -> String {
     body.get("email").and_then(|v| v.as_str()).unwrap_or("").trim().to_string()
 }
 
+/// URL 百分号解码（`+` 视作空格）。
+///
+/// 原先 `admin_api` 与 `subscription_api` 各有一份逐字相同的实现（共 62 行），
+/// 现统一到此处。非法 `%` 序列原样保留，不 panic、不丢字节。
+pub fn percent_decode_str(s: &str) -> String {
+    let mut out = Vec::with_capacity(s.len());
+    let bytes = s.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+                match u8::from_str_radix(hex, 16) {
+                    Ok(v) => {
+                        out.push(v);
+                        i += 3;
+                    }
+                    Err(_) => {
+                        out.push(b'%');
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// 从路径里抠出 `prefix<id>suffix` 形式的数字 id（管理端/订阅路由共用）。
+///
+/// 前后缀不匹配或中间不是整数都返回 `None`，由调用方统一 404/400。
+pub fn extract_path_id(path: &str, prefix: &str, suffix: Option<&str>) -> Option<i64> {
+    let rest = path.strip_prefix(prefix)?;
+    let rest = match suffix {
+        Some(s) => rest.strip_suffix(s)?,
+        None => rest,
+    };
+    rest.trim_matches('/').parse::<i64>().ok()
+}
+
 // ─────────────────────────── 验证码暴力破解防护 ───────────────────────────
 
 const CODE_FAIL_MAX: i64 = 5;
@@ -63,10 +109,7 @@ fn code_fail_key(email: &str, type_: &str) -> String {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
+    crate::util::now_ms()
 }
 
 /// 清理并读取失败计数；返回 None = 未锁定
@@ -192,7 +235,7 @@ pub fn verify_password(pw: &str, hash: &str) -> bool {
 }
 
 /// 全站路由表（lib.rs 调用）
-pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
+pub fn router(_state: Arc<AppState>) -> Router<Arc<AppState>> {
     Router::new()
         .merge(auth::routes())
         .merge(users::routes())
@@ -200,6 +243,5 @@ pub fn router(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .merge(feedback::routes())
         .merge(client_api::routes())
         .merge(admin_api::routes())
-        .merge(subscription_api::routes())
         .merge(static_assets::routes())
 }

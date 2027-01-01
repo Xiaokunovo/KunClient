@@ -22,8 +22,9 @@
 const fs = require('fs');
 const path = require('path');
 
-const SERVER = path.resolve(__dirname, '..', 'server', 'server.js');
-const DATA = path.resolve(__dirname, '..', 'website', 'src', 'lib', 'data.ts');
+const { serverDir, websiteDir } = require('./paths');
+const SERVER = path.join(serverDir(), 'server.js');
+const DATA = path.join(websiteDir(), 'src', 'lib', 'data.ts');
 
 const server = fs.readFileSync(SERVER, 'utf8');
 const data = fs.readFileSync(DATA, 'utf8');

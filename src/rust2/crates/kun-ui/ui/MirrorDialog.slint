@@ -89,9 +89,7 @@ export component MirrorDialog inherits Window {
 
     Rectangle {
         width: 100%; height: 100%;
-        background: @linear-gradient(155deg, Theme.wallpaper-top 0%, Theme.wallpaper-bottom 100%);
-        Rectangle { x: -150px; y: -180px; width: 560px; height: 560px; border-radius: 280px; background: Theme.wallpaper-glow-a; opacity: 0.5; }
-        Rectangle { x: parent.width - 290px; y: parent.height - 350px; width: 540px; height: 270px; border-radius: 270px; background: Theme.wallpaper-glow-b; opacity: 0.4; }
+        background: Theme.bg;
 
         VerticalLayout {
             width: 100%; height: 100%;
@@ -100,7 +98,7 @@ export component MirrorDialog inherits Window {
 
             HorizontalLayout {
                 spacing: 10px;
-                Text { text: "手机投屏"; font-size: 20px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
+                Text { text: "手机投屏"; font-size: 16px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
                 Pill { label: "scrcpy 真实投屏"; tone: "ok"; }
                 Rectangle { horizontal-stretch: 1; }
                 Pill { label: root.mirroring ? "投屏中" : "空闲"; tone: root.mirroring ? "ok" : "muted"; }

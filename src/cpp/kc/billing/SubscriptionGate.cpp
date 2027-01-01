@@ -8,9 +8,9 @@
 //     · ensure() 在任何线程；只做纯内存判断，**绝不**发网络、绝不碰 UI。
 //     · 锁内绝不回调外部代码（notice 只是拷贝），避免死锁。
 //
-//  未登录一律拒绝：缓存里可能还留着上次登录的权益，但「没登录」状态下放行
-//  等于把订阅闸门变成摆设。loggedIn 由 SubscriptionService 按 AuthSession::hasToken()
-//  传入（primeGateFromCache / start / refresh 都会同步）。
+//  免费版（2026-12）：账号登录仍然必填，但登录后不再检查订阅/权益，全部功能开放。
+//  这里保留闸门对象只是复用既有的「未登录拦截 + UI 提示」通路；登录状态由
+//  SubscriptionService 按 AuthSession::hasToken() 传入（primeGateFromCache / start / refresh）。
 // ─────────────────────────────────────────────────────────────────────────────
 
 #include <QDateTime>
@@ -44,9 +44,8 @@ void SubscriptionGate::sync(const Entitlement& entitlement, bool loggedIn)
     m_entitlement = entitlement.advancedClock(nowMs());
     m_loggedIn = loggedIn;
 
-    // 权益变可用时，之前排队的 notice 已过时：UI 若此时才轮询到，会弹一个
-    // 「请订阅」的框而实际上已经订阅成功。清掉。
-    if (m_loggedIn && m_entitlement.activeAt(nowMs())) {
+    // 免费版：登录后一切可用，之前因未登录排队的 notice 已过时，直接清掉。
+    if (m_loggedIn) {
         m_hasNotice = false;
         m_noticeModule.clear();
         m_noticeReason.clear();
@@ -68,13 +67,8 @@ void SubscriptionGate::clear()
 bool SubscriptionGate::isActive() const
 {
     QMutexLocker locker(&m_mutex);
-    if (!m_loggedIn) return false;
-    const qint64 now = nowMs();
-    // 每次检查都推进水位：回拨检测需要一个「见过的最晚时刻」。
-    const Entitlement checked = m_entitlement.advancedClock(now);
-    const bool active = checked.activeAt(now);
-    m_entitlement.lastSeenLocalMs = checked.lastSeenLocalMs;
-    return active;
+    // 免费版口径：闸门是否「开着」只取决于是否已登录。
+    return m_loggedIn;
 }
 
 bool SubscriptionGate::loggedIn() const
@@ -96,39 +90,16 @@ bool SubscriptionGate::ensure(const QString& module, const QString& action)
 {
     QMutexLocker locker(&m_mutex);
 
-    const qint64 now = nowMs();
-    const Entitlement checked = m_entitlement.advancedClock(now);
-    m_entitlement.lastSeenLocalMs = checked.lastSeenLocalMs;
+    // 免费版：已登录账号直接放行，不再读取订阅 / 到期 / 宽限 / 时钟水位。
+    if (m_loggedIn) return true;
 
-    if (m_loggedIn && checked.activeAt(now)) return true;
-
-    // ── 记录一条可被 UI 轮询的拦截记录 ─────────────────────────────────────
-    // module/action 都来自调用点常量，量级很小，直接存拷贝。
-    // reason 的优先级：未登录 > 服务端 reason > 本地时间类文案。
+    // 未登录仍拦：登录窗口是唯一账号入口，保留真实登录校验。
     m_hasNotice = true;
     m_noticeModule = module;
-    m_noticeLoggedOut = !m_loggedIn;
+    m_noticeLoggedOut = true;
+    m_noticeReason = QStringLiteral("请先登录后再使用该功能");
 
-    if (!m_loggedIn) {
-        m_noticeReason = QStringLiteral("请先登录后再使用该功能");
-    } else if (!checked.licensed && !checked.reason.trimmed().isEmpty()) {
-        m_noticeReason = checked.reason.trimmed();
-    } else if (checked.isActive() || checked.isTrial()) {
-        // 订阅期内却被拦：只可能是到期 + 宽限已过，或时钟回拨不可信。
-        if (now + Entitlement::kClockRollbackToleranceMs < checked.lastSeenLocalMs) {
-            m_noticeReason = QStringLiteral("检测到系统时间异常，请联网刷新订阅状态后再试");
-        } else {
-            m_noticeReason = QStringLiteral("订阅已到期，请续费后使用");
-        }
-    } else if (checked.status == QLatin1String("expired")) {
-        m_noticeReason = QStringLiteral("订阅已过期，请续费后使用");
-    } else if (checked.trialUsed) {
-        m_noticeReason = QStringLiteral("试用已结束，订阅后可使用该功能");
-    } else {
-        m_noticeReason = QStringLiteral("该功能需要订阅后使用");
-    }
-
-    Q_UNUSED(action); // 目前只记录 module；action 预留给更细的 UI 文案，避免无谓分配。
+    Q_UNUSED(action);
     return false;
 }
 

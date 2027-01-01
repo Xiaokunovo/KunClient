@@ -1,0 +1,402 @@
+// 应用外壳 —— KunGrid 56px 工作区条
+//
+// 与 3.2.0（Qt）的 44px 胶囊菜单不同：
+//   · 56px 高的「工作区条」：左侧品牌块（圆角图标 + 名字/版本两行），
+//     中间是**文字页签 + 2px 下划线**（不是胶囊按钮），右侧是面包屑 + 设备点 + 主题。
+//   · 页签只在鼠标悬停时变字色，不铺底色；当前页签靠下划线表达归属。
+//   · 下拉面板是 12px 圆角的纸片，行高 30px，分组用发丝线。
+//
+// 🔴 菜单只做「页面导航」：刷机命令依赖工作台的资料目录/模式/端口上下文，
+//    必须留在 Workbench 内部派发。
+import { Theme } from "theme/theme.slint";
+import { BackendBridge, DeviceBridge } from "state.slint";
+
+// ── 顶部页签（带下拉）─────────────────────────────────────────────────────
+export component NavTab inherits Rectangle {
+    in property <string> label;
+    in property <[string]> items;
+    in property <bool> active: false;
+    callback picked(string);
+
+    height: 56px;
+    min-width: 46px;
+    background: transparent;
+
+    VerticalLayout {
+        alignment: end;
+        padding-left: 11px;
+        padding-right: 11px;
+
+        Text {
+            text: root.label;
+            font-size: 13px;
+            font-weight: root.active ? 700 : 500;
+            color: root.active ? Theme.accent-2 : (tab-touch.has-hover ? Theme.text : Theme.text-muted);
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            height: 40px;
+        }
+        // 当前页签下划线（2px）；非当前留 2px 透明位，避免高度跳动
+        Rectangle {
+            height: 2px;
+            border-radius: 1px;
+            background: root.active ? Theme.accent : transparent;
+        }
+    }
+
+    property <length> content-height: root.items.length * 30px + 10px;
+    popup := PopupWindow {
+        x: 0px;
+        y: root.height - 6px;
+        width: 224px;
+        height: Math.min(root.content-height, 420px);
+        close-policy: close-on-click-outside;
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            background: Theme.sheet;
+            border-color: Theme.hairline;
+            border-width: 1px;
+            border-radius: Theme.r-lg;
+            Flickable {
+                width: 100%;
+                height: 100%;
+                content-width: self.width;
+                content-height: root.content-height;
+                VerticalLayout {
+                    padding: 5px;
+                    spacing: 0px;
+                    for item[idx] in root.items : Rectangle {
+                        height: item == "-" ? 9px : 30px;
+                        if item == "-" : Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            height: 1px;
+                            background: Theme.hairline;
+                        }
+                        if item != "-" : Rectangle {
+                            border-radius: Theme.r-md;
+                            background: row-touch.has-hover ? Theme.accent-subtle : transparent;
+                            // 🔴 同 Workbench 的菜单：TouchArea 必须显式铺满整行才收得到点击；
+                            //    且要先发 picked 再 close() —— close() 会销毁 PopupWindow，
+                            //    顺序反了事件没送出去就被拆掉，表现就是「菜单能弹，点哪项都没反应」。
+                            row-touch := TouchArea {
+                                width: 100%;
+                                height: 100%;
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.picked(item);
+                                    popup.close();
+                                }
+                            }
+                            Text {
+                                text: item;
+                                x: 10px;
+                                width: parent.width - 20px;
+                                height: 100%;
+                                font-size: 12px;
+                                color: row-touch.has-hover ? Theme.accent-2 : Theme.text;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    tab-touch := TouchArea {
+        width: 100%;
+        height: 100%;
+        mouse-cursor: pointer;
+        clicked => { popup.show(); }
+    }
+}
+
+// ── 页面元信息：标题 + 说明（顶栏面包屑与页面抬头共用一份口径）──────────
+export global PageMeta {
+    public pure function title(k: string) -> string {
+        if (k == "DeviceHome") { return "设备主页"; }
+        if (k == "EdlFlash") { return "EDL 深刷"; }
+        if (k == "FastbootFlash") { return "Fastboot 刷机"; }
+        if (k == "RecoveryFlash") { return "Recovery 刷机"; }
+        if (k == "OnePlusFlash") { return "一加专项"; }
+        if (k == "XiaomiFastboot") { return "小米 Fastboot"; }
+        if (k == "VisualFlash") { return "可视化刷机"; }
+        if (k == "BatchFlash") { return "批量刷机"; }
+        if (k == "ScreenMirror") { return "投屏控制"; }
+        if (k == "FileTransfer") { return "文件传输"; }
+        if (k == "AppManager") { return "应用管理"; }
+        if (k == "RootSu") { return "Root 与 SU"; }
+        if (k == "AndroidTools") { return "安卓工具"; }
+        if (k == "CommandConsole") { return "命令行"; }
+        if (k == "CloudDriver") { return "云驱动"; }
+        if (k == "Payload") { return "Payload 工具"; }
+        if (k == "Logs") { return "运行日志"; }
+        if (k == "Feedback") { return "问题反馈"; }
+        return "工作台";
+    }
+
+    public pure function hint(k: string) -> string {
+        if (k == "DeviceHome") { return "设备状态、Bootloader 与就绪检查"; }
+        if (k == "EdlFlash") { return "9008 深刷 · 分区读写与 GPT 操作"; }
+        if (k == "FastbootFlash") { return "fastboot 线刷与分区操作"; }
+        if (k == "RecoveryFlash") { return "recovery 侧刷写与输出回读"; }
+        if (k == "OnePlusFlash") { return "一加专项流程"; }
+        if (k == "XiaomiFastboot") { return "小米线刷包与 fastboot 刷写"; }
+        if (k == "VisualFlash") { return "图形化分区编辑与刷写"; }
+        if (k == "BatchFlash") { return "多设备批量执行"; }
+        if (k == "ScreenMirror") { return "scrcpy 投屏与控制"; }
+        if (k == "FileTransfer") { return "手机与电脑双向传文件"; }
+        if (k == "AppManager") { return "安装、卸载与冻结应用"; }
+        if (k == "RootSu") { return "Root 与 SU 权限管理"; }
+        if (k == "AndroidTools") { return "adb / fastboot 常用工具集"; }
+        if (k == "CommandConsole") { return "在设备上执行 shell 命令"; }
+        if (k == "CloudDriver") { return "云端驱动库与下载"; }
+        if (k == "Payload") { return "payload.bin 解析与刷写"; }
+        if (k == "Logs") { return "运行日志与刷写历史"; }
+        if (k == "Feedback") { return "问题反馈与诊断上传"; }
+        return "刷机主界面";
+    }
+}
+
+// ── 页面抬头：大标题 + 一句说明 ────────────────────────────────────────
+//
+// 功能页统一用这条 40px 抬头，替代 3.2.0 的「返回工作台 + 页面名」细条。
+// 标题 18px/700 是 KunGrid 的层级锚点：一进页面先看到「我在哪」。
+export component PageHeader inherits Rectangle {
+    in property <string> title;
+    in property <string> hint;
+    in property <string> note;
+
+    height: 40px;
+    background: transparent;
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+        cross-axis-alignment: center;
+
+        Text {
+            text: root.title;
+            font-size: Theme.fs-title;
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        if root.hint != "" : Text {
+            text: root.hint;
+            font-size: Theme.fs-small;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle { horizontal-stretch: 1; }
+        if root.note != "" : Text {
+            text: root.note;
+            font-size: Theme.fs-micro;
+            color: Theme.text-faint;
+            font-family: Theme.mono-font-family;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// ── 工作区条 ─────────────────────────────────────────────────────────────
+export component AppTopBar inherits Rectangle {
+    in property <string> page-key: "";
+    in property <string> page-crumb: "";
+    in property <string> signature;
+    in property <bool> dark: false;
+    callback navigate(string);
+    callback open-settings();
+    callback toggle-theme();
+    callback refresh();
+
+    height: 56px;
+    background: Theme.canvas;
+
+    property <[string]> overview-items: ["工作台", "设备主页", "运行日志"];
+    property <[string]> flash-items: ["EDL 深刷", "MTK 刷机", "Fastboot 刷机", "Recovery 刷机", "-", "一加专项", "小米 Fastboot", "可视化刷机", "批量刷机"];
+    property <[string]> device-items: ["设备主页", "投屏控制", "文件传输", "应用管理", "-", "Root / SU"];
+    property <[string]> tool-items: ["安卓工具", "命令行", "云驱动", "Payload 工具", "运行日志", "问题反馈"];
+    property <[string]> system-items: ["设置", "关于", "切换深浅色"];
+
+    /// 当前页属于哪一组（决定哪个页签高亮）
+    pure function group-of(k: string) -> string {
+        if (k == "DeviceHome") { return "概览 / 设备主页"; }
+        if (k == "Logs") { return "概览 / 运行日志"; }
+        if (k == "EdlFlash") { return "刷机 / EDL 深刷"; }
+        if (k == "FastbootFlash") { return "刷机 / Fastboot 刷机"; }
+        if (k == "RecoveryFlash") { return "刷机 / Recovery 刷机"; }
+        if (k == "OnePlusFlash") { return "刷机 / 一加专项"; }
+        if (k == "XiaomiFastboot") { return "刷机 / 小米 Fastboot"; }
+        if (k == "VisualFlash") { return "刷机 / 可视化刷机"; }
+        if (k == "BatchFlash") { return "刷机 / 批量刷机"; }
+        if (k == "ScreenMirror") { return "设备 / 投屏控制"; }
+        if (k == "FileTransfer") { return "设备 / 文件传输"; }
+        if (k == "AppManager") { return "设备 / 应用管理"; }
+        if (k == "RootSu") { return "设备 / Root 与 SU"; }
+        if (k == "AndroidTools") { return "工具 / 安卓工具"; }
+        if (k == "CommandConsole") { return "工具 / 命令行"; }
+        if (k == "CloudDriver") { return "工具 / 云驱动"; }
+        if (k == "Payload") { return "工具 / Payload 工具"; }
+        if (k == "Feedback") { return "工具 / 问题反馈"; }
+        return "概览 / 工作台";
+    }
+
+    pure function tab-active(tab: string) -> bool {
+        if (root.page-key == "") { return tab == "概览"; }
+        return root.group-of(root.page-key).starts-with(tab);
+    }
+
+function pick(item: string) {
+        if (item == "工作台" || item == "投屏控制") { root.navigate(""); return; }
+        // 「MTK 刷机」不能只回工作台：要顺带把工作台切到 MTK 模式
+        // （AppWindow 收到 "MTK" 会设 wb-mode 再回工作台）。
+        if (item == "MTK 刷机") { root.navigate("MTK"); return; }
+        if (item == "设备主页") { root.navigate("DeviceHome"); return; }
+        if (item == "EDL 深刷") { root.navigate("EdlFlash"); return; }
+        if (item == "Fastboot 刷机") { root.navigate("FastbootFlash"); return; }
+        if (item == "Recovery 刷机") { root.navigate("RecoveryFlash"); return; }
+        if (item == "一加专项") { root.navigate("OnePlusFlash"); return; }
+        if (item == "小米 Fastboot") { root.navigate("XiaomiFastboot"); return; }
+        if (item == "可视化刷机") { root.navigate("VisualFlash"); return; }
+        if (item == "批量刷机") { root.navigate("BatchFlash"); return; }
+        if (item == "文件传输") { root.navigate("FileTransfer"); return; }
+        if (item == "应用管理") { root.navigate("AppManager"); return; }
+        if (item == "Root / SU") { root.navigate("RootSu"); return; }
+        if (item == "安卓工具") { root.navigate("AndroidTools"); return; }
+        if (item == "命令行") { root.navigate("CommandConsole"); return; }
+        if (item == "云驱动") { root.navigate("CloudDriver"); return; }
+        if (item == "Payload 工具") { root.navigate("Payload"); return; }
+        if (item == "运行日志") { root.navigate("Logs"); return; }
+        if (item == "问题反馈") { root.navigate("Feedback"); return; }
+        if (item == "设置" || item == "关于") { root.open-settings(); return; }
+        if (item == "切换深浅色") { root.toggle-theme(); return; }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 4px;
+
+        // ── 品牌块：圆角图标 + 两行文字 ─────────────────────────
+        Rectangle {
+            width: 30px;
+            height: 30px;
+            border-radius: Theme.r-md;
+            background: Theme.accent-subtle;
+            y: (parent.height - self.height) / 2;
+            Image {
+                width: 20px;
+                height: 20px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                source: @image-url("assets/logo.png");
+                image-fit: contain;
+            }
+        }
+        VerticalLayout {
+            y: (parent.height - self.preferred-height) / 2;
+            spacing: 0px;
+            padding-left: 2px;
+            Text {
+                text: "KunClient";
+                font-size: 14px;
+                font-weight: 700;
+                color: Theme.text;
+            }
+            Text {
+                text: "v" + BackendBridge.version-text + (root.signature == "" ? "" : " · " + root.signature);
+                font-size: 10px;
+                color: Theme.text-faint;
+                overflow: elide;
+                max-width: 190px;
+            }
+        }
+
+        Rectangle { width: 14px; }
+
+        // ── 页签 ─────────────────────────────────────────────────
+        NavTab { label: "概览"; items: root.overview-items; active: root.tab-active("概览"); picked(it) => { root.pick(it); } }
+        NavTab { label: "刷机"; items: root.flash-items; active: root.tab-active("刷机"); picked(it) => { root.pick(it); } }
+        NavTab { label: "设备"; items: root.device-items; active: root.tab-active("设备"); picked(it) => { root.pick(it); } }
+        NavTab { label: "工具"; items: root.tool-items; active: root.tab-active("工具"); picked(it) => { root.pick(it); } }
+        NavTab { label: "系统"; items: root.system-items; active: root.tab-active("系统"); picked(it) => { root.pick(it); } }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        // ── 右侧：面包屑 + 设备点 + 主题 ────────────────────────
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            height: 26px;
+            width: chip-inner.preferred-width;
+            border-radius: Theme.r-pill;
+            background: DeviceBridge.connected ? Theme.success-bg : Theme.surface-alt;
+            chip-inner := HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+                cross-axis-alignment: center;
+                Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: DeviceBridge.connected ? Theme.success : Theme.text-disabled;
+                }
+                Text {
+                    text: DeviceBridge.connected ? "设备在线" : "未连接设备";
+                    font-size: Theme.fs-small;
+                    color: DeviceBridge.connected ? Theme.success : Theme.text-muted;
+                    vertical-alignment: center;
+                }
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.refresh(); }
+            }
+        }
+
+        if root.page-key != "" : Text {
+            text: root.page-crumb == "" ? root.group-of(root.page-key) : root.page-crumb;
+            font-size: Theme.fs-small;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            overflow: elide;
+            max-width: 170px;
+        }
+
+        // 主题：半明半暗圆点
+        Rectangle {
+            width: 28px;
+            height: 26px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.r-md;
+            background: th-touch.has-hover ? Theme.quiet-hover : transparent;
+            Rectangle {
+                width: 14px;
+                height: 14px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 7px;
+                border-width: 1.4px;
+                border-color: Theme.text-muted;
+                background: Theme.sheet;
+                clip: true;
+                Rectangle {
+                    x: root.dark ? 0px : parent.width / 2;
+                    width: parent.width / 2;
+                    height: parent.height;
+                    background: Theme.text-muted;
+                }
+            }
+            th-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.toggle-theme(); }
+            }
+        }
+    }
+}

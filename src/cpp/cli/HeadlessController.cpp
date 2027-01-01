@@ -155,8 +155,7 @@ void HeadlessController::errorEvent(const QString& message)
 
 bool HeadlessController::ensureLicensed(const QString& action)
 {
-    // CI / 排障放行开关（与 UI 测试注入的是同一个变量，见
-    // docs/subscription-system.md 5.3）：KC_SKIP_LICENSE=1 时完全跳过闸门。
+    // 免费版：闸门只检查是否已登录（KC_SKIP_LICENSE 为历史兼容开关，保留）。
     const QByteArray skip = qgetenv("KC_SKIP_LICENSE").trimmed();
     if (skip == QByteArray("1") || skip.compare("true", Qt::CaseInsensitive) == 0)
         return true;
@@ -168,11 +167,11 @@ bool HeadlessController::ensureLicensed(const QString& action)
 
 void HeadlessController::licenseRequired()
 {
-    // 固定形状：外部读方按 code 判「需要订阅」，不看 event 名。
+    // 固定形状：code 保持历史值以兼容外部读方；免费版唯一原因是未登录。
     QJsonObject o;
     o.insert(QStringLiteral("ok"), false);
     o.insert(QStringLiteral("code"), QStringLiteral("LICENSE_REQUIRED"));
-    o.insert(QStringLiteral("message"), QStringLiteral("需要订阅"));
+    o.insert(QStringLiteral("message"), QStringLiteral("请先登录后再使用该功能"));
     emitJson(o);
 
     // 非 0 退出码交给 app.exec()（HeadlessMain 用 std::_Exit(rc) 落地）；
