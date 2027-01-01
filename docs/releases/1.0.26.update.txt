@@ -1,0 +1,8 @@
+KunClient 1.0.26 更新说明
+
+本次更新：
+· 界面渲染从 OpenGL 切换为 Vulkan（FemtoVG on wgpu，仅保留 Vulkan 后端），启动时显式要求 Vulkan。
+· 网络请求改用 Windows 原生 TLS（Schannel），移除 rustls / ring，减少运行依赖。
+· 优化启动流程，去掉每个窗口重复枚举 Vulkan 适配器的开销。
+· 整合 1.0.23–1.0.25 瘦身改动：投屏 scrcpy、一键 ROOT 修补工具、platform-tools（adb / fastboot）改为按需云端下载，单文件包降至约 7.6 MB；首次使用对应功能时自动联网下载。
+· 保留原有功能与界面：辅助功能独立小窗、命令行直开 cmd、云端驱动直接下载并打开安装、ADB 读取字库牌子并在操作日志醒目显示。

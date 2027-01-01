@@ -53,6 +53,7 @@
 | 1.0.20（Rust 正式版 · 更新弹窗下载中界面重做） | [1.0.20.md](1.0.20.md) | [1.0.20.update.txt](1.0.20.update.txt) |
 | 1.0.21（Rust 正式版 · ADB 读取字库牌子 + 字库日志醒目显示 + FolkPatch / 超级密钥） | [1.0.21.md](1.0.21.md) | [1.0.21.update.txt](1.0.21.update.txt) |
 | 1.0.22（Rust 正式版 · 辅助功能窗口化 + 命令行直开 cmd + 云端驱动一键安装 + 清理多余页面） | [1.0.22.md](1.0.22.md) | [1.0.22.update.txt](1.0.22.update.txt) |
+| 1.0.26（Rust 正式版 · Vulkan 渲染 + 原生 TLS + 启动优化 + 云端工具包瘦身到 7.6 MB） | [1.0.26.md](1.0.26.md) | [1.0.26.update.txt](1.0.26.update.txt) |
 | 1.0.9（Rust 正式版 · Beta 通道转正） | [1.0.9.md](1.0.9.md) | [1.0.9.update.txt](1.0.9.update.txt) |
 | 1.0.0-beta-20261212（Rust 测试版） | [1.0.0-beta-20261212.md](1.0.0-beta-20261212.md) | [1.0.0-beta-20261212.update.txt](1.0.0-beta-20261212.update.txt) |
 | 1.0.0-beta-20261128-r2（Rust 测试版，未上线） | [1.0.0-beta-20261128-r2.md](1.0.0-beta-20261128-r2.md) | [1.0.0-beta-20261128-r2.update.txt](1.0.0-beta-20261128-r2.update.txt) |
