@@ -17,7 +17,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.24"    # 正常版本（1.0.x 主线；4.1.0 Qt 正式版在 src/cpp）
+version = "1.0.25"    # 正常版本（1.0.x 主线；4.1.0 Qt 正式版在 src/cpp）
 edition = "2024"
 # 🔴 必须与仓库根 LICENSE 一致：那里是 GPL-3.0-only。
 # 旧值 "MIT" 是官网把许可证写错成 MIT 的源头（2026-12-05 修正）。
@@ -29,6 +29,7 @@ repository = "https://github.com/Xiaokunovo/KunClient"
 # 安全加固不等同于 VMProtect 虚拟化；保留 unwind，避免破坏既有 FFI/运行时依赖。
 lto = "fat"
 codegen-units = 1
+opt-level = "z"            # 1.0.25 起优先压体积（19.3 MB → UPX 后 7.5 MB）；配合云端工具包 exe 约 7.2 MB
 strip = "symbols"          # 去符号表（字段名/函数名不再随发行包泄漏）
 debug = false
 incremental = false

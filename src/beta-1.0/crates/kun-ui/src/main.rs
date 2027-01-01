@@ -704,7 +704,7 @@ fn dispatch_single(command: &str) -> (String, String) {
         for (name, exe) in [("adb", &paths.adb), ("fastboot", &paths.fastboot)] {
             match tools::run_timeout(exe, &["--version"], std::time::Duration::from_secs(5)) {
                 Ok(v) => out.push_str(&format!("{}：{}\n", name, v.stdout.lines().next().unwrap_or("已就位"))),
-                Err(e) => out.push_str(&format!("{}：缺失（{}）\n", name, e)),
+                Err(_) => out.push_str(&format!("{}：未下载（登录后自动准备 ADB / Fastboot 工具）\n", name)),
             }
         }
         out.push_str(&format!("scrcpy：{}\n", if paths.scrcpy.is_some() { "已就位" } else { "未下载（首次打开「手机投屏」时自动下载，约 5 MB）" }));
@@ -9482,6 +9482,12 @@ fn ensure_scrcpy_async(
     true
 }
 
+/// 1.0.25 起 platform-tools（adb / fastboot）不再内嵌进 exe，登录成功后需确认其已就位。
+fn adb_tools_ready() -> bool {
+    let paths = tools::ToolsPaths::detect();
+    paths.adb_exists() && paths.fastboot_exists()
+}
+
 /// 投屏弹窗的「刷新设备」：把 `adb devices` 结果写进设备下拉模型 / device-hint / status-text / 投屏日志。
 ///
 /// 没有可用设备时再看 `adb devices` 的原始状态：`unauthorized`（没点「允许 USB 调试」）和
@@ -12668,6 +12674,39 @@ fn main() -> Result<(), slint::PlatformError> {
                         }
                     });
                     return;
+                }
+
+                // 1.0.25 起 platform-tools（adb / fastboot）不再内嵌进 exe：登录成功后先确认工具就绪；
+                // 缓存里没有就自动下载并校验（约 3.3 MB），完成后再进入主窗，保证后续功能立即可用。
+                if !adb_tools_ready() {
+                    let wl_tools = wl.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(l) = wl_tools.upgrade() {
+                            l.set_message("正在准备 ADB / Fastboot 工具（约 3.3 MB，仅首次需要）…".into());
+                            l.set_message_error(false);
+                            l.set_busy(true);
+                        }
+                    });
+                    let mut tool_lines: Vec<String> = Vec::new();
+                    let mut tool_log = |line: &str| {
+                        tool_lines.push(line.to_string());
+                        eprintln!("{line}");
+                    };
+                    if let Err(e) = crate::cloud_assets::ensure_platform_tools(&mut tool_log) {
+                        let message = format!("ADB / Fastboot 工具准备失败：{e}");
+                        push_log(&wa_log, &store_log, &format!("登录账户: {message}"), 3);
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(l) = wl.upgrade() {
+                                l.set_message(message.into());
+                                l.set_message_error(true);
+                                l.set_busy(false);
+                            }
+                        });
+                        return;
+                    }
+                    for line in tool_lines {
+                        push_log(&wa_log, &store_log, &format!("工具准备：{line}"), 2);
+                    }
                 }
 
                 // 登录响应本身已经包含用户名与角色；先立即显示并进入主窗，

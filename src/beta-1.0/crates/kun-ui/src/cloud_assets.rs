@@ -1,9 +1,9 @@
-//! 按需云端资源包：scrcpy（投屏）与 rootkit（一键 ROOT 修补工具）。
+//! 按需云端资源包：platform-tools（adb/fastboot）、scrcpy（投屏）与 rootkit（一键 ROOT 修补工具）。
 //!
-//! 1.0.24 起这两块不再内嵌进 exe（原先占随包资源约 19 MB，占 exe 总大小 2/3），
-//! 改为首次使用时从 `https://kunawa.cn/assets/root/*.kcb2.xz` 下载：
+//! 1.0.25 起三块都不再内嵌进 exe（原先占随包资源约 22 MB），
+//! 改为从 `https://kunawa.cn/assets/root/*.kcb2.xz` 下载：
 //!   8 段并发下载 → 固定 SHA-256 校验 → KCB2(XZ) 解到暂存目录 → 校验关键文件 →
-//!   整体换入 `cache/scrcpy` 或 `cache/rootkit`。
+//!   整体换入 `cache/platform-tools`、`cache/scrcpy` 或 `cache/rootkit`。
 //! 下载/校验/解压失败不会破坏已有目录；下载包校验不通过立即删除。
 //! 已安装（关键文件齐全）则直接复用缓存，不重复下载；离线环境只要之前装过也能用。
 
@@ -15,6 +15,17 @@ use kun_app::config::client_config;
 use kun_app::config::paths;
 
 use crate::embedded_bundle;
+
+/// ADB / Fastboot 平台工具包（来源：tools.zip 平铺后按 KCB2 XZ 重新压缩，约 3.25 MB）。
+const PLATFORM_TOOLS_PATH: &str = "/assets/root/platform-tools.kcb2.xz";
+const PLATFORM_TOOLS_SIZE: u64 = 3_407_388;
+const PLATFORM_TOOLS_SHA256: &str = "54d95736f35a84cd254a7673d495ceae9c767c0ce84240f23bee904f3cb4ad25";
+const PLATFORM_TOOLS_REQUIRED: &[&str] = &[
+    "adb.exe",
+    "fastboot.exe",
+    "AdbWinApi.dll",
+    "AdbWinUsbApi.dll",
+];
 
 /// 投屏引擎包（来源：scrcpy.zip 摊平后按 KCB2 XZ 重新压缩，约 5.0 MB）。
 const SCRCPY_PATH: &str = "/assets/root/scrcpy.kcb2.xz";
@@ -49,6 +60,17 @@ struct AssetSpec {
     required: &'static [&'static str],
 }
 
+fn platform_tools_spec() -> AssetSpec {
+    AssetSpec {
+        slug: "platform-tools",
+        label: "ADB / Fastboot 工具",
+        url_path: PLATFORM_TOOLS_PATH,
+        size: PLATFORM_TOOLS_SIZE,
+        sha256: PLATFORM_TOOLS_SHA256,
+        required: PLATFORM_TOOLS_REQUIRED,
+    }
+}
+
 fn rootkit_spec() -> AssetSpec {
     AssetSpec {
         slug: "rootkit",
@@ -73,6 +95,11 @@ fn scrcpy_spec() -> AssetSpec {
 
 fn has_required(dir: &Path, required: &[&str]) -> bool {
     required.iter().all(|rel| dir.join(rel).is_file())
+}
+
+/// 确保 adb / fastboot 平台工具就绪；已安装直接返回缓存目录，否则自动下载安装。
+pub fn ensure_platform_tools(log: &mut dyn FnMut(&str)) -> Result<PathBuf, String> {
+    ensure_asset(&platform_tools_spec(), log)
 }
 
 /// 确保一键 ROOT 修补工具就绪；已安装直接返回缓存目录，否则自动下载安装。
@@ -224,6 +251,10 @@ mod tests {
             println!("{line}");
             lines.push(line.to_string());
         };
+        // 1.0.25：platform-tools 也云端化；真实联网测试三个包都能下载、校验并解出关键文件。
+        let pt = ensure_platform_tools(&mut log).expect("platform-tools 云端包下载安装应成功");
+        assert!(pt.join("adb.exe").is_file(), "{}", pt.display());
+        assert!(pt.join("fastboot.exe").is_file(), "{}", pt.display());
         let sc = ensure_scrcpy(&mut log).expect("scrcpy 云端包下载安装应成功");
         assert!(sc.join("scrcpy.exe").is_file(), "{}", sc.display());
         let rk = ensure_rootkit(&mut log).expect("rootkit 云端包下载安装应成功");

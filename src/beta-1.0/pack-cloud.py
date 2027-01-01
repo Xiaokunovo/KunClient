@@ -8,7 +8,11 @@ https://kunawa.cn/assets/root/ 下载并校验固定 SHA-256 后展开到缓存�
 用法:
   python pack-cloud.py rootkit <rootkit_dir> <out_file>
   python pack-cloud.py scrcpy  <assets_dir>  <out_file>
-      assets_dir: 含 scrcpy.zip 的目录（脚本会剥掉 zip 里的版本顶层目录）
+  python pack-cloud.py tools   <assets_dir>  <out_file>
+      assets_dir: 含 scrcpy.zip / tools.zip 的目录（脚本会剥掉 zip 里的顶层目录）
+
+1.0.25 起 platform-tools（adb / fastboot）也不再内嵌，改由首次登录后自动云端下载；
+exe 内只保留 legal/ 许可文本（约 30 KB）。
 
 格式与 embedded_bundle.rs / pack-single.py 相同：
   XZ(BCJ x86 + LZMA2 preset 9) -> "KCB2" | u32 条目数 |
@@ -84,6 +88,18 @@ def main():
             for need in needed:
                 if need not in have:
                     sys.exit("rootkit 缺少必需文件: " + need)
+        elif kind == "tools":
+            zip_path = os.path.join(src, "tools.zip")
+            if not os.path.isfile(zip_path):
+                sys.exit("缺少 tools.zip: " + zip_path)
+            flat = os.path.join(stage, "tools")
+            with zipfile.ZipFile(zip_path) as z:
+                z.extractall(flat)
+            collect_dir(flat, files)
+            have = {rel for rel, _ in files}
+            for need in ("adb.exe", "fastboot.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll"):
+                if need not in have:
+                    sys.exit("tools.zip 中找不到 " + need)
         elif kind == "scrcpy":
             zip_path = os.path.join(src, "scrcpy.zip")
             if not os.path.isfile(zip_path):
@@ -99,7 +115,7 @@ def main():
             if not any(rel == "scrcpy.exe" for rel, _ in files):
                 sys.exit("scrcpy.zip 中找不到 scrcpy.exe")
         else:
-            sys.exit("未知类型: " + kind + "（只支持 rootkit / scrcpy）")
+            sys.exit("未知类型: " + kind + "（只支持 rootkit / scrcpy / tools）")
         pack_entries(files, out)
     finally:
         shutil.rmtree(stage, ignore_errors=True)

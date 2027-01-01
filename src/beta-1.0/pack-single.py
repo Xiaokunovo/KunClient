@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
-"""把 platform-tools + 法务文件打成单文件 exe 用的「内嵌资源包」。
+"""把法务文件打成单文件 exe 用的「内嵌资源包」。
 
-1.0.24 起 scrcpy 与 rootkit 不再内嵌（太大）：改为首次使用时由客户端从
-云端按需下载（见 pack-cloud.py / cloud_assets.rs），exe 从 29.6 MB 降到约 13 MB。
+1.0.25 起 platform-tools / scrcpy / rootkit 全部改为按需云端下载（见 pack-cloud.py /
+cloud_assets.rs），exe 内嵌资源只剩 legal/ 许可文本（约 30 KB），主程序压缩后约 9.6 MB。
 
-用法: python pack-single.py <assets_dir> <out_bundle>
-  assets_dir: 含 tools.zip 的目录
-              （如 E:\\flashtool\\src\\rust2\\dist\\KunClient-Rust-1.0.0-beta-20261212-free-20261215\\bin\\assets）
+用法: python pack-single.py <out_bundle>
   out_bundle: 输出的资源包（XZ 压缩的 KCB2 流，不是 ZIP）
 
 压缩格式（与 embedded_bundle.rs 对齐）：
   XZ 流（x86 BCJ + LZMA2 preset 9）解压后是：
   magic "KCB2" | u32 条目数 | 重复( u16 路径长度 | UTF-8 路径 | u64 文件大小 | 文件内容 )
 
-归档内路径（与 embedded_bundle.rs 的展开逻辑对齐：直接解到 cache 根）:
-  platform-tools/adb.exe ...
+归档内路径（直接解到 cache 根）:
   legal/LICENSE、legal/LICENSE-GPL-3.0.txt、legal/THIRD_PARTY-NOTICES*.txt、
   legal/THIRD_PARTY-NOTICES-RUST.md、legal/THIRD_PARTY-NOTICES-COPIED-CODE.md、legal/DISCLAIMER.md
   （GPLv3 第 4/6 条：二进制分发时随附许可证副本；scrcpy/rootkit 云端包各自带 LICENSE/NOTICE）
@@ -25,20 +22,12 @@ import shutil
 import struct
 import sys
 import tempfile
-import zipfile
 
-if len(sys.argv) < 3:
-    sys.exit("用法: python pack-single.py <assets_dir> <out_bundle>")
-assets_dir, out_zip = sys.argv[1], sys.argv[2]
+if len(sys.argv) != 2:
+    sys.exit("用法: python pack-single.py <out_bundle>")
+out_zip = sys.argv[1]
 stage = tempfile.mkdtemp(prefix="kc-beta-stage-")
 try:
-    pt = os.path.join(stage, "platform-tools")
-    os.makedirs(pt)
-
-    # tools.zip 是平铺的（adb.exe 在根）→ 直接解到 platform-tools/
-    with zipfile.ZipFile(os.path.join(assets_dir, "tools.zip")) as z:
-        z.extractall(pt)
-
     lg = os.path.join(stage, "legal")
     os.makedirs(lg)
     # GPLv3 履约：把许可证与第三方声明随资源包一起分发（解到 cache/legal/）
@@ -61,23 +50,16 @@ try:
         else:
             print("warn: 缺少法务文件（已跳过）: " + src_path)
 
-    for need in (
-        "platform-tools/adb.exe",
-        "platform-tools/fastboot.exe",
-        "legal/LICENSE",
-        "legal/THIRD_PARTY-NOTICES.txt",
-    ):
-        if not os.path.isfile(os.path.join(stage, need)):
-            sys.exit("缺少必需文件: " + need)
+    if not os.path.isfile(os.path.join(stage, "legal", "LICENSE")):
+        sys.exit("缺少必需文件: legal/LICENSE")
 
     files = []
-    for sub in ("platform-tools", "legal"):
-        for root, dirs, names in os.walk(os.path.join(stage, sub)):
-            dirs.sort()
-            for f in sorted(names):
-                full = os.path.join(root, f)
-                rel = os.path.relpath(full, stage).replace(os.sep, "/")
-                files.append((rel, full))
+    for root, dirs, names in os.walk(lg):
+        dirs.sort()
+        for f in sorted(names):
+            full = os.path.join(root, f)
+            rel = os.path.relpath(full, stage).replace(os.sep, "/")
+            files.append((rel, full))
     files.sort(key=lambda x: x[0])
     if len(files) > 0xFFFFFFFF:
         sys.exit("条目数量超出 KCB2 格式上限")

@@ -7,8 +7,8 @@
 )
 # 单文件 exe 打包（测试版 1.0.0 线，独立于 src/rust2 的 build-single-exe.sh）
 #
-#   1. platform-tools + 法务文件打成 KCB2 资源包（solid XZ，x86 BCJ + LZMA2）并计算 SHA-256（资源取自 rust2/dist 的分层包）
-#      scrcpy / rootkit 自 1.0.24 起不再内嵌（首次使用时按需云端下载，见 cloud_assets.rs / pack-cloud.py）
+#   1. 法务文件打成极小的 KCB2 资源包（solid XZ，x86 BCJ + LZMA2）并计算 SHA-256
+#      platform-tools / scrcpy / rootkit 自 1.0.25 起全部按需云端下载（见 cloud_assets.rs / pack-cloud.py）
 #   2. cargo build --release -p kun-ui，把资源包摘要编入程序，启动展开前强制核对
 #   3. strip → UPX（必须先压主程序，再追加资源包；反过来 UPX 会拒绝/压坏）
 #   4. 追加同一份 XZ 资源包 + 24 字节尾部索引（offset u64 | size u64 | "KCEMBED1"）
@@ -30,9 +30,9 @@ $outExe = Join-Path $outDir $artifactName
 $bundle = "$SRC\target\kun-ui-$ver-$PID-bundle.kcx"
 Write-Host "[1/5] 版本 $ver · 输出 $outExe"
 
-Write-Host "[2/5] 先生成资源包（KCB2 XZ，仅 platform-tools + legal）并计算固定 SHA-256（供编译期嵌入）"
+Write-Host "[2/5] 先生成内嵌资源包（KCB2 XZ，仅 legal）并计算固定 SHA-256（供编译期嵌入）"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-& $PY "$SRC\pack-single.py" $ASSETS $bundle
+& $PY "$SRC\pack-single.py" $bundle
 if ($LASTEXITCODE -ne 0) { Write-Host "资源 ZIP 打包失败"; exit 1 }
 $bundleHash = (Get-FileHash $bundle -Algorithm SHA256).Hash.ToLower()
 $env:KUN_EMBED_BUNDLE_SHA256 = $bundleHash
@@ -100,17 +100,17 @@ if ($alive) { $p.Kill() }
 Write-Host "  GUI 启动 10 秒未崩：$alive"
 if (-not $alive) { $env:PATH = $oldPath; $env:KUN_STATE_ROOT = $oldRoot; exit 1 }
 
-# ③ 内嵌资源已展开（1.0.24 起只展开 platform-tools + legal）
+# ③ 内嵌资源已展开（1.0.25 起只展开 legal；platform-tools / scrcpy / rootkit 均按需云端下载）
 $adb = Join-Path $smoke 'cache\platform-tools\adb.exe'
 $fastboot = Join-Path $smoke 'cache\platform-tools\fastboot.exe'
 $legal = Join-Path $smoke 'cache\legal\LICENSE'
 $scrcpyExe = Join-Path $smoke 'cache\scrcpy\scrcpy.exe'
 $rootkitExe = Join-Path $smoke 'cache\rootkit\ksud.exe'
-if ((Test-Path $adb) -and (Test-Path $fastboot) -and (Test-Path $legal) -and -not (Test-Path $scrcpyExe) -and -not (Test-Path $rootkitExe)) {
+if ((Test-Path $legal) -and -not (Test-Path $adb) -and -not (Test-Path $fastboot) -and -not (Test-Path $scrcpyExe) -and -not (Test-Path $rootkitExe)) {
     $n = (Get-ChildItem (Join-Path $smoke 'cache') -Recurse -File).Count
-    Write-Host "  内嵌工具已展开 ✓（cache 下 $n 个文件，未内嵌 scrcpy/rootkit ✓）"
+    Write-Host "  内嵌资源已展开 ✓（cache 下 $n 个文件，仅 legal / 无工具内嵌 ✓）"
 } else {
-    Write-Host "  ✗ 内嵌资源校验失败：adb=$(Test-Path $adb) fastboot=$(Test-Path $fastboot) legal=$(Test-Path $legal) scrcpy=$(Test-Path $scrcpyExe) rootkit=$(Test-Path $rootkitExe)"
+    Write-Host "  ✗ 内嵌资源校验失败：legal=$(Test-Path $legal) adb=$(Test-Path $adb) fastboot=$(Test-Path $fastboot) scrcpy=$(Test-Path $scrcpyExe) rootkit=$(Test-Path $rootkitExe)"
     $env:PATH = $oldPath; $env:KUN_STATE_ROOT = $oldRoot; exit 1
 }
 
