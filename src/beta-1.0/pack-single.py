@@ -61,6 +61,7 @@ try:
     repo_root = os.path.abspath(os.path.join(script_dir, "..", ".."))
     legal_files = [
         (os.path.join(repo_root, "LICENSE"), "LICENSE"),
+        (os.path.join(repo_root, "LICENSE-NOTICE.md"), "LICENSE-NOTICE.md"),
         (os.path.join(repo_root, "LICENSE-GPL-3.0.txt"), "LICENSE-GPL-3.0.txt"),
         (os.path.join(repo_root, "THIRD_PARTY-NOTICES.txt"), "THIRD_PARTY-NOTICES.txt"),
         (os.path.join(repo_root, "THIRD_PARTY-NOTICES-GPL-3.0.txt"), "THIRD_PARTY-NOTICES-GPL-3.0.txt"),

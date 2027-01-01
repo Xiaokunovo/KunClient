@@ -145,7 +145,8 @@ KunClient/
 
 ## 开源协议
 
-[GNU GPL v3.0](LICENSE)（SPDX：`GPL-3.0-only`）—— 可自由使用、修改、分发；
+[GNU GPL v3.0](LICENSE)（SPDX：`GPL-3.0-only`；全文见 [`LICENSE`](LICENSE) / [`LICENSE-GPL-3.0.txt`](LICENSE-GPL-3.0.txt)，
+中文授权说明见 [`LICENSE-NOTICE.md`](LICENSE-NOTICE.md)）—— 可自由使用、修改、分发；
 分发（无论是否收费）时必须一并提供完整源代码，修改后的作品也须以 GPLv3 发布，且不提供任何担保。
 
 ---
