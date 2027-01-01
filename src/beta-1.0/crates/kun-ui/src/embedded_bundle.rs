@@ -1,4 +1,4 @@
-//! 单文件分发：exe 末尾内嵌一个「随包资源」ZIP，首次运行自动展开到缓存目录。
+//! 单文件分发：exe 末尾内嵌一个「随包资源」包，首次运行自动展开到缓存目录。
 //!
 //! 为什么需要它：C++ 版靠平铺目录（exe 旁 platform-tools/）分发，用户下载的是
 //! 一个压缩包；而「只要一个 exe」意味着工具必须在 exe 内部，运行时再落地。
@@ -6,21 +6,27 @@
 //! 格式（自定义，够用且不易误判）：
 //!
 //! ```text
-//! [ exe 本体 ][ 资源 ZIP ][ 尾部索引 32 字节 ]
+//! [ exe 本体 ][ 资源包：XZ 压缩的 KCB2 流 ][ 尾部索引 24 字节 ]
 //! ```
 //!
+//! 资源包解压后（KCB2）：
+//! - `magic: [u8;4]` = `KCB2`
+//! - `count: u32` 条目数
+//! - 逐条：`path_len: u16` + UTF-8 相对路径 + `size: u64` + 文件字节
+//!
 //! 尾部索引（小端）：
-//! - `offset: u64`   资源 ZIP 在文件中的起始偏移
-//! - `size:   u64`   资源 ZIP 字节数
+//! - `offset: u64`   资源包在文件中的起始偏移
+//! - `size:   u64`   资源包字节数
 //! - `magic: [u8;8]` 固定 `KCEMBED1`
 //!
-//! 索引放在**末尾**是为了不必解析 PE 结构；ZIP 本身带自己的目录，能独立校验。
+//! 索引放在**末尾**是为了不必解析 PE 结构；资源包整体用 XZ（x86 BCJ + LZMA2）
+//! 做整包 solid 压缩，比逐文件 ZIP deflate 小约 8 MB。
 //!
 //! 展开策略：写到 `%LOCALAPPDATA%\KunClientState\cache\{platform-tools,scrcpy}`，
-//! 并写一个 `.bundle-version` 标记。版本一致就跳过，避免每次启动都解 40MB。
+//! 并写一个 `.bundle-version` 标记。版本一致就跳过，避免每次启动都解 60MB。
 
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use kun_app::config::paths;
 
@@ -155,23 +161,78 @@ fn bundle_digest_matches(bytes: &[u8], expected: &str) -> bool {
     actual.eq_ignore_ascii_case(expected.trim())
 }
 
-fn extract_bytes(bytes: &[u8], cache: &Path) -> Result<(), String> {
-    let reader = std::io::Cursor::new(bytes);
-    let mut archive =
-        zip::ZipArchive::new(reader).map_err(|e| format!("内嵌资源包损坏：{e}"))?;
+/// 资源包魔数（XZ 解压后的 KCB2 流）。
+const BUNDLE_FORMAT_MAGIC: &[u8; 4] = b"KCB2";
 
-    for index in 0..archive.len() {
-        let mut entry = archive
-            .by_index(index)
-            .map_err(|e| format!("读取内嵌条目失败：{e}"))?;
-        // `enclosed_name` 拒绝绝对路径与 `..`：压缩包来自我们自己，但这条
-        // 检查是防止资源在构建期被误塞入穿越路径时的最后一道闸。
-        let Some(rel) = entry.enclosed_name() else { continue };
-        if entry.is_dir() {
-            std::fs::create_dir_all(cache.join(&rel))
-                .map_err(|e| format!("创建目录失败 {}：{e}", rel.display()))?;
-            continue;
+fn read_exact_vec<R: Read>(reader: &mut R, len: usize, what: &str) -> Result<Vec<u8>, String> {
+    let mut buf = vec![0u8; len];
+    reader
+        .read_exact(&mut buf)
+        .map_err(|e| format!("读取内嵌资源包（{what}）失败：{e}"))?;
+    Ok(buf)
+}
+
+fn read_u16<R: Read>(reader: &mut R, what: &str) -> Result<u16, String> {
+    let b = read_exact_vec(reader, 2, what)?;
+    Ok(u16::from_le_bytes([b[0], b[1]]))
+}
+
+fn read_u32<R: Read>(reader: &mut R, what: &str) -> Result<u32, String> {
+    let b = read_exact_vec(reader, 4, what)?;
+    Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+fn read_u64<R: Read>(reader: &mut R, what: &str) -> Result<u64, String> {
+    let b = read_exact_vec(reader, 8, what)?;
+    Ok(u64::from_le_bytes(b.try_into().unwrap()))
+}
+
+/// 只接受纯相对路径（拒绝绝对路径、盘符、`..`、`.` 与反斜杠），防止压缩包条目越界。
+fn safe_relative_path(name: &str) -> Option<PathBuf> {
+    if name.is_empty() || name.contains('\\') || name.starts_with('/') {
+        return None;
+    }
+    let mut clean = PathBuf::new();
+    for comp in Path::new(name).components() {
+        match comp {
+            Component::Normal(seg) if !seg.is_empty() => clean.push(seg),
+            _ => return None,
         }
+    }
+    if clean.as_os_str().is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
+fn skip_exact<R: Read>(reader: &mut R, len: u64, what: &str) -> Result<(), String> {
+    let copied = std::io::copy(&mut reader.by_ref().take(len), &mut std::io::sink())
+        .map_err(|e| format!("跳过内嵌资源条目（{what}）失败：{e}"))?;
+    if copied != len {
+        return Err(format!("内嵌资源条目（{what}）数据不完整"));
+    }
+    Ok(())
+}
+
+fn extract_bytes(bytes: &[u8], cache: &Path) -> Result<(), String> {
+    let cursor = std::io::Cursor::new(bytes);
+    let mut reader = lzma_rust2::XZReader::new(cursor, false);
+    let magic = read_exact_vec(&mut reader, 4, "格式头")?;
+    if magic.as_slice() != BUNDLE_FORMAT_MAGIC {
+        return Err("内嵌资源包格式不支持（需要 KCB2）".to_string());
+    }
+    let count = read_u32(&mut reader, "条目数")?;
+    for _ in 0..count {
+        let path_len = read_u16(&mut reader, "路径长度")? as usize;
+        let path_bytes = read_exact_vec(&mut reader, path_len, "路径")?;
+        let name = String::from_utf8(path_bytes)
+            .map_err(|_| "内嵌资源包路径不是 UTF-8".to_string())?;
+        let size = read_u64(&mut reader, "文件大小")?;
+        let Some(rel) = safe_relative_path(&name) else {
+            skip_exact(&mut reader, size, &name)?;
+            continue;
+        };
         let dest = cache.join(&rel);
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent)
@@ -179,23 +240,26 @@ fn extract_bytes(bytes: &[u8], cache: &Path) -> Result<(), String> {
         }
         let mut out = std::fs::File::create(&dest)
             .map_err(|e| format!("写入 {} 失败：{e}", dest.display()))?;
-        std::io::copy(&mut entry, &mut out)
+        let copied = std::io::copy(&mut reader.by_ref().take(size), &mut out)
             .map_err(|e| format!("写入 {} 失败：{e}", dest.display()))?;
+        if copied != size {
+            return Err(format!("内嵌资源条目（{name}）数据不完整"));
+        }
         out.flush().ok();
     }
     Ok(())
 }
 
-/// 把资源 ZIP 追加到 exe 末尾并写索引（构建脚本用不到，这里保留给打包工具）。
+/// 把资源包（KCB2 XZ 流）追加到 exe 末尾并写索引（构建脚本用不到，这里保留给打包工具）。
 ///
-/// 仅供打包器调用：`append_bundle(exe, zip_bytes)` 之后 exe 即可自解压。
-pub fn append_bundle(exe: &Path, zip: &[u8]) -> std::io::Result<()> {
+/// 仅供打包器调用：`append_bundle(exe, bundle_bytes)` 之后 exe 即可自解压。
+pub fn append_bundle(exe: &Path, bundle_bytes: &[u8]) -> std::io::Result<()> {
     let mut file = std::fs::OpenOptions::new().append(true).open(exe)?;
     let offset = file.metadata()?.len();
-    file.write_all(zip)?;
+    file.write_all(bundle_bytes)?;
     let mut tail = Vec::with_capacity(INDEX_LEN as usize);
     tail.extend_from_slice(&offset.to_le_bytes());
-    tail.extend_from_slice(&(zip.len() as u64).to_le_bytes());
+    tail.extend_from_slice(&(bundle_bytes.len() as u64).to_le_bytes());
     tail.extend_from_slice(MAGIC);
     file.write_all(&tail)?;
     Ok(())
@@ -208,7 +272,7 @@ pub fn installed_dir() -> PathBuf {
 
 /// 资源包标识：用来判断缓存里的工具是否与当前 exe 内嵌的一致。
 ///
-/// 不读 ZIP 内容，只用「偏移 + 长度」当指纹 —— 换一个包，这两个值几乎必然变。
+/// 不读资源包内容，只用「偏移 + 长度」当指纹 —— 换一个包，这两个值几乎必然变。
 /// 真正的版本语义交给调用方（拼上 CARGO_PKG_VERSION）。
 pub fn stamp() -> String {
     match locate() {
@@ -221,18 +285,32 @@ pub fn stamp() -> String {
 mod tests {
     use super::*;
 
-    fn make_zip() -> Vec<u8> {
-        let mut buf = std::io::Cursor::new(Vec::new());
-        {
-            let mut zip = zip::ZipWriter::new(&mut buf);
-            let opts = zip::write::SimpleFileOptions::default();
-            zip.start_file("platform-tools/adb.exe", opts).unwrap();
-            zip.write_all(b"fake-adb").unwrap();
-            zip.start_file("scrcpy/scrcpy.exe", opts).unwrap();
-            zip.write_all(b"fake-scrcpy").unwrap();
-            zip.finish().unwrap();
+    fn make_payload(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(b"KCB2");
+        payload.extend_from_slice(&(files.len() as u32).to_le_bytes());
+        for (name, data) in files {
+            let rb = name.as_bytes();
+            payload.extend_from_slice(&(rb.len() as u16).to_le_bytes());
+            payload.extend_from_slice(rb);
+            payload.extend_from_slice(&(data.len() as u64).to_le_bytes());
+            payload.extend_from_slice(data);
         }
-        buf.into_inner()
+        payload
+    }
+
+    fn compress_payload(payload: &[u8]) -> Vec<u8> {
+        let mut writer =
+            lzma_rust2::XZWriter::new(Vec::new(), lzma_rust2::XZOptions::with_preset(1)).unwrap();
+        writer.write_all(payload).unwrap();
+        writer.finish().unwrap()
+    }
+
+    fn make_bundle() -> Vec<u8> {
+        compress_payload(&make_payload(&[
+            ("platform-tools/adb.exe", b"fake-adb"),
+            ("scrcpy/scrcpy.exe", b"fake-scrcpy"),
+        ]))
     }
 
     #[test]
@@ -240,7 +318,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let exe = dir.path().join("KunClient.exe");
         std::fs::write(&exe, b"MZ-fake-exe-body").unwrap();
-        append_bundle(&exe, &make_zip()).unwrap();
+        append_bundle(&exe, &make_bundle()).unwrap();
 
         let bundle = locate_in(&exe).expect("应能找到内嵌资源");
         assert_eq!(bundle.offset, 16);
@@ -265,7 +343,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let exe = dir.path().join("signed.exe");
         std::fs::write(&exe, b"MZ-fake-exe-body").unwrap();
-        append_bundle(&exe, &make_zip()).unwrap();
+        append_bundle(&exe, &make_bundle()).unwrap();
         let mut bytes = std::fs::read(&exe).unwrap();
         bytes.extend_from_slice(&vec![0xA5u8; 8192]); // 模拟 WIN_CERTIFICATE（长度远超 24 字节）
         std::fs::write(&exe, &bytes).unwrap();
@@ -311,15 +389,11 @@ mod tests {
         let exe = dir.path().join("evil.exe");
         std::fs::write(&exe, b"MZ").unwrap();
 
-        let mut buf = std::io::Cursor::new(Vec::new());
-        {
-            let mut zip = zip::ZipWriter::new(&mut buf);
-            let opts = zip::write::SimpleFileOptions::default();
-            zip.start_file("../escaped.txt", opts).unwrap();
-            zip.write_all(b"nope").unwrap();
-            zip.finish().unwrap();
-        }
-        append_bundle(&exe, &buf.into_inner()).unwrap();
+        let bundle = compress_payload(&make_payload(&[
+            ("../escaped.txt", b"nope"),
+            ("platform-tools/adb.exe", b"fake-adb"),
+        ]));
+        append_bundle(&exe, &bundle).unwrap();
 
         let cache = dir.path().join("cache");
         std::fs::create_dir_all(&cache).unwrap();
@@ -328,12 +402,16 @@ mod tests {
             !dir.path().join("escaped.txt").exists(),
             "`..` 条目必须被丢弃"
         );
+        assert_eq!(
+            std::fs::read(cache.join("platform-tools/adb.exe")).unwrap(),
+            b"fake-adb"
+        );
     }
 
     #[test]
     fn embedded_bundle_digest_detects_changed_or_truncated_bytes() {
         use sha2::{Digest, Sha256};
-        let bytes = make_zip();
+        let bytes = make_bundle();
         let expected = format!("{:x}", Sha256::digest(&bytes));
         assert!(bundle_digest_matches(&bytes, &expected));
         assert!(bundle_digest_matches(&bytes, &expected.to_uppercase()));

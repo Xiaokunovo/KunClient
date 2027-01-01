@@ -7,10 +7,10 @@
 )
 # 单文件 exe 打包（测试版 1.0.0 线，独立于 src/rust2 的 build-single-exe.sh）
 #
-#   1. platform-tools + scrcpy 打成 bundle.zip 并计算 SHA-256（资源取自 rust2/dist 的分层包）
-#   2. cargo build --release -p kun-ui，把 bundle 摘要编入程序，启动展开前强制核对
-#   3. strip → UPX（必须先压主程序，再追加资源 ZIP；反过来 UPX 会拒绝/压坏）
-#   4. 追加同一份 bundle.zip + 24 字节尾部索引（offset u64 | size u64 | "KCEMBED1"）
+#   1. platform-tools + scrcpy 打成 KCB2 资源包（solid XZ，x86 BCJ + LZMA2）并计算 SHA-256（资源取自 rust2/dist 的分层包）
+#   2. cargo build --release -p kun-ui，把资源包摘要编入程序，启动展开前强制核对
+#   3. strip → UPX（必须先压主程序，再追加资源包；反过来 UPX 会拒绝/压坏）
+#   4. 追加同一份 XZ 资源包 + 24 字节尾部索引（offset u64 | size u64 | "KCEMBED1"）
 #   5. 脱环境冒烟：--version 出 JSON；GUI 启动 10 秒不崩；KUN_STATE_ROOT 隔离目录里真的展开出 adb.exe / scrcpy.exe
 $ErrorActionPreference = 'Stop'
 $SRC = 'E:\flashtool\src\beta-1.0'
@@ -26,10 +26,10 @@ if ($NoBuild) { Write-Host "[-NoBuild 已停用] 资源摘要必须与同次编�
 if ([string]::IsNullOrWhiteSpace($OutputDir)) { $outDir = "$SRC\dist-single" } else { $outDir = $OutputDir }
 $artifactName = "KunClient-$ver$ArtifactSuffix.exe"
 $outExe = Join-Path $outDir $artifactName
-$bundle = "$SRC\target\kun-ui-$ver-$PID-bundle.zip"
+$bundle = "$SRC\target\kun-ui-$ver-$PID-bundle.kcx"
 Write-Host "[1/5] 版本 $ver · 输出 $outExe"
 
-Write-Host "[2/5] 先生成资源 ZIP 并计算固定 SHA-256（供编译期嵌入）"
+Write-Host "[2/5] 先生成资源包（KCB2 XZ）并计算固定 SHA-256（供编译期嵌入）"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 & $PY "$SRC\pack-single.py" $ASSETS $bundle "$SRC\rootkit"
 if ($LASTEXITCODE -ne 0) { Write-Host "资源 ZIP 打包失败"; exit 1 }
@@ -60,7 +60,7 @@ if (-not $NoUpx) {
 }
 Write-Host ("  程序本体：{0} → {1} 字节" -f $before, (Get-Item $outExe).Length)
 
-Write-Host "[5/5] 追加资源 ZIP + 尾部索引"
+Write-Host "[5/5] 追加资源包 + 尾部索引"
 $offset = (Get-Item $outExe).Length
 $size = (Get-Item $bundle).Length
 $fs = [IO.File]::Open($outExe, 'Append', 'Write')
