@@ -274,43 +274,15 @@ pub fn configure_storage_with_vip<T: Transport>(
             client.initialize_oplus_vip(auth.digest_path, auth.signature_path, storage)?;
         }
         None => {
-            // 没有 OPPO VIP 材料时的两条路径：
-            //
-            // 1. 先正常 configure；
-            // 2. 如果设备要求认证（回 `Only nop and sig tag can be recevied before
-            //    authentication`），**自动尝试小米内置签名**再重试一次。
-            //
-            // ## 为什么必须自动重试
-            //
-            // 这条报错是小米 888 及更早机型进 Firehose 后的**标准行为** ——
-            // 它们要求先过 `<sig>` 认证才能 configure。用户不知道要手动点
-            // 「授权」再重来一遍；直接失败会让人以为设备不兼容。
-            //
-            // ## 为什么只重试一次
-            //
-            // 内置签名共 5 个，`authenticate_xiaomi_builtin` 内部已经逐个试过。
-            // 5 个全被拒说明这台设备不是 888 及更早的机型（校验方式变了），
-            // 再试没有意义 —— 此时必须让用户提供自己的签名。
+            // 没有 OPPO VIP 材料时：先正常 configure；若设备要求认证，直接报错。
+            // 2027-01-01 合规整改：内置免授权签名已全部移除，本快照不再自动尝试任何内置签名。
             match client.configure(storage) {
                 Ok(()) => {}
                 Err(err) if is_authentication_required(&err) => {
-                    // 用协议层的日志回调，而不是 client 的私有 log_line。
-                    match client.authenticate_xiaomi_builtin() {
-                        Ok(true) => {
-                            // 认证过了，再 configure 一次（这次不应再报认证错）
-                            client.configure(storage)?;
-                        }
-                        Ok(false) => {
-                            // 5 个内置签名全被拒：明确告诉用户该怎么做，
-                            // 比只抛原始的 authentication 报错有用得多。
-                            return Err(kun_core::Error::new(
-                                kun_core::ErrorKind::Protocol,
-                                "设备要求授权，内置兼容签名不适用（该机型可能是 888 之后）——\
-                                 请在「设置 → VIP 签名」里选择该机型的签名后重试",
-                            ));
-                        }
-                        Err(auth_err) => return Err(auth_err),
-                    }
+                    return Err(kun_core::Error::new(
+                        kun_core::ErrorKind::Protocol,
+                        "设备要求授权：本版本已移除内置签名 —— 请在 1.0.x 版本中通过「设置 → VIP 签名 → 小米 · 自定义签名」粘贴该机型的签名后重试",
+                    ));
                 }
                 Err(err) => return Err(err),
             }

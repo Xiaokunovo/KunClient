@@ -19,12 +19,18 @@
 //! 两个区域职责相同（一边是既有材料，一边是用户补的材料），视觉权重却差三倍。
 //! 现在改成**等宽等高双栏**，并有测试守住。
 //!
+//! ## 背景三：2027-01-01 合规整改
+//!
+//! 小米「内置免授权签名」的来源缺少许可证声明，已全部删除：
+//! 弹窗不再提供「小米 · 内置签名」选项，`edl_session` 也不再自动尝试任何内置签名，
+//! 小米机型一律由用户在「小米 · 自定义签名」里粘贴 256 字节签名。
+//!
 //! ## 这些测试守住什么
 //!
 //! 1. 左右两栏结构对称（用户反馈的问题不再回归）；
-//! 2. 三种授权方式（小米内置 / 小米自定义 / OPPO VIP）都可达；
-//! 3. 小米内置签名有芯片适用范围判断（888 及更早）；
-//! 4. 只选一个文件不算配置（与 CLI 判定一致）。
+//! 2. 两种授权方式（小米自定义 / OPPO VIP）都可达，内置签名入口不再存在；
+//! 3. 只选一个文件不算配置（与 CLI 判定一致）；
+//! 4. 认证流程不会自动尝试任何内置签名。
 
 use std::path::Path;
 
@@ -63,40 +69,35 @@ fn dialog_has_symmetric_two_column_layout() {
     );
 }
 
-// ── 2. 三种授权方式 ──────────────────────────────────────────────────────
+// ── 2. 两种授权方式 ──────────────────────────────────────────────────────
 
-/// 三种方式都必须能从界面上切到。
-///
-/// 小米分「内置 / 自定义」两种是因为内置签名只覆盖 888 及更早：
-/// 那代 Firehose 只校验「是否为已知的合法签名」，不绑定设备；
-/// 新机型把签名绑到 challenge，同一组签名无效。
+/// 两种方式都必须能从界面上切到；「内置签名」入口必须彻底消失。
 #[test]
-fn dialog_offers_three_auth_modes() {
+fn dialog_offers_two_auth_modes_without_builtin() {
     let ui = read("ui/AuthDialog.slint");
-    for mode in ["xiaomi-builtin", "xiaomi-custom", "oplus"] {
-        assert!(
-            ui.contains(&format!("\"{mode}\"")),
-            "缺少授权方式 {mode}"
-        );
+    for mode in ["xiaomi-custom", "oplus"] {
+        assert!(ui.contains(&format!("\"{mode}\"")), "缺少授权方式 {mode}");
     }
-    // 三个切换按钮
+    // 只看代码行（注释里可能保留历史说明），不应再有内置签名选项或文案
+    let ui_code: String = ui
+        .lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !ui_code.contains("xiaomi-builtin") && !ui_code.contains("内置签名"),
+        "2027-01-01 合规整改后不应再出现「内置签名」选项或文案"
+    );
+    // 两个切换按钮
     assert_eq!(
         ui.matches("clicked => { root.mode =").count(),
-        3,
-        "应有三个模式切换按钮"
+        2,
+        "应有两个模式切换按钮"
     );
-}
-
-/// 小米内置模式下「什么都不用做」也必须是 ready。
-///
-/// 这是最常见的情况（888 及更早）；如果要求用户随便填点什么才能点按钮，
-/// 就把最简单的路径变成了最麻烦的。
-#[test]
-fn builtin_mode_ready_without_user_input() {
-    let ui = read("ui/AuthDialog.slint");
+    // 默认模式必须是小米自定义，不再是内置
     assert!(
-        ui.contains("root.mode == \"xiaomi-builtin\" ? root.supported"),
-        "内置模式下的 ready 只应取决于芯片是否支持，不该要求用户输入"
+        ui.contains("in-out property <string> mode: \"xiaomi-custom\""),
+        "默认模式应为 xiaomi-custom"
     );
 }
 
@@ -128,40 +129,33 @@ fn oplus_mode_requires_both_files() {
     );
 }
 
-// ── 3. 芯片适用范围 ──────────────────────────────────────────────────────
+// ── 3. 内置签名已彻底移除 ────────────────────────────────────────────────
 
-/// 内置签名的适用范围判断必须存在且覆盖 888 这条分界线。
-///
-/// `kun_edl::xiaomi_sig::chip_may_use_builtin` 是唯一判据；
-/// 弹窗和 `edl_session` 的自动重试都调用它，不能各写一份。
+/// 签名常量文件里不能再有任何内置签名数据/解码逻辑。
 #[test]
-fn chip_applicability_is_shared_not_duplicated() {
-    let ui_src = read("src/main.rs");
-    let start = ui_src.find("fn rebuild_left_panel").expect("缺少 rebuild_left_panel");
-    let body = &ui_src[start..];
-    let end = body.find("\nfn ").unwrap_or(body.len());
-    let body = &body[..end];
-
+fn xiaomi_sig_module_has_no_builtin_data() {
+    let src = read("../kun-edl/src/xiaomi_sig.rs");
     assert!(
-        body.contains("kun_edl::xiaomi_sig::chip_may_use_builtin"),
-        "弹窗必须调用共享的适用范围判断，不能自己写一份"
+        src.contains("pub const SIGNATURE_LENGTH: usize = 256;"),
+        "应保留 256 字节长度常量"
     );
-
-    let session = read("../kun-app/src/edl_session.rs");
     assert!(
-        session.contains("authenticate_xiaomi_builtin"),
-        "edl_session 必须能自动尝试内置签名"
+        !src.contains("pub const BUILTIN_SIGNATURES"),
+        "不得再定义内置签名常量"
     );
+    assert!(!src.contains("pub fn decode_builtin"), "不得再保留内置签名解码函数");
+    for (i, line) in src.lines().enumerate() {
+        assert!(
+            line.chars().count() <= 200,
+            "xiaomi_sig.rs 第 {} 行过长，疑似残留签名数据",
+            i + 1
+        );
+    }
 }
 
-// ── 4. 自动重试 ──────────────────────────────────────────────────────────
-
-/// `configure` 因认证失败时必须自动尝试内置签名并重试一次。
-///
-/// 这是**不需要用户点任何东西**就能过认证的关键路径：小米 888 及更早机型
-/// 进 Firehose 后必定回 `Only nop and sig tag`，用户不知道要手动点授权。
+/// `edl_session` 的认证失败分支不得自动尝试内置签名，只允许使用用户签名。
 #[test]
-fn configure_auto_retries_with_builtin_signature() {
+fn configure_never_auto_tries_builtin_signatures() {
     let src = read("../kun-app/src/edl_session.rs");
     let start = src
         .find("pub fn configure_storage_with_vip")
@@ -175,14 +169,50 @@ fn configure_auto_retries_with_builtin_signature() {
         "必须识别「设备要求认证」这个特定错误"
     );
     assert!(
-        body.contains("authenticate_xiaomi_builtin"),
-        "必须尝试内置签名"
+        !body.contains("authenticate_xiaomi_builtin"),
+        "不得自动尝试内置签名"
+    );
+    assert!(
+        !body.contains("BUILTIN_SIGNATURES") && !body.contains("chip_may_use_builtin"),
+        "不得引用任何内置签名或适用芯片判断"
+    );
+    assert!(
+        body.contains("let Some(signature) = xiaomi_signature else"),
+        "未提供用户签名时应直接报错"
     );
     // 认证成功后再 configure 一次
     assert_eq!(
         body.matches("client.configure(storage)").count(),
         2,
         "认证前后各要 configure 一次（总共两处调用）"
+    );
+
+    // 整个 kun-edl 协议层也不应再有内置签名入口
+    let edl = read("../kun-edl/src/firehose.rs");
+    assert!(
+        !edl.contains("authenticate_xiaomi_builtin"),
+        "FirehoseClient 不应再提供 authenticate_xiaomi_builtin"
+    );
+}
+
+/// 设置弹窗 / 主界面的提示文案与代码也不能再提「内置签名」。
+#[test]
+fn builtin_signature_ui_and_wiring_removed() {
+    let settings = read("ui/SettingsDialog.slint");
+    assert!(
+        !settings.contains("内置签名"),
+        "设置弹窗不应再出现内置签名文案"
+    );
+
+    let main = read("src/main.rs");
+    assert!(!main.contains("XIAOMI_BUILTIN_AUTH"), "应移除内置签名开关");
+    assert!(
+        !main.contains("chip_may_use_builtin"),
+        "主界面不应再判断内置签名适用芯片"
+    );
+    assert!(
+        !main.contains("xiaomi-builtin"),
+        "主界面不应再切到 xiaomi-builtin 模式"
     );
 }
 
@@ -200,7 +230,7 @@ fn auth_error_detection_matches_device_wording() {
     );
 }
 
-// ── 5. 入口与接线 ────────────────────────────────────────────────────────
+// ── 4. 入口与接线 ────────────────────────────────────────────────────────
 
 /// 设置弹窗必须有入口，且一路接到根组件。
 ///
@@ -250,10 +280,10 @@ fn confirm_writes_back_to_bridge() {
         body.contains("set_vip_digest") && body.contains("set_vip_sign"),
         "确认时必须写回 BackendBridge"
     );
-    // 小米内置模式下必须把 digest/sign 清空，
+    // 小米自定义模式下必须把 digest 清空，
     // 否则上一次 OPPO 的配置残留会让 CLI 误走 OPPO 分支。
     assert!(
         body.contains("b.set_vip_digest(\"\".into())"),
-        "小米内置模式必须清空 digest，避免残留配置误走 OPPO 分支"
+        "小米自定义模式必须清空 digest，避免残留配置误走 OPPO 分支"
     );
 }

@@ -6,64 +6,17 @@
 
 ---
 
-## 1. 小米 `<sig>` 内置兼容签名
+## 1. 小米 `<sig>` 内置兼容签名（2027-01-01 已移除）
 
-| 项 | 内容 |
-|---|---|
-| 来源项目 | **GeekFlashCore** — <https://gitee.com/geekflashtool/GeekFlashCore> |
-| 来源文件 | `src/GeekFlashCore.Protocol.Qcom/Vendors/Xiaomi/XiaomiAuthentication.cs` |
-| 来源符号 | `XiaomiAuthentication.BuiltInSignatures`（5 条 Base64 字符串） |
-| 来源许可 | **AGPL-3.0**（该仓库 `LICENSE` 为 GNU Affero General Public License v3） |
-| 使用位置 | `src/rust2/crates/kun-edl/src/xiaomi_sig.rs` 的 `BUILTIN_SIGNATURES` |
-| 修改情况 | 仅转录字符串常量；解码逻辑为独立实现（见下「上游的两处字符修正」） |
+旧版 `src/rust2/crates/kun-edl/src/xiaomi_sig.rs` 曾转录 **GeekFlashCore**
+（<https://gitee.com/geekflashtool/GeekFlashCore>，AGPL-3.0）的
+`XiaomiAuthentication.BuiltInSignatures` 5 条 Base64 签名常量（`BUILTIN_SIGNATURES`）
+及配套的字符修正 / 解码逻辑（`decode_builtin`、`chip_may_use_builtin`）。
 
-### 为什么需要它
-
-小米 / 红米的高通机型（Snapdragon 888 及更早）进入 Firehose 阶段后，设备会要求
-先通过 `<sig>` 认证，否则回：
-
-```
-Only nop and sig tag can be recevied before authentication
-```
-
-（原文拼写即 `recevied`。）这是**设备侧强制要求**，不过认证就无法读分区表、
-无法刷写。这 5 条签名是该协议的必要参数，不是可替换的实现细节 ——
-没有它们，这批机型完全无法操作。
-
-### 上游的两处字符修正
-
-上游 `DecodeBuiltInSignature` 对索引 0 和索引 4 各做了一次字符串替换，
-因为原始串有错。我们照搬了这两处修正：
-
-| 索引 | 替换 | 替换前 | 替换后 |
-|---|---|---|---|
-| 0 | `ZblOHujB0/3/7` → `ZblOHuj0B3/7` | 345 字符，**不是合法 Base64**（345 % 4 = 1） | 344 字符 → 256 字节 |
-| 4 | `NS9f5Cq3OPs4pQ==` → `NS9f5A==` | 352 字符 → 解出 **262 字节** | 344 字符 → 256 字节 |
-
-不加这两处修正，解码结果长度不对，设备一定拒绝。
-`xiaomi_sig.rs` 的测试 `index_zero_and_four_corrections_are_required`
-把「修正必需」钉死。
-
-### 许可义务与风险（⚠ 需要法务确认）
-
-本项目客户端为 **GPL-3.0-only**，来源为 **AGPL-3.0**。已注意到的事实：
-
-- GPLv3 §13 明确允许「与 AGPLv3 作品链接或结合成单一作品并分发」，
-  但**结合后的作品须同时满足 AGPLv3 §13 的网络交互条款**。
-- AGPLv3 §13 要求：若用户通过网络与该作品交互，须向其提供对应源码。
-- 本项目**客户端**（kun-ui / kunclient-cli）是本地程序，不提供服务端交互；
-  但同仓库的 `kun-server` 是网络服务 —— 它是**独立二进制**，不链接
-  `kun-edl`，因此不构成同一个「结合作品」。
-
-**以上是对许可证文本的阅读，不是法律意见。** 若本项目计划以商业方式分发，
-或上游许可有变更，**建议在发布前请法务确认**；若不希望承担该风险，
-替代方案是移除 `BUILTIN_SIGNATURES` 常量，改为要求用户自行提供签名
-（功能仍可用，只是 888 及更早机型不再「插上就能过」）。
-
-### 署名保留
-
-AGPL-3.0 §5 要求修改后的源码保留显著声明。本文件 + `xiaomi_sig.rs`
-模块头部的来源注释共同构成该声明。
+为消除版权与许可合规风险，2027-01-01 已删除全部内置签名数据、解码函数与自动尝试逻辑，
+本仓库与发行包中**不再包含任何小米免授权签名数据**。`xiaomi_sig.rs` 现在仅保留
+协议常量 `SIGNATURE_LENGTH = 256`；`edl_session` 遇到设备要求认证时直接报错，
+提示用户改用 1.0.x 版本的「小米 · 自定义签名」提供签名。
 
 ---
 

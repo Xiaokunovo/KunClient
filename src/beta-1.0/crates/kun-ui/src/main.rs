@@ -138,9 +138,6 @@ static MIRROR_DIALOG_WEAK: OnceLock<Mutex<Option<slint::Weak<MirrorDialog>>>> = 
 /// 每次启动 / 停止 scrcpy 递增：旧进程的退出监听发现代数变了就不再回写界面。
 static SCRCPY_RUN_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// 小米内置签名开关：VIP 弹窗选「内置签名」时置位，session 层据此自动尝试。
-static XIAOMI_BUILTIN_AUTH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 /// 当前载入的 rawprogram XML（读回 GPT 后按 label 重新绑定镜像，对齐 C++ `m_selectedXmlPaths`）。
 static SELECTED_XML: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 
@@ -8406,22 +8403,15 @@ fn choose_file(script: &str) -> Option<String> {
 fn open_vip_dialog() {
     let Ok(dlg) = AuthDialog::new() else { return };
 
-    // ── 判断芯片与默认授权方式 ──
+    // ── 芯片信息与默认授权方式 ──
     //
-    // 内置签名只对 888 及更早有效（edl9008 / Shawu Tool 的免授权签名集合）。
-    // 更早的芯片走内置，更新的芯片必须让用户提供签名 ——
-    // 用芯片名自动选默认模式，比让用户自己猜「我该选哪个」好得多。
+    // 2027-01-01 合规整改：内置免授权签名已全部移除，小米机型一律由用户自行提供签名，
+    // 默认模式固定为「小米 · 自定义签名」（用户可手动切到 OPPO VIP）。
     let chip = current_chip_name().unwrap_or_default();
-    let supported = !chip.is_empty() && kun_edl::xiaomi_sig::chip_may_use_builtin(&chip);
     dlg.set_chip(chip.clone().into());
-    dlg.set_supported(supported);
-    dlg.set_mode(if supported {
-        "xiaomi-builtin".into()
-    } else {
-        "xiaomi-custom".into()
-    });
+    dlg.set_mode("xiaomi-custom".into());
 
-    // 左栏内容：小米内置模式下把已知信息列出来（用户核对用）
+    // 左栏内容：把已知芯片信息列出来（用户核对用）
     rebuild_left_panel(&dlg, &chip);
 
     // 回填已有配置（可能是先前自动发现的）
@@ -8549,30 +8539,11 @@ fn open_vip_dialog() {
         let mode = d.get_mode().to_string();
 
         match mode.as_str() {
-            // 小米内置：不需要任何文件，直接清空 VIP 配置并标记「用内置签名」。
-            //
-            // 🔴 这里要把 digest/sign 清空：否则上一次 OPPO 的配置会残留，
-            //    CLI 会误走 OPPO VIP 分支而不是小米路径。
-            "xiaomi-builtin" => {
-                if !d.get_supported() {
-                    d.set_status("该芯片不支持内置签名，请切到「自定义签名」".into());
-                    return;
-                }
-                if let Some(w) =
-                    APP_WEAK.get().and_then(|g| g.lock().ok()).and_then(|g| g.upgrade())
-                {
-                    let b = w.global::<BackendBridge>();
-                    b.set_vip_digest("".into());
-                    b.set_vip_sign("".into());
-                    b.set_vip_detected(false);
-                }
-                XIAOMI_BUILTIN_AUTH.store(true, std::sync::atomic::Ordering::SeqCst);
-                if let Some(sink) = ui_sink() {
-                    sink.log("已启用小米内置兼容签名", 1);
-                }
-                let _ = d.hide();
-            }
             // 小米自定义：用户粘贴的签名要落成临时文件给 CLI 用。
+            //
+            // 🔴 这里要把 digest 清空：否则上一次 OPPO 的配置会残留，
+            //    CLI 会误走 OPPO VIP 分支而不是小米路径。
+            //   （2027-01-01 起「小米 · 内置签名」已随合规整改移除。）
             "xiaomi-custom" => {
                 let text = d.get_signature_text().to_string();
                 if text.trim().is_empty() {
@@ -8604,7 +8575,6 @@ fn open_vip_dialog() {
                             b.set_vip_sign(path.clone().into());
                             b.set_vip_detected(true);
                         }
-                        XIAOMI_BUILTIN_AUTH.store(false, std::sync::atomic::Ordering::SeqCst);
                         if let Some(sink) = ui_sink() {
                             sink.log("已保存小米自定义签名", 1);
                         }
@@ -8629,7 +8599,6 @@ fn open_vip_dialog() {
                     b.set_vip_sign(sign.clone().into());
                     b.set_vip_detected(true);
                 }
-                XIAOMI_BUILTIN_AUTH.store(false, std::sync::atomic::Ordering::SeqCst);
                 if let Some(sink) = ui_sink() {
                     sink.log(
                         &format!(
@@ -8664,13 +8633,11 @@ fn rebuild_left_panel(dlg: &AuthDialog, chip: &str) {
         return;
     }
     let display = kun_edl::chip::qualcomm_chip_display_name(chip);
-    let applicable = kun_edl::xiaomi_sig::chip_may_use_builtin(chip);
-    let mut text = format!("芯片：{display}\n\n");
-    text.push_str(if applicable {
-        "内置签名适用：是\n\n这代 Firehose 只校验「是否为已知的合法签名」，\n不绑定具体设备，因此通用签名可以过。"
-    } else {
-        "内置签名适用：否\n\n这代 Firehose 把签名绑定到设备的 challenge，\n同一组签名对多个设备无效，必须提供你自己的签名。"
-    });
+    let text = format!(
+        "芯片：{display}\n\n\
+         本版本不内置任何免授权签名：若设备要求授权（Only nop and sig tag …），\n\
+         请在右栏粘贴与该机型匹配的 256 字节签名（十六进制或 Base64）。"
+    );
     dlg.set_left_title("设备信息".into());
     dlg.set_left_text(text.into());
 }

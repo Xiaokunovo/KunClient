@@ -106,7 +106,7 @@ fn collecting() -> (Callbacks, Arc<Mutex<Vec<(u64, u64)>>>, Arc<Mutex<Vec<String
 
 // ------------------------------------------------------------------ 小米签名
 
-/// 内置/自定义小米签名都不能先发 `<sig TargetName="req"/>`：
+/// 自定义小米签名不能先发 `<sig TargetName="req"/>`：
 /// 855 等老加载器不认这一步；应直接发带 `<?xml?><data>` 包装的 `sig` 前导，
 /// 等 ACK（不要求 ACK 带 rawmode）后再发 256 字节签名。
 #[test]
@@ -160,35 +160,21 @@ fn xiaomi_signature_accepts_authenticated_text_on_nak() {
     );
 }
 
-/// 内置签名要**逐个试完**：第 1 个没应答（超时）不放弃，继续试剩下的 ——
-/// 不同年代的 loader 校验的公钥不同，只试第一个会让 855 等机型永远认证不过。
-/// 同时错误不能向上抛：外层会把传输错误当成「引导后重新枚举」而重连重来。
+/// 小米签名只接受用户提供的 256 字节输入；长度不对必须直接拒绝。
 #[test]
-fn builtin_signature_tries_all_candidates_without_propagating_transport_errors() {
-    // 空 rx：`<sig .../>` 前导收不到任何帧，VecTransport 立即报超时。
+fn xiaomi_signature_rejects_wrong_length() {
     let mut transport = VecTransport::new(&[]);
     let cancelled = AtomicBool::new(false);
-    let (callbacks, _, logs) = collecting();
-    let ok = {
-        let mut client = FirehoseClient::new(&mut transport, &cancelled, callbacks);
-        client
-            .authenticate_xiaomi_builtin()
-            .expect("内置签名失败不应向上抛传输错误")
-    };
-    assert!(!ok, "收不到响应时应返回未通过");
-    let tx = String::from_utf8_lossy(transport.pushed()).to_string();
-    assert!(!tx.contains(r#"TargetName="req""#), "不能发送 req：{tx}");
-    assert_eq!(
-        tx.matches(r#"TargetName="sig""#).count(),
-        kun_edl::xiaomi_sig::BUILTIN_SIGNATURES.len(),
-        "5 个候选签名都要真的发出去（认证门只接受 nop/sig，重复尝试是安全的）：{tx}"
-    );
-    let logs = logs.lock().unwrap();
+    let mut client = FirehoseClient::new(&mut transport, &cancelled, Callbacks::new());
+    let err = client
+        .authenticate_xiaomi_signature(&[0u8; 255])
+        .expect_err("长度不是 256 字节应直接报错");
     assert!(
-        logs.iter().any(|l| l.contains("全部未通过")),
-        "应有「全部未通过」收尾日志：{:?}",
-        logs.iter().take(10).cloned().collect::<Vec<_>>()
+        err.message.contains("256"),
+        "报错应说明需要 256 字节：{}",
+        err.message
     );
+    assert!(transport.pushed().is_empty(), "长度不对时不应向设备发送任何数据");
 }
 
 // ------------------------------------------------------------------ Sahara

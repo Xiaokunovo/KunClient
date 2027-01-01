@@ -768,92 +768,16 @@ impl<'a, T: Transport> FirehoseClient<'a, T> {
         Ok(())
     }
 
-    /// 小米 `<sig>` 认证（适用于 Snapdragon 888 及更早的小米机型）。
+    /// 用一份**用户提供**的签名做小米 `<sig>` 认证（256 字节）。
     ///
-    /// ## 协议
-    ///
-    /// 对齐 **edl9008**（`Xiaomi::sendSig` / `authNoAuth`）与 **Shawu Tool**
-    /// （`FirehoseProtocol.SendSigAsync` / `SendMiAuthAsync`）：
-    ///
-    /// 1. 发完整 XML 命令：
-    ///    `<?xml version="1.0" ?><data><sig TargetName="sig" size_in_bytes="256" verbose="1" /></data>`
-    ///    → 等设备 ACK（不要求 ACK 带 `rawmode` 属性）；
-    /// 2. 紧接着发 256 字节签名，等最终响应；
-    /// 3. 响应为 ACK，或响应文本含 `EDL Authenticated` / `Authenticated==, TRUE`
-    ///    （即使帧是 NAK，Shawu 也按认证成功处理）即视为通过。
-    ///
-    /// 🔴 **不能先发 `<sig TargetName="req"/>`**：
-    /// 参考实现的 `RequestChallenge` / `GetBlob` 只用于「需要先拿 challenge 再外部签名」的
-    /// 自定义签名场景，内置免授权签名是静态的、直接 `sig` 即可。
-    /// 855（SM8150）等老加载器对 req 的响应并不统一：多发这一步会被拒绝或
-    /// 一直等不到 ACK，表现为「正在尝试兼容签名（1/5）」后超时中断。
-    ///
-    /// 🔴 **XML 必须带 `<?xml ...?><data>...</data>` 包装**：
-    /// edl9008 与 Shawu Tool 都是发完整 XML 命令；裸 `<sig .../>` 会被 loader
-    /// 当成非法 XML 丢弃/不回应，表现为前导等待超时。
-    ///
-    /// ## 为什么签名是内置的
-    ///
-    /// 这些是公开流传的**免授权签名**（来自 edl9008 / Shawu Tool 的 `sig1..sig5`，
-    /// 原始来源为高通工具箱 `QCEDLSENDFH-MI_NOAUTH`）。小米 888 及更早的 Firehose
-    /// 只校验「是不是已知的合法签名」，不绑定具体 challenge，所以一组通用签名能过多个机型。
-    /// 新机型（8 Gen 1 之后）改了校验方式，这组签名不再有效 ——
-    /// 那种情况必须走用户提供的签名。
-    ///
-    /// ## 顺序
-    ///
-    /// 按参考工具顺序逐个尝试（`sig1..sig5`），第一个被接受就停。
-    ///
-    /// 2026-12-27 真机反馈（小米 855 / SM8150）：只有第 1 个签名失败就放弃时，
-    /// 用户永远试不到后面的兼容签名（不同年代的 loader 校验的公钥不同）。
-    /// 认证门只接受 `nop` 与 `sig`，对未通过签名再次发送 `<sig>` 是协议允许的
-    /// （对齐 edl9008 `authNoAuth` 的「按顺序尝试」），所以无论上一条是 NAK 还是
-    /// 传输超时都继续尝试下一个；只有取消才中断。错误**永不向上抛** —— 否则外层
-    /// 会当成「引导后重新枚举」重连再来一遍。全部失败时返回「未通过」，由上层
-    /// 给出需要自定义签名 / 换引导的明确提示。
-    pub fn authenticate_xiaomi_builtin(&mut self) -> Result<bool> {
-        let total = crate::xiaomi_sig::BUILTIN_SIGNATURES.len();
-        for (index, encoded) in crate::xiaomi_sig::BUILTIN_SIGNATURES.iter().enumerate() {
-            if self.is_cancelled() {
-                return Err(Error::cancelled());
-            }
-            let Some(signature) = crate::xiaomi_sig::decode_builtin(encoded) else {
-                continue;
-            };
-            self.log_line(&format!(
-                "小米签名：尝试内置兼容签名 #{}/{}",
-                index + 1,
-                total
-            ));
-            match self.authenticate_xiaomi_signature(&signature) {
-                Ok(true) => {
-                    self.log_line(&format!("小米签名：第 {} 个被接受", index + 1));
-                    return Ok(true);
-                }
-                Ok(false) => continue,
-                Err(err) => {
-                    if self.is_cancelled() {
-                        return Err(Error::cancelled());
-                    }
-                    self.log_line(&format!(
-                        "小米签名：第 {}/{total} 个内置签名未通过（{}），继续尝试下一个",
-                        index + 1,
-                        err.message
-                    ));
-                    continue;
-                }
-            }
-        }
-        self.log_line(&format!("小米签名：{total} 个内置兼容签名全部未通过"));
-        Ok(false)
-    }
-
-    /// 用一份**用户提供**的签名做小米认证（256 字节）。
-    ///
-    /// 与内置免授权签名一样：发完整 XML 命令
+    /// 协议流程：发完整 XML 命令
     /// `<?xml version="1.0" ?><data><sig TargetName="sig" size_in_bytes="256" verbose="1" /></data>`
     /// 等 ACK，再发 256 字节签名本体；不要先发 `<sig TargetName="req"/>`
-    /// （855 等加载器不支持/不应答）。
+    /// （855 等加载器不支持/不应答）。响应为 ACK，或响应文本含
+    /// `EDL Authenticated` / `Authenticated==, TRUE`（即使帧是 NAK）即视为通过。
+    ///
+    /// 2027-01-01 合规整改后，本客户端**不再内置任何免授权签名**，
+    /// 这是唯一的小米 `<sig>` 认证入口，签名必须由用户自行提供。
     pub fn authenticate_xiaomi_signature(&mut self, signature: &[u8]) -> Result<bool> {
         if signature.len() != crate::xiaomi_sig::SIGNATURE_LENGTH {
             return Err(Error::invalid_input(format!(
@@ -863,7 +787,7 @@ impl<'a, T: Transport> FirehoseClient<'a, T> {
             )));
         }
 
-        // 第一步：发完整 XML 的 <sig> 声明（edl9008 / Shawu 均带 <?xml?><data> 包装）。
+        // 第一步：发完整 XML 的 <sig> 声明（必须带 <?xml?><data> 包装）。
         let preamble = xml_envelope(&format!(
             r#"<sig TargetName="sig" size_in_bytes="{}" verbose="1" />"#,
             crate::xiaomi_sig::SIGNATURE_LENGTH
@@ -872,7 +796,7 @@ impl<'a, T: Transport> FirehoseClient<'a, T> {
         let response = match self.receive_response(5_000) {
             Ok(response) => response,
             Err(err) if err.is(ErrorKind::Timeout) => {
-                // 参考工具对无应答也直接尝试下一条；不要把超时抛给外层触发重连。
+                // 设备未应答 sig 前导（超时）：按未通过处理，不要把超时抛给外层触发重连。
                 self.log_line("小米签名：设备未应答 sig 前导（超时）");
                 return Ok(false);
             }
@@ -887,7 +811,7 @@ impl<'a, T: Transport> FirehoseClient<'a, T> {
         }
 
         // 第二步：发签名本体，等最终响应。
-        // 不能要求 ACK 一定带 rawmode：参考实现只等 ACK/文本响应本身。
+        // 不能要求 ACK 一定带 rawmode：只等 ACK/文本响应本身。
         self.transport.write_all(signature, 30_000)?;
         let response = match self.receive_response(5_000) {
             Ok(response) => response,

@@ -746,59 +746,10 @@ impl<'a, T: Transport> FirehoseClient<'a, T> {
         Ok(())
     }
 
-    /// 小米 `<sig>` 认证（适用于 Snapdragon 888 及更早的小米机型）。
-    ///
-    /// ## 协议
-    ///
-    /// 分两步，都是 `<sig>` 标签（见 GeekFlashCore 的 `XiaomiSigCommand`）：
-    ///
-    /// 1. `<sig TargetName="req"/>` → 设备返回 challenge（本实现不需要它的内容，
-    ///    因为内置签名是**静态**的、与 challenge 无关 —— 这是小米老机型的特性）。
-    /// 2. `<sig TargetName="sig" size_in_bytes="256" verbose="1"/>` → 设备回 ACK 后
-    ///    进入 raw 模式，紧接着发 256 字节签名，再取最终的 ACK。
-    ///
-    /// ## 为什么签名是内置的
-    ///
-    /// 这些是公开流传的**兼容签名**（来自 GeekFlashCore 的 `BuiltInSignatures`，
-    /// AGPL-3.0）。小米 888 及更早的 Firehose 只校验「是不是已知的合法签名」，
-    /// 不绑定具体 challenge，所以一组通用签名能过多个机型。
-    /// 新机型（8 Gen 1 之后）改了校验方式，这组签名不再有效 ——
-    /// 那种情况必须走用户提供的签名。
-    ///
-    /// ## 顺序
-    ///
-    /// 逐个尝试，第一个被接受就停。每次失败后设备仍可用（失败的是
-    /// XML 前导的 NAK，不是 raw 阶段），所以能接着试下一个。
-    pub fn authenticate_xiaomi_builtin(&mut self) -> Result<bool> {
-        for (index, encoded) in crate::xiaomi_sig::BUILTIN_SIGNATURES.iter().enumerate() {
-            let Some(signature) = crate::xiaomi_sig::decode_builtin(index, encoded) else {
-                continue;
-            };
-            self.log_line(&format!(
-                "小米签名：尝试内置兼容签名 #{}/{}",
-                index + 1,
-                crate::xiaomi_sig::BUILTIN_SIGNATURES.len()
-            ));
-            match self.authenticate_xiaomi_signature(&signature) {
-                Ok(true) => {
-                    self.log_line(&format!("小米签名：第 {} 个被接受", index + 1));
-                    return Ok(true);
-                }
-                Ok(false) => continue,
-                Err(err) => {
-                    // 会话已不可恢复时不要继续试 —— 继续只会连环超时。
-                    if self.is_cancelled() {
-                        return Err(err);
-                    }
-                    self.log_line(&format!("小米签名：第 {} 个被拒（继续）", index + 1));
-                    continue;
-                }
-            }
-        }
-        Ok(false)
-    }
-
     /// 用一份**用户提供**的签名做小米认证（256 字节）。
+    ///
+    /// 2027-01-01 合规整改后，本快照**不再内置任何免授权签名**；
+    /// 这是唯一的小米 `<sig>` 认证入口，签名必须由用户自行提供。
     pub fn authenticate_xiaomi_signature(&mut self, signature: &[u8]) -> Result<bool> {
         if signature.len() != crate::xiaomi_sig::SIGNATURE_LENGTH {
             return Err(Error::invalid_input(format!(
@@ -810,7 +761,7 @@ impl<'a, T: Transport> FirehoseClient<'a, T> {
 
         // 第一步：请求 challenge。
         //
-        // 内置签名与 challenge 无关，所以这里**只确认设备应答**，不解析内容。
+        // 这里只确认设备应答，不解析 challenge 内容。
         // 如果设备连 req 都不应答，说明它没有小米签名能力（或已经认证过）。
         let request = self.transact(
             &xml_envelope(r#"<sig TargetName="req" />"#),

@@ -245,8 +245,9 @@ pub struct VipAuth<'a> {
 /// 启动，立刻发 configure 会丢进空窗，8s 后只报「等待 Firehose ACK 超时」——
 /// 这正是 1.0.0 beta 真机日志里的失败形态。
 ///
-/// 没有芯片线索时会跳过小米内置兼容签名（fail-closed）：内置签名只对骁龙 888
-/// 及更早机型有效，无法确认芯片时不再盲试。
+/// 设备要求认证（`Only nop and sig tag can be recevied before authentication`）时
+/// 不会自动尝试任何签名：本函数没有自定义签名参数，直接报错并由界面引导用户去
+/// 「设置 → VIP 签名」里粘贴自定义小米签名（2027-01-01 起内置免授权签名已移除）。
 ///
 /// 注意：逐 LUN 探测会刷 `storage_info_query_lun` 上下文，探测前/后一直是 0；
 /// 容量为 0/未返回时返回 `None` —— **不猜、不兜底**（空设备必须 fail-closed，
@@ -257,17 +258,18 @@ pub fn configure_storage<T: Transport>(
     cancelled: &AtomicBool,
     callbacks: Callbacks,
 ) -> Result<ConfigureOutcome> {
-    configure_storage_with_vip(transport, storage, cancelled, callbacks, None, None, None)
+    configure_storage_with_vip(transport, storage, cancelled, callbacks, None, None)
 }
 
-/// 同 [`configure_storage`]，但可带 VIP 认证材料（OPPO）、自定义小米签名（256 字节）
-/// 与 Sahara 观测到的芯片线索 `chip_hint`（`model` / `msm_id` / 芯片代号均可）。
+/// 同 [`configure_storage`]，但可带 VIP 认证材料（OPPO）或自定义小米签名（256 字节）。
 ///
 /// 带 `vip` 时顺序是 **VIP 认证（内部已含 configure）→ 读容量**，**不能先做 NOP 探测**。
 /// 认证步骤本身会下发 `configure`，所以不再重复调用 `client.configure`。
-/// `xiaomi_signature` 仅在非 VIP 路径生效：设备回「要求认证」时优先用它做 `<sig>` 认证；
-/// 没有提供时只有芯片明确属于骁龙 888 及更早（`chip_may_use_builtin`）才回退内置兼容签名，
-/// 新芯片 / 未知芯片一律不尝试内置签名。
+/// `xiaomi_signature` 仅在非 VIP 路径生效：设备回「要求认证」时用它做 `<sig>` 认证并重试
+/// 一次 configure；没有提供签名时直接报错并提示用户去设置里粘贴该机型的签名。
+///
+/// 2027-01-01 合规整改：内置免授权签名（`BUILTIN_SIGNATURES`）已全部移除，
+/// 本函数不再自动尝试任何内置签名 —— 小米签名必须由用户自行提供。
 pub fn configure_storage_with_vip<T: Transport>(
     transport: &mut T,
     storage: StorageType,
@@ -275,7 +277,6 @@ pub fn configure_storage_with_vip<T: Transport>(
     callbacks: Callbacks,
     vip: Option<VipAuth<'_>>,
     xiaomi_signature: Option<&[u8]>,
-    chip_hint: Option<&str>,
 ) -> Result<ConfigureOutcome> {
     let mut client = FirehoseClient::new(transport, cancelled, callbacks);
     match vip {
@@ -300,66 +301,27 @@ pub fn configure_storage_with_vip<T: Transport>(
         None => {
             // NOP 就绪探测只属于非 VIP 路径：普通 programmer 启动期间就靠 `<nop>` 探活。
             client.wait_until_ready(FIREHOSE_READY_TIMEOUTS_MS)?;
-            // 没有 OPPO VIP 材料时的两条路径：
+            // 没有 OPPO VIP 材料时：先正常 configure；若设备要求认证，只在用户提供了
+            // 自定义小米签名时做 `<sig>` 认证并重试一次 configure；未提供签名则直接
+            // 报错并提示用户去设置里粘贴与该机型匹配的签名。
             //
-            // 1. 先正常 configure；
-            // 2. 如果设备要求认证（回 `Only nop and sig tag can be recevied before
-            //    authentication`），按芯片决定是否自动尝试小米内置签名再重试一次。
-            //
-            // ## 为什么必须自动重试
-            //
-            // 这条报错是小米 888 及更早机型进 Firehose 后的**标准行为** ——
-            // 它们要求先过 `<sig>` 认证才能 configure。用户不知道要手动点
-            // 「授权」再重来一遍；直接失败会让人以为设备不兼容。
-            //
-            // ## 为什么新芯片不试（2026-12-25 真机反馈）
-            //
-            // 内置签名只对骁龙 888 及更早有效；888 之后（8 Gen 1 / SM8450 起）
-            // 校验方式变了，盲试 5 个签名会被设备拒绝甚至失联，连存储芯片 /
-            // 字库牌子都读不出来。所以只有 `chip_may_use_builtin(芯片)` 为真才试；
-            // 新芯片 / 未知芯片直接提示需要自定义签名。
+            // 2027-01-01 合规整改：内置免授权签名数据已全部移除，
+            // 这里不再自动尝试任何内置签名 —— 小米签名必须由用户自行提供。
             match client.configure(storage) {
                 Ok(()) => {}
                 Err(err) if is_authentication_required(&err) => {
-                    if xiaomi_signature.is_none() {
-                        let chip_code = chip_hint.and_then(kun_edl::chip::resolve_chip_code);
-                        let builtin_allowed = chip_code
-                            .as_deref()
-                            .map(kun_edl::xiaomi_sig::chip_may_use_builtin)
-                            .unwrap_or(false);
-                        if !builtin_allowed {
-                            let shown = chip_hint
-                                .map(kun_edl::chip::qualcomm_chip_display_name)
-                                .map(|s| s.trim().to_string())
-                                .filter(|s| !s.is_empty() && s != "Qualcomm")
-                                .unwrap_or_else(|| "未识别芯片".to_string());
-                            return Err(kun_core::Error::new(
-                                kun_core::ErrorKind::Protocol,
-                                format!(
-                                    "设备要求授权：内置兼容签名仅支持骁龙 888 及更早机型（当前芯片：{shown}），已跳过兼容签名尝试 —— 请在「设置 → VIP 签名」里选择「小米 · 自定义签名」并粘贴该机型的签名后重试"
-                                ),
-                            ));
-                        }
-                    }
-                    // 用户自定义签名（授权弹窗「小米自定义」）优先；没给才回退内置兼容签名。
-                    let authenticated = if let Some(signature) = xiaomi_signature {
-                        client.authenticate_xiaomi_signature(signature)?
-                    } else {
-                        // 用协议层的日志回调，而不是 client 的私有 log_line。
-                        client.authenticate_xiaomi_builtin()?
-                    };
-                    if !authenticated {
-                        // 全被拒：明确告诉用户该怎么做，比只抛原始的 authentication 报错有用得多。
-                        let message = if xiaomi_signature.is_some() {
-                            "设备要求授权，提供的自定义小米签名被拒绝 —— 请确认签名与该机型匹配后重试"
-                        } else {
-                            "设备要求授权：5 个内置兼容签名全部未通过 —— 该引导需要与机型匹配的签名。\
-                             请在「设置 → VIP 签名」里粘贴该机型的自定义签名后重试；\
-                             或在云端引导列表里换一条其它免授权引导后重试"
-                        };
+                    let Some(signature) = xiaomi_signature else {
                         return Err(kun_core::Error::new(
                             kun_core::ErrorKind::Protocol,
-                            message,
+                            "设备要求授权：未提供小米签名 —— 请在「设置 → VIP 签名」里选择「小米 · 自定义签名」并粘贴该机型的签名后重试；或在云端引导列表里换一条其它免授权引导后重试",
+                        ));
+                    };
+                    let authenticated = client.authenticate_xiaomi_signature(signature)?;
+                    if !authenticated {
+                        // 明确告诉用户被拒的是自定义签名，比只抛原始 authentication 报错有用得多。
+                        return Err(kun_core::Error::new(
+                            kun_core::ErrorKind::Protocol,
+                            "设备要求授权，提供的自定义小米签名被拒绝 —— 请确认签名与该机型匹配后重试",
                         ));
                     }
                     // 认证过了，再 configure 一次（这次不应再报认证错）
@@ -391,7 +353,7 @@ fn is_authentication_required(err: &kun_core::Error) -> bool {
     let text = err.message.to_ascii_lowercase();
     text.contains("only nop and sig tag")
         || text.contains("before authentication")
-        // 本模块自己生成的认证失败提示（跳过内置签名 / 内置签名全被拒 / 自定义签名被拒）
+        // 本模块自己生成的认证失败提示（未提供签名 / 自定义签名被拒）
         || err.message.contains("设备要求授权")
 }
 
@@ -537,9 +499,9 @@ mod tests {
         assert!(adoption.is_none(), "没有 ACK 时调用方应回退 Sahara");
     }
 
-    /// 认证被拒时：888 之后的新芯片不发送任何 `<sig>`，也不做 payload 降档重试。
+    /// 设备要求认证但用户没提供签名：不发送任何 `<sig>`，直接报错并提示去设置里粘贴自定义签名。
     #[test]
-    fn auth_required_on_new_chip_skips_builtin_signatures() {
+    fn auth_required_without_signature_fails_and_asks_for_custom_signature() {
         let mut rx = frame(r#"<response value="ACK" />"#); // NOP 就绪
         rx.extend_from_slice(&frame(
             r#"<log value="ERROR: Only nop and sig tag can be recevied before authentication." /><response value="NAK" />"#,
@@ -554,16 +516,15 @@ mod tests {
             Callbacks::new(),
             None,
             None,
-            Some("SM8550 (Snapdragon 8 Gen 2)"),
         )
-        .expect_err("888 之后的新芯片不应尝试内置兼容签名");
+        .expect_err("未提供签名时不应尝试任何内置签名");
         assert!(is_auth_rejection(&err), "CLI 需要据此跳过「重开端口重试」兜底");
         let message = err.to_string();
-        assert!(message.contains("888"), "报错应说明只支持 888 及更早：{message}");
-        assert!(message.contains("SM8550"), "报错应带当前芯片：{message}");
+        assert!(message.contains("自定义签名"), "报错应提示用户粘贴自定义签名：{message}");
+        assert!(message.contains("未提供小米签名"), "报错应说明未提供签名：{message}");
 
         let tx = String::from_utf8_lossy(transport.pushed()).to_string();
-        assert!(!tx.contains("<sig"), "888 之后不应发送签名命令：{tx}");
+        assert!(!tx.contains("<sig"), "没有任何内置签名可试，不应发送签名命令：{tx}");
         assert_eq!(
             tx.matches("<configure").count(),
             1,
@@ -571,32 +532,44 @@ mod tests {
         );
     }
 
-    /// 真机日志里的未知硬件 ID（Xiaomi 001CA0E1）：无法确认是 888 及更早，按 fail-closed 跳过。
+    /// 设备要求认证且用户提供了自定义签名：发一次 `<sig>`，认证通过后再 configure 一次。
     #[test]
-    fn auth_required_with_unknown_chip_fails_closed() {
-        let mut rx = frame(r#"<response value="ACK" />"#);
+    fn auth_required_with_custom_signature_authenticates_and_retries_configure() {
+        let mut rx = frame(r#"<response value="ACK" />"#); // NOP 就绪
         rx.extend_from_slice(&frame(
             r#"<log value="ERROR: Only nop and sig tag can be recevied before authentication." /><response value="NAK" />"#,
-        ));
+        )); // 第 1 次 configure：要求认证
+        rx.extend_from_slice(&frame(r#"<response value="ACK" />"#)); // <sig> 前导 ACK
+        rx.extend_from_slice(&frame(
+            r#"<log value="Authentication successful" /><response value="ACK" />"#,
+        )); // 发完 256 字节签名后的最终响应
+        rx.extend_from_slice(&frame(r#"<response value="ACK" />"#)); // 第 2 次 configure
+        rx.extend_from_slice(&storage_info_frame()); // getstorageinfo
         let mut transport = VecTransport::new(&rx);
         let cancelled = AtomicBool::new(false);
+        let signature = [0x5Au8; 256];
 
-        let err = configure_storage_with_vip(
+        let outcome = configure_storage_with_vip(
             &mut transport,
             StorageType::Ufs,
             &cancelled,
             Callbacks::new(),
             None,
-            None,
-            Some("001CA0E1"),
+            Some(&signature),
         )
-        .expect_err("未知芯片应跳过内置签名并报错");
-        assert!(is_auth_rejection(&err), "未知芯片的认证拒绝同样不能被当成重连场景");
-        let message = err.to_string();
-        assert!(message.contains("001CA0E1"), "报错应带原始芯片标识：{message}");
-        assert!(message.contains("888"), "报错应说明只支持 888 及更早：{message}");
+        .expect("自定义签名通过后应能完成 configure");
+        assert_eq!(outcome.lun0_storage_bytes, Some(536_870_912));
 
         let tx = String::from_utf8_lossy(transport.pushed()).to_string();
-        assert!(!tx.contains("<sig"), "未知芯片不应发送 <sig 命令：{tx}");
+        assert_eq!(
+            tx.matches(r#"TargetName="sig""#).count(),
+            1,
+            "只应发送一次用户提供的签名（不再逐个尝试内置候选）：{tx}"
+        );
+        assert_eq!(
+            tx.matches("<configure").count(),
+            2,
+            "认证前后各要 configure 一次：{tx}"
+        );
     }
 }

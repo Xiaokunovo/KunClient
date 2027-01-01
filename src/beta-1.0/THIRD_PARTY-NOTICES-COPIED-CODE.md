@@ -6,57 +6,15 @@
 
 ---
 
-## 1. 小米 `<sig>` 内置免授权签名
+## 1. 小米 `<sig>` 内置免授权签名（2027-01-01 已移除）
 
-| 项 | 内容 |
-|---|---|
-| 来源项目 | **edl9008**（`src/xiaomi.cpp` 的 `kSigHex`、`rust/src/xiaomi.rs` 的 `SIG_HEX`）与 **Shawu Tool**（`ShawuTool/Services/QC9008/MiAuth.cs` 的 `XIAOMI_AUTH_SIGNATURES`） |
-| 来源符号 | 5 条十六进制签名 `sig1..sig5`（参考源码注释标明来自高通工具箱 `QCEDLSENDFH-MI_NOAUTH` 流程） |
-| 来源许可 | 两份参考源码目录均未附带 LICENSE 文件；签名属于公开流传的免授权签名常量（⚠ 发布前建议请法务确认） |
-| 使用位置 | `crates/kun-edl/src/xiaomi_sig.rs` 的 `BUILTIN_SIGNATURES`（当前 `src/beta-1.0` 工作区） |
-| 修改情况 | 仅转录 5 条十六进制常量并按参考工具顺序（`sig1..sig5`）排列；十六进制解码、`<sig>` 协议发送与成功判定为独立实现 |
+旧版 `crates/kun-edl/src/xiaomi_sig.rs` 曾内置 5 条来源于 **edl9008** / **Shawu Tool**
+（两份参考源码目录均未附带 LICENSE 文件）的免授权签名常量 `BUILTIN_SIGNATURES`。
+为消除版权与许可合规风险，2027-01-01 已删除全部内置签名数据、解码函数与自动尝试逻辑，
+本仓库与发行包中**不再包含任何小米免授权签名数据**。
 
-### 为什么需要它
-
-小米 / 红米的高通机型（Snapdragon 888 及更早）进入 Firehose 阶段后，设备会要求
-先通过 `<sig>` 认证，否则回：
-
-```
-Only nop and sig tag can be recevied before authentication
-```
-
-（原文拼写即 `recevied`。）这是**设备侧强制要求**，不过认证就无法读分区表、
-无法刷写。这 5 条签名是该协议的必要参数，不是可替换的实现细节 ——
-没有它们，这批机型完全无法操作。
-
-### 2026-12-31 替换说明（删除旧的内置 Base64 签名）
-
-旧实现转录的是 **GeekFlashCore**（AGPL-3.0）的 5 条 Base64 串（来自
-`XiaomiAuthentication.BuiltInSignatures`，解码前还要对索引 0 / 4 做字符修正）。
-核对后确认：旧 Base64 串解码出的 256 字节与 edl9008 / Shawu Tool 的 5 条十六进制
-签名是**同一组数据**，但旧实现的顺序不同（`sig1, sig4, sig3, sig5, sig2`），
-且发送 `<sig>` 前导时漏了 `<?xml version="1.0" ?><data>...</data>` 包装、还要求
-ACK 必须带 `rawmode="true"` —— 与参考工具（edl9008 `sendSig`、Shawu Tool
-`SendSigAsync` / `SendMiAuthAsync`）都不一致，表现为 855 等机型在 `1/5` 即失败。
-
-现已按用户要求**删除全部旧 Base64 常量与修正逻辑**，改为直接使用 edl9008 /
-Shawu Tool 的 5 条十六进制签名（`sig1..sig5` 顺序），并按参考工具发送完整 XML
-命令、接受不带 `rawmode` 的 ACK，以及在响应文本含 `EDL Authenticated` /
-`Authenticated==, TRUE` 时判为认证成功。
-
-### 许可义务与风险（⚠ 需要法务确认）
-
-- 两份参考源码目录（`Shawu_Tool_source_2026-07-19_03`、`edl9008`）均未附带
-  许可证文件；签名本身是公开流传的设备免授权签名数据，其原始出处标注为
-  高通工具箱 `QCEDLSENDFH-MI_NOAUTH` 的 `sig1..sig5`。
-- 旧版来源 GeekFlashCore 为 AGPL-3.0；本次替换已不再复制其 Base64 常量。
-- **以上不是法律意见。** 若本项目计划以商业方式分发，建议在发布前请法务确认；
-  若不希望承担该风险，替代方案是移除 `BUILTIN_SIGNATURES` 常量，改为要求用户
-  自行提供签名（功能仍可用，只是 888 及更早机型不再「插上就能过」）。
-
-### 署名保留
-
-本文件 + `xiaomi_sig.rs` 模块头部的来源注释共同构成来源声明。
+现在小米 `<sig>` 认证只使用用户自行提供的 256 字节签名（授权弹窗「小米 · 自定义签名」），
+`crates/kun-edl/src/xiaomi_sig.rs` 仅保留协议常量 `SIGNATURE_LENGTH = 256`。
 
 ---
 

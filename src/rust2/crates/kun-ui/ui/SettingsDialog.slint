@@ -340,7 +340,7 @@ export component SettingsDialog inherits Rectangle {
                         color: Theme.text-faint;
                         text: BackendBridge.vip-detected
                             ? "认证材料已就绪，刷写时自动带上"
-                            : "小米 888 及更早可选内置签名；OPPO 需 digest + sign";
+                            : "小米需粘贴自定义签名（256 字节）；OPPO 需 digest + sign";
                         wrap: word-wrap;
                     }
                 }

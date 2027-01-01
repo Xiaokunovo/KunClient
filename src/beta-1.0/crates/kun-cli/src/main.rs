@@ -1100,21 +1100,8 @@ fn open_programmer(conn: &mut Conn, programmer: &str, skip_identity: bool, stora
                     "storageBytes": info.storage_bytes,
                 }),
             );
-            // 内置兼容签名只对骁龙 888 及更早有效：把 Sahara 观测到的芯片线索交给
-            // configure 阶段，新芯片 / 未知芯片跳过内置签名（不再盲试 5 个签名）。
-            let chip_hint = kun_edl::chip::chip_code_from_device_info(
-                &outcome.device_info.model,
-                &outcome.device_info.msm_id,
-            )
-            .or_else(|| {
-                let model = outcome.device_info.model.trim();
-                if !model.is_empty() {
-                    Some(model.to_string())
-                } else {
-                    let id = outcome.device_info.msm_id.trim();
-                    if id.is_empty() { None } else { Some(id.to_string()) }
-                }
-            });
+            // 2027-01-01 合规整改：内置免授权签名已全部移除，小米签名只能由用户提供
+            // （授权弹窗「小米 · 自定义签名」/ CLI 参数），configure 阶段不再自动尝试任何内置签名。
             match configure_storage_with_vip(
                 &mut conn.transport,
                 storage,
@@ -1122,7 +1109,6 @@ fn open_programmer(conn: &mut Conn, programmer: &str, skip_identity: bool, stora
                 log_callbacks(),
                 vip,
                 xiaomi_sig,
-                chip_hint.as_deref(),
             ) {
                 Ok(configured) => {
                     // 配置完成：把 Sahara 身份与 configure 观测到的字库/芯片序列号/容量合并上报，
@@ -1146,9 +1132,9 @@ fn open_programmer(conn: &mut Conn, programmer: &str, skip_identity: bool, stora
                     if vip.is_some() {
                         return Err(error_exit("vip", format!("OPPO VIP 原生协议失败：{err}")));
                     }
-                    // 认证被拒（如新芯片不支持内置兼容签名、或自定义签名被拒）不是
+                    // 认证被拒（如未提供小米签名、或自定义签名被拒）不是
                     // 「引导后重新枚举」：重开端口再 configure 只会重复失败、把真因盖掉。
-                    // 直接把认证提示交回给用户（去设置里换自定义签名）。
+                    // 直接把认证提示交回给用户（去设置里粘贴自定义签名）。
                     if kun_app::edl_session::is_auth_rejection(&err) {
                         return Err(error_exit("configure", err.message));
                     }
@@ -1311,7 +1297,6 @@ fn ensure_firehose(conn: &mut Conn, args: &[String]) -> Result<ShadowConfig, i32
             log_callbacks(),
             None,
             xiaomi_ref,
-            None,
         )
         .map_err(|err| error_exit("configure", err))?;
         emit_adopted_snapshot(&configured, false);
@@ -1348,7 +1333,6 @@ fn ensure_firehose(conn: &mut Conn, args: &[String]) -> Result<ShadowConfig, i32
                         log_callbacks(),
                         vip_auth(args),
                         xiaomi_ref,
-                        None,
                     )
                     .map_err(|err| error_exit("configure", err))?;
                     emit_adopted_snapshot(&configured, vip_auth(args).is_some());

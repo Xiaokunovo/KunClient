@@ -11,19 +11,16 @@
 //   右：授权材料（用户提供）
 // 两栏高度相同、各自可滚动，职责和视觉权重都对齐。
 //
-// ## 三种授权方式（按厂商+芯片自适应）
+// ## 两种授权方式
 //
-//   xiaomi-builtin : 小米 888 及更早 —— 内置兼容签名，**用户什么都不用做**。
-//                    这是最常见的情况，让它一键过。
-//   xiaomi-custom  : 小米 8 Gen 1 及之后 —— 校验绑定 challenge，
-//                    内置签名无效，必须用户提供 256 字节签名。
+//   xiaomi-custom  : 小米 —— 由用户自行粘贴/提供 256 字节 `<sig>` 签名。
 //   oplus          : OPPO / 一加 —— Digest（含分区标签表） + Sign 两个文件。
 //
-// ## 为什么小米要分两种
+// ## 2027-01-01 合规整改：移除「小米 · 内置签名」
 //
-// edl9008 / Shawu Tool 的内置免授权签名（sig1..sig5）只覆盖 888 及更早：
-// 那代 Firehose 只校验「是不是已知的合法签名」，不绑定具体设备。
-// 新一代改了校验方式，同一组签名对它们无效 —— 只能让用户提供。
+// 旧版内置了 5 条来自第三方公开资料的免授权签名（针对 888 及更早机型）。
+// 这些签名来源没有许可证声明，存在版权合规风险，已全部删除；
+// 弹窗不再提供「内置签名」选项，小米机型一律由用户自行提供签名。
 
 import { Theme } from "theme/theme.slint";
 import { AccentButton, GhostButton, SelectChip } from "widgets/buttons.slint";
@@ -38,11 +35,10 @@ export component AuthDialog inherits Window {
     default-font-family: Theme.font-family;
     default-font-size: 12px;
 
-    // ── 授权方式：xiaomi-builtin / xiaomi-custom / oplus ──
-    in-out property <string> mode: "xiaomi-builtin";
-    // 芯片名（SM8250 等），用于提示与自动选模式
+    // ── 授权方式：xiaomi-custom / oplus ──
+    in-out property <string> mode: "xiaomi-custom";
+    // 芯片名（SM8250 等），用于提示
     in property <string> chip: "";
-    in property <bool> supported: true;
 
     // ── 左栏：设备 / 固件材料（只读）──
     in property <string> left-title: "设备信息";
@@ -67,12 +63,10 @@ export component AuthDialog inherits Window {
     callback auto-find();
     callback confirm();
 
-    // 小米内置：无需任何用户输入即可应用
     // 小米自定义：必须提供签名
     // OPPO：digest 与 sign 两个都要
     property <bool> ready:
-        root.mode == "xiaomi-builtin" ? root.supported
-        : root.mode == "xiaomi-custom" ? root.signature-text != ""
+        root.mode == "xiaomi-custom" ? root.signature-text != ""
         : (root.digest-path != "" && root.sign-path != "");
     property <bool> half-filled:
         root.mode == "oplus" && ((root.digest-path != "") != (root.sign-path != ""));
@@ -101,14 +95,9 @@ export component AuthDialog inherits Window {
             }
         }
 
-        // 三种方式切换。内置签名对 888+ 无效，所以要让用户能手动切。
+        // 两种方式切换。
         HorizontalLayout {
             spacing: 8px;
-            SelectChip {
-                label: "小米 · 内置签名";
-                active: root.mode == "xiaomi-builtin";
-                clicked => { root.mode = "xiaomi-builtin"; }
-            }
             SelectChip {
                 label: "小米 · 自定义签名";
                 active: root.mode == "xiaomi-custom";
@@ -223,26 +212,6 @@ export component AuthDialog inherits Window {
                         VerticalLayout {
                             spacing: 8px;
 
-                            // 小米内置：什么都不用做
-                            if root.mode == "xiaomi-builtin" && root.supported : Text {
-                                text: "该芯片（888 及更早）适用内置兼容签名。\n不需要提供任何文件，点「开始授权」即可。";
-                                font-size: 11px;
-                                color: Theme.success;
-                                wrap: word-wrap;
-                            }
-                            if root.mode == "xiaomi-builtin" && !root.supported : Text {
-                                text: "该芯片比 888 新，内置签名对它无效。\n请切到「小米 · 自定义签名」并粘贴 256 字节签名。";
-                                font-size: 11px;
-                                color: Theme.warning;
-                                wrap: word-wrap;
-                            }
-                            if root.mode == "xiaomi-builtin" : Text {
-                                text: "仅限本人合法所有或已获授权的设备使用；内置签名来自第三方公开资料，仅在授权时于本机使用，不上传。";
-                                font-size: 10px;
-                                color: Theme.text-muted;
-                                wrap: word-wrap;
-                            }
-
                             // 小米自定义：粘贴签名
                             if root.mode == "xiaomi-custom" : Rectangle {
                                 vertical-stretch: 1;
@@ -271,6 +240,12 @@ export component AuthDialog inherits Window {
                                         vertical-stretch: 1;
                                     }
                                 }
+                            }
+                            if root.mode == "xiaomi-custom" : Text {
+                                text: "仅限本人合法所有或已获授权的设备使用；签名仅在本机用于设备认证，不上传。";
+                                font-size: 10px;
+                                color: Theme.text-muted;
+                                wrap: word-wrap;
                             }
 
                             // OPPO：显示已选 sign 文件

@@ -45,7 +45,7 @@ pub fn resolve_chip_code(text: &str) -> Option<String> {
 /// 从 Sahara `DeviceInfo` 的 `model` / `msm_id` 推导芯片代号。
 ///
 /// 只认能明确识别的平台；未知硬件 ID 返回 `None`（调用方据此 fail-closed，
-/// 不把未知新芯片当成老芯片去尝试内置签名）。
+/// 不把未知新芯片当成已知平台处理）。
 pub fn chip_code_from_device_info(model: &str, msm_id: &str) -> Option<String> {
     resolve_chip_code(model).or_else(|| resolve_chip_code(msm_id))
 }

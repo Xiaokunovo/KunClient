@@ -212,8 +212,8 @@ done
 [ -f "$PKG_DIR/DISCLAIMER.md" ] || fail "缺少 DISCLAIMER.md —— 免责声明必须随包分发"
 [ -f "$PKG_DIR/THIRD_PARTY-NOTICES.txt" ] || fail "缺少 THIRD_PARTY-NOTICES.txt —— 第三方组件声明必须随包"
 [ -f "$PKG_DIR/THIRD_PARTY-NOTICES-RUST.md" ] || fail "缺少 THIRD_PARTY-NOTICES-RUST.md —— Rust 依赖清单必须随包"
-# 🔴 复制进源码的第三方数据（小米内置免授权签名来自 edl9008 / Shawu Tool 的 sig1..sig5）
-#    也必须随包分发，保留来源与署名声明。
+# 🔴 复制进源码的第三方数据/移植来源声明（旧版曾含小米内置免授权签名，
+#    2027-01-01 已随合规整改全部移除）；声明文件本身仍须随包分发。
 [ -f "$PKG_DIR/THIRD_PARTY-NOTICES-COPIED-CODE.md" ] || fail "缺少 THIRD_PARTY-NOTICES-COPIED-CODE.md —— 复制进源码的第三方数据声明必须随包"
 
 # 合规自检：代码里不许再出现 FRP 清除的**实际命令**。
