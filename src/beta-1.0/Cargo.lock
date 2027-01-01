@@ -2707,7 +2707,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kun-app"
-version = "1.0.23"
+version = "1.0.24"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -2732,7 +2732,7 @@ dependencies = [
 
 [[package]]
 name = "kun-cli"
-version = "1.0.23"
+version = "1.0.24"
 dependencies = [
  "base64 0.22.1",
  "hex",
@@ -2747,11 +2747,11 @@ dependencies = [
 
 [[package]]
 name = "kun-core"
-version = "1.0.23"
+version = "1.0.24"
 
 [[package]]
 name = "kun-edl"
-version = "1.0.23"
+version = "1.0.24"
 dependencies = [
  "kun-core",
  "kun-storage",
@@ -2761,7 +2761,7 @@ dependencies = [
 
 [[package]]
 name = "kun-mtk"
-version = "1.0.23"
+version = "1.0.24"
 dependencies = [
  "kun-core",
  "rusb",
@@ -2770,7 +2770,7 @@ dependencies = [
 
 [[package]]
 name = "kun-server"
-version = "1.0.23"
+version = "1.0.24"
 dependencies = [
  "aes-gcm",
  "axum",
@@ -2800,7 +2800,7 @@ dependencies = [
 
 [[package]]
 name = "kun-storage"
-version = "1.0.23"
+version = "1.0.24"
 dependencies = [
  "aes",
  "bzip2",
@@ -2815,7 +2815,7 @@ dependencies = [
 
 [[package]]
 name = "kun-ui"
-version = "1.0.23"
+version = "1.0.24"
 dependencies = [
  "chrono",
  "kun-app",
@@ -2838,7 +2838,7 @@ dependencies = [
 
 [[package]]
 name = "kun-website"
-version = "1.0.23"
+version = "1.0.24"
 dependencies = [
  "axum",
  "tokio",

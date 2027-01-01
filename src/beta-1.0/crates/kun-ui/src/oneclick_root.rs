@@ -122,9 +122,26 @@ fn run_inner(
     let tools_paths = tools::ToolsPaths::detect();
     let rootkit = match RootTools::locate() {
         Ok(r) => r,
-        Err(e) => {
-            emit!(3, "✗ {e}");
-            return Err(format!("一键 ROOT 失败：{e}"));
+        Err(_) => {
+            // 1.0.24 起 rootkit 不再内嵌进 exe（省约 11 MB）：首次使用时自动从云端下载安装，
+            // 下载/校验/解压进度逐条写进结果区与操作日志。
+            status("首次使用：正在准备一键 ROOT 修补工具…");
+            emit!(2, "首次使用一键 ROOT：正在自动下载修补工具（约 11 MB，仅首次需要）…");
+            let downloaded = {
+                let mut asset_log = |line: &str| push_line(output, log, line, 2);
+                crate::cloud_assets::ensure_rootkit(&mut asset_log)
+            };
+            if let Err(e) = downloaded {
+                emit!(3, "✗ 下载一键 ROOT 修补工具失败：{e}");
+                return Err(format!("一键 ROOT 失败：下载一键 ROOT 修补工具失败：{e}"));
+            }
+            match RootTools::locate() {
+                Ok(r) => r,
+                Err(e) => {
+                    emit!(3, "✗ {e}");
+                    return Err(format!("一键 ROOT 失败：{e}"));
+                }
+            }
         }
     };
 

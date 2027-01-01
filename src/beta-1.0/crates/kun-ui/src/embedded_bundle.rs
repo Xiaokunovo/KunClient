@@ -119,7 +119,7 @@ pub fn ensure_installed(version: &str) -> Result<bool, String> {
         return Ok(false);
     }
 
-    extract_bytes(&bytes, &cache)?;
+    let _ = extract_bytes(&bytes, &cache)?;
     // 标记最后写：中途失败时下次启动会重来，不会留下「版本对但文件缺」的状态。
     let _ = std::fs::write(&marker, version);
     Ok(true)
@@ -127,7 +127,7 @@ pub fn ensure_installed(version: &str) -> Result<bool, String> {
 
 fn extract(exe: &Path, bundle: Bundle, cache: &Path) -> Result<(), String> {
     let bytes = read_and_verify(exe, bundle)?;
-    extract_bytes(&bytes, cache)
+    extract_bytes(&bytes, cache).map(|_| ())
 }
 
 fn read_and_verify(exe: &Path, bundle: Bundle) -> Result<Vec<u8>, String> {
@@ -215,7 +215,10 @@ fn skip_exact<R: Read>(reader: &mut R, len: u64, what: &str) -> Result<(), Strin
     Ok(())
 }
 
-fn extract_bytes(bytes: &[u8], cache: &Path) -> Result<(), String> {
+/// 把 KCB2 XZ 字节解开并写到 `cache` 根目录，返回实际写出的文件数。
+/// 供内嵌资源展开（[`ensure_installed`]）与云端按需资源包（`cloud_assets`）共用；
+/// 所有条目只接受纯相对路径，越界条目直接跳过。
+pub(crate) fn extract_bytes(bytes: &[u8], cache: &Path) -> Result<usize, String> {
     let cursor = std::io::Cursor::new(bytes);
     let mut reader = lzma_rust2::XZReader::new(cursor, false);
     let magic = read_exact_vec(&mut reader, 4, "格式头")?;
@@ -223,6 +226,7 @@ fn extract_bytes(bytes: &[u8], cache: &Path) -> Result<(), String> {
         return Err("内嵌资源包格式不支持（需要 KCB2）".to_string());
     }
     let count = read_u32(&mut reader, "条目数")?;
+    let mut wrote = 0usize;
     for _ in 0..count {
         let path_len = read_u16(&mut reader, "路径长度")? as usize;
         let path_bytes = read_exact_vec(&mut reader, path_len, "路径")?;
@@ -246,8 +250,9 @@ fn extract_bytes(bytes: &[u8], cache: &Path) -> Result<(), String> {
             return Err(format!("内嵌资源条目（{name}）数据不完整"));
         }
         out.flush().ok();
+        wrote += 1;
     }
-    Ok(())
+    Ok(wrote)
 }
 
 /// 把资源包（KCB2 XZ 流）追加到 exe 末尾并写索引（构建脚本用不到，这里保留给打包工具）。

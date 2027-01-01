@@ -73,6 +73,7 @@ use serde_json::{json, Value};
 
 mod device_scan;
 mod adb_storage_brand;
+mod cloud_assets;
 mod edl_bridge;
 mod edl_job;
 mod embedded_bundle;
@@ -138,6 +139,8 @@ static MTK_UI_LAST_PORT: OnceLock<Mutex<String>> = OnceLock::new();
 static MIRROR_DIALOG_WEAK: OnceLock<Mutex<Option<slint::Weak<MirrorDialog>>>> = OnceLock::new();
 /// 每次启动 / 停止 scrcpy 递增：旧进程的退出监听发现代数变了就不再回写界面。
 static SCRCPY_RUN_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// 投屏组件（scrcpy）首次按需下载中标志：避免重复点击触发多个并发下载。
+static SCRCPY_DOWNLOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// 当前载入的 rawprogram XML（读回 GPT 后按 label 重新绑定镜像，对齐 C++ `m_selectedXmlPaths`）。
 static SELECTED_XML: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
@@ -704,7 +707,7 @@ fn dispatch_single(command: &str) -> (String, String) {
                 Err(e) => out.push_str(&format!("{}：缺失（{}）\n", name, e)),
             }
         }
-        out.push_str(&format!("scrcpy：{}\n", if paths.scrcpy.is_some() { "已就位" } else { "缺失" }));
+        out.push_str(&format!("scrcpy：{}\n", if paths.scrcpy.is_some() { "已就位" } else { "未下载（首次打开「手机投屏」时自动下载，约 5 MB）" }));
         return ("工具检测完成".into(), out);
     }
     if raw == "adb devices" {
@@ -829,6 +832,12 @@ fn dispatch_single(command: &str) -> (String, String) {
                 "设备状态不是 device：请重新插拔 USB 线，或在手机上重新开关一次「USB 调试」"
             };
             return ("投屏启动失败".to_string(), format!("未发现可用的 ADB 设备：{}\n{}", desc, hint));
+        }
+        if paths.scrcpy.is_none() {
+            return (
+                "投屏启动失败".to_string(),
+                "投屏组件尚未下载：请先打开「手机投屏」窗口，首次打开会自动下载 scrcpy（约 5 MB）并安装".to_string(),
+            );
         }
         return match tools::scrcpy_start(&paths, serial.as_deref(), &extra) {
             Ok(child) => {
@@ -4347,6 +4356,12 @@ fn handle_menu_action(action: &str) -> (String, String) {
         // ── 投屏 ────────────────────────────────────────────────────
         "scrcpy-start" => {
             let paths = tools::ToolsPaths::detect();
+            if paths.scrcpy.is_none() {
+                if let Some(sink) = ui_sink() {
+                    sink.log("[投屏] 投屏组件尚未下载，请打开「手机投屏」窗口自动下载", 3);
+                }
+                return ("投屏启动失败".to_string(), "投屏组件尚未下载：请先打开「手机投屏」窗口，首次打开会自动下载 scrcpy（约 5 MB）并安装".to_string());
+            }
             let serial = tools::adb_devices(&paths).ok().and_then(|d| d.first().map(|x| x.serial.clone()));
             match tools::scrcpy_start(&paths, serial.as_deref(), &[]) {
                 Ok(child) => {
@@ -9414,6 +9429,59 @@ fn push_log(weak: &slint::Weak<AppWindow>, store: &LogStore, text: &str, level: 
     });
 }
 
+/// 首次使用投屏时后台下载 scrcpy 云端资源包（约 5 MB）。
+///
+/// 1.0.24 起 scrcpy 不再内嵌进 exe：打开投屏小窗 / 点开始投屏时若缓存里没有，
+/// 自动触发下载 + SHA-256 校验 + 解压安装；进度写进操作日志，结果回写投屏小窗状态区。
+/// 已在下载则不重复起线程，返回 false（调用方仍可把「正在下载」状态显示出来）。
+fn ensure_scrcpy_async(
+    dialog: slint::Weak<MirrorDialog>,
+    app: slint::Weak<AppWindow>,
+) -> bool {
+    if SCRCPY_DOWNLOADING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return false;
+    }
+    if let Some(d) = dialog.upgrade() {
+        d.set_status_text("正在下载投屏组件…".into());
+        d.set_detail_text("首次使用投屏会自动下载 scrcpy（约 5 MB），完成后点「开始投屏」即可".into());
+    }
+    if let Some(store) = LOG_STORE.get() {
+        push_log(&app, store, "投屏：首次使用，正在下载投屏组件（scrcpy，约 5 MB）…", 2);
+    }
+    std::thread::spawn(move || {
+        let mut lines: Vec<String> = Vec::new();
+        let result = {
+            let mut log = |line: &str| lines.push(line.to_string());
+            crate::cloud_assets::ensure_scrcpy(&mut log)
+        };
+        if let Some(store) = LOG_STORE.get() {
+            for line in &lines {
+                push_log(&app, store, &format!("投屏：{line}"), 2);
+            }
+        }
+        let ok = result.is_ok();
+        let (status, detail) = match &result {
+            Ok(dir) => (
+                "投屏组件已就绪".to_string(),
+                format!("投屏组件已下载并安装完成，请再点一次「开始投屏」\n{}", dir.display()),
+            ),
+            Err(e) => ("下载投屏组件失败".to_string(), e.clone()),
+        };
+        record_non_edl_operation("下载投屏组件（scrcpy）", ok, &status, "");
+        if let Some(store) = LOG_STORE.get() {
+            push_log(&app, store, &format!("投屏：{status}"), if ok { 1 } else { 3 });
+        }
+        SCRCPY_DOWNLOADING.store(false, std::sync::atomic::Ordering::SeqCst);
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(d) = dialog.upgrade() {
+                d.set_status_text(status.into());
+                d.set_detail_text(detail.into());
+            }
+        });
+    });
+    true
+}
+
 /// 投屏弹窗的「刷新设备」：把 `adb devices` 结果写进设备下拉模型 / device-hint / status-text / 投屏日志。
 ///
 /// 没有可用设备时再看 `adb devices` 的原始状态：`unauthorized`（没点「允许 USB 调试」）和
@@ -9944,6 +10012,13 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(d) = weak_dialog.upgrade() {
                 // 打开就扫一次 ADB 设备：直接显示序列号 / 未授权提示，不用先手点「刷新」。
                 refresh_mirror_dialog_devices(&d);
+                // 1.0.24 起 scrcpy 不再内嵌在 exe 里：首次打开投屏小窗自动后台下载安装。
+                if tools::ToolsPaths::detect().scrcpy.is_none() {
+                    if !ensure_scrcpy_async(d.as_weak(), weak_mirror_gate.clone()) {
+                        d.set_status_text("正在下载投屏组件…".into());
+                        d.set_detail_text("首次使用投屏会自动下载 scrcpy（约 5 MB），完成后点「开始投屏」即可".into());
+                    }
+                }
                 // 投屏小窗也是独立顶层窗口：居中到主窗所在显示器（以前从没设过位置，弹到哪里看系统默认）
                 center_window_before_show(&d, weak_mirror_gate.upgrade().as_ref().map(|w| w.window()), (320.0, 224.0), WindowFrame::Resizable);
                 let _ = d.show();
@@ -9972,6 +10047,31 @@ fn main() -> Result<(), slint::PlatformError> {
         mirror_dialog.global::<ActionBridge>().on_run(move |command, source| {
             let cmd = command.trim().to_string();
             if cmd.is_empty() { return; }
+            // 1.0.24 起 scrcpy 按需下载：缓存里没有时不直接报「找不到 scrcpy.exe」，
+            // 而是自动开始后台下载（约 5 MB），下载完成后提示再点一次「开始投屏」。
+            if cmd == "scrcpy" || cmd.starts_with("scrcpy ") {
+                let paths = tools::ToolsPaths::detect();
+                if paths.scrcpy.is_none() {
+                    if !ensure_scrcpy_async(weak_dlg_run.clone(), weak_dlg_log.clone()) {
+                        if let Some(d) = weak_dlg_run.upgrade() {
+                            d.set_status_text("正在下载投屏组件…".into());
+                            d.set_detail_text("首次使用投屏会自动下载 scrcpy（约 5 MB），完成后点「开始投屏」即可".into());
+                        }
+                    }
+                    let status = "正在下载投屏组件";
+                    let detail = "首次使用投屏会自动下载 scrcpy（约 5 MB），完成后点「开始投屏」即可";
+                    if let Some(d) = weak_dlg_run.upgrade() {
+                        let g = d.global::<ActionBridge>();
+                        g.set_status(status.into());
+                        g.set_output(detail.into());
+                        g.set_progress(1.0);
+                    }
+                    if let Some(store) = LOG_STORE.get() {
+                        push_log(&weak_dlg_log, store, &format!("[{source}] 开始投屏：投屏组件未安装，已自动开始下载"), 2);
+                    }
+                    return;
+                }
+            }
             let (status, output) = dispatch_action(&cmd);
             if let Some(d) = weak_dlg_run.upgrade() {
                 let g = d.global::<ActionBridge>();

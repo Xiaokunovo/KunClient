@@ -7,11 +7,12 @@
 )
 # 单文件 exe 打包（测试版 1.0.0 线，独立于 src/rust2 的 build-single-exe.sh）
 #
-#   1. platform-tools + scrcpy 打成 KCB2 资源包（solid XZ，x86 BCJ + LZMA2）并计算 SHA-256（资源取自 rust2/dist 的分层包）
+#   1. platform-tools + 法务文件打成 KCB2 资源包（solid XZ，x86 BCJ + LZMA2）并计算 SHA-256（资源取自 rust2/dist 的分层包）
+#      scrcpy / rootkit 自 1.0.24 起不再内嵌（首次使用时按需云端下载，见 cloud_assets.rs / pack-cloud.py）
 #   2. cargo build --release -p kun-ui，把资源包摘要编入程序，启动展开前强制核对
 #   3. strip → UPX（必须先压主程序，再追加资源包；反过来 UPX 会拒绝/压坏）
 #   4. 追加同一份 XZ 资源包 + 24 字节尾部索引（offset u64 | size u64 | "KCEMBED1"）
-#   5. 脱环境冒烟：--version 出 JSON；GUI 启动 10 秒不崩；KUN_STATE_ROOT 隔离目录里真的展开出 adb.exe / scrcpy.exe
+#   5. 脱环境冒烟：--version 出 JSON；GUI 启动 10 秒不崩；KUN_STATE_ROOT 隔离目录里真的展开出 adb.exe / legal 许可
 $ErrorActionPreference = 'Stop'
 $SRC = 'E:\flashtool\src\beta-1.0'
 $MSYS = 'E:\msys64'
@@ -29,9 +30,9 @@ $outExe = Join-Path $outDir $artifactName
 $bundle = "$SRC\target\kun-ui-$ver-$PID-bundle.kcx"
 Write-Host "[1/5] 版本 $ver · 输出 $outExe"
 
-Write-Host "[2/5] 先生成资源包（KCB2 XZ）并计算固定 SHA-256（供编译期嵌入）"
+Write-Host "[2/5] 先生成资源包（KCB2 XZ，仅 platform-tools + legal）并计算固定 SHA-256（供编译期嵌入）"
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
-& $PY "$SRC\pack-single.py" $ASSETS $bundle "$SRC\rootkit"
+& $PY "$SRC\pack-single.py" $ASSETS $bundle
 if ($LASTEXITCODE -ne 0) { Write-Host "资源 ZIP 打包失败"; exit 1 }
 $bundleHash = (Get-FileHash $bundle -Algorithm SHA256).Hash.ToLower()
 $env:KUN_EMBED_BUNDLE_SHA256 = $bundleHash
@@ -99,22 +100,17 @@ if ($alive) { $p.Kill() }
 Write-Host "  GUI 启动 10 秒未崩：$alive"
 if (-not $alive) { $env:PATH = $oldPath; $env:KUN_STATE_ROOT = $oldRoot; exit 1 }
 
-# ③ 资源已展开
+# ③ 内嵌资源已展开（1.0.24 起只展开 platform-tools + legal）
 $adb = Join-Path $smoke 'cache\platform-tools\adb.exe'
-$scrcpy = Join-Path $smoke 'cache\scrcpy\scrcpy.exe'
-$rkMb = Join-Path $smoke 'cache\rootkit\magiskboot.exe'
-$rkKsu = Join-Path $smoke 'cache\rootkit\ksud.exe'
-$rkKp = Join-Path $smoke 'cache\rootkit\kptools.exe'
-$rkAlpha = Join-Path $smoke 'cache\rootkit\magisk-alpha\arm64-v8a\magiskinit'
-$rkNext = Join-Path $smoke 'cache\rootkit\kernelsu-next\arm64-v8a\ksuinit'
-$rkSuki = Join-Path $smoke 'cache\rootkit\sukisu\arm64-v8a\ksuinit'
-$rkSukiKg5 = Join-Path $smoke 'cache\rootkit\sukisu\arm64-v8a\android17-6.18-kg5_kernelsu.ko'
-$rkSukiKg6 = Join-Path $smoke 'cache\rootkit\sukisu\arm64-v8a\android17-6.18-kg6_kernelsu.ko'
-if ((Test-Path $adb) -and (Test-Path $scrcpy) -and (Test-Path $rkMb) -and (Test-Path $rkKsu) -and (Test-Path $rkKp) -and (Test-Path $rkAlpha) -and (Test-Path $rkNext) -and (Test-Path $rkSuki) -and (Test-Path $rkSukiKg5) -and (Test-Path $rkSukiKg6)) {
+$fastboot = Join-Path $smoke 'cache\platform-tools\fastboot.exe'
+$legal = Join-Path $smoke 'cache\legal\LICENSE'
+$scrcpyExe = Join-Path $smoke 'cache\scrcpy\scrcpy.exe'
+$rootkitExe = Join-Path $smoke 'cache\rootkit\ksud.exe'
+if ((Test-Path $adb) -and (Test-Path $fastboot) -and (Test-Path $legal) -and -not (Test-Path $scrcpyExe) -and -not (Test-Path $rootkitExe)) {
     $n = (Get-ChildItem (Join-Path $smoke 'cache') -Recurse -File).Count
-    Write-Host "  随包工具已展开 ✓（cache 下 $n 个文件）"
+    Write-Host "  内嵌工具已展开 ✓（cache 下 $n 个文件，未内嵌 scrcpy/rootkit ✓）"
 } else {
-    Write-Host "  ✗ 未展开随包工具：adb=$(Test-Path $adb) scrcpy=$(Test-Path $scrcpy)"
+    Write-Host "  ✗ 内嵌资源校验失败：adb=$(Test-Path $adb) fastboot=$(Test-Path $fastboot) legal=$(Test-Path $legal) scrcpy=$(Test-Path $scrcpyExe) rootkit=$(Test-Path $rootkitExe)"
     $env:PATH = $oldPath; $env:KUN_STATE_ROOT = $oldRoot; exit 1
 }
 
