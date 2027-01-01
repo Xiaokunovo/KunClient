@@ -1,8 +1,8 @@
 // Super 合并（独立顶层窗口）
 //
-// 2027-01-01 用户要求：工作台「ROM功能 → Super 合并」与安卓工具箱「Super 合并」卡片都点不动
-// （以前两处都只打开 ROM 工具箱的 Meta Super 页签，里面没有 Super 合并），现在和「一键 ROOT」/
-// ROM 工具箱一样做成独立顶层窗口，且真正可用：
+// 2027-01-01 用户要求：工作台「ROM功能 → Super 合并」以前点不动
+// （只打开 ROM 工具箱的 Meta Super 页签，里面没有 Super 合并），现在和「一键 ROOT」/
+// ROM 工具箱一样做成独立顶层窗口，且真正可用（安卓工具箱卡片页已删除）：
 //   · 「预演计划」 → cli storage super-merge --dir <固件目录> [--def <super_def>] [--out <输出>] --dry-run
 //   · 「生成 super.img」 → 同上 + --yes（Rust 侧后台线程写盘，完成回写本窗自己的 global）
 //   · 「选择…」 → sys pick-dir 选固件目录（MTK 刷机包：rawprogram*.xml；欧加散包：META/super_def*.json）

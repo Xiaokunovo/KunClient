@@ -653,7 +653,7 @@ export component RomToolsDialog inherits Window {
             }
             QuickLink { label: "Payload 提取"; clicked => root.navigate("Payload"); }
             QuickLink { label: "Super 合并"; clicked => root.navigate("SuperMerge"); }
-            QuickLink { label: "安卓工具箱"; clicked => root.navigate("AndroidTools"); }
+            // 2027-01-01 用户要求：卡片式工具页整页删除，底栏不再提供它的入口。
             Rectangle { horizontal-stretch: 1; }
             GhostButton {
                 text: "关闭";

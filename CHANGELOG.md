@@ -5,6 +5,45 @@ KunClient 桌面端（C++/Qt6）的用户可见变更记录。
 
 ---
 
+## 1.0.19：工具小窗化（Payload 提取 / Super 合并 / 镜像与 ROM 工具 / ROM 工具箱）+ 字库牌子 + 顶部菜单整理 + 合规加固（2027-01-01）
+
+> 1.0.x 正常版本线（Rust 客户端 `src/beta-1.0`）。发版说明见 [`docs/releases/1.0.19.md`](docs/releases/1.0.19.md)，更新弹窗文案 [`docs/releases/1.0.19.update.txt`](docs/releases/1.0.19.update.txt)。
+
+### 新增 / 改造：独立小窗（与「一键 ROOT」同款顶层窗口）
+
+- **Payload 提取**（`PayloadDialog.slint`，640×670）：选 `payload.bin` → 解析清单 → 按真实分区清单勾选（名称 / 大小 / 操作段数，全选 / 全不选）→ 输出目录 → 「提取选中分区 / 全部提取」，底部汇总「已选 N / M 个分区 · 合计 xx MB」。
+  - CLI `storage payload` 新增 `manifestSize` 与 `list: [{name, size, dataBytes, operations}]`（保留旧 `partitions` 计数）；提取走 `storage payload-extract --file … --out … [--partitions "a,b"] --yes`。
+- **Super 合并**（`SuperMergeDialog.slint`，620×520，高级选项展开 580）：固件目录 / 配置文件 / 输出文件，「预演计划」(`--dry-run`) / 「生成 super.img」(`--yes`) 都走真实 `cli storage super-merge`，返回中文报告。
+- **镜像与 ROM 工具**（`ImageToolsDialog.slint`，560×600）：AVB 信息、AVB 签名、镜像浏览、小米 OTA 查询、欧加 ROM 直链、scatter 转 XML 六个页签，全部走真实 `cli …` 子命令。
+- **ROM 工具箱**（`RomToolsDialog.slint`，620×456，高级选项展开 512）：由主窗覆盖层改为独立顶层窗口，页签（Meta Super 合成 / OFP·OPS 解包）与命令不变。
+- 修复「Payload 提取」「Super 合并」此前点进去用不了（页面写死勾选项 / 只跳 Meta Super 页签）的问题；`kernel` 库层新增 `avb.rs` / `imagefs.rs` / `device_codes.rs` / `xiaomi_ota.rs` / `oplus_rom.rs` / `payload_manifest.rs` / `scatter_xml.rs` / `storage_brand.rs` 等（详见 `docs/source-bundle-review-2026-12-31.md` §八）。
+
+### 字库牌子（MiUfsProbe 同口径）接进 EDL 信息界面
+
+- 工作台 EDL 设备信息网格新增第二行「字库」格：取 `edl chip-info` 的 `brandTitle`（如「三星 Samsung」），为空退回 `vendor product` / `type`。
+- `edl_bridge::find_programmer` 先走 `storage_brand::find_programmer_in_directory`（`prog_firehose_lite` → `*devprg*` → 其它）再走通用兜底。
+
+### 界面整理
+
+- 删除「安卓工具箱」整页卡片网格（`ui/pages/AndroidToolsPage.slint`），主窗路由 / ROM 工具箱底栏入口 / 页面标题映射同步删除。
+- 原卡片工具入口归位：命令行、APK 管理、文件传输、GPT 分区、云端驱动、固件校验 → 顶部「辅助功能 → 安卓常用」；Super 合并 / Payload 提取 / ROM 工具箱 / 镜像与 ROM 工具 → 「ROM功能」菜单。
+- 新增顶部菜单「固件校验」：原生文件框选固件 / 镜像 → 1 MiB 缓冲流式 SHA-256 → 写操作日志；本地校验不碰设备（放行订阅闸门、不记刷机记录）。
+- 顶部菜单去重，删掉 10 个重复项：快捷操作「MI 助手恢复出厂」「ADB 切换文件传输」「安装 APK 文件」；高级功能「Firehose 重启到系统 / Recovery / FastbootD」；辅助功能「日志诊断」「ADB / Fastboot 直连」；ROM功能「Meta Super 合成」「OFP / OPS 解包」（同一窗口同一页签）。对应死映射同步删除，Rust 分支保留。
+
+### 合规与安全
+
+- 彻底移除小米 EDL 内置免授权签名（`BUILTIN_SIGNATURES` / `decode_builtin` / `authenticate_xiaomi_builtin` 等），设备要求认证时只用用户自定义签名或 OPPO VIP；授权弹窗去掉「小米 · 内置签名」。
+- 单文件 exe 资源包新增 `legal/` 目录，随包附带 `LICENSE`、`LICENSE-GPL-3.0.txt`、`THIRD_PARTY-NOTICES*`、`DISCLAIMER.md`；`rootkit/` 增加 GPL 许可全文与 `NOTICE.md`。
+- Authenticode 自签名本轮试签后放弃：签名版在本机带 HIPS（`HipsDaemon`）环境写入用户目录被拒（`创建目录失败 … 拒绝访问 (os error 5)`，未签名版正常），且自签证书不受公共信任 → 1.0.19 发布未签名构建；试签产物已丢弃。
+- `embedded_bundle::locate_in` 支持 `KCEMBED1` 索引后追加数据（Authenticode 证书表等）：末尾 4 MiB 窗口内向前查找并严格校验 `offset + size == index_start`；新增单测 `bundle_still_located_when_authenticode_signature_follows_index`。
+
+### 测试与产物
+
+- `cargo test -p kun-ui --offline`：bin 151 passed / 3 ignored；27 个集成目标全过。新增 `menu_dedup_contract`（4 条）、`android_tools_page_removed_contract`（3 条）、`storage_brand_ui_contract`（4 条）、`payload_dialog_contract`（4 条）、`image_tools_dialog_contract`（2 条）。
+- 单文件产物 `KunClient-1.0.19.exe`：见 `docs/releases/1.0.19.md` 产物一节（大小 / SHA-256 / 签名后 SHA-256 / 线上验收）。
+
+---
+
 ## 1.0.15：小米线刷勾选项（保数据 / 清除检测代码 / 回锁）+ 刷后自动切槽 / 回锁 / 重启（2026-12-29）
 
 > 1.0.x 正常版本线。发版说明见 [`docs/releases/1.0.15.md`](docs/releases/1.0.15.md)。

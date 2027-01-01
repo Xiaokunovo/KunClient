@@ -26,9 +26,10 @@ fn rom_tools_opens_as_independent_window_from_workbench_and_tools() {
     assert!(!main.contains("current-page == \"RomTools\""), "ROM 工具箱不再占用整页路由");
     assert!(!main.contains("RomToolsPage"), "旧整页式 ROM 工具箱不应再被引用");
     assert!(main.contains("navigate(k) => { root.go-to(k); }"));
-    assert!(
-        main.matches("navigate(k) => { root.go-to(k); }").count() >= 2,
-        "工作台与安卓工具箱的入口都应走 go-to 分流（RomTools → show-rom-tools）"
+    assert_eq!(
+        main.matches("navigate(k) => { root.go-to(k); }").count(),
+        1,
+        "只剩工作台入口走 go-to 分流（RomTools → show-rom-tools）；安卓工具箱卡片页已删除"
     );
 
     let workbench = read("ui/Workbench.slint");
@@ -37,9 +38,12 @@ fn rom_tools_opens_as_independent_window_from_workbench_and_tools() {
     assert!(workbench.contains("{ return \"RomTools\"; }"));
     assert!(workbench.contains("MenuDrop { title: \"ROM功能\""));
 
-    let tools = read("ui/pages/AndroidToolsPage.slint");
-    assert!(tools.contains("name: \"ROM 工具箱\""));
-    assert!(tools.contains("root.navigate(\"RomTools\")"));
+    // 2027-01-01：安卓工具箱卡片页已整页删除，ROM 工具箱入口只来自工作台「ROM功能」菜单。
+    assert!(
+        !Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/pages/AndroidToolsPage.slint").exists(),
+        "安卓工具箱卡片页（AndroidToolsPage.slint）已删除"
+    );
+    assert!(!main.contains("AndroidToolsPage"), "main.slint 不应再引用安卓工具箱卡片页");
 
     // 弹窗是独立组件，放在 ui 根目录与 MirrorDialog / RootDialog 等同一个层级。
     assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/RomToolsDialog.slint").is_file());
@@ -98,7 +102,6 @@ fn rom_dialog_tabs_dispatch_real_cli_commands_and_stay_compact() {
         "sys pick-dir",
         "sys pick-file",
         "root.navigate(\"Payload\")",
-        "root.navigate(\"AndroidTools\")",
         // 两个能力放在同一弹窗的页签里；可选的配置与输出默认折叠。
         "label: \"Meta Super 合成\"",
         "label: \"OFP 解包\"",
@@ -112,6 +115,7 @@ fn rom_dialog_tabs_dispatch_real_cli_commands_and_stay_compact() {
         assert!(dialog.contains(needle), "RomToolsDialog 缺少真实命令/弹窗接线：{needle}");
     }
     assert!(!dialog.contains("ActionBridge.run(\"placeholder:"), "ROM 弹窗不能放占位按钮");
+    assert!(!dialog.contains("AndroidTools"), "ROM 工具箱底栏不应再指向已删除的安卓工具箱页");
     assert!(
         dialog.contains("IMEI 改写") && dialog.contains("不含"),
         "弹窗必须清楚说明未移植的敏感能力，不能默默伪装支持"

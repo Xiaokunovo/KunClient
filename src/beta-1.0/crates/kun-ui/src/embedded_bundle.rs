@@ -40,25 +40,62 @@ pub fn locate() -> Option<Bundle> {
     locate_in(&exe)
 }
 
+/// 尾部索引之后允许出现的附加数据上限（Authenticode 数字签名表等）。
+///
+/// 2027-01-01 发现：对单文件 exe 做 Authenticode 签名（signtool）后，Windows 会把证书表追加到
+/// 文件末尾，`KCEMBED1` 索引不再位于最后 24 字节 → 旧的「只读末尾 24 字节」逻辑找不到内嵌资源，
+/// 签名版启动后不展开 platform-tools / scrcpy（`ensure_installed` 静默返回 `Ok(false)`）。
+/// 现在末尾不是索引时，会在末尾这段窗口内向前找「索引紧跟在资源 ZIP 之后」的记录。
+const TRAILING_SLACK_MAX: u64 = 4 * 1024 * 1024;
+
 pub fn locate_in(exe: &Path) -> Option<Bundle> {
     let mut file = std::fs::File::open(exe).ok()?;
     let len = file.metadata().ok()?.len();
     if len < INDEX_LEN {
         return None;
     }
+    // ① 旧格式：索引就在文件末尾 24 字节（未签名）。
     file.seek(SeekFrom::End(-(INDEX_LEN as i64))).ok()?;
     let mut tail = [0u8; INDEX_LEN as usize];
     file.read_exact(&mut tail).ok()?;
-    if &tail[16..24] != MAGIC {
+    if &tail[16..24] == MAGIC {
+        let offset = u64::from_le_bytes(tail[0..8].try_into().ok()?);
+        let size = u64::from_le_bytes(tail[8..16].try_into().ok()?);
+        // 越界即视为损坏：宁可当作没有内嵌包，也不去读一段不属于 ZIP 的字节。
+        if size != 0 && offset.checked_add(size)? <= len - INDEX_LEN {
+            return Some(Bundle { offset, size });
+        }
         return None;
     }
-    let offset = u64::from_le_bytes(tail[0..8].try_into().ok()?);
-    let size = u64::from_le_bytes(tail[8..16].try_into().ok()?);
-    // 越界即视为损坏：宁可当作没有内嵌包，也不去读一段不属于 ZIP 的字节。
-    if size == 0 || offset.checked_add(size)? > len - INDEX_LEN {
+    // ② 索引后面还跟着数据（Authenticode 签名）：在末尾窗口里向前找完整的 24 字节索引。
+    let window_start = len.saturating_sub(TRAILING_SLACK_MAX);
+    let mut buf = vec![0u8; (len - window_start) as usize];
+    file.seek(SeekFrom::Start(window_start)).ok()?;
+    file.read_exact(&mut buf).ok()?;
+    if buf.len() < INDEX_LEN as usize {
         return None;
     }
-    Some(Bundle { offset, size })
+    let mut i = buf.len() - 8;
+    loop {
+        if &buf[i..i + 8] == MAGIC && i >= 16 {
+            let rec = &buf[i - 16..i + 8];
+            let offset = u64::from_le_bytes(rec[0..8].try_into().ok()?);
+            let size = u64::from_le_bytes(rec[8..16].try_into().ok()?);
+            let index_start = window_start + (i as u64) - 16;
+            // 只认严格紧跟在资源 ZIP 之后的索引：offset + size == index_start，且不越界。
+            if size != 0
+                && offset.checked_add(size) == Some(index_start)
+                && index_start <= len - INDEX_LEN
+            {
+                return Some(Bundle { offset, size });
+            }
+        }
+        if i == 0 {
+            break;
+        }
+        i -= 1;
+    }
+    None
 }
 
 /// 确保随包工具可用。返回 `Ok(true)` 表示本次真的展开过。
@@ -218,6 +255,29 @@ mod tests {
         assert_eq!(
             std::fs::read(cache.join("scrcpy/scrcpy.exe")).unwrap(),
             b"fake-scrcpy"
+        );
+    }
+
+    #[test]
+    fn bundle_still_located_when_authenticode_signature_follows_index() {
+        // 2027-01-01：signtool 签名会把证书表追加到文件末尾，KCEMBED1 不再是最后 24 字节；
+        // 旧逻辑在这种情况下返回 None（签名版不展开随包工具），这里回归锁住修复。
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("signed.exe");
+        std::fs::write(&exe, b"MZ-fake-exe-body").unwrap();
+        append_bundle(&exe, &make_zip()).unwrap();
+        let mut bytes = std::fs::read(&exe).unwrap();
+        bytes.extend_from_slice(&vec![0xA5u8; 8192]); // 模拟 WIN_CERTIFICATE（长度远超 24 字节）
+        std::fs::write(&exe, &bytes).unwrap();
+
+        let bundle = locate_in(&exe).expect("签名数据追在索引后面时仍应找到内嵌资源");
+        assert_eq!(bundle.offset, 16);
+        let cache = dir.path().join("cache");
+        std::fs::create_dir_all(&cache).unwrap();
+        extract(&exe, bundle, &cache).unwrap();
+        assert_eq!(
+            std::fs::read(cache.join("platform-tools/adb.exe")).unwrap(),
+            b"fake-adb"
         );
     }
 

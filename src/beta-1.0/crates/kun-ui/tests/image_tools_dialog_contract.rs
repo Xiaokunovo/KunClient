@@ -30,7 +30,6 @@ fn image_tools_is_an_independent_window_not_cards_in_android_tools() {
     let main = read("ui/main.slint");
     let dlg = read("ui/ImageToolsDialog.slint");
     let wb = read("ui/Workbench.slint");
-    let tools = read("ui/pages/AndroidToolsPage.slint");
 
     // 独立窗口：main.slint 只导出类型，不能在主窗组件树里嵌。
     assert!(
@@ -40,9 +39,14 @@ fn image_tools_is_an_independent_window_not_cards_in_android_tools() {
     assert!(!main.contains("import { ImageToolsDialog }"), "ImageToolsDialog 是独立 Window，不能当子组件用");
     assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/ImageToolsDialog.slint").is_file());
 
-    // 用户否决卡片方案：安卓工具箱里不能出现这些工具的卡片入口。
-    assert!(!tools.contains("show-image-tools"), "安卓工具箱不能把镜像与 ROM 工具做成卡片");
-    assert!(!tools.contains("\"AVB 信息\"") && !tools.contains("\"镜像浏览\""), "安卓工具箱里不应出现镜像工具卡片");
+    // 用户否决卡片方案，并要求把卡片式安卓工具箱页整页删除（2027-01-01）：
+    // 页面文件不存在，主窗也不再引用它，更不会出现这些工具的卡片入口。
+    assert!(
+        !Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/pages/AndroidToolsPage.slint").exists(),
+        "安卓工具箱卡片页（AndroidToolsPage.slint）已按用户要求删除"
+    );
+    assert!(!main.contains("AndroidToolsPage"), "main.slint 不应再引用已删除的安卓工具箱卡片页");
+    assert!(!main.contains("current-page == \"AndroidTools\""), "不应再保留 AndroidTools 页面路由");
 
     // 和 RootDialog 同款独立 Window。
     assert!(

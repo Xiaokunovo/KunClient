@@ -264,7 +264,8 @@ fn requires_subscription(command: &str) -> bool {
         //   confirm-pending 危险项二次确认（只是弹确认条）
         //   open-settings 打开设置覆盖层
         //   unmapped      菜单项没配命令时的兜底提示
-        return !matches!(action, "stop" | "confirm-pending" | "open-settings" | "unmapped" | "reset-selection" | "call-owner");
+        //   verify-firmware 本地文件 SHA-256 校验（2027-01-01 从安卓工具箱卡片移到辅助功能菜单，不碰设备）
+        return !matches!(action, "stop" | "confirm-pending" | "open-settings" | "unmapped" | "reset-selection" | "call-owner" | "verify-firmware");
     }
     let head = raw.split_whitespace().next().unwrap_or("");
     matches!(head, "edl" | "mtk" | "adb" | "fastboot" | "ocdt" | "scrcpy")
@@ -3180,7 +3181,7 @@ fn should_record_ui_command(command: &str, status: &str) -> bool {
         || cmd.starts_with("api ")
         || cmd.starts_with("history ")
         || cmd == "history"
-        || matches!(cmd, "m:reset-selection" | "m:confirm-pending" | "m:open-settings" | "m:shortcut-list")
+        || matches!(cmd, "m:reset-selection" | "m:confirm-pending" | "m:open-settings" | "m:shortcut-list" | "m:verify-firmware")
         || cmd.starts_with("sys pick-file")
         || cmd.starts_with("sys pick-dir")
         || cmd.starts_with("sys open-url")
@@ -5341,6 +5342,67 @@ fn handle_menu_action(action: &str) -> (String, String) {
                 return ("已取消安装".to_string(), String::new());
             };
             run_tool_logged("安装 APK", &tools::ToolsPaths::detect().adb, &["install", "-r", &path])
+        }
+        // ── 固件校验（SHA-256）──────────────────────────────────
+        // 2027-01-01：安卓工具箱卡片页删除后，原「固件校验」卡片没有入口了；
+        // 用户要求把这类工具重新放进顶部菜单（辅助功能 → 固件校验）。
+        // 弹原生文件框选文件 → 流式算 SHA-256 → 结果写进操作日志 + 状态栏输出。
+        "verify-firmware" => {
+            use sha2::{Digest, Sha256};
+            let Some(path) = choose_system_path(
+                "file",
+                "选择要校验的固件/镜像文件",
+                "固件与镜像 (*.img;*.bin;*.zip;*.ofp;*.ops;*.ozip;*.pac;*.tar;*.md5)|*.img;*.bin;*.zip;*.ofp;*.ops;*.ozip;*.pac;*.tar;*.md5|所有文件 (*.*)|*.*",
+                false,
+            )
+            .and_then(|v| v.into_iter().next()) else {
+                return ("已取消".to_string(), String::new());
+            };
+            let digest = (|| -> std::io::Result<(u64, String)> {
+                use std::io::Read;
+                let mut file = std::fs::File::open(&path)?;
+                let mut hasher = Sha256::new();
+                let mut buf = vec![0u8; 1024 * 1024];
+                let mut total = 0u64;
+                loop {
+                    let n = file.read(&mut buf)?;
+                    if n == 0 {
+                        break;
+                    }
+                    hasher.update(&buf[..n]);
+                    total += n as u64;
+                }
+                Ok((total, format!("{:x}", hasher.finalize())))
+            })();
+            match digest {
+                Ok((size, hex)) => {
+                    let name = std::path::Path::new(&path)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.clone());
+                    if let Some(sink) = ui_sink() {
+                        sink.log(
+                            &format!(
+                                "固件校验 {}（{}）：SHA-256 {}",
+                                name,
+                                edl_job::human_bytes(size),
+                                hex
+                            ),
+                            1,
+                        );
+                    }
+                    (
+                        format!("SHA-256：{hex}"),
+                        format!("{}\n大小：{}\nSHA-256：{hex}", path, edl_job::human_bytes(size)),
+                    )
+                }
+                Err(e) => {
+                    if let Some(sink) = ui_sink() {
+                        sink.log(&format!("固件校验失败：{e}"), 3);
+                    }
+                    ("校验失败".to_string(), e.to_string())
+                }
+            }
         }
         // ── 生成 OCDT ──────────────────────────────────────────
         // 真正的参数由「生成 OCDT」弹窗收集（ocdt generate 命令在 on_run 里处理）。
@@ -9347,7 +9409,7 @@ fn show_rom_tools_dialog_window(app: &AppWindow, d: &RomToolsDialog) {
 /// 打开独立的「镜像与 ROM 工具」窗口（AVB 信息 / AVB 签名 / 镜像浏览 / 小米 OTA 查询 /
 /// 欧加 ROM 直链 / scatter 转 XML）。
 ///
-/// 2027-01-01 用户要求：不做安卓工具箱里的卡片，做成一键 ROOT 小窗（RootDialog）那种独立顶层窗口；
+/// 2027-01-01 用户要求：不做卡片，做成一键 ROOT 小窗（RootDialog）那种独立顶层窗口；
 /// 入口在工作台「ROM功能」菜单（6 个工具各自直达），tool 为空时保持上次选中的工具。
 fn show_image_tools_dialog_window(app: &AppWindow, d: &ImageToolsDialog, tool: &str) {
     {
@@ -9422,8 +9484,8 @@ fn show_payload_dialog_window(app: &AppWindow, d: &PayloadDialog) {
     let _ = d.show();
 }
 
-/// 打开独立的「Super 合并」窗口（2027-01-01 用户要求：工作台「ROM功能 → Super 合并」与安卓工具箱
-/// 「Super 合并」卡片以前都只打开 ROM 工具箱的 Meta Super 页签，里面没有它 → 点了没反应；
+/// 打开独立的「Super 合并」窗口（2027-01-01 用户要求：工作台「ROM功能 → Super 合并」以前只打开
+/// ROM 工具箱的 Meta Super 页签，里面没有它 → 点了没反应；
 /// 现在独立顶层窗口，预演 / 写盘都是真实 `cli storage super-merge`）。
 fn show_super_merge_dialog_window(app: &AppWindow, d: &SuperMergeDialog) {
     sync_theme_globals(&app.global::<Theme>(), &d.global::<Theme>());
@@ -9441,7 +9503,8 @@ fn show_super_merge_dialog_window(app: &AppWindow, d: &SuperMergeDialog) {
 
 /// 三个固件小窗（ROM 工具箱 / Payload 提取 / Super 合并）底栏的互相跳转：
 /// 先把三个小窗都收起（点的是其中一个小窗的底栏链接），再打开目标小窗；
-/// 页面名（如 "AndroidTools"）照旧交回主窗切页（set_current_page + invoke_navigate）。
+/// 其它页面名（如 "Logs"）照旧交回主窗切页（set_current_page + invoke_navigate）。
+/// （2027-01-01 起安卓工具箱卡片页已整页删除，不再有 "AndroidTools" 目标。）
 fn handle_rom_window_navigate(
     page: slint::SharedString,
     weak_app: slint::Weak<AppWindow>,
@@ -9920,8 +9983,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // ── 独立 ROM 工具箱窗口（2027-01-01 用户要求：把 OFP 解包 / Meta Super 合成从主窗覆盖层做成独立顶层窗口）──
-    // 与 RootDialog 同款：单独 new 一个 Window，主窗「ROM功能」菜单 / 安卓工具箱「ROM 工具箱」卡片经
-    // ActionBridge.show-rom-tools() 打开。
+    // 与 RootDialog 同款：单独 new 一个 Window，主窗「ROM功能」菜单经
+    // ActionBridge.show-rom-tools() 打开（2027-01-01 起安卓工具箱卡片页已删除）。
     // 🔴 独立窗口的 ActionBridge / Theme 都是另一份 global（见上方 MirrorDialog 注释）：
     //    on_run / on_close_dialog / on_navigate 必须挂在小窗自己的 global 上，状态也回写小窗自己的 global。
     let rom_tools_dialog = RomToolsDialog::new()?;
@@ -9940,8 +10003,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 let _ = d.hide();
             }
         });
-        // 底栏「Payload 提取 / Super 合并 / 安卓工具箱」快捷链接的 on_navigate 在下方三个小窗
-        // 都建好之后统一接线（见 handle_rom_window_navigate：前两项各开独立小窗，安卓工具箱切主窗页面）。
+        // 底栏「Payload 提取 / Super 合并」快捷链接的 on_navigate 在下方三个小窗
+        // 都建好之后统一接线（见 handle_rom_window_navigate：两项各开独立小窗）。
         // 小窗自己的 ActionBridge.on_run：扫描 / 预检 / OFP 查看条目都是同步派发并写回小窗 global；
         // 生成 super.img（--yes）可能写数 GB，必须后台线程，完成后回写小窗自己的 global
         // （同主窗 bridge 的写法：先置「正在后台生成…」，线程结束再 invoke_from_event_loop 回写状态 / 输出 / 进度）。
@@ -10345,8 +10408,8 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // ── 独立「Super 合并」窗口（2027-01-01 用户要求：「合并 super 也无法使用」→ 工作台与安卓工具箱
-    //    两处都只打开 ROM 工具箱的 Meta Super 页签，里面没有它，等于点了没反应；现在独立顶层窗口）──
+    // ── 独立「Super 合并」窗口（2027-01-01 用户要求：「合并 super 也无法使用」→ 工作台 ROM功能 菜单
+    //    以前只打开 ROM 工具箱的 Meta Super 页签，里面没有它，等于点了没反应；现在独立顶层窗口）──
     //   · 「选择…」→ sys pick-dir（经本窗自己的 ActionBridge.run 同步派发，输出路径回填 sm-dir）；
     //   · 「预演计划」→ cli storage super-merge --dir … [--def …] [--out …] --dry-run；
     //   · 「生成 super.img」→ 同上 + --yes（后台线程写盘）；
@@ -10444,7 +10507,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // ── 三个固件小窗（ROM 工具箱 / Payload 提取 / Super 合并）底栏的互相跳转 ────────────────
     // 以前 rom_tools_dialog.on_navigate 只把主窗切到目标页面；旧 PayloadPage 删掉后，
-    // 底栏「Payload 提取」「Super 合并」改为打开各自独立小窗，「安卓工具箱」仍交回主窗切页。
+    // 底栏「Payload 提取」「Super 合并」改为打开各自独立小窗（2027-01-01 起安卓工具箱页也已删除）。
     {
         // ROM 工具箱
         let w_app1 = app.as_weak();

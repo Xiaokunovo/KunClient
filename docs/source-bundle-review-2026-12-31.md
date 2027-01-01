@@ -450,3 +450,109 @@ CLI 接线（`kun-cli`）：`tools xiaomi-ota`、`tools oplus-rom [--search …]
 - `cargo build -p kun-ui --offline`：debug 重建于 11:04（含字库格与 `KUN_UI_EDL_DEMO`）。
 
 
+
+### H. 「类似安卓工具箱这种界面全部删除」：AndroidToolsPage 卡片网格页整页移除（2027-01-01 中午）
+
+> 用户截图 1.0.18 的「安卓工具箱」整页（ToolCard 卡片网格 + 「打开 ›」），要求「类似于这种的界面全部删除，全部查一遍」。此前口径：「我不要你做卡片，做成一键 ROOT 那种窗口」；范围仍是 `beta-1.0`（1.0.18）。
+
+**① 全项目排查结论（beta-1.0，`crates/kun-ui/ui/` 共 42 个 .slint）**
+
+- 属于「卡片式工具入口网格」（`component ToolCard`、`glyph + 名称 + 简介 + 「打开 ›」`）的界面**只有 `pages/AndroidToolsPage.slint` 这一处**；
+- 其它旧功能页（AppManagerPage / LogsPage / FeedbackPage / CloudDriverPage 等）是表单 / 列表 / 日志页，不是这种卡片网格；独立小窗（RootDialog、MirrorDialog、PayloadDialog、SuperMergeDialog、RomToolsDialog、ImageToolsDialog）是「一键 ROOT 同款」顶层 Window，不属于此类；
+- 同款页面在 `src/rust2`（4.0.0）也存在（`rust2\crates\kun-ui\ui\pages\AndroidToolsPage.slint` + main.slint 路由），按「这些都给 1.0.18 项目做」的范围本次**未改 4.0.0**。
+
+**② 删除与引用清理（beta-1.0）**
+
+| 位置 | 处理 |
+|---|---|
+| `crates/kun-ui/ui/pages/AndroidToolsPage.slint`（13,808 B） | **已删除**（含 ToolCard、ToolDialog、13 个工具卡片）；原文件备份在 `E:\flashtool\tmp\removed_android_tools_20270101\AndroidToolsPage.slint.bak` |
+| `ui/main.slint` | 删 `import { AndroidToolsPage }` 与 `if root.current-page == "AndroidTools" : AndroidToolsPage { … }` 路由分支；相关注释同步 |
+| `ui/RomToolsDialog.slint` | 底栏删掉 `QuickLink { label: "安卓工具箱"; … }`，只保留「其它工具：Payload 提取 / Super 合并」+ 关闭 |
+| `src/plain_text.rs` | 删 `"AndroidTools" => "安卓工具箱"` 页面名映射 |
+| `src/main.rs` / `ui/action.slint` / `ImageToolsDialog.slint` / `PayloadDialog.slint` / `SuperMergeDialog.slint` | 把「入口在工作台与安卓工具箱卡片」等注释改为「安卓工具箱卡片页已删除」，无逻辑变更 |
+| `tests/image_tools_dialog_contract.rs` | 原来读 `AndroidToolsPage.slint` 断言「没有镜像工具卡片」→ 改为断言文件不存在、main.slint 不再引用 / 不再有 AndroidTools 路由 |
+| `tests/payload_dialog_contract.rs` | 去掉 AndroidToolsPage 卡片断言；改为断言文件不存在、main 不引用、RomToolsDialog 无「安卓工具箱 / AndroidTools」链接 |
+| `tests/rom_tools_contract.rs` | `navigate(k) => { root.go-to(k); }` 计数由 ≥2 改为 ==1（只剩工作台入口）；去掉 AndroidToolsPage 断言与 `root.navigate("AndroidTools")`；新增 RomToolsDialog 不含 AndroidTools 的断言 |
+| `tests/android_tools_page_removed_contract.rs`（新增，2 条） | ① 页面文件已删 + 遍历 ui/ 全部 .slint 断言无 `ToolCard` / `打开 ›` / `AndroidToolsPage` / AndroidTools 路由；main.slint / RomToolsDialog / plain_text.rs 同步无残留；② 删页后各工具仍从工作台菜单打开一键 ROOT 同款独立小窗（一键 ROOT / 投屏 / Payload / Super / ROM 工具箱 / 镜像与 ROM 工具 6 项），6 个 Window 组件仍存在 |
+
+**③ 入口变化（如实记录）**
+
+- 工作台菜单（快捷操作 / 高级功能 / ROM功能）→ 独立小窗的入口**不变**：一键 ROOT、快捷投屏、Payload 提取、Super 合并、ROM 工具箱 / Meta Super 合成 / OFP·OPS 解包、AVB 信息 / AVB 签名 / 镜像浏览 / 小米 OTA 查询 / 欧加 ROM 直链 / scatter 转 XML。
+- 原先**只能从安卓工具箱卡片进**的旧内嵌子页，现在界面上没有入口了（文件保留、未删）：CommandConsolePage（命令行）、AppManagerPage（APK 管理）、FileTransferPage（文件传输）、VisualFlashPage（GPT 分区）、CloudDriverPage（云端驱动）；LogsPage 仍可从 高级功能 → 刷机记录 进入。
+- DeviceHomePage / ScreenMirrorPage / EdlFlashPage / FastbootFlashPage / RecoveryFlashPage / BatchFlashPage / OnePlusFlashPage / XiaomiFastbootPage / PayloadPage 在这次删除前就已无任何入口（遗留旧页，未动）。
+
+**④ 测试 / 截图 / 发布包**
+
+- `cargo test -p kun-ui --offline`：全绿 —— bin 150 passed / 3 ignored；26 个集成目标全过（新增 `android_tools_page_removed_contract` 2 passed；`payload_dialog_contract` 4 / `rom_tools_contract` 3 / `image_tools_dialog_contract` 2 / `storage_brand_ui_contract` 4 等同步通过）。
+- `cargo build -p kun-ui --offline`：debug 成功（28 warnings）；重拍 `rom_meta_light.png` / `rom_ofp_dark.png` / `rom_meta_advanced.png`：底栏只剩「其它工具  Payload 提取  Super 合并」+ 关闭，排版正常；`edl_brand_light.png` / `edl_brand_dark.png` 重拍正常（542800 px）；`android_tools_cards_light.png` 与 `shoot_new.ps1` 里的 AndroidTools 截图项已删。
+- 1.0.18 单文件发布版重新打包：`cargo build --locked --release` 成功（11m34s，28 warnings）；因用户当时正运行旧 `KunClient-1.0.18.exe`（进程 14384，11:31 启动）导致脚本 `Copy-Item` 失败，把旧 exe 改名为 `dist-single\KunClient-1.0.18-prev.exe` 后，用同次 release 产物 + `kun-ui-1.0.18-2152-bundle.zip`（27,900,932 B）手工完成 strip → UPX（30,729,728 → 10,066,944 B）→ 追加资源 ZIP + `KCEMBED1` 尾部索引。
+- 新产物：`E:\flashtool\src\beta-1.0\dist-single\KunClient-1.0.18.exe` **37,967,900 字节**，sha256 `05951cf74a7b8f24a269450d11ff5e4a0c0d733be45b749d5dbdf900ae5ef5bd`（`KunClient-1.0.18-SHA256.txt` 已更新）；脱环境冒烟：`--version` 1.0.18 ✓、GUI 10 秒未崩 ✓、随包工具展开 75 个文件 ✓。构建日志 `E:\flashtool\tmp\build_single_1.0.18_2.log`。
+
+### I. 卡片页删除后 7 个失去入口的工具重新放进顶部菜单栏（2027-01-01 中午）
+
+> 用户对 §H 遗留问题的指示：「你把这些对应重新放进顶部菜单栏不就行了」。做法：把原来只能从「安卓工具箱」卡片进的 7 个工具塞回顶部下拉菜单，不再恢复卡片页。
+
+**① 顶部「辅助功能」菜单（Workbench.slint `aux-items`）扩成两组**
+
+- `── 安卓常用 ──`：`命令行`、`APK 管理`、`文件传输`、`GPT 分区`、`日志诊断`、`云端驱动`、`固件校验`（共 7 项，对应被删卡片）。
+- `── 检测与设备 ──`：原有 6 项不变（设备管理器 / 检测 ADB 设备 / 检测 Fastboot 设备 / ADB / Fastboot 直连 / EDL 串口枚举 / 呼叫机主）。
+- 其余被删卡片对应的功能原本就在菜单里：投屏 → 快捷操作「快捷投屏」；Super 合并 / OFP·OPS 解包 / Payload 提取 / ROM 工具箱 → ROM功能菜单；OCDT 生成 → 快捷操作「生成 OCDT」。
+
+**② 菜单映射**
+
+| 菜单项 | page-key() 返回 | 去向 |
+|---|---|---|
+| 命令行 | `CommandConsole` | 旧子页 CommandConsolePage（main.slint 路由原样保留） |
+| APK 管理 | `AppManager` | AppManagerPage |
+| 文件传输 | `FileTransfer` | FileTransferPage |
+| GPT 分区 | `VisualFlash` | VisualFlashPage（可视化分区 / GPT） |
+| 日志诊断 | `Logs` | LogsPage（与「刷机记录」同页） |
+| 云端驱动 | `CloudDriver` | CloudDriverPage（`app.on_navigate` 里 CloudDriver 自动刷新清单的回调保留） |
+| 固件校验 | menu-command → `m:verify-firmware` | Rust `handle_menu_action` 新分支 `verify-firmware` |
+
+固件校验实现（`main.rs`）：原生文件选择框（`choose_system_path("file", "选择要校验的固件/镜像文件", "固件与镜像 (*.img;*.bin;*.zip;*.ofp;*.ops;*.ozip;*.pac;*.tar;*.md5)|…|所有文件 (*.*)|*.*")`）→ 1 MiB 缓冲流式 `sha2::Sha256` 算整文件哈希 → `ui_sink().log("固件校验 <文件名>（大小）：SHA-256 <hex>", 1)` 写进操作日志，同时状态/输出给出 `路径 / 大小 / SHA-256`。本地文件校验不碰设备：已加入 `requires_subscription` 放行名单（`… | "call-owner" | "verify-firmware"`），并在 `should_record_ui_command` 排除（不写刷机记录）；`plain_text` 操作名表新增 `("m:verify-firmware", "固件校验（SHA-256）")`。
+
+**③ 契约测试与验证**
+
+- `tests/android_tools_page_removed_contract.rs` 新增第 3 条 `orphaned_cards_are_restored_to_top_menus`：辅助功能 `── 安卓常用 ──` 含 7 项 + 原 6 项不丢；page-key 6 条映射与 main.slint 页面挂载；固件校验菜单命令 / Rust 分支 / `Sha256::new()` / 文件框 / 操作名 / 订阅放行 / 不进刷机记录。
+- `menu_contract` 8 条全过（新菜单项全部能被 `page-key` 或 `menu-command` 解析；`m:verify-firmware` 在 `handle_menu_action` 有分支；page-key 的 6 个路由都在 main.slint 挂载）；`dialog_pages_contract` 订阅闸门 4 条仍过；`cargo test -p kun-ui --offline` 全绿（bin 150 passed / 3 ignored，26 个集成目标全过，27 个 ok 行）。
+- 1.0.18 单文件重新打包（`build-single-beta.ps1` 全流程 BUILD_SINGLE_DONE，日志 `E:\flashtool\tmp\build_single_1.0.18_4.log`）：release 30,691,328 → UPX 10,059,776 → 追加资源 ZIP（27,902,151 B）+ 索引 → **37,961,951 字节**；sha256 `232a86a4fb92a88c35394e25b91998227cc8e5ecf421c1b5a507dd6882bbbbf2`；冒烟 `--version` 1.0.18 ✓ / GUI 10 秒未崩 ✓ / 随包工具 75 文件 ✓。
+- `dist-single\KunClient-1.0.18-prev.exe` 是用户当时正在运行的旧版（12:01 打包时被占用改的名），关掉旧窗口后可直接删；新 exe 在原路径 `dist-single\KunClient-1.0.18.exe`。
+
+### J. 顶部菜单栏去重（2027-01-01 下午）
+
+> 用户对 §I 的反馈：「顶部菜单栏有很多重复的功能你删删掉」。原则：**每个能力只留一个入口**（不是把功能删没），同能力的多个入口/sub-view 收口到一次。
+
+**① 删掉的 10 个重复菜单项**
+
+| 菜单 | 删除项 | 为什么是重复 | 保留的唯一入口 |
+|---|---|---|---|
+| 快捷操作 quick-items | MI 助手恢复出厂 | 和高通功能「恢复出厂」都是恢复出厂（前者 fastboot -w，后者 EDL factory-reset） | 高级功能 → 恢复出厂 |
+| 快捷操作 quick-items | ADB 切换文件传输 | 辅助功能已有整页「文件传输」（adb push/pull/install） | 辅助功能 → 文件传输 |
+| 快捷操作 quick-items | 安装 APK 文件 | APK 管理页里已有「安装 APK（adb install -r）」；文件传输页也有批量安装 APK | 辅助功能 → APK 管理 |
+| 高级功能 advanced-items | Firehose 重启到系统 / Recovery / FastbootD（3 项） | 与快捷操作「重启到系统 / Recovery / FastbootD」语义重复 | 快捷操作 → 重启到 …（仅保留「Firehose 重启」作 EDL 通用重启） |
+| 辅助功能 aux-items | 日志诊断 | page-key 也是 `Logs`，与高级功能「刷机记录」同一个 LogsPage | 高级功能 → 刷机记录 |
+| 辅助功能 aux-items | ADB / Fastboot 直连 | 辅助功能已有「命令行」页，自带 adb shell / fastboot / cmd 原样三种模式 | 辅助功能 → 命令行 |
+| ROM功能 rom-items | Meta Super 合成、OFP / OPS 解包（2 项） | page-key 原来和「ROM 工具箱」一起映射到 `RomTools`，三项打开的是同一窗口同一默认页签；窗口内本就有这两个页签 | ROM功能 → ROM 工具箱（窗口内切页签） |
+
+同步删掉的死代码：`quick-items` 里变空的 `── 解锁与清锁 ──` 分组标题；`page-key()` 的 `日志诊断 → Logs` 与三合一 RomTools 映射（改为只 `if (item == "ROM 工具箱") { return "RomTools"; }`）；`menu-command()` 里对应 6 条（`m:mi-factory-reset` / `m:adb-mtp` / `m:install-apk` / `m:edl-reboot-system` / `m:edl-reboot-recovery` / `m:edl-reboot-fastbootd`）；`run-menu()` 的 `ADB / Fastboot 直连` 分支；`is-dangerous()` 去掉 `MI 助手恢复出厂`。Rust 侧 `handle_menu_action` 的对应分支保留（不删能力，只删菜单入口；`open-console` 仍被「命令行（新窗口）」分支使用）。
+备注：删「Firehose 重启到系统/Recovery/FastbootD」后，EDL 模式下的定向重启从菜单消失（快捷操作的重启在 9008 通道只做 `edl reset` 兜底，不指定 target）；需要的话可以从这里恢复菜单项（Rust 分支还在）。
+
+**② 去重后各菜单现状**
+
+- 快捷操作：重启设备 5 项 / 一键进 EDL 3 项 / Fastboot 工具 2 项（FB 切换插槽 A/B、FB 改机 getvar）/ ROOT·ADB 4 项（一键 ROOT、ROOT 开启 USB 调试、ROOT 开启高通基带端口、快捷投屏）/ 制作与生成 1 项（生成 OCDT）。
+- 高级功能：数据维护 5 / 存储与分区 6 / 检测 3+「Firehose 重启」（字库牌子、读取设备信息 EDL、Firehose 重启）/ 记录与导出 4（刷机记录、快捷指令、导出分区表 CSV/TXT）。
+- 辅助功能：安卓常用 6（命令行、APK 管理、文件传输、GPT 分区、云端驱动、固件校验）；检测与设备 5（设备管理器、检测 ADB 设备、检测 Fastboot 设备、EDL 串口枚举、呼叫机主）。
+- ROM功能：ROM 工具箱、Payload 提取、Super 合并 + 镜像与 ROM 工具 6 项（AVB 信息/签名、镜像浏览、小米 OTA 查询、欧加 ROM 直链、scatter 转 XML）。
+- MTK 10 项、设置 1 项未动。
+
+**③ 契约测试**
+
+- 新增 `crates/kun-ui/tests/menu_dedup_contract.rs`（4 条）：
+  1. `removed_duplicates_are_gone_from_every_menu`：10 个被删项不在任何菜单数组里，且 11 条映射/分支残留字符串不在 Workbench.slint 里；
+  2. `no_menu_label_appears_in_two_menu_arrays`：同一标签不得出现在两个菜单数组（或同一数组内重复）；
+  3. `menu_targets_are_unique`：菜单里每个有 page-key / menu-command 映射的项，目标（页面名或 `m:` 命令）互不相同；
+  4. `removed_entries_keep_their_capability_via_the_single_remaining_entry`：APK 管理页仍有「安装 APK」、文件传输页/Logs/CommandConsole 仍挂载、命令行页含 adb+fastboot、ROM 工具箱窗口页签「Meta Super 合成」「OFP 解包」仍在。
+- 同步更新：`tests/android_tools_page_removed_contract.rs`（aux 列表减「日志诊断」与「ADB / Fastboot 直连」；page-key 映射循环去掉 Logs；RomTools needle 改为单条）；`tests/payload_dialog_contract.rs`（RomTools page-key 断言改为单条）。
+- `cargo test -p kun-ui --offline` 全绿：bin 150 passed / 3 ignored；27 个集成目标全部 ok（新增 menu_dedup_contract 4 passed）。
+- 1.0.18 单文件重新打包（`build-single-beta.ps1` 全流程 BUILD_SINGLE_DONE，日志 `E:\flashtool\tmp\build_single_1.0.18_5.log`）：release 30,685,696 → UPX 10,060,288 → 追加资源 ZIP（27,902,151 B）+ 索引 → **37,962,463 字节**；sha256 `af276211cb48d67109cef86699a956c5f06900f1e5cad09858f80b541bbfdccc`；脱环境冒烟：`--version` 1.0.18 ✓ / GUI 10 秒未崩 ✓ / 随包工具展开 75 文件 ✓。

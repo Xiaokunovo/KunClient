@@ -21,7 +21,6 @@ fn read(rel: &str) -> String {
 fn payload_and_super_merge_are_independent_windows() {
     let main = read("ui/main.slint");
     let wb = read("ui/Workbench.slint");
-    let tools = read("ui/pages/AndroidToolsPage.slint");
     let rom = read("ui/RomToolsDialog.slint");
     let payload = read("ui/PayloadDialog.slint");
     let sm = read("ui/SuperMergeDialog.slint");
@@ -53,22 +52,25 @@ fn payload_and_super_merge_are_independent_windows() {
     // 工作台 ROM功能菜单：两项各自打开独立小窗；page-key 不能再把它们折进 RomTools。
     assert!(wb.contains("if (item == \"Payload 提取\") { ActionBridge.show-payload(); return; }"));
     assert!(wb.contains("if (item == \"Super 合并\") { ActionBridge.show-super-merge(); return; }"));
-    assert!(wb.contains("if (item == \"ROM 工具箱\" || item == \"Meta Super 合成\" || item == \"OFP / OPS 解包\") { return \"RomTools\"; }"));
+    // 2027-01-01 顶部菜单去重后：ROM 功能菜单只保留「ROM 工具箱」一个条目
+    //（窗口里自带 Meta Super 合成 / OFP 解包 两个页签），重复项已删。
+    assert!(wb.contains("if (item == \"ROM 工具箱\") { return \"RomTools\"; }"));
     assert!(!wb.contains("|| item == \"Payload 提取\""), "page-key 不能把「Payload 提取」折进 RomTools（里面没有它）");
     assert!(!wb.contains("|| item == \"Super 合并\""), "page-key 不能把「Super 合并」折进 RomTools");
 
-    // 安卓工具箱：两张卡直达独立窗口；Super 合并旧的页内 ToolDialog（只有 --dry-run）已移除。
-    assert!(tools.contains("opened => { root.navigate(\"SuperMerge\"); }"), "安卓工具箱 Super 合并卡片应打开独立窗口");
-    assert!(tools.contains("opened => { root.navigate(\"Payload\"); }"), "安卓工具箱应有 Payload 提取卡片并打开独立窗口");
-    assert!(tools.contains("name: \"Super 合并\"") && tools.contains("name: \"Payload 提取\""));
-    assert!(!tools.contains("show-super"), "旧 Super 合并 ToolDialog 应已移除");
-    assert!(!tools.contains("super-dir"), "旧 Super 合并 ToolDialog 的字段应已移除");
-    assert!(!tools.contains("command-prefix: \"cli storage super-merge --dir \\\"\""), "命令不能还只在页内预演");
+    // 安卓工具箱卡片页已于 2027-01-01 整页删除：文件不存在，ROM 工具箱底栏也不再保留它的入口；
+    // 两张卡的旧断言（Super 合并 / Payload 提取）随页面一起移除，入口只剩工作台 ROM功能 菜单与其它小窗底栏。
+    assert!(
+        !Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/pages/AndroidToolsPage.slint").exists(),
+        "安卓工具箱卡片页（AndroidToolsPage.slint）已删除"
+    );
+    assert!(!main.contains("AndroidToolsPage"), "main.slint 不应再引用安卓工具箱卡片页");
 
-    // ROM 工具箱底栏：Payload 提取 / Super 合并 各自开小窗，安卓工具箱仍切主窗页面。
+    // ROM 工具箱底栏：Payload 提取 / Super 合并 各自开小窗；「安卓工具箱」入口已删除。
     assert!(rom.contains("QuickLink { label: \"Payload 提取\"; clicked => root.navigate(\"Payload\"); }"));
     assert!(rom.contains("QuickLink { label: \"Super 合并\"; clicked => root.navigate(\"SuperMerge\"); }"));
-    assert!(rom.contains("QuickLink { label: \"安卓工具箱\"; clicked => root.navigate(\"AndroidTools\"); }"));
+    assert!(!rom.contains("安卓工具箱"), "ROM 工具箱底栏不应再有已删除的安卓工具箱入口");
+    assert!(!rom.contains("AndroidTools"), "ROM 工具箱底栏不应再 navigate 到已删除的 AndroidTools 页");
 }
 
 #[test]

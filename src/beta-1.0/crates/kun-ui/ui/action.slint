@@ -91,7 +91,7 @@ export global ActionBridge {
     callback pick-image-tool-file(string);
 
     // ── Payload 提取（独立顶层小窗 PayloadDialog）──────────────────────────
-    /// 打开独立的「Payload 提取」小窗（工作台 ROM功能菜单 / 安卓工具箱卡片 / 其它小窗底栏）
+    /// 打开独立的「Payload 提取」小窗（工作台 ROM功能菜单 / 其它小窗底栏）
     callback show-payload();
     /// 已选择的 payload.bin 路径
     in-out property <string> payload-file: "";
@@ -123,7 +123,7 @@ export global ActionBridge {
     callback payload-extract(bool);
 
     // ── Super 合并（独立顶层小窗 SuperMergeDialog）─────────────────────────
-    /// 打开独立的「Super 合并」小窗（工作台 ROM功能菜单 / 安卓工具箱卡片）
+    /// 打开独立的「Super 合并」小窗（工作台 ROM功能菜单 / 其它小窗底栏）
     callback show-super-merge();
     /// Super 合并是否正在预演 / 写盘（Rust 侧后台线程，期间禁用按钮与输入）
     in-out property <bool> sm-busy: false;

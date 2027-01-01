@@ -3,7 +3,7 @@
 // 2027-01-01 用户要求：「payload 提取也改成这样（一键 ROOT 那种独立窗口），而且现在这个功能
 // 无法使用」——以前入口在工作台「ROM功能 → Payload 提取」却只打开 ROM 工具箱（里面没有它），
 // 旧 PayloadPage 的 6 个分区勾选框还是写死的假数据。现在：
-//   · 工作台 ROM功能 / 安卓工具箱卡片 / 其它小窗底栏都经 ActionBridge.show-payload() 打开本窗口；
+//   · 工作台 ROM功能 / 其它小窗底栏都经 ActionBridge.show-payload() 打开本窗口（安卓工具箱卡片页已删除）；
 //   · 「解析清单」跑真实 CLI `cli storage payload --file <payload.bin>`（Rust 侧后台线程），
 //     把 `payload` 事件里的 `list` 明细（名称 / 大小 / 操作段数）投影成可逐项勾选的分区清单；
 //   · 「提取选中分区 / 全部提取」跑 `cli storage payload-extract --file … --out … [--partitions …] --yes`；

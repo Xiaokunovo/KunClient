@@ -15,7 +15,6 @@ import { Workbench } from "Workbench.slint";
 import { GlassPill } from "widgets/glass.slint";
 import { NewYearBackdrop, NewYearGreeting, NewYearPetals } from "widgets/newyear.slint";
 
-import { AndroidToolsPage } from "pages/AndroidToolsPage.slint";
 import { AppManagerPage } from "pages/AppManagerPage.slint";
 import { BatchFlashPage } from "pages/BatchFlashPage.slint";
 import { CloudDriverPage } from "pages/CloudDriverPage.slint";
@@ -46,7 +45,8 @@ export { RootDialog } from "RootDialog.slint";
 export { RomToolsDialog } from "RomToolsDialog.slint";
 export { ImageToolsDialog } from "ImageToolsDialog.slint";
 // Payload 提取 / Super 合并（2027-01-01 起也是一键 ROOT 同款独立顶层窗口）：
-// 旧 PayloadPage 页面（6 个写死的假分区勾选框）已删除，工作台 / 安卓工具箱 / 其它小窗都改为打开新窗口。
+// 旧 PayloadPage 页面（6 个写死的假分区勾选框）已删除，工作台 / 其它小窗都改为打开新窗口；
+// 卡片式的安卓工具箱页也于 2027-01-01 整页删除（见下方页面路由区注释）。
 export { PayloadDialog } from "PayloadDialog.slint";
 export { SuperMergeDialog } from "SuperMergeDialog.slint";
 export { FdlDialog } from "FdlDialog.slint";
@@ -123,7 +123,7 @@ export component AppWindow inherits Window {
     in-out property <string> legal-updated-text: "2026-12-26";
 
     // 页面入口分流：ROM 工具箱 / Payload 提取 / Super 合并都是独立顶层窗口（各自 Rust 侧
-    // new + show，清旧状态 / 同步主题 / 居中都在 Rust 侧做），工作台与安卓工具箱只调对应
+    // new + show，清旧状态 / 同步主题 / 居中都在 Rust 侧做），工作台只调对应
     // ActionBridge.show-*()，不切主窗页面；其余 k 才切换主窗 current-page。
     function go-to(k: string) {
         if (k == "RomTools") {
@@ -213,7 +213,9 @@ export component AppWindow inherits Window {
                 background: Theme.bg;
 
                 if root.current-page == "DeviceHome" : DeviceHomePage { width: 100%; height: 100%; navigate(k) => { root.current-page = k; root.navigate(k); } }
-                if root.current-page == "AndroidTools" : AndroidToolsPage { width: 100%; height: 100%; navigate(k) => { root.go-to(k); } open-mirror => { ActionBridge.show-mirror(); } }
+                // 2027-01-01 用户要求：类似「安卓工具箱」的卡片式工具页全部删除。
+                // 该卡片网格页已整页移除，不再保留页面路由；
+                // 各工具改由工作台菜单 / ROM功能 菜单打开的独立小窗（一键 ROOT 同款）进入。
                 if root.current-page == "ScreenMirror" : ScreenMirrorPage { width: 100%; height: 100%; }
                 if root.current-page == "CommandConsole" : CommandConsolePage { width: 100%; height: 100%; }
                 if root.current-page == "FileTransfer" : FileTransferPage { width: 100%; height: 100%; }

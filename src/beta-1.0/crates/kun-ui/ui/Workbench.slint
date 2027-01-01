@@ -633,8 +633,12 @@ export component Workbench inherits Rectangle {
     callback open-settings();
 
     // ── 菜单内容 ───────────────────────────────────────────────────
-    // 快捷操作（图10）：重启 + 各机型的进 EDL / 解 FRP / 恢复出厂 +
-    // FB 插槽切换 + ROOT/ADB 开关 + 装 APK + 投屏 + GKI/OCDT
+    // 快捷操作（图10）：重启 + 各机型的进 EDL +
+    // FB 插槽切换 + ROOT/ADB 开关 + 投屏 + GKI/OCDT
+    // 2027-01-01 用户反馈「顶部菜单栏有很多重复的功能」→ 去重删掉：
+    //   · 「MI 助手恢复出厂」（与 高通功能「恢复出厂」重复）
+    //   · 「ADB 切换文件传输」（与 辅助功能「文件传输」重复）
+    //   · 「安装 APK 文件」（APK 管理页里已有「安装 APK（adb install -r）」）
     property <[string]> quick-items: [
         "── 重启设备 ──",
         "重启到系统",
@@ -646,11 +650,9 @@ export component Workbench inherits Rectangle {
         "MI 踢 EDL",
         "联想/安卓 踢 EDL",
         "免 BL 进 EDL（oem edl）",
-        "── 解锁与清锁 ──",
         // 🔴 已移除「MI 移除 FRP」：免责声明明确承诺「不提供清除 FRP、解锁账号锁
         //    或绕过激活验证的功能」。功能与承诺不能并存，代码服从承诺。
         //    删除原因见 docs/COMPLIANCE.md。
-        "MI 助手恢复出厂",
         "── Fastboot 工具 ──",
         "FB 切换插槽 A/B",
         "FB 改机（读取全部 getvar）",
@@ -658,8 +660,6 @@ export component Workbench inherits Rectangle {
         "一键 ROOT",
         "ROOT 开启 USB 调试",
         "ROOT 开启高通基带端口",
-        "ADB 切换文件传输",
-        "安装 APK 文件",
         "快捷投屏",
         "── 制作与生成 ──",
         "生成 OCDT",
@@ -682,28 +682,38 @@ export component Workbench inherits Rectangle {
         "字库牌子（UFS / eMMC）",
         "读取设备信息（EDL）",
         "Firehose 重启",
-        "Firehose 重启到系统",
-        "Firehose 重启到 Recovery",
-        "Firehose 重启到 FastbootD",
+        // 2027-01-01 去重：删掉「Firehose 重启到系统 / Recovery / FastbootD」——
+        // 与 快捷操作「重启到系统 / Recovery / FastbootD」重复。
         "── 记录与导出 ──",
         "刷机记录",
         "快捷指令",
         "导出分区表（CSV）",
         "导出分区表（TXT）",
     ];
-    property <[string]> aux-items: ["设备管理器", "检测 ADB 设备", "检测 Fastboot 设备", "ADB / Fastboot 直连", "EDL 串口枚举", "呼叫机主"];
+    property <[string]> aux-items: [
+        // 2027-01-01 用户要求「这些对应重新放进顶部菜单栏」：安卓工具箱卡片页删除后，
+        // 原先只能从卡片进的工具改放这里（page-key → 旧子页；固件校验 → m:verify-firmware）。
+        // 去重后：删掉「日志诊断」（= 高通功能「刷机记录」，同一个 Logs 页）与
+        // 「ADB / Fastboot 直连」（命令行页已含 adb shell / fastboot / cmd 原样三种模式）。
+        "── 安卓常用 ──",
+        "命令行", "APK 管理", "文件传输", "GPT 分区", "云端驱动", "固件校验",
+        "── 检测与设备 ──",
+        "设备管理器", "检测 ADB 设备", "检测 Fastboot 设备", "EDL 串口枚举", "呼叫机主",
+    ];
     property <[string]> mtk-items: [
         "检测 MTK 端口", "读取 DA 信息", "从设备读分区表", "开始刷写", "修复 OP 底层",
         "── 存储模型（只读）──",
         "解析分区表（GPT）", "读取 A/B 槽位", "读取安全配置", "读取 RPMB",
     ];
-    // ROM 功能菜单：「ROM 工具箱 / Meta Super 合成 / OFP / OPS 解包」3 项进 ROM 工具箱独立窗口
-    // （navigate → go-to("RomTools") → ActionBridge.show-rom-tools()）；
+    // ROM 功能菜单：「ROM 工具箱」进 ROM 工具箱独立窗口（navigate → go-to("RomTools") →
+    // ActionBridge.show-rom-tools()；窗口内自带 Meta Super 合成 / OFP 解包 两个页签）。
+    // 2027-01-01 去重：删掉「Meta Super 合成」「OFP / OPS 解包」—— 它们原来与「ROM 工具箱」
+    // 指向同一个窗口同一个页签，等于重复入口。
     // 「Payload 提取」「Super 合并」各自打开专用独立小窗（ActionBridge.show-payload() / show-super-merge()，
     // 2027-01-01 用户反馈：以前两项也返回 "RomTools"，只打开 ROM 工具箱 → 里面没有这两个功能，等于点了没用）；
     // 「── 镜像与 ROM 工具 ──」之后的 6 项直接打开「镜像与 ROM 工具」独立小窗对应工具（不做卡片）。
     property <[string]> rom-items: [
-        "ROM 工具箱", "Meta Super 合成", "OFP / OPS 解包", "Payload 提取", "Super 合并",
+        "ROM 工具箱", "Payload 提取", "Super 合并",
         "── 镜像与 ROM 工具 ──",
         "AVB 信息", "AVB 签名", "镜像浏览", "小米 OTA 查询", "欧加 ROM 直链", "scatter 转 XML",
     ];
@@ -817,10 +827,17 @@ export component Workbench inherits Rectangle {
     pure function page-key(item: string) -> string {
         if (item == "刷机记录") { return "Logs"; }
         if (item == "问题反馈") { return "Feedback"; }
+        // 2027-01-01：安卓工具箱卡片页删除后，原来只能从卡片进的内嵌子页改由顶部「辅助功能」菜单进入。
+        if (item == "命令行") { return "CommandConsole"; }
+        if (item == "APK 管理") { return "AppManager"; }
+        if (item == "文件传输") { return "FileTransfer"; }
+        if (item == "GPT 分区") { return "VisualFlash"; }
+        if (item == "云端驱动") { return "CloudDriver"; }
         // 参考 4.0.0.46 的 ROM 页：本地固件工具集中到一个入口；页面内再选择具体工具。
+        // 2027-01-01 去重后只有「ROM 工具箱」一个入口（窗口里自带 Meta Super 合成 / OFP 解包 页签）。
         // 「Payload 提取」「Super 合并」不在这里：它们各有独立小窗（见 run-menu 的 show-payload /
         // show-super-merge 分支），page-key 返回 "" 才会落到那两条分支。
-        if (item == "ROM 工具箱" || item == "Meta Super 合成" || item == "OFP / OPS 解包") { return "RomTools"; }
+        if (item == "ROM 工具箱") { return "RomTools"; }
         // 「设置」是主窗内覆盖层（见 run-menu 的 open-settings 分支）；
         // 2026-12-16 用户要求删除「关于」和「账号」，两者不再保留入口/页面。
         return "";
@@ -835,13 +852,10 @@ export component Workbench inherits Rectangle {
         if (item == "MI 踢 EDL") { return "m:kick-edl-mi"; }
         if (item == "联想/安卓 踢 EDL") { return "m:kick-edl-lenovo"; }
         if (item == "免 BL 进 EDL（oem edl）") { return "m:kick-edl-oem"; }
-        if (item == "MI 助手恢复出厂") { return "m:mi-factory-reset"; }
         if (item == "FB 切换插槽 A/B") { return "m:fb-switch-slot"; }
         if (item == "FB 改机（读取全部 getvar）") { return "m:fb-getvar-all"; }
         if (item == "ROOT 开启 USB 调试") { return "m:root-adb-enable"; }
         if (item == "ROOT 开启高通基带端口") { return "m:root-diag-port"; }
-        if (item == "ADB 切换文件传输") { return "m:adb-mtp"; }
-        if (item == "安装 APK 文件") { return "m:install-apk"; }
         if (item == "快捷投屏") { return "m:scrcpy-start"; }
         if (item == "生成 OCDT") { return "m:gen-ocdt"; }
         if (item == "检测 ADB 设备") { return "m:adb-devices"; }
@@ -864,9 +878,6 @@ export component Workbench inherits Rectangle {
         if (item == "字库牌子（UFS / eMMC）") { return "m:chip-info"; }
         if (item == "读取设备信息（EDL）") { return "m:edl-info"; }
         if (item == "Firehose 重启") { return "m:edl-reboot"; }
-        if (item == "Firehose 重启到系统") { return "m:edl-reboot-system"; }
-        if (item == "Firehose 重启到 Recovery") { return "m:edl-reboot-recovery"; }
-        if (item == "Firehose 重启到 FastbootD") { return "m:edl-reboot-fastbootd"; }
         if (item == "导出分区表（CSV）") { return "m:export-gpt-csv"; }
         if (item == "导出分区表（TXT）") { return "m:export-gpt-txt"; }
 
@@ -881,13 +892,14 @@ export component Workbench inherits Rectangle {
         if (item == "读取 RPMB") { return "m:mtk-rpmb"; }
         if (item == "开始刷写") { return "m:mtk-flash"; }
         if (item == "修复 OP 底层") { return "m:repair-op"; }
+        // 2027-01-01：原安卓工具箱「固件校验」卡片（sys hash）改为顶部菜单命令：选文件 → 算 SHA-256。
+        if (item == "固件校验") { return "m:verify-firmware"; }
         return "";
     }
     pure function is-dangerous(item: string) -> bool {
         return item == "恢复出厂" || item == "强开 OEM 解锁" || item == "清除 BCB 残留"
             || item == "格式化磁盘（保留分区表）" || item == "整盘清零（含分区表）"
-            || item == "写入 GPT 文件" || item == "MI 助手恢复出厂"
-            || item == "修复 OP 底层";
+            || item == "写入 GPT 文件" || item == "修复 OP 底层";
     }
     function run-menu(item: string) {
         let key = root.page-key(item);
@@ -897,7 +909,6 @@ export component Workbench inherits Rectangle {
         if (item == "命令行（新窗口）") { ActionBridge.open-console("cmd.exe", root.dir); return; }
         if (item == "快捷投屏" || item == "屏幕镜像") { ActionBridge.show-mirror(); return; }
         if (item == "设备管理器") { ActionBridge.run("sys devmgmt", "辅助功能"); return; }
-        if (item == "ADB / Fastboot 直连") { ActionBridge.open-console("adb+fastboot", root.dir); return; }
         if (item == "生成 OCDT") { root.ocdt-open = true; return; }
         if (item == "一键 ROOT") { ActionBridge.show-root(); return; }
         // Payload 提取 / Super 合并：2027-01-01 起各开一个一键 ROOT 同款独立顶层窗口
