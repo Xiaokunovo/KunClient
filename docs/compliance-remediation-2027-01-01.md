@@ -23,7 +23,7 @@
 1. **重新打包发布**：以上源码改动（`pack-single.py`、`AuthDialog.slint`）需要在下一次 `build-single-beta.ps1` 重新构建后才会进入 exe；已发布的 1.0.18 二进制仍是旧资源包。建议版本号 +1 后重打并把 `v1.0.19` 源码 tag 与二进制对齐。
 2. **法务确认**：小米 EDL 内置签名、`MtkDaPatch` 移除后的 C++ 版本发布计划，建议让执业律师复核。
 3. **ICP / 域名实名**：官网无 ICP 备案号（服务器在中国香港，通常无需大陆 ICP 备案），请自行确认 `.cn` 域名实名与香港主机合规。
-4. **代码签名**：单文件 exe 仍为 UPX 压缩、无 Authenticode 签名（非违法项，影响杀软误报与信任）。
+4. **代码签名**：2027-01-01 已对 `deliverables/1.0.18/KunClient-1.0.18.exe` 完成 Authenticode 签名（RSA-3072 / SHA-256，带 DigiCert RFC3161 时间戳）。使用的是本机生成的自签名证书（主题 `CN=KunClient, O=KunClient, C=CN`，SHA-1 指纹 `2699223E829B875D3533A59BE15AE5CFBE50946C`，有效期至 2030-01-01，私钥不可导出、仅存于本机当前用户证书存储）；公钥证书导出在 `deliverables/1.0.18/KunClient-CodeSigning.cer`，未签名原件备份在 `backups/KunClient-1.0.18.unsigned.exe`。签名后 exe 的 SHA-256 变为 `ab7dea8e…43ebc2cc`，已用 `.keys/update-private.pem` 重新生成三份更新签名清单（`update-manifest.json`、`update-manifest-beta.json`、`KunClient-1.0.18.exe.sig.json`）并更新 `KunClient-1.0.18-SHA256.txt`。⚠️ 自签名证书不受公共信任，其他电脑上仍会显示"未知发布者"/SmartScreen 警告；如需真正可信的发布者签名，需购买受信任 CA 的代码签名证书（OV/EV，需企业资质）后用其 `.pfx` 重签。
 5. **`third_party/swt-edl` 来源**：原始上游出处无法查证，README 已加来源说明；如您是权利人可联系更正。
 6. **凭据**：`docs/releases/*-DEPLOY.md` 等文档仍含服务器地址/SSH 端口（历史已公开信息），如需彻底脱敏请另行处理。
 
